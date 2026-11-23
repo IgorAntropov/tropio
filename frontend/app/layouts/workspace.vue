@@ -3,7 +3,10 @@ import {
   workspaceConfirmedKey,
   workspaceReloadNoticeKey,
 } from '@fsd/shared/session';
-import { SessionCheck } from '@fsd/shared/ui/session-check';
+import {
+  SessionCheck,
+  SessionSplash,
+} from '@fsd/shared/ui/session-check';
 import { WorkspaceShell } from '@fsd/widgets/workspace-shell';
 
 const route = useRouter().currentRoute;
@@ -17,5 +20,5 @@ const immersive = computed(() => route.value.meta.workspaceImmersive === true);
   <WorkspaceShell v-else-if="sessionConfirmed || route.meta.publicWorkspace" :guest="!sessionConfirmed" :immersive="immersive">
     <slot />
   </WorkspaceShell>
-  <SessionCheck v-else />
+  <SessionSplash v-else />
 </template>

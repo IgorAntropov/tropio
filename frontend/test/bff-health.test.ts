@@ -289,13 +289,16 @@ it('returns the BFF health response through the Nuxt origin', async () => {
   expect(await response.json()).toEqual({ status: 'ok' });
 });
 
-it.each(['/', '/login', '/feed', '/chats'])('renders a neutral session check in SSR at %s without the API-scoped cookie', async (path) => {
+it.each(['/', '/login', '/feed', '/chats', '/trips', '/map', '/profile'])('renders the shared session splash in SSR at %s without the API-scoped cookie', async (path) => {
   const response = await fetch(path);
   const html = await response.text();
 
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
-  expect(html).toContain('Проверяем сессию');
+  const splash = html.match(/<div\b[^>]*class="session-splash"[^>]*>[\s\S]*?<\/div>/)?.[0] ?? '';
+  expect(splash).toMatch(/<source\b[^>]*media="\(prefers-reduced-motion: reduce\)"[^>]*srcset="[^"]+\.png"/);
+  expect(splash).toMatch(/<img\b[^>]*src="[^"]+\.gif"/);
+  expect(splash).toMatch(/<span\b[^>]*role="status"[^>]*>Проверяем сессию/);
   expect(html).not.toContain('<h1>Вход по почте</h1>');
   expect(html).not.toContain('<nav aria-label="Основная навигация"');
 });

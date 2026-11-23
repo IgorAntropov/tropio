@@ -27,15 +27,12 @@ const { t } = useI18n();
   position: fixed;
   inset: 0;
   z-index: 10;
-  display: none;
+  display: grid;
   align-content: center;
   justify-items: center;
   background: #fff;
   color: #095152;
   font: 500 .9375rem/1.5 Inter, sans-serif;
-}
-@media (scripting: enabled) {
-  .session-splash { display: grid; }
 }
 .session-splash img {
   display: block;

@@ -14,9 +14,10 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
 .catalog-skip { position: fixed; top: 0; left: 0; z-index: 9; padding: 1rem; background: var(--tk-surface); }
 .catalog-skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .catalog-bar { display: flex; justify-content: space-between; align-items: center; height: 64px; padding-inline: var(--catalog-frame-margin); border-bottom: 1px solid var(--tk-line); background: var(--tk-surface); }
+.catalog-frame.catalog-frame--checking > .catalog-session-splash { display: none; }
 @media (scripting: enabled) {
   .catalog-frame--checking:not(:has(> #catalog-content:target)) > :not(.catalog-session-splash) { display: none; }
-  .catalog-frame--checking:has(> #catalog-content:target) > .catalog-session-splash { display: none; }
+  .catalog-frame--checking:not(:has(> #catalog-content:target)) > .catalog-session-splash { display: grid; }
   .catalog-session-fallback {
     position: absolute;
     inset-block-end: max(2rem, env(safe-area-inset-bottom));
