@@ -1,12 +1,38 @@
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
+import { defineNuxtModule } from 'nuxt/kit';
 
 const defaultLocale = 'ru';
+const localAdmin = defineNuxtModule({
+  async setup(_, nuxt) {
+    if (!nuxt.options.dev) {
+      return;
+    }
+
+    const { localHandbookPrefix, serveLocalHandbook } = await import('./server/utils/local-handbook.ts');
+    const base = nuxt.options.app.baseURL.replace(/\/+$/, '');
+
+    nuxt.hook('pages:extend', (pages) => {
+      pages.push({
+        name: 'local-admin',
+        path: '/admin',
+        file: fileURLToPath(new URL('./src/pages/admin/ui/AdminPage.vue', import.meta.url)),
+      });
+    });
+    nuxt.hook('nitro:config', (config) => {
+      config.devHandlers ??= [];
+      config.devHandlers.push({
+        route: `${base}${localHandbookPrefix.slice(0, -1)}`,
+        handler: event => serveLocalHandbook(event.node.req, event.node.res),
+      });
+    });
+  },
+});
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-18',
   devtools: { enabled: false },
-  modules: ['@nuxt/eslint', '@nuxtjs/i18n'],
+  modules: ['@nuxt/eslint', '@nuxtjs/i18n', localAdmin],
   plugins: [
     fileURLToPath(new URL('./src/app/plugins/offline-navigation.client.ts', import.meta.url)),
     fileURLToPath(new URL('./src/app/plugins/navigation-history.client.ts', import.meta.url)),
