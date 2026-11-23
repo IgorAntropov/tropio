@@ -636,6 +636,8 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(html).toContain('<h1');
     expect(html).toContain('href="/catalog"');
     expect(html).toContain('href="/login"');
+    expect(html).toMatch(/<h[23][^>]*>Университетский квартал<\/h[23]>/);
+    expect(html).toMatch(/<path\b[^>]*data-route="active"/);
     expect(html).toContain(`rel="canonical" href="${canonical}"`);
     expect(html).toContain(`property="og:url" content="${canonical}"`);
     expect(html).toContain(`name="robots" content="${robots}"`);
