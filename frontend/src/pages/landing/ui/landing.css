@@ -52,6 +52,18 @@
 .map-scene[data-feed-phase="moving"] :deep(#offline-stops),
 .map-scene[data-feed-phase="moving"] #group-walker { opacity: 0; }
 
+.map-scene[data-chat-phase="moving"] :deep(#feed-map-frame) { visibility: hidden; }
+.map-scene[data-chat-phase="moving"] :deep(#feed-map-slot),
+.map-scene[data-chat-phase="moving"] :deep(#chat-map-slot) { background: transparent; }
+.map-scene[data-chat-phase="moving"] :deep(.feed-intro),
+.map-scene[data-chat-phase="moving"] :deep(.feed-post:not(:has(:focus-visible))) { opacity: var(--chat-depart-opacity); }
+.map-scene[data-chat-phase="moving"] :deep(.chat-panel) { translate: 0 var(--chat-shift-y); }
+.map-scene[data-chat-phase="moving"] :deep(.chat-panel:not(:has(:focus-visible))) { opacity: var(--chat-panel-opacity); }
+.map-scene[data-chat-phase="moving"] :deep(.chat-intro) { opacity: var(--chat-head-opacity); }
+.map-scene[data-chat-departed] :deep(.feed-post:not(:has(:focus-visible))),
+.map-scene[data-chat-hidden] :deep(.chat-panel:not(:has(:focus-visible))) { pointer-events: none; }
+.map-scene[data-chat-phase="moving"] :deep(#chat) { clip-path: inset(-110vh 0); overflow-x: clip; }
+
 #map-attribution {
   position: sticky;
   z-index: 3;
@@ -101,6 +113,7 @@
 .map-scene:not([data-map-ready]) :deep(#preparation) { grid-area: 3 / 1 / 4 / -1; }
 .map-scene:not([data-map-ready]) :deep(#offline) { grid-area: 4 / 1 / 5 / -1; }
 .map-scene:not([data-map-ready]) :deep(#feed) { grid-area: 5 / 1 / 6 / -1; }
+.map-scene:not([data-map-ready]) :deep(#chat) { grid-area: 6 / 1 / 7 / -1; }
 
 .map-scene:not([data-map-ready]) #map-attribution > * {
   position: sticky;

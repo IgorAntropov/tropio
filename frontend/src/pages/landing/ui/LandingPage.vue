@@ -2,6 +2,7 @@
 import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
 import brand from './assets/brand-light.svg';
+import LandingChat from './LandingChat.vue';
 import LandingDays from './LandingDays.vue';
 import LandingFeed from './LandingFeed.vue';
 import LandingFeedMap from './LandingFeedMap.vue';
@@ -25,7 +26,7 @@ const { view, preparationView, offline, offlineView, scroll, reduced } = provide
 const walker = computed(() => offlineView.value?.walker ?? preparationView.value?.walker ?? view.value?.walker);
 const photoCreditVisible = ref(true);
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
-const feed = useLandingFeedTransition(story, offline, selectedDay, scroll, reduced);
+const { feed, chat } = useLandingFeedTransition(story, offline, selectedDay, scroll, reduced);
 const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
 let releaseScene: (() => void) | undefined;
 
@@ -130,6 +131,9 @@ onBeforeUnmount(() => {
     </LandingDays>
     <div
       class="map-scene"
+      :data-chat-departed="chat && chat.departureOpacity < 0.06 ? '' : undefined"
+      :data-chat-hidden="chat && chat.panelOpacity < 0.06 ? '' : undefined"
+      :data-chat-phase="chat?.phase"
       :data-feed-credit-in-card="feed?.creditInCard ? '' : undefined"
       :data-feed-hidden="feed && feed.postOpacity < 0.06 ? '' : undefined"
       :data-feed-phase="feed?.phase"
@@ -138,6 +142,10 @@ onBeforeUnmount(() => {
       :data-preparation-faded="preparationView?.contentOpacity === 0 || offlineView?.departureOpacity === 0 ? '' : undefined"
       :data-together-faded="preparationView?.departureOpacity === 0 ? '' : undefined"
       :style="{
+        '--chat-depart-opacity': chat?.departureOpacity,
+        '--chat-head-opacity': chat?.headingOpacity,
+        '--chat-panel-opacity': chat?.panelOpacity,
+        '--chat-shift-y': chat && chat.shiftY + 'px',
         '--feed-ground-alpha': feed?.groundOpacity,
         '--feed-ground-edge': feed && feed.groundEdge + '%',
         '--feed-head-opacity': feed?.headingOpacity,
@@ -161,6 +169,14 @@ onBeforeUnmount(() => {
         <LandingFeed :day-index="selectedDay">
           <LandingFeedMap v-if="feed?.phase !== 'moving'" :day-index="selectedDay" :view="feed" />
         </LandingFeed>
+        <LandingChat :day-index="selectedDay">
+          <LandingFeedMap
+            v-if="chat?.phase !== 'moving'"
+            chapter="chat"
+            :day-index="selectedDay"
+            :view="chat"
+          />
+        </LandingChat>
       </div>
       <svg
         v-if="view && walker"
@@ -198,6 +214,12 @@ onBeforeUnmount(() => {
         </g>
       </svg>
       <LandingFeedMap v-if="feed?.phase === 'moving'" :day-index="selectedDay" :view="feed" />
+      <LandingFeedMap
+        v-if="chat?.phase === 'moving'"
+        chapter="chat"
+        :day-index="selectedDay"
+        :view="chat"
+      />
       <div id="map-attribution">
         <LandingPlaceCredit :hidden="!photoCreditVisible" :place="place" prefix="thumbnail" />
         <a

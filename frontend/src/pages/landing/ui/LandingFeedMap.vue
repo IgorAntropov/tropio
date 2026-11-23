@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { Point } from '../model/landing-days';
 import { landingOfflineMaps } from '../model/landing-offline-map';
-import type { LandingFeedView } from './use-landing-feed-transition';
+import type { LandingMapThumbnailView } from './use-landing-feed-transition';
 
-const props = defineProps<{ dayIndex: number; view?: LandingFeedView }>();
+const props = withDefaults(defineProps<{ dayIndex: number; chapter?: 'feed' | 'chat'; view?: LandingMapThumbnailView }>(), { chapter: 'feed', view: undefined });
 const { t } = useI18n();
 const map = computed(() => landingOfflineMaps[props.dayIndex]!);
 const staticViewBox = computed(() => {
@@ -26,7 +26,8 @@ const staticMarkerScale = computed(() => Math.max(map.value.bounds.height / 142,
 
 <template>
   <div
-    id="feed-map-frame"
+    :id="chapter + '-map-frame'"
+    class="map-thumbnail"
     :data-day="dayIndex + 1"
     :data-phase="view?.phase"
     :data-progress="view?.progress ?? 1"
@@ -38,8 +39,8 @@ const staticMarkerScale = computed(() => Math.max(map.value.bounds.height / 142,
       borderRadius: view.radius + 'px',
     } : undefined"
   >
-    <svg id="feed-atlas" aria-hidden="true" :viewBox="view ? `0 0 ${view.width} ${view.height}` : staticViewBox">
-      <g id="feed-map-camera" :transform="view ? `matrix(${view.scale} 0 0 ${view.scale} ${view.cameraX} ${view.cameraY})` : undefined">
+    <svg :id="chapter + '-atlas'" aria-hidden="true" :viewBox="view ? `0 0 ${view.width} ${view.height}` : staticViewBox">
+      <g :id="chapter + '-map-camera'" :transform="view ? `matrix(${view.scale} 0 0 ${view.scale} ${view.cameraX} ${view.cameraY})` : undefined">
         <use href="#landing-map-ground" />
         <path
           :d="shade"
@@ -76,7 +77,7 @@ const staticMarkerScale = computed(() => Math.max(map.value.bounds.height / 142,
 </template>
 
 <style scoped>
-#feed-map-frame {
+.map-thumbnail {
   position: absolute;
   inset: 0;
   z-index: 3;
@@ -85,9 +86,9 @@ const staticMarkerScale = computed(() => Math.max(map.value.bounds.height / 142,
   background: #25473f;
   pointer-events: none;
 }
-#feed-map-frame[data-phase="source"] { visibility: hidden; }
-#feed-atlas { display: block; width: 100%; height: 100%; }
-#feed-map-frame a {
+.map-thumbnail[data-phase="source"] { visibility: hidden; }
+.map-thumbnail svg { display: block; width: 100%; height: 100%; }
+.map-thumbnail a {
   position: absolute;
   right: 5px;
   bottom: 4px;
@@ -102,5 +103,16 @@ const staticMarkerScale = computed(() => Math.max(map.value.bounds.height / 142,
   text-underline-offset: 2px;
   pointer-events: auto;
 }
-#feed-map-frame a:focus-visible { outline: 2px solid #ffe1a4; outline-offset: 1px; }
+.map-thumbnail a:focus-visible { outline: 2px solid #ffe1a4; outline-offset: 1px; }
+#chat-map-frame { z-index: 4; }
+#chat-map-frame a {
+  right: 2px;
+  bottom: 2px;
+  min-height: 0;
+  padding: 2px 3px;
+  font-size: 8.5px;
+  line-height: 1.2;
+}
+#chat-map-frame a::before { position: absolute; inset: -5px 0 0 -2px; content: ''; }
+#chat-map-frame a:focus-visible { outline-offset: -1px; }
 </style>
