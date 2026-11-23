@@ -17,7 +17,7 @@ const props = defineProps<{ dayIndex: number }>();
 const emit = defineEmits<{ 'day-label-opacity': [opacity: number] }>();
 const { t } = useI18n();
 const transition = useLandingMapTransition();
-const { view } = transition;
+const { view, preparationView } = transition;
 const frame = useTemplateRef('frame');
 const measureLabel = useTemplateRef('measure-label');
 const day = computed(() => landingDays[props.dayIndex]!);
@@ -238,8 +238,21 @@ onBeforeUnmount(() => dispose?.());
         </g>
       </template>
       <template v-else>
-        <g id="together-map-camera" :transform="view.togetherTransform"><use href="#place-geography" /></g>
-        <g id="together-map-stops" font-family="Inter,Arial,sans-serif" :opacity="view.stopOpacity">
+        <g id="together-map-camera" :transform="preparationView?.crossing ? preparationView.togetherTransform : view.togetherTransform">
+          <use :href="preparationView?.crossing ? '#place-world' : '#place-geography'" />
+        </g>
+        <g
+          v-if="preparationView"
+          id="together-preparation-lines"
+          :opacity="preparationView.overlayOpacity"
+          :transform="preparationView.togetherTransform"
+        ><use href="#preparation-linework" /></g>
+        <g
+          id="together-map-stops"
+          font-family="Inter,Arial,sans-serif"
+          :opacity="view.stopOpacity * (preparationView?.meetingOpacity ?? 1)"
+          :transform="preparationView?.stopsTransform"
+        >
           <g
             v-for="(marker, i) of markers"
             :key="i"
@@ -309,6 +322,7 @@ onBeforeUnmount(() => dispose?.());
             </g>
           </g>
         </g>
+        <use v-if="preparationView?.crossing" href="#preparation-stops" :transform="`translate(0 ${preparationView.stopsOffset})`" />
       </template>
     </svg>
   </div>

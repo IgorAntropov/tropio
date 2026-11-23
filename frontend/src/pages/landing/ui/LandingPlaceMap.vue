@@ -20,7 +20,7 @@ const props = defineProps<{ day: LandingDay; stopIndex: number }>();
 const { t } = useI18n();
 const frame = useTemplateRef('frame');
 const transition = useLandingMapTransition();
-const { view } = transition;
+const { view, preparationView } = transition;
 const size = shallowRef({
   width: 1440,
   height: 900,
@@ -174,41 +174,45 @@ onBeforeUnmount(() => dispose?.());
           :transform="camera.transform"
         >
           <g id="place-world">
-            <use :href="atlas + '#tomsk'" />
-            <use :href="atlas + '#' + day.district" />
-            <path
-              :d="route"
-              fill="none"
-              stroke="#23443a"
-              stroke-width="8"
-              vector-effect="non-scaling-stroke"
-            />
-            <path
-              :d="route"
-              data-route="active"
-              fill="none"
-              stroke="#f5cc90"
-              stroke-width="4.7"
-              vector-effect="non-scaling-stroke"
-            />
-            <path
-              :d="approachPath"
-              data-approach=""
-              fill="none"
-              :opacity="view?.approachOpacity ?? 1"
-              stroke="#ffe5ad"
-              :stroke-dasharray="`${camera.dash} ${approachLeg.length + 1}`"
-              :stroke-dashoffset="-camera.start"
-              :stroke-width="5 / camera.scale"
-            />
-            <path
-              id="group-ink"
-              :d="view?.inkPath"
-              fill="none"
-              stroke="#ffcd85"
-              stroke-width="3.8"
-              vector-effect="non-scaling-stroke"
-            />
+            <g id="landing-map-ground">
+              <use :href="atlas + '#tomsk'" />
+              <use :href="atlas + '#' + day.district" />
+            </g>
+            <g :opacity="preparationView?.previousInkOpacity ?? 1">
+              <path
+                :d="route"
+                fill="none"
+                stroke="#23443a"
+                stroke-width="8"
+                vector-effect="non-scaling-stroke"
+              />
+              <path
+                :d="route"
+                data-route="active"
+                fill="none"
+                stroke="#f5cc90"
+                stroke-width="4.7"
+                vector-effect="non-scaling-stroke"
+              />
+              <path
+                :d="approachPath"
+                data-approach=""
+                fill="none"
+                :opacity="view?.approachOpacity ?? 1"
+                stroke="#ffe5ad"
+                :stroke-dasharray="`${camera.dash} ${approachLeg.length + 1}`"
+                :stroke-dashoffset="-camera.start"
+                :stroke-width="5 / camera.scale"
+              />
+              <path
+                id="group-ink"
+                :d="view?.inkPath"
+                fill="none"
+                stroke="#ffcd85"
+                stroke-width="3.8"
+                vector-effect="non-scaling-stroke"
+              />
+            </g>
           </g>
         </g>
       </g>

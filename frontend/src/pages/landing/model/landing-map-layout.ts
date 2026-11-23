@@ -20,7 +20,7 @@ interface MapLabel {
 const metresPerDegree = 111320;
 const metresPerLongitude = metresPerDegree * Math.cos(56.48 * Math.PI / 180);
 
-function project([longitude, latitude]: Point): Point {
+export function projectLandingPoint([longitude, latitude]: Point): Point {
   return [(longitude - 84.95) * metresPerLongitude, (56.48 - latitude) * metresPerDegree];
 }
 
@@ -140,7 +140,7 @@ function placeWaterLabel(district: string, screen: (point: Point) => Point, avai
 }
 
 export function projectLandingLines(day: LandingDay) {
-  return day.lines.map(line => line.map(project));
+  return day.lines.map(line => line.map(projectLandingPoint));
 }
 
 export function landingRoutePath(lines: Point[][]) {

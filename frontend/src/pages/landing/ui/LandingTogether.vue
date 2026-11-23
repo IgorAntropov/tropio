@@ -3,9 +3,12 @@ import { UiAvatar } from '@fsd/shared/ui/kit';
 import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
 import LandingTogetherMap from './LandingTogetherMap.vue';
+import { useLandingMapTransition } from './landing-map-transition';
 
 const props = defineProps<{ dayIndex: number }>();
+const emit = defineEmits<{ 'photo-credit-visible': [visible: boolean] }>();
 const { locale, t } = useI18n();
+const { preparationView } = useLandingMapTransition();
 const { baseURL } = useRuntimeConfig().app;
 const day = computed(() => landingDays[props.dayIndex]!);
 const place = computed(() => landingPlaces[day.value.district]);
@@ -22,6 +25,16 @@ type Role = typeof roles[number];
 const selectedRole = ref<Role>('tourist');
 const tablist = useTemplateRef('tablist');
 const applied = ref(false);
+const card = useTemplateRef('card');
+const hasFocus = ref(false);
+const photoCreditVisible = computed(() => {
+  const view = preparationView.value;
+  if (!card.value || !view || view.progress === 0) {
+    return true;
+  }
+  return (view.departureOpacity > 0 || hasFocus.value) && card.value.getBoundingClientRect().bottom > 0;
+});
+watch(photoCreditVisible, visible => emit('photo-credit-visible', visible), { flush: 'post' });
 
 function focusRole(role: Role) {
   selectedRole.value = role;
@@ -46,8 +59,9 @@ function onTabKeydown(event: KeyboardEvent) {
 
 <template>
   <section id="together" aria-labelledby="together-title" :data-applied="applied || undefined">
+    <span id="preparation-transition" aria-hidden="true" />
     <LandingTogetherMap :day-index="props.dayIndex" @day-label-opacity="dayLabelOpacity = $event" />
-    <div class="together-layout">
+    <div class="together-layout" @focusin="hasFocus = true" @focusout="hasFocus = false">
       <header class="together-intro">
         <h2 id="together-title">{{ t('landing.together.heading') }} <span>{{ t('landing.together.headingEnd') }}</span></h2>
         <p>{{ t('landing.together.hint') }}</p>
@@ -61,7 +75,7 @@ function onTabKeydown(event: KeyboardEvent) {
         <p aria-hidden="true" class="together-static-meeting">{{ t('landing.together.meeting') }} · {{ t(day.stopKeys[place.stopIndex + 1]!) }}</p>
       </div>
       <div class="together-sheet">
-        <article aria-labelledby="together-trip" class="together-card">
+        <article ref="card" aria-labelledby="together-trip" class="together-card">
           <div class="together-trip">
             <img
               id="together-cover"

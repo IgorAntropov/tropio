@@ -28,6 +28,11 @@
   grid-area: 1 / 1;
 }
 
+.map-scene[data-together-faded] :deep(.together-layout:not(:focus-within) .together-card),
+.map-scene[data-preparation-faded] :deep(.preparation-layout:not(:focus-within) .preparation-sheet) {
+  pointer-events: none;
+}
+
 #map-attribution {
   position: sticky;
   z-index: 3;
@@ -61,6 +66,44 @@
 
 @media (max-width: 590px) {
   #map-attribution { margin-right: max(12px, env(safe-area-inset-right)); gap: 8px; font-size: 10px; }
+}
+
+.map-scene:not([data-map-ready]) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.map-scene:not([data-map-ready]) > .map-chapters,
+.map-scene:not([data-map-ready]) > #map-attribution {
+  display: contents;
+}
+
+.map-scene:not([data-map-ready]) :deep(#places) { grid-area: 1 / 1 / 2 / -1; }
+.map-scene:not([data-map-ready]) :deep(#together) { grid-area: 2 / 1 / 3 / -1; }
+.map-scene:not([data-map-ready]) :deep(#preparation) { grid-area: 3 / 1 / 4 / -1; }
+
+.map-scene:not([data-map-ready]) #map-attribution > * {
+  position: sticky;
+  align-self: end;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  margin-bottom: max(12px, env(safe-area-inset-bottom));
+  padding: 0 6px;
+  background: #17392fee;
+  border-radius: 3px;
+  z-index: 3;
+}
+
+.map-scene:not([data-map-ready]) #map-attribution > span {
+  grid-area: 1 / 2 / 3 / 3;
+  border-radius: 3px 0 0 3px;
+}
+
+.map-scene:not([data-map-ready]) #map-attribution > a {
+  grid-area: 1 / 3 / 4 / 4;
+  margin-right: max(var(--gutter), env(safe-area-inset-right));
+}
+
+@media (max-width: 590px) {
+  .map-scene:not([data-map-ready]) #map-attribution > a { margin-right: max(12px, env(safe-area-inset-right)); }
 }
 
 .story:not([data-surface="photo"]) .photo-pin, .story:not([data-surface="paper"]) .paper-pin {

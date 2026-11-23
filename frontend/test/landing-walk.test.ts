@@ -2,6 +2,10 @@ import {
   expect,
   it,
 } from 'vitest';
+import { landingDays } from '../src/pages/landing/model/landing-days';
+import { projectLandingLines } from '../src/pages/landing/model/landing-map-layout';
+import { landingPlaces } from '../src/pages/landing/model/landing-places';
+import { preparationWalks } from '../src/pages/landing/model/landing-preparation';
 import { measureLandingLeg } from '../src/pages/landing/model/landing-walk';
 
 it('follows the same street corners in both directions, including repeated vertices', () => {
@@ -11,4 +15,15 @@ it('follows the same street corners in both directions, including repeated verti
   const points = [[0, 0], [0, 2], [0, 3], [2, 3], [4, 3]];
   expect(distances.map(distance => leg.sample(distance).point)).toEqual(points);
   expect(distances.toReversed().map(distance => leg.sample(distance).point)).toEqual(points.toReversed());
+});
+
+it('continues from the actual meeting stop of each itinerary', () => {
+  expect(preparationWalks.map(({ leg }) => Math.round(leg.length))).toEqual([312, 99, 174]);
+  for (const [index, day] of landingDays.entries()) {
+    const dayLegs = projectLandingLines(day);
+    const meeting = dayLegs[landingPlaces[day.district].stopIndex]!.at(-1)!;
+    const { leg } = preparationWalks[index]!;
+    expect(leg.sample(0).point).toEqual(meeting);
+    expect(leg.sample(leg.length).point).toEqual(leg.points.at(-1));
+  }
 });

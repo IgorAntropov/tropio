@@ -5,6 +5,7 @@ import brand from './assets/brand-light.svg';
 import LandingDays from './LandingDays.vue';
 import LandingPlaceCredit from './LandingPlaceCredit.vue';
 import LandingPlaces from './LandingPlaces.vue';
+import LandingPreparation from './LandingPreparation.vue';
 import LandingRoutePin from './LandingRoutePin.vue';
 import LandingRouteTicket from './LandingRouteTicket.vue';
 import LandingTogether from './LandingTogether.vue';
@@ -16,7 +17,9 @@ const { t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
-const { view } = provideLandingMapTransition();
+const { view, preparationView } = provideLandingMapTransition();
+const walker = computed(() => preparationView.value?.walker ?? view.value?.walker);
+const photoCreditVisible = ref(true);
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
 const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
 let releaseScene: (() => void) | undefined;
@@ -120,15 +123,26 @@ onBeforeUnmount(() => {
       </svg>
       <LandingRoutePin class="paper-pin" />
     </LandingDays>
-    <div class="map-scene">
+    <div
+      class="map-scene"
+      :data-map-ready="preparationView ? '' : undefined"
+      :data-preparation-faded="preparationView?.contentOpacity === 0 ? '' : undefined"
+      :data-together-faded="preparationView?.departureOpacity === 0 ? '' : undefined"
+      :style="{
+        '--prep-depart-content': preparationView?.departureOpacity,
+        '--prep-enter-content': preparationView?.contentOpacity,
+        '--prep-intro-clear': preparationView?.introOpacity,
+      }"
+    >
       <div class="map-chapters">
         <LandingPlaces :day-href="dayHref" :day-index="selectedDay" @return-to-day="returnToDay">
           <span id="together-transition" aria-hidden="true" />
         </LandingPlaces>
-        <LandingTogether :day-index="selectedDay" />
+        <LandingTogether :day-index="selectedDay" @photo-credit-visible="photoCreditVisible = $event" />
+        <LandingPreparation :day-index="selectedDay" />
       </div>
       <svg
-        v-if="view"
+        v-if="view && walker"
         id="group-walk"
         aria-hidden="true"
         :data-destination="place.stopIndex + 2"
@@ -136,7 +150,7 @@ onBeforeUnmount(() => {
         :data-progress="view.progress"
         :data-walked="view.walked"
       >
-        <g id="group-walker" :transform="`translate(${view.walker[0]} ${view.walker[1]})`" :visibility="view.walkerVisible ? 'visible' : 'hidden'">
+        <g id="group-walker" :transform="`translate(${walker[0]} ${walker[1]})`" :visibility="view.walkerVisible ? 'visible' : 'hidden'">
           <g class="walking-badge">
             <path
               d="M0 -4 C-2 -6 -14 -13 -14 -23 A14 14 0 1 1 14 -23 C14 -13 2 -6 0 -4Z"
@@ -161,7 +175,7 @@ onBeforeUnmount(() => {
         </g>
       </svg>
       <div id="map-attribution">
-        <LandingPlaceCredit :place="place" prefix="thumbnail" />
+        <LandingPlaceCredit :hidden="!photoCreditVisible" :place="place" prefix="thumbnail" />
         <a
           :aria-label="t('landing.days.credit')"
           href="https://www.openstreetmap.org/copyright"

@@ -26,6 +26,12 @@ interface LandingMapCloseup extends LandingMapCamera {
   viewportHeight: number;
 }
 
+export interface LandingPreparationCamera extends LandingMapCamera {
+  leg: ReturnType<typeof measureLandingLeg>;
+  sectionTop: number;
+  introBottom: number;
+}
+
 function clamp(t: number) {
   return Math.min(1, Math.max(0, t));
 }
@@ -40,6 +46,58 @@ function combine(from: number, to: number, fraction: number) {
 
 function transform(scale: number, x: number, y: number) {
   return `matrix(${scale} 0 0 ${scale} ${x} ${y})`;
+}
+
+function projectPreparation(from: LandingMapOverview, to: LandingPreparationCamera, viewport: LandingMapCloseup, scroll: number, reduced: boolean) {
+  const progress = clamp((scroll - from.targetTop) / Math.max(1, to.sectionTop - from.targetTop));
+  const crossing = progress > 0 && !reduced;
+  const fraction = reduced ? 1 : ease(progress);
+  const walked = reduced ? 1 : ease(clamp((progress - 0.035) / 0.895));
+  const { point, next } = to.leg.sample(to.leg.length * walked);
+  const [east, south] = to.leg.points[0]!;
+  const scale = from.scale * (to.scale / from.scale) ** fraction;
+  let x = combine(from.x + from.scale * east, to.x + to.scale * east, fraction) - scale * east;
+  let y = combine(from.y + from.scale * south, to.y + to.scale * south, fraction) - scale * south;
+  const compact = viewport.viewportWidth <= 850;
+  if (crossing && progress < 1) {
+    const walkerX = x + scale * point[0];
+    const walkerY = y + scale * point[1];
+    const left = compact ? 22 : viewport.viewportWidth * 0.48;
+    const right = viewport.viewportWidth - (compact ? 22 : 47);
+    const weight = ease(clamp(progress / 0.11)) * ease(clamp((1 - progress) / 0.12));
+    x += weight * (Math.max(left, Math.min(right, walkerX)) - walkerX);
+    y += weight * (Math.max(62, Math.min(viewport.viewportHeight - 52, walkerY)) - walkerY);
+  }
+  const sectionY = to.sectionTop - scroll;
+  y += reduced ? sectionY : Math.min(0, sectionY);
+  const ratio = scale / from.scale;
+  const meetingY = y + scroll - from.targetTop;
+  const walkerY = y + scale * point[1];
+  const badgeHeight = viewport.viewportWidth <= 590 ? 37.8 * 0.86 : 37.8;
+  const introGap = walkerY - badgeHeight - sectionY - to.introBottom;
+  const walker: Point | undefined = crossing ? [x + scale * point[0], walkerY + scroll - from.sourceTop] : undefined;
+  return {
+    progress,
+    walked,
+    crossing,
+    walker,
+    inkPath: landingRoutePath([[...to.leg.points.slice(0, next), point]]),
+    guideOpacity: reduced ? 0 : 0.68 * ease(clamp(progress / 0.15)) * (1 - ease(clamp((progress - 0.81) / 0.16))),
+    inkOpacity: reduced ? 1 : ease(clamp(progress / 0.05)),
+    previousInkOpacity: reduced ? 1 : 1 - ease(clamp(progress / 0.29)),
+    departureOpacity: reduced ? 1 : 1 - ease(clamp((progress - 0.055) / 0.20)),
+    contentOpacity: reduced ? 1 : ease(clamp((progress - 0.70) / 0.25)),
+    introOpacity: compact && crossing && progress < 1 ? ease(clamp((introGap - 3) / 18)) : 1,
+    originOpacity: reduced ? 1 : ease(clamp((progress - 0.13) / 0.15)),
+    stationOpacity: reduced ? 1 : ease(clamp((progress - 0.82) / 0.14)),
+    meetingOpacity: crossing ? 1 - ease(clamp(progress / 0.19)) : 1,
+    overlayOpacity: crossing ? ease(clamp(progress / 0.12)) : 0,
+    camera: { scale, x, y: y - sectionY },
+    preparationTransform: transform(scale, x, y - sectionY),
+    togetherTransform: transform(scale, x, meetingY),
+    stopsTransform: crossing ? transform(ratio, x - from.x * ratio, meetingY - from.y * ratio) : undefined,
+    stopsOffset: to.sectionTop - from.targetTop,
+  };
 }
 
 function projectTransition(from: LandingMapCloseup, to: LandingMapOverview, scroll: number, reduced: boolean) {
@@ -102,14 +160,20 @@ const key: InjectionKey<ReturnType<typeof provideLandingMapTransition>> = Symbol
 export function provideLandingMapTransition() {
   const closeup = shallowRef<LandingMapCloseup>();
   const overview = shallowRef<LandingMapOverview>();
+  const preparation = shallowRef<LandingPreparationCamera>();
   const scroll = ref(0);
   const reduced = ref(false);
   const view = computed(() => closeup.value && overview.value
     ? projectTransition(closeup.value, overview.value, scroll.value, reduced.value)
     : undefined);
+  const preparationView = computed(() => preparation.value && overview.value && closeup.value
+    ? projectPreparation(overview.value, preparation.value, closeup.value, scroll.value, reduced.value)
+    : undefined);
   const transition = {
     closeup,
     overview,
+    preparation,
+    preparationView,
     scroll,
     reduced,
     view,
