@@ -619,6 +619,29 @@ it('serves the catalog with guest navigation when identity verification fails', 
   }
 });
 
+it('serves the public landing in SSR and advertises its clean address', async () => {
+  const sitemap = await fetch('/sitemap.xml');
+  expect(sitemap.status).toBe(200);
+  const locations = [...(await sitemap.text()).matchAll(/<loc>(https?:\/\/[^<]+\/welcome)<\/loc>/g)];
+  expect(locations).toHaveLength(1);
+  const canonical = locations[0]![1];
+
+  for (const [path, robots] of [
+    ['/welcome', 'index,follow'],
+    ['/welcome?utm_source=shared', 'noindex,follow'],
+  ] as const) {
+    const response = await fetch(path, { redirect: 'manual' });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('<h1');
+    expect(html).toContain('href="/catalog"');
+    expect(html).toContain('href="/login"');
+    expect(html).toContain(`rel="canonical" href="${canonical}"`);
+    expect(html).toContain(`property="og:url" content="${canonical}"`);
+    expect(html).toContain(`name="robots" content="${robots}"`);
+  }
+});
+
 it('renders public trips without forwarding credentials and drops revoked SSR metadata', async () => {
   const headers = { 'cookie': 'tropio_session=workspace-active', 'x-csrf-token': 'ignore-on-public-read' };
   try {

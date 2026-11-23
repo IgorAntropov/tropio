@@ -2,8 +2,9 @@ import type { PublicTripPage } from '@fsd/shared/api';
 
 export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'cache-control', 'no-store');
-  const origin = new URL(useRuntimeConfig(event).public.siteUrl).origin;
-  const paths = new Set(['/catalog']);
+  const config = useRuntimeConfig(event);
+  const origin = new URL(config.public.siteUrl).origin;
+  const paths = new Set([config.app.baseURL + 'welcome', '/catalog']);
   const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
