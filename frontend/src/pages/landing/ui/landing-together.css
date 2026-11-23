@@ -1,0 +1,358 @@
+#together {
+  position: relative;
+  display: grid;
+  align-items: center;
+  isolation: isolate;
+  min-height: max(710px, 100svh);
+  color: #f7f6e9;
+  background: #25473f;
+  --group-edge: max(var(--gutter), calc((100% - 1640px) / 2));
+  --group-ink: #173d34;
+  --group-paper: #f7f5e9;
+}
+#together [hidden] { display: none !important; }
+.together-layout {
+  z-index: 1;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, .83fr) minmax(0, 1.17fr);
+  grid-template-areas: "intro map" "card map";
+  align-items: start;
+  align-content: center;
+  column-gap: clamp(35px, 6vw, 110px);
+  row-gap: clamp(25px, 3.8vh, 52px);
+  margin: 0 var(--group-edge);
+  padding: clamp(66px, 9svh, 130px) 0 55px;
+  pointer-events: none;
+}
+#together::after {
+  content: "";
+  z-index: 0;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 31%;
+  left: 0;
+  background: radial-gradient(ellipse 83% 58% at 29% 52%, #14352ff5 24%, #14352fe6 47%, #14352f7a 69%, transparent 96%);
+  mask-image: linear-gradient(180deg, transparent, #000 13%, #000 89%, transparent);
+  pointer-events: none;
+}
+.together-intro { grid-area: intro; align-self: end; }
+#together-title {
+  margin: 0 0 16px;
+  font-weight: 555;
+  font-size: clamp(67px, 7.25vw, 122px);
+  letter-spacing: -.07em;
+  line-height: .94;
+}
+#together-title span { color: #f4cd93; display: block; }
+.together-intro p {
+  color: #e1e9db;
+  max-width: 32ch;
+  margin: 0;
+  font-size: clamp(16px, 1.35vw, 22px);
+  line-height: 1.42;
+  letter-spacing: -.026em;
+  text-wrap: pretty;
+}
+#together-route-space {
+  grid-area: map;
+  align-self: stretch;
+  position: relative;
+  width: 100%;
+  min-height: clamp(380px, 55svh, 640px);
+  pointer-events: none;
+}
+#together-day-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: #f6f4e4;
+  background: #183a31df;
+  font-size: clamp(12px, 1vw, 15px);
+  font-weight: 550;
+  line-height: 1.25;
+  letter-spacing: -.016em;
+}
+.together-sheet { grid-area: card; width: min(100%, 472px); }
+.together-card {
+  pointer-events: auto;
+  color: var(--group-ink);
+  background: var(--group-paper);
+  border: 1px solid #fff5d9;
+  border-radius: 18px;
+  padding: clamp(19px, 1.7vw, 31px);
+  box-shadow: 0 20px 50px #0b272c49, 0 1px 0 #1f443a26;
+  --group-rim: #c8d0be;
+}
+.together-trip { display: flex; gap: 16px; align-items: center; }
+.together-cover {
+  flex: none;
+  width: clamp(64px, 5.6vw, 82px);
+  aspect-ratio: 1;
+  height: auto;
+  object-fit: cover;
+  border-radius: 9px;
+  background: #d9e0cd;
+}
+.together-cover[data-portrait="true"] { object-position: 50% 32%; }
+.together-trip-info { min-width: 0; }
+.together-location {
+  color: #486253;
+  font-size: 13px;
+  letter-spacing: .005em;
+  margin: 0 0 5px;
+  line-height: 1.2;
+}
+.together-location span { margin: 0 2px; }
+#together-trip {
+  margin: 0;
+  line-height: 1.13;
+  letter-spacing: -.045em;
+  font-size: clamp(18px, 1.65vw, 26px);
+  font-weight: 625;
+}
+.together-host { font-size: 13px; line-height: 1.3; color: #526857; margin: 6px 0 0; }
+.together-capacity-row {
+  margin-top: 17px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: #425c4d;
+}
+#together-capacity strong { font-weight: 625; color: var(--group-ink); }
+.together-seats { display: flex; gap: 4px; }
+.together-seats i { border-radius: 3px; width: 10px; height: 6px; background: #d7decf; }
+.together-seats .occupied { background: #47745c; }
+.together-role-tabs {
+  margin-top: 15px;
+  display: flex;
+  gap: 19px;
+  border-bottom: 1px solid var(--group-rim);
+}
+.together-card button { font-family: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.together-role-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 0 1px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.2;
+  color: #657365;
+  background: transparent;
+}
+.together-role-tabs button[aria-selected="true"] { color: #173f35; }
+.together-role-tabs button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: #2d6852;
+}
+#together-badge {
+  background: #f2d6a0;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: #644214;
+  font-weight: 650;
+  font-size: 12px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.together-panel {
+  padding: 15px 0 0;
+  min-height: 104px;
+  box-sizing: border-box;
+}
+.together-apply {
+  width: 100%;
+  min-height: 47px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: #1e5b49;
+  color: #fffaf1;
+  font-size: clamp(14px, 1.12vw, 16px);
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: left;
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+.together-apply:hover { background: #164a3c; }
+.together-apply:active { transform: translateY(1px); }
+.together-action-mark {
+  width: 21px;
+  height: 13px;
+  position: relative;
+  border: 0;
+  flex: none;
+}
+.together-action-mark::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 1px;
+  width: 17px;
+  height: 1.5px;
+  background: currentColor;
+}
+.together-action-mark::after {
+  content: "";
+  position: absolute;
+  top: 2.5px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.together-apply[aria-disabled="true"] {
+  background: #e4ebdc;
+  color: #24533c;
+  cursor: default;
+  transform: none;
+}
+.together-apply[aria-disabled="true"] .together-action-mark::before { display: none; }
+.together-apply[aria-disabled="true"] .together-action-mark::after {
+  width: 13px;
+  height: 7px;
+  transform: rotate(-45deg);
+  border-width: 0 0 2px 2px;
+}
+#together-terms {
+  margin: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #566b5a;
+}
+.together-inbox {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  color: #255d48;
+  text-align: left;
+}
+.together-inbox:hover { text-decoration: underline; text-underline-offset: 3px; }
+.together-inbox span { margin-left: 4px; }
+.together-inbox-heading { display: flex; align-items: baseline; gap: 8px; }
+.together-inbox-heading h4 { margin: 0; font-size: 16px; line-height: 1.15; letter-spacing: -.03em; }
+#together-count { color: #627566; font-size: 14px; font-variant-numeric: tabular-nums; }
+#together-empty { color: #546958; font-size: 14px; line-height: 1.4; margin: 10px 0 0; }
+.together-applicant { display: flex; align-items: center; gap: 11px; margin-top: 9px; }
+.together-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 36px;
+  width: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: #e7d3a5;
+  color: #604822;
+  font-weight: 670;
+  font-size: 12px;
+}
+.together-avatar :deep(.tk-presence) {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--group-paper);
+  border-radius: 50%;
+  background: #3e854d;
+}
+.together-avatar :deep(.tk-avatar-image) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+}
+.together-applicant div { display: grid; gap: 3px; }
+.together-applicant strong { font-size: 15px; font-weight: 600; }
+.together-applicant div span { font-size: 12px; color: #5f6550; }
+#together :deep(:focus-visible) { outline: 3px solid #c77b2b; outline-offset: 3px; }
+.together-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 850px) {
+  #together { min-height: 100svh; }
+  .together-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "intro" "map" "card";
+    row-gap: clamp(12px, 2vh, 25px);
+    padding: clamp(40px, 7svh, 76px) 0 calc(48px + env(safe-area-inset-bottom));
+  }
+  #together::after {
+    left: 0;
+    right: 0;
+    background: linear-gradient(to bottom, transparent, #16392fe8 11%, #16392fd4 calc(var(--together-route-top, 28%) - 32px), transparent var(--together-route-top, 28%), transparent var(--together-route-bottom, 60%), #14352fa8 92%, #14352f70);
+    mask-image: none;
+  }
+  #together-title { font-size: clamp(54px, 9.3vw, 82px); line-height: .96; margin-bottom: 12px; }
+  #together-title span { display: inline; }
+  .together-intro p { max-width: 39ch; }
+  #together-route-space { min-height: clamp(205px, 33svh, 430px); }
+  .together-sheet { width: min(100%, 560px); }
+  .together-card { padding: 21px; }
+  .together-cover { width: 76px; }
+  #together-trip { font-size: 23px; }
+}
+@media (max-width: 590px) {
+  .together-layout { row-gap: 12px; padding-top: clamp(34px, 5.5svh, 56px); }
+  #together-title { font-size: clamp(41px, 10.7vw, 62px); margin-bottom: 10px; }
+  .together-intro p { font-size: 15px; }
+  #together-route-space { min-height: clamp(170px, 30svh, 340px); }
+  .together-card { padding: 16px; border-radius: 15px; }
+  .together-cover { width: 60px; border-radius: 7px; }
+  .together-trip { gap: 12px; }
+  #together-trip { font-size: clamp(16px, 4.65vw, 23px); }
+  .together-location, .together-host { font-size: 12px; }
+  .together-host { margin-top: 4px; }
+  .together-capacity-row { margin-top: 12px; font-size: 13px; }
+  .together-role-tabs { margin-top: 9px; }
+  .together-panel { min-height: 102px; padding-top: 12px; }
+  .together-seats i { width: 8px; }
+}
+@media (min-width: 851px) and (max-height: 740px) {
+  .together-layout { padding-top: 36px; padding-bottom: 34px; row-gap: 19px; }
+  #together { min-height: max(640px, 100svh); }
+  #together-title { font-size: clamp(60px, 6.3vw, 88px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .together-panel:not([hidden]) { animation: together-panel-in 200ms ease-out both; }
+  .together-inbox:not([hidden]) { animation: together-panel-in 170ms ease-out both; }
+  @keyframes together-panel-in { from { opacity: .5; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .together-apply { transition: none; }
+}

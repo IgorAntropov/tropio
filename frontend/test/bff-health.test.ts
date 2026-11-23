@@ -630,6 +630,7 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     ['/welcome', 'index,follow', 'Университетский квартал', 'Университетская роща'],
     ['/welcome?utm_source=shared', 'noindex,follow', 'Университетский квартал', 'Университетская роща'],
     ['/welcome?day=2', 'noindex,follow', 'Набережная Томи', 'Памятник Чехову'],
+    ['/welcome?day=3', 'noindex,follow', 'Белое озеро', 'Южный берег озера'],
   ] as const) {
     const response = await fetch(path, { redirect: 'manual' });
     expect(response.status).toBe(200);
@@ -642,6 +643,16 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(html).toContain('id="places"');
     expect(html.match(/<button\b[^>]*id="place-marker"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain(place);
     expect(html.match(/<a\b[^>]*id="place-day"[^>]*>/)?.[0]).toContain(`href="${path}#days"`);
+    expect(html.match(/<[^>]*\bid="together-day-label"[^>]*>(.*?)<\//)?.[1]).toContain(day);
+    expect(html.match(/<button\b[^>]*id="together-apply"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain('Отправить запрос на участие');
+    expect(html).toMatch(/<[^>]+\bid="together-count"[^>]*>0<\//);
+    const mapScene = html.slice(html.indexOf('class="map-scene"'), html.indexOf('</main>'));
+    const credits = mapScene.match(/<div\b[^>]*id="map-attribution"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+    expect(credits).toContain('href="https://commons.wikimedia.org/wiki/File:');
+    expect(credits).toContain('href="https://creativecommons.org/licenses/by-sa/');
+    expect(credits).toContain('href="https://www.openstreetmap.org/copyright"');
+    expect(mapScene.match(/href="https:\/\/www\.openstreetmap\.org\/copyright"/g)).toHaveLength(1);
+    expect(mapScene.match(/href="https:\/\/commons\.wikimedia\.org\/wiki\/File:/g)).toHaveLength(2);
     expect(html).toContain(`rel="canonical" href="${canonical}"`);
     expect(html).toContain(`property="og:url" content="${canonical}"`);
     expect(html).toContain(`name="robots" content="${robots}"`);

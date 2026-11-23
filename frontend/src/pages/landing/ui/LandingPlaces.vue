@@ -87,7 +87,6 @@ onBeforeUnmount(() => {
           <span aria-hidden="true" class="place-stem" /><span aria-hidden="true" class="place-dot" />
         </button>
       </template>
-      <template #credit><LandingPlaceCredit :place="place" prefix="thumbnail" /></template>
     </LandingPlaceMap>
     <slot />
     <div class="places-copy">

@@ -9,10 +9,14 @@ import {
   projectLandingLines,
 } from '../model/landing-map-layout';
 import atlas from './assets/tomsk-map.svg?url';
+import { useLandingMapTransition } from './landing-map-transition';
+import './landing-atlas.css';
 
 const props = defineProps<{ day: LandingDay; stopIndex: number }>();
 const { t } = useI18n();
 const frame = useTemplateRef('frame');
+const transition = useLandingMapTransition();
+const { view } = transition;
 const size = shallowRef({
   width: 1440,
   height: 900,
@@ -74,6 +78,8 @@ const camera = computed(() => {
   const [travellerX, travellerY] = pointAlongApproach(distance);
   const metres = [500, 200, 100, 50, 20, 10].find(n => n * scale < (width < 590 ? 63 : 86)) ?? 10;
   return {
+    x,
+    y,
     transform: `translate(${x} ${y}) scale(${scale})`,
     markerX: x + scale * east,
     markerY: y + scale * south,
@@ -85,10 +91,21 @@ const camera = computed(() => {
     metres,
   };
 });
+watchEffect(() => {
+  if (measured.value) {
+    const { x, y, scale } = camera.value;
+    transition.closeup.value = { x, y, scale };
+  }
+});
 const markerStyle = computed(() => measured.value
   ? {
       '--place-marker-x': camera.value.markerX + 'px',
       '--place-marker-y': camera.value.markerY + 'px',
+      '--out-x': (view.value?.markerX ?? 0) + 'px',
+      '--out-y': (view.value?.markerY ?? 0) + 'px',
+      '--out-label': view.value?.markerOpacity ?? 1,
+      '--out-shade': view.value?.shadeOpacity ?? 1,
+      '--out-edge-depth': (view.value?.edgeDepth ?? 0) + 'px',
       '--place-dot-color': progress.value > 0.92 ? '#ffc16e' : '#efb26d',
     }
   : undefined);
@@ -148,42 +165,48 @@ onBeforeUnmount(() => dispose?.());
     ref="frame"
     :aria-label="t('landing.places.mapLabel')"
     class="place-map"
+    :data-camera-leaving="view?.leaving || undefined"
     role="group"
     :style="markerStyle"
   >
     <svg id="place-atlas" aria-hidden="true" :data-measured="measured">
-      <g
-        id="place-geography"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        :transform="camera.transform"
-      >
-        <use :href="atlas + '#tomsk'" />
-        <use :href="atlas + '#' + day.district" />
-        <path
-          :d="route"
-          fill="none"
-          stroke="#23443a"
-          stroke-width="8"
-          vector-effect="non-scaling-stroke"
-        />
-        <path
-          :d="route"
-          data-route="active"
-          fill="none"
-          stroke="#f5cc90"
-          stroke-width="4.7"
-          vector-effect="non-scaling-stroke"
-        />
-        <path
-          :d="approachPath"
-          data-approach=""
-          fill="none"
-          stroke="#ffe5ad"
-          :stroke-dasharray="`${camera.dash} ${approachLength + 1}`"
-          :stroke-dashoffset="-camera.start"
-          :stroke-width="5 / camera.scale"
-        />
+      <g id="places-zoom-out" :transform="view?.placesTransform">
+        <g
+          id="place-geography"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          :transform="camera.transform"
+        >
+          <g id="place-world">
+            <use :href="atlas + '#tomsk'" />
+            <use :href="atlas + '#' + day.district" />
+            <path
+              :d="route"
+              fill="none"
+              stroke="#23443a"
+              stroke-width="8"
+              vector-effect="non-scaling-stroke"
+            />
+            <path
+              :d="route"
+              data-route="active"
+              fill="none"
+              stroke="#f5cc90"
+              stroke-width="4.7"
+              vector-effect="non-scaling-stroke"
+            />
+            <path
+              :d="approachPath"
+              data-approach=""
+              fill="none"
+              :opacity="view?.approachOpacity ?? 1"
+              stroke="#ffe5ad"
+              :stroke-dasharray="`${camera.dash} ${approachLength + 1}`"
+              :stroke-dashoffset="-camera.start"
+              :stroke-width="5 / camera.scale"
+            />
+          </g>
+        </g>
       </g>
       <g
         id="place-arrival"
@@ -198,24 +221,16 @@ onBeforeUnmount(() => dispose?.());
         />
         <circle fill="#ffe5ad" r="3.5" />
       </g>
+      <use v-if="view?.leaving" href="#together-map-stops" :transform="`translate(0 ${view.stopsOffset})`" />
     </svg>
     <div class="place-map-shade" />
     <div aria-hidden="true" class="place-cartography">
       <span>{{ t('landing.days.north') }}</span><span class="place-north-arrow" />
     </div>
-    <slot name="marker" />
+    <div class="place-marker-layer" :inert="(view?.markerOpacity ?? 1) < 0.08"><slot name="marker" /></div>
     <div aria-hidden="true" class="atlas-scale">
       <span id="place-scale">{{ t('landing.days.metres', { value: camera.metres }) }}</span>
       <i :style="{ width: camera.metres * camera.scale + 'px' }" />
-    </div>
-    <div class="place-attribution">
-      <slot name="credit" />
-      <a
-        :aria-label="t('landing.days.credit')"
-        href="https://www.openstreetmap.org/copyright"
-        rel="noopener noreferrer"
-        target="_blank"
-      >© OpenStreetMap</a>
     </div>
   </div>
 </template>
@@ -228,28 +243,10 @@ onBeforeUnmount(() => dispose?.());
   height: 100%;
 }
 .place-map {
+  overflow-anchor: none;
   overflow: hidden;
   --place-marker-x: 72%;
   --place-marker-y: 55%;
-}
-#place-atlas {
-  background: #25473f;
-  --atlas-block: #2f4d41;
-  --atlas-park: #305740;
-  --atlas-park-edge: #406247;
-  --atlas-water: #2b6162;
-  --atlas-water-edge: #427671;
-  --atlas-stream: #517d77;
-  --atlas-building: #3f5949;
-  --atlas-building-edge: #475e4e;
-  --atlas-minor: #72806a;
-  --atlas-street-edge: #486153;
-  --atlas-street: #94a38a;
-  --atlas-arterial-edge: #536a58;
-  --atlas-arterial: #b4b59b;
-  --atlas-footway-edge: #58735b;
-  --atlas-footway: #91a084;
-  --atlas-steps: #afb599;
 }
 #place-atlas[data-measured="false"] #place-geography {
   translate: var(--place-marker-x) var(--place-marker-y);
@@ -258,6 +255,18 @@ onBeforeUnmount(() => dispose?.());
   pointer-events: none;
   background: linear-gradient(90deg,#14332ef9 4%,#14332ee8 24%,#14332e79 41%,transparent 64%);
 }
+.place-marker-layer {
+  display: contents;
+}
+.place-marker-layer :deep(#place-marker) {
+  translate: var(--out-x, 0px) var(--out-y, 0px);
+  opacity: var(--out-label, 1);
+}
+.place-map-shade { opacity: var(--out-shade, 1); }
+.place-map[data-camera-leaving] .place-map-shade {
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--out-edge-depth)), transparent);
+}
+.place-cartography, .atlas-scale { opacity: var(--out-label, 1); }
 .place-cartography {
   position: absolute;
   right: var(--gutter);
@@ -275,23 +284,13 @@ onBeforeUnmount(() => dispose?.());
   clip-path: polygon(50% 0,100% 100%,48% 70%,0 100%);
   background: linear-gradient(90deg,#9dab96 50%,#e8ebd9 50%);
 }
-.place-attribution, .atlas-scale {
+.atlas-scale {
   position: absolute;
   bottom: 18px;
   font-size: 10px;
   color: #e3eddb;
   line-height: 1.5;
 }
-.place-attribution {
-  right: var(--gutter);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  border-radius: 3px;
-  background: #17392fc9;
-  padding: 3px 6px;
-}
-.place-attribution :deep(a) { color: inherit; text-underline-offset: 2px; }
 .atlas-scale { left: max(var(--gutter),calc((100% - 1640px)/2)); font-variant-numeric: tabular-nums; }
 .atlas-scale span { display: block; }
 .atlas-scale i { display: block; height: 5px; border: solid #e5e8d2; border-width: 0 1px 1px; min-width: 25px; }
@@ -300,11 +299,12 @@ onBeforeUnmount(() => dispose?.());
   .place-map { --place-marker-x: 59%; --place-marker-y: 66%; }
   .place-map-shade { background: linear-gradient(180deg,#16392ff7 1%,#17392ff0 22%,#1d4036b5 39%,transparent 60%); }
   .place-cartography { top: auto; bottom: 68px; }
-  .place-attribution { gap: 7px; font-size: 9px; }
 }
 @media (max-width: 590px) {
   .place-map { --place-marker-x: 52%; }
-  .place-attribution { bottom: max(11px,env(safe-area-inset-bottom)); right: 12px; max-width: 72%; flex-wrap: wrap; justify-content: flex-end; gap: 0 7px; }
   .atlas-scale { left: 18px; bottom: 15px; }
+}
+@media (max-width: 390px) {
+  .atlas-scale { bottom: calc(44px + env(safe-area-inset-bottom)); }
 }
 </style>

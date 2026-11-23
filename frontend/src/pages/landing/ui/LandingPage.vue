@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import { landingDays } from '../model/landing-days';
+import { landingPlaces } from '../model/landing-places';
 import brand from './assets/brand-light.svg';
 import LandingDays from './LandingDays.vue';
+import LandingPlaceCredit from './LandingPlaceCredit.vue';
 import LandingPlaces from './LandingPlaces.vue';
 import LandingRoutePin from './LandingRoutePin.vue';
 import LandingRouteTicket from './LandingRouteTicket.vue';
+import LandingTogether from './LandingTogether.vue';
+import LandingTogetherMap from './LandingTogetherMap.vue';
+import { provideLandingMapTransition } from './landing-map-transition';
 import { observeLandingRoute } from './observe-landing-route';
 import { useLandingDayNavigation } from './use-landing-day-navigation';
 
@@ -11,7 +17,9 @@ const { t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
+provideLandingMapTransition();
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
+const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
 let releaseScene: (() => void) | undefined;
 
 onMounted(() => {
@@ -113,13 +121,30 @@ onBeforeUnmount(() => {
       </svg>
       <LandingRoutePin class="paper-pin" />
     </LandingDays>
-    <LandingPlaces :day-href="dayHref" :day-index="selectedDay" @return-to-day="returnToDay">
-      <svg id="places-trail" aria-hidden="true">
-        <path class="places-guide" /><path class="places-ink" />
-        <circle id="places-station" r="4" />
-      </svg>
-      <LandingRoutePin class="places-pin" />
-    </LandingPlaces>
+    <div class="map-scene">
+      <div class="map-chapters">
+        <LandingPlaces :day-href="dayHref" :day-index="selectedDay" @return-to-day="returnToDay">
+          <span id="together-transition" aria-hidden="true" />
+          <svg id="places-trail" aria-hidden="true">
+            <path class="places-guide" /><path class="places-ink" />
+            <circle id="places-station" r="4" />
+          </svg>
+          <LandingRoutePin class="places-pin" />
+        </LandingPlaces>
+        <LandingTogether :day-index="selectedDay">
+          <LandingTogetherMap :day-index="selectedDay" />
+        </LandingTogether>
+      </div>
+      <div id="map-attribution">
+        <LandingPlaceCredit :place="place" prefix="thumbnail" />
+        <a
+          :aria-label="t('landing.days.credit')"
+          href="https://www.openstreetmap.org/copyright"
+          rel="noopener noreferrer"
+          target="_blank"
+        >© OpenStreetMap</a>
+      </div>
+    </div>
   </main>
 </template>
 

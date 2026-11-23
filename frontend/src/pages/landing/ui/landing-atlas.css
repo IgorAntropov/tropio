@@ -1,0 +1,19 @@
+#place-atlas, #together-atlas {
+  background: #25473f;
+  --atlas-block: #2f4d41;
+  --atlas-park: #305740;
+  --atlas-park-edge: #406247;
+  --atlas-water: #2b6162;
+  --atlas-water-edge: #427671;
+  --atlas-stream: #517d77;
+  --atlas-building: #3f5949;
+  --atlas-building-edge: #475e4e;
+  --atlas-minor: #72806a;
+  --atlas-street-edge: #486153;
+  --atlas-street: #94a38a;
+  --atlas-arterial-edge: #536a58;
+  --atlas-arterial: #b4b59b;
+  --atlas-footway-edge: #58735b;
+  --atlas-footway: #91a084;
+  --atlas-steps: #afb599;
+}
