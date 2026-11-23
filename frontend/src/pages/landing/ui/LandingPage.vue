@@ -7,6 +7,7 @@ import LandingChat from './LandingChat.vue';
 import LandingDays from './LandingDays.vue';
 import LandingFeed from './LandingFeed.vue';
 import LandingFeedMap from './LandingFeedMap.vue';
+import LandingFinale from './LandingFinale.vue';
 import LandingOffline from './LandingOffline.vue';
 import LandingPlaceCredit from './LandingPlaceCredit.vue';
 import LandingPlaces from './LandingPlaces.vue';
@@ -236,6 +237,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <LandingAssistant />
+    <LandingFinale />
     <p id="assistant-travelling-question" aria-hidden="true" hidden>{{ t('landing.chat.invitation') }}</p>
   </main>
 </template>

@@ -668,7 +668,7 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(chat.match(/href="https:\/\/www\.openstreetmap\.org\/copyright"/g)).toHaveLength(1);
     expect(chat).toContain('А давайте на выходные в Кемерово?');
     expect(chat.match(/<button\b[^>]*\bid="chat-send"[^>]*>/)?.[0]).toContain('disabled');
-    const assistant = html.slice(html.indexOf('id="assistant"'), html.indexOf('</main>'));
+    const assistant = html.slice(html.indexOf('id="assistant"'), html.indexOf('id="finale-transition"'));
     expect(assistant.match(/<fieldset\b[^>]*\bdisabled\b[^>]*>/g)).toHaveLength(2);
     expect(assistant).toContain('Выходные в Кемерове');
     expect(assistant).toContain('Больше природы');
@@ -678,6 +678,17 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(assistant).toContain('Завтра, Кать!');
     expect(assistant).toContain('href="https://tomorrowkate.ru/"');
     expect(assistant).toContain('Ночлег');
+    const finale = html.match(/<section\b[^>]*\bid="finale"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(finale).toContain('Куда дальше?');
+    expect(finale).toContain('src="/default-trip-cover.webp"');
+    const actions = [...finale.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)];
+    expect(actions).toHaveLength(2);
+    for (const [index, [href, label]] of [['/catalog', 'Найти путешествие'], ['/trips', 'Организовать поездку']].entries()) {
+      const [, attributes, content] = actions[index]!;
+      expect(attributes).toContain(`href="${href}"`);
+      expect(attributes).toContain('target="_blank"');
+      expect(content).toContain(label);
+    }
     const credits = mapScene.match(/<div\b[^>]*id="map-attribution"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     expect(credits).toContain('href="https://commons.wikimedia.org/wiki/File:');
     expect(credits).toContain('href="https://creativecommons.org/licenses/by-sa/');
