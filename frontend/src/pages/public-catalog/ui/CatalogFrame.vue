@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { UiBrandLogo } from '@fsd/shared/ui/kit';
+import { SessionSplash } from '@fsd/shared/ui/session-check';
 import '@fsd/shared/ui/kit/kit.css';
 import './catalog.css';
 
@@ -9,6 +10,9 @@ const { t } = useI18n();
 
 <template>
   <div :class="{ 'catalog-frame': !sessionConfirmed, 'catalog-frame--checking': sessionConfirmed === null }" data-catalog-frame>
+    <SessionSplash v-if="sessionConfirmed === null" class="catalog-session-splash">
+      <a class="catalog-session-fallback" href="#catalog-content">{{ t('workspace.skipToContent') }}</a>
+    </SessionSplash>
     <a v-if="!sessionConfirmed" class="catalog-skip" href="#catalog-content">{{ t('workspace.skipToContent') }}</a>
     <header v-if="!sessionConfirmed" class="catalog-bar">
       <NuxtLink class="catalog-brand" to="/catalog"><UiBrandLogo :alt="t('productName')" /></NuxtLink>

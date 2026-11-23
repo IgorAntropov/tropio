@@ -180,7 +180,7 @@ if (import.meta.server) {
 
 <style scoped>
 .public-profile-panel { --profile-pad: clamp(1rem, 2.15vw, 2rem); display: flex; flex-direction: column; min-inline-size: 0; background: var(--tk-surface); }
-.catalog-frame .public-profile-panel { margin: clamp(.65rem, 1.8vw, 1.6rem); block-size: calc(100dvh - 64px - 2 * clamp(.65rem, 1.8vw, 1.6rem)); }
+.catalog-frame .public-profile-panel { margin: var(--catalog-frame-margin); block-size: calc(100dvh - 64px - 2 * var(--catalog-frame-margin)); }
 .public-profile-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tk-space-4); }
 .public-profile-header > div { display: grid; gap: var(--tk-space-2); }
 .public-profile-header h1 { margin: 0; color: var(--tk-ink); font-size: clamp(1.35rem, 2.1vw, 1.9rem); font-weight: 700; line-height: 1.18; overflow-wrap: anywhere; }

@@ -5,7 +5,6 @@
   "scripts": {
     "dev": "nuxt dev --host 127.0.0.1",
     "build": "nuxt build",
-    "generate:pages": "nuxt generate --envName pages",
     "start": "node .output/server/index.mjs",
     "lint": "nuxt prepare && eslint . --max-warnings 0",
     "lint:fix": "nuxt prepare && eslint . --max-warnings 0 --fix",

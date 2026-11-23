@@ -6,11 +6,6 @@ export default defineI18nConfig(() => ({
         unit: 'kilometer',
         unitDisplay: 'short',
       },
-      duration: {
-        style: 'unit',
-        unit: 'day',
-        unitDisplay: 'long',
-      },
     },
   },
 }));

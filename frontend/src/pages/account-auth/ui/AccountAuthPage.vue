@@ -20,7 +20,6 @@ import {
 type Credentials = { email: string; password: string };
 const props = defineProps<{
   mode: 'login' | 'register' | 'recovery' | 'verify' | 'reset';
-  demoLogin?: { credentials: Credentials; signIn: (credentials: Credentials) => void; destination: string };
 }>();
 const { t } = useI18n();
 const route = useRoute();
@@ -50,8 +49,8 @@ function rememberReturn() {
 }
 
 const prefilledEmail = useState('identity-recovery-email', () => '');
-const email = ref(props.demoLogin?.credentials.email ?? (props.mode === 'recovery' ? prefilledEmail.value : ''));
-const password = ref(props.demoLogin?.credentials.password ?? '');
+const email = ref(props.mode === 'recovery' ? prefilledEmail.value : '');
+const password = ref('');
 const showPassword = ref(false);
 const acceptedTerms = ref(false);
 const view = ref<'form' | 'sent' | 'done'>('form');
@@ -75,7 +74,7 @@ function trackLoginInput(event: Event) {
   }
 }
 
-if (props.mode === 'login' && !props.demoLogin) {
+if (props.mode === 'login') {
   const request = new AbortController();
   onBeforeUnmount(() => request.abort());
   onMounted(async () => {
@@ -153,15 +152,6 @@ onMounted(() => {
   findingToken.value = false;
 });
 
-async function signIn(credentials: Credentials, signal: AbortSignal) {
-  if (props.demoLogin) {
-    props.demoLogin.signIn(credentials);
-  }
-  else {
-    await identityApi.login(credentials, signal);
-  }
-}
-
 async function submit() {
   if (pending.value || invalidToken.value || !valid.value) {
     return;
@@ -172,10 +162,10 @@ async function submit() {
 
   switch (props.mode) {
     case 'login':
-      if (await run(signal => signIn(credentials, signal), () => {
+      if (await run(signal => identityApi.login(credentials, signal), () => {
         password.value = '';
       })) {
-        await navigateTo(props.demoLogin?.destination ?? returnTo.value ?? workspaceHome, { replace: true });
+        await navigateTo(returnTo.value ?? workspaceHome, { replace: true });
       }
       break;
     case 'register':
@@ -239,7 +229,6 @@ function rememberEmail() {
   <AccountPanel
     auth
     :back-to-login="backToLogin"
-    :catalog-link="demoLogin ? '/' : undefined"
     :class="{ 'account-surface-login': mode === 'login' }"
     :login-link="authLink('/login')"
     :title="title"
@@ -359,7 +348,7 @@ function rememberEmail() {
     </form>
     <p v-if="view === 'sent' && message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
     <nav
-      v-if="!demoLogin && mode !== 'recovery'"
+      v-if="mode !== 'recovery'"
       :aria-label="t('identity.navigation')"
       class="account-links"
       :class="{ 'account-login-prompt': mode === 'register' }"

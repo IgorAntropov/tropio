@@ -78,7 +78,7 @@ async function call<T>(path: string, options: {
 }
 
 function readMe(signal: AbortSignal) {
-  return call<IdentityProfile>('/me', { signal });
+  return call<IdentityProfile>('/me', { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
 }
 
 async function saveProfile(path: '/me' | '/me/avatar', body: Schemas['UpdateIdentityProfileRequest'] | Schemas['SelectIdentityAvatarRequest'], csrf: string, signal: AbortSignal) {

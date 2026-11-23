@@ -2,7 +2,6 @@ import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 
 const defaultLocale = 'ru';
-const pagesBaseURL = '/tropio/';
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-18',
@@ -65,25 +64,6 @@ export default defineNuxtConfig({
     head: {
       htmlAttrs: { lang: defaultLocale },
       link: [{ key: 'favicon', rel: 'icon', href: '/favicon.ico?v=trulala' }],
-    },
-  },
-  $env: {
-    pages: {
-      srcDir: 'demo/',
-      serverDir: 'demo/server',
-      experimental: { prerenderErrorPages: [404] },
-      app: {
-        baseURL: pagesBaseURL,
-        head: {
-          link: [{ key: 'favicon', rel: 'icon', href: `${pagesBaseURL}favicon.ico?v=trulala` }],
-        },
-      },
-      nitro: {
-        prerender: { routes: ['/trips/'] },
-        output: {
-          dir: '.output-pages',
-        },
-      },
     },
   },
 });

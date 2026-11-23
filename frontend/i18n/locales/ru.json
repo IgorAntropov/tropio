@@ -471,26 +471,6 @@
     "openEditor": "Открыть редактор",
     "created": "Путешествие создано. Открой редактор, чтобы построить маршрут."
   },
-  "demo": {
-    "label": "Демо",
-    "difficulty": {
-      "easy": "Лёгкая",
-      "moderate": "Средняя",
-      "hard": "Сложная"
-    },
-    "catalog": {
-      "title": "Каталог маршрутов",
-      "summary": "Вымышленные маршруты для знакомства с «@:{'productName'}».",
-      "tripFacts": "{distance} · {duration}"
-    },
-    "trip": {
-      "backToCatalog": "Все маршруты",
-      "region": "Регион",
-      "distance": "Расстояние",
-      "duration": "Длительность",
-      "stops": "Точки маршрута"
-    }
-  },
   "errors": {
     "code": "Ошибка {status}",
     "connectionHint": "Проверь подключение к интернету.",

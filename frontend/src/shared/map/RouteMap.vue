@@ -254,16 +254,30 @@ onBeforeUnmount(() => {
   height: 2.75rem;
 }
 
-.route-map :deep(.maplibregl-ctrl-scale) {
-  border-color: #395651;
-  color: #253b36;
-  background: #fafcf4ce;
-}
-
+.route-map :deep(.maplibregl-ctrl-bottom-left > .maplibregl-ctrl-scale),
 .route-map :deep(.maplibregl-ctrl-attrib) {
+  margin: 0;
   color: #2c433f;
   background: #fafcf4f0;
   font-size: 11px;
+}
+
+.route-map :deep(.maplibregl-ctrl-attrib a) {
+  color: inherit;
+}
+
+.route-map :deep(.maplibregl-ctrl-scale) {
+  position: relative;
+  border: 0;
+}
+
+.route-map :deep(.maplibregl-ctrl-scale::after) {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border: 1px solid currentColor;
+  border-top: 0;
+  content: '';
 }
 
 .route-map :deep(.route-map-marker) {
@@ -384,10 +398,6 @@ onBeforeUnmount(() => {
 @media (max-width: 620px) {
   .route-map :deep(.maplibregl-ctrl-top-right) {
     top: 4rem;
-  }
-
-  .route-map :deep(.maplibregl-ctrl-scale) {
-    margin: 0 0 1.8rem 0.6rem;
   }
 }
 </style>

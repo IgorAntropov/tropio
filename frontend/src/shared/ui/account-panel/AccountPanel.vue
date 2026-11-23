@@ -10,7 +10,6 @@ defineProps<{
   auth?: boolean;
   backToLogin?: boolean;
   loginLink?: string;
-  catalogLink?: string;
 }>();
 
 const { t } = useI18n();
@@ -40,7 +39,7 @@ const { t } = useI18n();
             <path d="m13 5-7 7 7 7M6 12h13" />
           </svg>
         </UiBackLink>
-        <NuxtLink :aria-label="auth ? t('identity.catalogBrand', { product: t('productName') }) : undefined" class="account-brand" :to="auth ? catalogLink ?? '/catalog' : '/'">
+        <NuxtLink :aria-label="auth ? t('identity.catalogBrand', { product: t('productName') }) : undefined" class="account-brand" :to="auth ? '/catalog' : '/'">
           <UiBrandLogo :alt="auth ? '' : t('productName')" :height="auth ? 72 : 52" />
         </NuxtLink>
       </header>

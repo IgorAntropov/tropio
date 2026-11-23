@@ -54,7 +54,7 @@ export async function verifyWorkspaceSession(
   const { signal } = navigation.controller;
   if (import.meta.client && nuxtApp.isHydrating && nuxtApp.payload.serverRendered) {
     const router = useRouter();
-    onNuxtReady(() => {
+    nuxtApp.hooks.hookOnce('app:suspense:resolve', () => {
       if (!signal.aborted && router.currentRoute.value.fullPath === to.fullPath) {
         void router.replace({
           path: to.path,
