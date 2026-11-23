@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import brand from './assets/brand-light.svg';
 import LandingDays from './LandingDays.vue';
+import LandingPlaces from './LandingPlaces.vue';
 import LandingRoutePin from './LandingRoutePin.vue';
 import LandingRouteTicket from './LandingRouteTicket.vue';
 import { observeLandingRoute } from './observe-landing-route';
+import { useLandingDayNavigation } from './use-landing-day-navigation';
 
 const { t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
+const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
 let releaseScene: (() => void) | undefined;
 
 onMounted(() => {
@@ -100,7 +103,8 @@ onBeforeUnmount(() => {
       </div>
       <span id="transition" aria-hidden="true" />
     </div>
-    <LandingDays>
+    <LandingDays :model-value="selectedDay" @update:model-value="selectDay">
+      <span id="place-transition" aria-hidden="true" />
       <svg aria-hidden="true" class="story-route">
         <defs><path id="story-track" /></defs>
         <use class="story-guide" href="#story-track" />
@@ -109,6 +113,13 @@ onBeforeUnmount(() => {
       </svg>
       <LandingRoutePin class="paper-pin" />
     </LandingDays>
+    <LandingPlaces :day-href="dayHref" :day-index="selectedDay" @return-to-day="returnToDay">
+      <svg id="places-trail" aria-hidden="true">
+        <path class="places-guide" /><path class="places-ink" />
+        <circle id="places-station" r="4" />
+      </svg>
+      <LandingRoutePin class="places-pin" />
+    </LandingPlaces>
   </main>
 </template>
 

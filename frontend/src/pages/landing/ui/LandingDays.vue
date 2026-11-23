@@ -4,7 +4,7 @@ import { landingDays } from '../model/landing-days';
 import LandingDayMap from './LandingDayMap.vue';
 
 const { t } = useI18n();
-const selected = ref(0);
+const selected = defineModel<number>({ required: true });
 const day = computed(() => landingDays[selected.value]!);
 const tablist = useTemplateRef('tablist');
 

@@ -139,8 +139,15 @@ function placeWaterLabel(district: string, screen: (point: Point) => Point, avai
   return anchor;
 }
 
-export function layoutLandingMap(day: LandingDay, width: number, height: number, names: string[], textWidths: number[]) {
-  const lines = day.lines.map(line => line.map(project));
+export function projectLandingLines(day: LandingDay) {
+  return day.lines.map(line => line.map(project));
+}
+
+export function landingRoutePath(lines: Point[][]) {
+  return lines.map(line => 'M' + line.map(([x, y]) => x.toFixed(3) + ',' + y.toFixed(3)).join(' ')).join(' ');
+}
+
+export function landingMapCamera(lines: Point[][], width: number, height: number) {
   const points = lines.flat();
   const xs = points.map(([x]) => x);
   const ys = points.map(([, y]) => y);
@@ -155,6 +162,12 @@ export function layoutLandingMap(day: LandingDay, width: number, height: number,
   );
   const left = (leftmost + rightmost - width / scale) / 2;
   const top = (highest + lowest - height / scale) / 2;
+  return { scale, left, top };
+}
+
+export function layoutLandingMap(day: LandingDay, width: number, height: number, names: string[], textWidths: number[]) {
+  const lines = projectLandingLines(day);
+  const { scale, left, top } = landingMapCamera(lines, width, height);
   function screen([x, y]: Point): Point {
     return [(x - left) * scale, (y - top) * scale];
   }
@@ -176,7 +189,7 @@ export function layoutLandingMap(day: LandingDay, width: number, height: number,
     width,
     height: 34,
   });
-  const screenRoute = points.map(screen);
+  const screenRoute = lines.flat().map(screen);
   function available(box: Bounds) {
     return box.left >= 9 && box.left + box.width <= width - 9 && box.top >= 8 && box.top + box.height <= height - 8
       && !occupied.some(item => intersects(box, item)) && !crossesRoute(box, screenRoute);
@@ -192,7 +205,7 @@ export function layoutLandingMap(day: LandingDay, width: number, height: number,
       height: 13,
     });
   const metres = [500, 200, 100, 50, 20, 10].find(m => m * scale <= (width < 500 ? 67 : 90)) ?? 10;
-  const route = lines.map(line => 'M' + line.map(([x, y]) => x.toFixed(3) + ',' + y.toFixed(3)).join(' ')).join(' ');
+  const route = landingRoutePath(lines);
   return {
     scale,
     left,

@@ -626,9 +626,10 @@ it('serves the public landing in SSR and advertises its clean address', async ()
   expect(locations).toHaveLength(1);
   const canonical = locations[0]![1];
 
-  for (const [path, robots] of [
-    ['/welcome', 'index,follow'],
-    ['/welcome?utm_source=shared', 'noindex,follow'],
+  for (const [path, robots, day, place] of [
+    ['/welcome', 'index,follow', 'Университетский квартал', 'Университетская роща'],
+    ['/welcome?utm_source=shared', 'noindex,follow', 'Университетский квартал', 'Университетская роща'],
+    ['/welcome?day=2', 'noindex,follow', 'Набережная Томи', 'Памятник Чехову'],
   ] as const) {
     const response = await fetch(path, { redirect: 'manual' });
     expect(response.status).toBe(200);
@@ -636,8 +637,11 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(html).toContain('<h1');
     expect(html).toContain('href="/catalog"');
     expect(html).toContain('href="/login"');
-    expect(html).toMatch(/<h[23][^>]*>Университетский квартал<\/h[23]>/);
+    expect(html.match(/<h[23]\b[^>]*id="day-title"[^>]*>(.*?)<\/h[23]>/)?.[1]).toBe(day);
     expect(html).toMatch(/<path\b[^>]*data-route="active"/);
+    expect(html).toContain('id="places"');
+    expect(html.match(/<button\b[^>]*id="place-marker"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain(place);
+    expect(html.match(/<a\b[^>]*id="place-day"[^>]*>/)?.[0]).toContain(`href="${path}#days"`);
     expect(html).toContain(`rel="canonical" href="${canonical}"`);
     expect(html).toContain(`property="og:url" content="${canonical}"`);
     expect(html).toContain(`name="robots" content="${robots}"`);

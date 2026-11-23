@@ -18,7 +18,7 @@
   box-sizing: border-box;
 }
 
-.story:not([data-surface="photo"]) .photo-pin, .story:not([data-surface="paper"]) .paper-pin {
+.story:not([data-surface="photo"]) .photo-pin, .story:not([data-surface="paper"]) .paper-pin, .story:not([data-surface="places"]) .places-pin {
   display: none;
 }
 
@@ -484,6 +484,38 @@
     min-height: 100svh;
     padding-block: 45px 65px;
   }
+}
+
+#places-trail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  overflow: visible;
+}
+.places-guide, .places-ink { stroke-linejoin: round; stroke-linecap: round; }
+.places-guide {
+  stroke: #d8b483;
+  stroke-width: 1.3;
+  stroke-dasharray: 2 6;
+  opacity: .8;
+}
+.places-ink { stroke: #e6af69; stroke-width: 2; }
+#places-station {
+  fill: #24473e;
+  stroke: #efc082;
+  stroke-width: 2;
+}
+
+#place-transition {
+  position: absolute;
+  bottom: 58svh;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 
 #trail {
