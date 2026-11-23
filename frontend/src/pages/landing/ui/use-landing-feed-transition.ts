@@ -206,7 +206,7 @@ export function useLandingFeedTransition(
           height: headerMap.height,
         },
         firstScroll: feedBox.top + y + Math.max(0, feedBox.height - viewportHeight),
-        lastScroll: Math.min(document.documentElement.scrollHeight - viewportHeight, chatBox.top + y),
+        lastScroll: Math.min(chatBox.bottom + y - viewportHeight, chatBox.top + y),
         panelTop: panel.getBoundingClientRect().top - origin.top - panelShift,
         introBottom: chatIntro.getBoundingClientRect().bottom - origin.top,
         compact: layout.value.compact,

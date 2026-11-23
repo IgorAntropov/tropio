@@ -668,6 +668,16 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(chat.match(/href="https:\/\/www\.openstreetmap\.org\/copyright"/g)).toHaveLength(1);
     expect(chat).toContain('А давайте на выходные в Кемерово?');
     expect(chat.match(/<button\b[^>]*\bid="chat-send"[^>]*>/)?.[0]).toContain('disabled');
+    const assistant = html.slice(html.indexOf('id="assistant"'), html.indexOf('</main>'));
+    expect(assistant.match(/<fieldset\b[^>]*\bdisabled\b[^>]*>/g)).toHaveLength(2);
+    expect(assistant).toContain('Выходные в Кемерове');
+    expect(assistant).toContain('Больше природы');
+    expect(assistant).toContain('Больше музеев');
+    expect(assistant).toContain('Суббота');
+    expect(assistant).toContain('Воскресенье');
+    expect(assistant).toContain('Завтра, Кать!');
+    expect(assistant).toContain('href="https://tomorrowkate.ru/"');
+    expect(assistant).toContain('Ночлег');
     const credits = mapScene.match(/<div\b[^>]*id="map-attribution"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     expect(credits).toContain('href="https://commons.wikimedia.org/wiki/File:');
     expect(credits).toContain('href="https://creativecommons.org/licenses/by-sa/');

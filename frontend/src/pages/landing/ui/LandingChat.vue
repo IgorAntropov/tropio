@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
                     minute="2-digit"
                   />
                 </div>
-                <p class="chat-body">{{ t(participant.message) }}</p>
+                <p class="chat-body" :data-trip-idea="participant.message === 'landing.chat.invitation' ? '' : undefined">{{ t(participant.message) }}</p>
               </div>
             </div>
           </template>

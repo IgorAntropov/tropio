@@ -2,6 +2,7 @@
 import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
 import brand from './assets/brand-light.svg';
+import LandingAssistant from './LandingAssistant.vue';
 import LandingChat from './LandingChat.vue';
 import LandingDays from './LandingDays.vue';
 import LandingFeed from './LandingFeed.vue';
@@ -14,6 +15,7 @@ import LandingRoutePin from './LandingRoutePin.vue';
 import LandingRouteTicket from './LandingRouteTicket.vue';
 import LandingTogether from './LandingTogether.vue';
 import { provideLandingMapTransition } from './landing-map-transition';
+import { observeLandingQuestion } from './observe-landing-question';
 import { observeLandingRoute } from './observe-landing-route';
 import { useLandingDayNavigation } from './use-landing-day-navigation';
 import { useLandingFeedTransition } from './use-landing-feed-transition';
@@ -28,15 +30,18 @@ const photoCreditVisible = ref(true);
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
 const { feed, chat } = useLandingFeedTransition(story, offline, selectedDay, scroll, reduced);
 const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
+let releaseQuestion: (() => void) | undefined;
 let releaseScene: (() => void) | undefined;
 
 onMounted(() => {
   if (story.value) {
     releaseScene = observeLandingRoute(story.value);
+    releaseQuestion = observeLandingQuestion(story.value);
   }
 });
 onBeforeUnmount(() => {
   releaseScene?.();
+  releaseQuestion?.();
 });
 </script>
 
@@ -230,6 +235,8 @@ onBeforeUnmount(() => {
         >© OpenStreetMap</a>
       </div>
     </div>
+    <LandingAssistant />
+    <p id="assistant-travelling-question" aria-hidden="true" hidden>{{ t('landing.chat.invitation') }}</p>
   </main>
 </template>
 
