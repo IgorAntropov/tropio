@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Трулала POC-04 events",
+  "$ref": "#/$defs/domain_event",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "utc_timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 24,
+      "pattern": "^(19[7-9][0-9]|2[0-2][0-9]{2})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+    },
+    "domain_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "event_type",
+        "event_version",
+        "occurred_at",
+        "producer",
+        "aggregate_id",
+        "aggregate_version",
+        "correlation_id",
+        "payload"
+      ],
+      "properties": {
+        "event_id": { "$ref": "#/$defs/uuid" },
+        "event_type": { "type": "string" },
+        "event_version": { "const": 1 },
+        "occurred_at": { "$ref": "#/$defs/utc_timestamp" },
+        "producer": { "type": "string" },
+        "aggregate_id": { "$ref": "#/$defs/uuid" },
+        "aggregate_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "correlation_id": { "$ref": "#/$defs/uuid" },
+        "payload": { "type": "object" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "event_type": { "const": "trip.published" },
+            "producer": { "const": "travel" },
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["publication_id"],
+              "properties": {
+                "publication_id": { "$ref": "#/$defs/uuid" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "event_type": { "const": "trip.unpublished" },
+            "producer": { "const": "travel" },
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["previous_publication_id"],
+              "properties": {
+                "previous_publication_id": { "$ref": "#/$defs/uuid" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "event_type": { "const": "route.track.split" },
+            "producer": { "const": "geo" },
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["route_revision_id"],
+              "properties": {
+                "route_revision_id": { "$ref": "#/$defs/uuid" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "analytics_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "event_type",
+        "event_version",
+        "occurred_at",
+        "received_at",
+        "source"
+      ],
+      "properties": {
+        "event_id": { "$ref": "#/$defs/uuid" },
+        "event_type": { "type": "string" },
+        "event_version": { "const": 1 },
+        "occurred_at": { "$ref": "#/$defs/utc_timestamp" },
+        "received_at": { "$ref": "#/$defs/utc_timestamp" },
+        "source": { "type": "string" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "event_type": { "enum": ["trip.published", "trip.unpublished"] },
+            "source": { "const": "travel" }
+          }
+        },
+        {
+          "properties": {
+            "event_type": { "const": "route.track.split" },
+            "source": { "const": "geo" }
+          }
+        }
+      ]
+    }
+  }
+}

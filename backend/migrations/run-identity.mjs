@@ -1,45 +1,33 @@
-import {
-  spawn,
-  spawnSync,
-} from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { warn } from 'node:console';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import process from 'node:process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   fileURLToPath,
   URL,
 } from 'node:url';
 import { allowLocalDemoData } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mts';
+import { withClickHouseWriter } from './clickhouse.mjs';
 import { composeSql } from './compose-sql.mjs';
+import {
+  localEventConfiguration,
+  withDatabaseRoles,
+} from './local-runtime.mjs';
 import { applyMigrations } from './migrate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const services = ['identity', 'travel', 'geo', 'social'];
 
-function postgresEndpoint() {
-  const result = spawnSync('docker', ['compose', 'port', 'postgres', '5432'], {
-    cwd: root,
-    encoding: 'utf8',
-  });
-
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.status !== 0) {
-    throw new Error('Запусти PostgreSQL командой docker compose up -d --wait postgres');
-  }
-
-  return new URL(`postgresql://${result.stdout.trim()}`);
-}
-
-async function runPnpm(args, env) {
+async function runPnpm(args, env, stopSignal) {
   const child = spawn('pnpm', args, { cwd: root, env: { ...process.env, ...env }, stdio: 'inherit' });
   const interrupt = () => child.kill('SIGINT');
   const terminate = () => child.kill('SIGTERM');
 
+  stopSignal?.addEventListener('abort', terminate, { once: true });
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
   try {
@@ -47,40 +35,10 @@ async function runPnpm(args, env) {
     return code ?? (signal === 'SIGINT' ? 130 : 1);
   }
   finally {
+    stopSignal?.removeEventListener('abort', terminate);
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', terminate);
   }
-}
-
-async function withLocalRuntime(database, service, run) {
-  const url = postgresEndpoint();
-  const login = `tropio_${service}_${randomBytes(12).toString('hex')}`;
-  const password = randomBytes(32).toString('hex');
-  composeSql(`
-CREATE ROLE ${login} LOGIN PASSWORD '${password}';
-GRANT tropio_${service}_runtime TO ${login};
-`, { transaction: true });
-
-  url.username = login;
-  url.password = password;
-  url.pathname = `/${database}`;
-  try {
-    return await run(url.href);
-  }
-  finally {
-    composeSql(`DROP ROLE ${login};`);
-  }
-}
-
-function withDatabaseRoles(database, entries, test, run, env = {}) {
-  const [service, ...remaining] = entries;
-  if (!service) {
-    return run(env);
-  }
-  const key = `TROPIO_${service.toUpperCase()}_${test ? 'TEST_' : ''}DATABASE_URL`;
-  const next = url => withDatabaseRoles(database, remaining, test, run, { ...env, [key]: url });
-  const configuredUrl = test ? undefined : process.env[key];
-  return configuredUrl ? next(configuredUrl) : withLocalRuntime(database, service, next);
 }
 
 async function testService(service) {
@@ -88,7 +46,8 @@ async function testService(service) {
   composeSql(`CREATE DATABASE ${database} TEMPLATE template0;`);
   try {
     applyMigrations({ database });
-    const args = ['--filter', '@tropio/backend', 'exec', 'vitest', 'run', `test/${service}-http.test.ts`];
+    const extension = service === 'relay' ? 'mjs' : 'ts';
+    const args = ['--filter', '@tropio/backend', 'exec', 'vitest', 'run', `test/${service}-http.test.${extension}`];
     if (service === 'travel') {
       args.push('test/equipment-library-http.test.ts');
     }
@@ -98,6 +57,32 @@ async function testService(service) {
   }
   finally {
     composeSql(`DROP DATABASE ${database};`);
+  }
+}
+
+async function runWithEventWorkers(database, env, run) {
+  return withDatabaseRoles(database, ['analytics'], false, analyticsEnv =>
+    withClickHouseWriter('tropio', writerEnv => run({ ...env, ...analyticsEnv, ...writerEnv })));
+}
+
+async function superviseEventWorkers(database, env, signal) {
+  while (!signal.aborted) {
+    try {
+      await runWithEventWorkers(database, env, workerEnv => signal.aborted
+        ? undefined
+        : runPnpm(['--filter', '@tropio/backend', 'events:start'], workerEnv, signal));
+    }
+    catch (failure) {
+      warn('Локальные обработчики событий остановились', { reason: failure.code || failure.name });
+    }
+    if (!signal.aborted) {
+      warn('Повторный запуск обработчиков событий через пять секунд.');
+      await sleep(5000, undefined, { signal }).catch((failure) => {
+        if (!signal.aborted) {
+          throw failure;
+        }
+      });
+    }
   }
 }
 
@@ -128,14 +113,28 @@ async function runLocal(command) {
 
     const proxySecret = process.env.TROPIO_BFF_PROXY_SECRET || randomBytes(32).toString('hex');
     const args = command === 'dev' ? ['run', 'dev'] : ['-r', '--parallel', 'start'];
-    return runPnpm(args, {
+    const appEnv = {
       ...env,
       NITRO_HOST: '127.0.0.1',
       NUXT_LOCAL_DEMO_LOGIN: seeded ? '1' : '0',
       TROPIO_AUTH_OUTBOX_DIR: process.env.TROPIO_AUTH_OUTBOX_DIR || resolve(root, '.local/identity-mail'),
       TROPIO_BFF_PROXY_SECRET: proxySecret,
       NUXT_BFF_PROXY_SECRET: proxySecret,
-    });
+    };
+    const workerDatabase = database || composeSql('COPY (SELECT current_database()) TO STDOUT;');
+    if (!localEventConfiguration(workerDatabase)) {
+      warn('Локальные обработчики событий пропущены: адреса должны указывать на PostgreSQL и Kafka этого Compose-проекта.');
+      return runPnpm(args, appEnv);
+    }
+    const stop = new globalThis.AbortController();
+    const workers = superviseEventWorkers(workerDatabase, env, stop.signal);
+    try {
+      return await runPnpm(args, appEnv);
+    }
+    finally {
+      stop.abort();
+      await workers;
+    }
   });
 }
 
@@ -143,12 +142,21 @@ const command = process.argv[2];
 const testCommands = {
   'test': 'identity',
   'test-travel': 'travel',
+  'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',
   'test-demo': 'demo',
 };
 if (['dev', 'start', 'demo-data'].includes(command)) {
   process.exitCode = await runLocal(command);
+}
+else if (command === 'events') {
+  const database = composeSql('COPY (SELECT current_database()) TO STDOUT;');
+  if (!localEventConfiguration(database)) {
+    throw new Error('Для локального запуска обработчиков укажи PostgreSQL и Kafka этого Compose-проекта');
+  }
+  process.exitCode = await withDatabaseRoles(database, ['travel', 'geo'], false, env =>
+    runWithEventWorkers(database, env, workerEnv => runPnpm(['--filter', '@tropio/backend', 'events:start'], workerEnv)));
 }
 else if (Object.hasOwn(testCommands, command)) {
   process.exitCode = await testService(testCommands[command]);

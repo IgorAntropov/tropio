@@ -45,8 +45,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Start PostgreSQL
-        run: docker compose up -d --wait --wait-timeout 180 postgres
+      - name: Start PostgreSQL and ClickHouse
+        run: docker compose up -d --wait --wait-timeout 180 postgres clickhouse
 
       - name: Check workspace
         run: pnpm check

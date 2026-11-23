@@ -12,7 +12,7 @@ import {
 import { composeSql } from './compose-sql.mjs';
 
 export const migrationDirectory = fileURLToPath(new URL('./', import.meta.url));
-export const migrationOwners = ['platform', 'identity', 'travel', 'geo', 'social'];
+export const migrationOwners = ['platform', 'identity', 'travel', 'geo', 'social', 'analytics'];
 
 function readMigrations(directory, owners) {
   return owners.flatMap((owner) => {

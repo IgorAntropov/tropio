@@ -61,7 +61,7 @@ inTestDatabase((database, sql) => {
 
 inTestDatabase((database, sql) => {
   sql('CREATE EXTENSION postgis WITH SCHEMA public;');
-  const previousOwners = migrationOwners.filter(owner => owner !== 'social');
+  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics'].includes(owner));
   const beforeCovers = mkdtempSync(join(tmpdir(), 'tropio-travel-upgrade-'));
   try {
     for (const owner of previousOwners) {

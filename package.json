@@ -8,10 +8,10 @@
   },
   "scripts": {
     "dev": "pnpm -r --parallel dev",
-    "dev:all": "docker compose up -d --wait --wait-timeout 180 && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs dev",
-    "start:all": "docker compose up -d --wait --wait-timeout 180 && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start",
+    "dev:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs dev",
+    "start:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start",
     "db:demo": "node --env-file-if-exists=.env backend/migrations/run-identity.mjs demo-data",
-    "db:migrate": "node backend/migrations/migrate.mjs",
+    "db:migrate": "node backend/migrations/migrate.mjs && node --env-file-if-exists=.env backend/migrations/clickhouse.mjs",
     "db:test:migrations": "node backend/migrations/verify.mjs",
     "db:test:identity": "node backend/migrations/run-identity.mjs test",
     "db:test:travel": "node backend/migrations/run-identity.mjs test-travel",
@@ -24,7 +24,10 @@
     "lint:tools": "eslint --config eslint.config.mjs . --max-warnings 0",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "check": "pnpm --filter @tropio/frontend api:types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:test:identity && pnpm db:test:travel && pnpm db:test:geo && pnpm db:test:publication && pnpm db:test:demo && pnpm build"
+    "check": "pnpm --filter @tropio/frontend api:types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:test:identity && pnpm db:test:travel && pnpm db:test:geo && pnpm db:test:publication && pnpm db:test:demo && pnpm db:test:relay && pnpm db:test:events && pnpm build",
+    "events:start": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 kafka postgres clickhouse && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs events",
+    "db:test:events": "node --env-file-if-exists=.env backend/test/at19.mjs",
+    "db:test:relay": "node backend/migrations/run-identity.mjs test-relay"
   },
   "devDependencies": {
     "@stylistic/eslint-plugin": "5.10.0",

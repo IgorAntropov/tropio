@@ -9,14 +9,18 @@
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --max-warnings 0 --fix",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --exclude 'test/*-http.test.ts'"
+    "test": "vitest run --exclude 'test/*-http.test.*'",
+    "events:start": "node events/start.mjs"
   },
   "dependencies": {
     "@nestjs/common": "12.5.1",
     "@nestjs/core": "12.5.1",
     "@nestjs/platform-node": "12.5.1",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "geographiclib-geodesic": "2.2.0",
     "geotiff": "3.0.5",
+    "kafkajs": "2.2.4",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",

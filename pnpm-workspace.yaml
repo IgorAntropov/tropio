@@ -7,3 +7,6 @@ engineStrict: true
 allowBuilds:
   esbuild@0.25.12: false
   esbuild@0.28.2: true
+
+patchedDependencies:
+  kafkajs@2.2.4: patches/kafkajs@2.2.4.patch
