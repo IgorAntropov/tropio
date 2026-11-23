@@ -29,7 +29,8 @@
 }
 
 .map-scene[data-together-faded] :deep(.together-layout:not(:focus-within) .together-card),
-.map-scene[data-preparation-faded] :deep(.preparation-layout:not(:focus-within) .preparation-sheet) {
+.map-scene[data-preparation-faded] :deep(.preparation-layout:not(:has(:focus-visible)) .preparation-sheet),
+.map-scene[data-offline-faded] :deep(.offline-layout:not(:has(:focus-visible)) .offline-sheet) {
   pointer-events: none;
 }
 
@@ -80,6 +81,7 @@
 .map-scene:not([data-map-ready]) :deep(#places) { grid-area: 1 / 1 / 2 / -1; }
 .map-scene:not([data-map-ready]) :deep(#together) { grid-area: 2 / 1 / 3 / -1; }
 .map-scene:not([data-map-ready]) :deep(#preparation) { grid-area: 3 / 1 / 4 / -1; }
+.map-scene:not([data-map-ready]) :deep(#offline) { grid-area: 4 / 1 / 5 / -1; }
 
 .map-scene:not([data-map-ready]) #map-attribution > * {
   position: sticky;
@@ -98,7 +100,7 @@
 }
 
 .map-scene:not([data-map-ready]) #map-attribution > a {
-  grid-area: 1 / 3 / 4 / 4;
+  grid-area: 1 / 3 / 5 / 4;
   margin-right: max(var(--gutter), env(safe-area-inset-right));
 }
 
@@ -575,6 +577,7 @@
 }
 
 #group-walk {
+  overflow-anchor: none;
   position: absolute;
   z-index: 2;
   inset: 0;

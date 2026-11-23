@@ -30,6 +30,13 @@ export interface LandingPreparationCamera extends LandingMapCamera {
   leg: ReturnType<typeof measureLandingLeg>;
   sectionTop: number;
   introBottom: number;
+  sheetTop: number;
+}
+
+interface LandingOfflineCamera extends LandingMapCamera {
+  sectionTop: number;
+  introTop: number;
+  introBottom: number;
 }
 
 function clamp(t: number) {
@@ -100,6 +107,52 @@ function projectPreparation(from: LandingMapOverview, to: LandingPreparationCame
   };
 }
 
+function projectOffline(from: LandingPreparationCamera, to: LandingOfflineCamera, overview: LandingMapOverview, viewport: LandingMapCloseup, scroll: number, reduced: boolean) {
+  const progress = clamp((scroll - from.sectionTop) / Math.max(1, to.sectionTop - from.sectionTop));
+  const crossing = progress > 0 && !reduced;
+  const fraction = reduced ? 1 : ease(progress);
+  const scale = from.scale * (to.scale / from.scale) ** fraction;
+  const [east, south] = from.leg.points.at(-1)!;
+  const tipX = combine(from.x + from.scale * east, to.x + to.scale * east, fraction);
+  const sectionY = to.sectionTop - scroll;
+  const tipY = combine(from.y + from.scale * south, to.y + to.scale * south, fraction) + (reduced ? sectionY : Math.min(0, sectionY));
+  const x = tipX - scale * east;
+  const y = tipY - scale * south;
+  const preparationY = y + scroll - from.sectionTop;
+  let departureOpacity = reduced ? 1 : 1 - ease(clamp((progress - 0.04) / 0.23));
+  let contentOpacity = reduced ? 1 : ease(clamp((progress - 0.66) / 0.27));
+  if (crossing && progress < 1 && viewport.viewportWidth <= 850) {
+    const sheetTop = from.sectionTop - scroll + from.sheetTop;
+    departureOpacity *= ease(clamp((sheetTop - tipY - 5) / 24));
+    if (tipY >= sectionY + to.introTop - 3) {
+      const badgeHeight = viewport.viewportWidth <= 590 ? 33 : 39;
+      contentOpacity *= ease(clamp((tipY - badgeHeight - sectionY - to.introBottom - 5) / 16));
+    }
+  }
+  const left = (-x - 2) / scale;
+  const top = (-y - 2) / scale;
+  const right = (viewport.viewportWidth - x + 2) / scale;
+  const bottom = (viewport.viewportHeight - y + 2) / scale;
+  const walker: Point | undefined = crossing ? [tipX, tipY + scroll - overview.sourceTop] : undefined;
+  return {
+    progress,
+    crossing,
+    walker,
+    contentOpacity,
+    departureOpacity,
+    overlayOpacity: reduced ? 1 : ease(clamp((progress - 0.12) / 0.58)),
+    routeOpacity: reduced ? 1 : ease(clamp((progress - 0.13) / 0.55)),
+    stopsOpacity: reduced ? 1 : ease(clamp((progress - 0.36) / 0.4)),
+    oldStopsOpacity: 1 - ease(clamp(progress / 0.19)),
+    camera: { x, y: y - sectionY, scale },
+    preparationCamera: { x, y: preparationY, scale },
+    offlineTransform: transform(scale, x, y - sectionY),
+    preparationTransform: transform(scale, x, preparationY),
+    stopsOffset: to.sectionTop - from.sectionTop,
+    viewportPath: `M${left} ${top} H${right} V${bottom} H${left} Z`,
+  };
+}
+
 function projectTransition(from: LandingMapCloseup, to: LandingMapOverview, scroll: number, reduced: boolean) {
   const { targetTop, sourceTop, departure, origin } = to;
   const progress = clamp((scroll - departure) / Math.max(1, targetTop - departure));
@@ -161,6 +214,7 @@ export function provideLandingMapTransition() {
   const closeup = shallowRef<LandingMapCloseup>();
   const overview = shallowRef<LandingMapOverview>();
   const preparation = shallowRef<LandingPreparationCamera>();
+  const offline = shallowRef<LandingOfflineCamera>();
   const scroll = ref(0);
   const reduced = ref(false);
   const view = computed(() => closeup.value && overview.value
@@ -169,7 +223,12 @@ export function provideLandingMapTransition() {
   const preparationView = computed(() => preparation.value && overview.value && closeup.value
     ? projectPreparation(overview.value, preparation.value, closeup.value, scroll.value, reduced.value)
     : undefined);
+  const offlineView = computed(() => preparation.value && offline.value && overview.value && closeup.value
+    ? projectOffline(preparation.value, offline.value, overview.value, closeup.value, scroll.value, reduced.value)
+    : undefined);
   const transition = {
+    offline,
+    offlineView,
     closeup,
     overview,
     preparation,

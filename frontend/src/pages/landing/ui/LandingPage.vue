@@ -3,6 +3,7 @@ import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
 import brand from './assets/brand-light.svg';
 import LandingDays from './LandingDays.vue';
+import LandingOffline from './LandingOffline.vue';
 import LandingPlaceCredit from './LandingPlaceCredit.vue';
 import LandingPlaces from './LandingPlaces.vue';
 import LandingPreparation from './LandingPreparation.vue';
@@ -17,8 +18,8 @@ const { t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
-const { view, preparationView } = provideLandingMapTransition();
-const walker = computed(() => preparationView.value?.walker ?? view.value?.walker);
+const { view, preparationView, offlineView } = provideLandingMapTransition();
+const walker = computed(() => offlineView.value?.walker ?? preparationView.value?.walker ?? view.value?.walker);
 const photoCreditVisible = ref(true);
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
 const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
@@ -126,9 +127,12 @@ onBeforeUnmount(() => {
     <div
       class="map-scene"
       :data-map-ready="preparationView ? '' : undefined"
-      :data-preparation-faded="preparationView?.contentOpacity === 0 ? '' : undefined"
+      :data-offline-faded="offlineView?.contentOpacity === 0 ? '' : undefined"
+      :data-preparation-faded="preparationView?.contentOpacity === 0 || offlineView?.departureOpacity === 0 ? '' : undefined"
       :data-together-faded="preparationView?.departureOpacity === 0 ? '' : undefined"
       :style="{
+        '--offline-depart-content': offlineView?.departureOpacity,
+        '--offline-enter-content': offlineView?.contentOpacity,
         '--prep-depart-content': preparationView?.departureOpacity,
         '--prep-enter-content': preparationView?.contentOpacity,
         '--prep-intro-clear': preparationView?.introOpacity,
@@ -140,6 +144,7 @@ onBeforeUnmount(() => {
         </LandingPlaces>
         <LandingTogether :day-index="selectedDay" @photo-credit-visible="photoCreditVisible = $event" />
         <LandingPreparation :day-index="selectedDay" />
+        <LandingOffline :day-index="selectedDay" />
       </div>
       <svg
         v-if="view && walker"

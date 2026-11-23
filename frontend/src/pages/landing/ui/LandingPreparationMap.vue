@@ -9,7 +9,7 @@ import { useLandingMapTransition } from './landing-map-transition';
 
 const props = defineProps<{ dayIndex: number }>();
 const { t } = useI18n();
-const { preparation, preparationView: view } = useLandingMapTransition();
+const { preparation, preparationView: view, offlineView } = useLandingMapTransition();
 const frame = useTemplateRef('frame');
 const nameText = useTemplateRef('name-text');
 const distanceText = useTemplateRef('distance-text');
@@ -23,7 +23,8 @@ const staticViewBox = computed(() => {
 });
 const layout = shallowRef<{ width: number; height: number; labelWidth: number; labelX: number; labelY: number }>();
 const markers = computed(() => {
-  const { scale, x, y } = view.value?.camera ?? { scale: 1, x: 0, y: 0 };
+  const camera = offlineView.value?.crossing ? offlineView.value.preparationCamera : view.value?.camera;
+  const { scale, x, y } = camera ?? { scale: 1, x: 0, y: 0 };
   const { points } = walk.value.leg;
   return [points[0]!, points.at(-1)!].map(([east, south]) => `translate(${x + scale * east} ${y + scale * south})`);
 });
@@ -35,6 +36,7 @@ onMounted(() => {
   const story = section.closest('main')!;
   const region = section.querySelector<HTMLElement>('#preparation-route-space')!;
   const intro = section.querySelector<HTMLElement>('.preparation-intro')!;
+  const sheet = section.querySelector<HTMLElement>('.preparation-sheet')!;
   measure = () => {
     const area = pane.getBoundingClientRect();
     const box = region.getBoundingClientRect();
@@ -66,10 +68,11 @@ onMounted(() => {
       leg: walk.value.leg,
       sectionTop: area.top + window.scrollY,
       introBottom: intro.getBoundingClientRect().bottom - area.top,
+      sheetTop: sheet.getBoundingClientRect().top - area.top,
     };
   };
   const observer = new ResizeObserver(measure);
-  for (const element of [story, section, region, intro]) {
+  for (const element of [story, section, region, intro, sheet]) {
     observer.observe(element);
   }
   window.addEventListener('resize', measure);
@@ -124,11 +127,12 @@ onBeforeUnmount(() => dispose?.());
           />
         </g>
       </defs>
-      <g id="preparation-map-camera" :transform="view?.preparationTransform">
+      <g id="preparation-map-camera" :transform="offlineView?.crossing ? offlineView.preparationTransform : view?.preparationTransform">
         <use href="#landing-map-ground" />
-        <use href="#preparation-linework" />
+        <use href="#preparation-linework" :opacity="offlineView?.crossing ? 1 - offlineView.routeOpacity : 1" />
+        <use v-if="offlineView?.crossing" href="#offline-linework" :opacity="offlineView.overlayOpacity" />
       </g>
-      <g id="preparation-stops">
+      <g id="preparation-stops" :opacity="offlineView?.crossing ? offlineView.oldStopsOpacity : 1">
         <circle
           id="preparation-origin"
           fill="#245443"
@@ -173,6 +177,7 @@ onBeforeUnmount(() => dispose?.());
           </g>
         </g>
       </g>
+      <use v-if="offlineView?.crossing" href="#offline-stops" :transform="`translate(0 ${offlineView.stopsOffset})`" />
     </svg>
   </div>
 </template>
@@ -183,6 +188,7 @@ onBeforeUnmount(() => dispose?.());
   inset: 0;
   overflow: hidden;
   overflow-anchor: none;
+  contain: paint;
   pointer-events: none;
   background: #25473f;
 }

@@ -4,6 +4,7 @@ import {
 } from 'vitest';
 import { landingDays } from '../src/pages/landing/model/landing-days';
 import { projectLandingLines } from '../src/pages/landing/model/landing-map-layout';
+import { landingOfflineMaps } from '../src/pages/landing/model/landing-offline-map';
 import { landingPlaces } from '../src/pages/landing/model/landing-places';
 import { preparationWalks } from '../src/pages/landing/model/landing-preparation';
 import { measureLandingLeg } from '../src/pages/landing/model/landing-walk';
@@ -25,5 +26,22 @@ it('continues from the actual meeting stop of each itinerary', () => {
     const { leg } = preparationWalks[index]!;
     expect(leg.sample(0).point).toEqual(meeting);
     expect(leg.sample(leg.length).point).toEqual(leg.points.at(-1));
+  }
+});
+
+it('frames every route and the path from the meeting point with the offline coverage margin', () => {
+  for (const [index, day] of landingDays.entries()) {
+    const map = landingOfflineMaps[index]!;
+    const legs = projectLandingLines(day);
+    const approach = preparationWalks[index]!.leg.points;
+    expect(map.stops).toEqual([legs[0]![0], ...legs.map(leg => leg.at(-1))]);
+    expect(map.endpoint).toEqual(approach.at(-1));
+    const points = [...legs.flat(), ...approach];
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    expect(map.bounds.left).toBeCloseTo(Math.min(...xs) - 72);
+    expect(map.bounds.top).toBeCloseTo(Math.min(...ys) - 72);
+    expect(map.bounds.width).toBeCloseTo(Math.max(...xs) - Math.min(...xs) + 144);
+    expect(map.bounds.height).toBeCloseTo(Math.max(...ys) - Math.min(...ys) + 144);
   }
 });

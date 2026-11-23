@@ -16,6 +16,7 @@ onMounted(() => {
 
 <template>
   <section id="preparation" aria-labelledby="preparation-title">
+    <span id="offline-transition" aria-hidden="true" />
     <LandingPreparationMap :day-index="dayIndex" />
     <div class="preparation-layout">
       <header class="preparation-intro">
