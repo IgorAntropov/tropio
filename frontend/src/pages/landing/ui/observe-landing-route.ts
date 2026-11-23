@@ -1,3 +1,5 @@
+import { landingApproachScreens } from '../model/landing-walk';
+
 const photoWidth = 840;
 const photoHeight = 473;
 
@@ -45,12 +47,6 @@ export function observeLandingRoute(story: HTMLElement) {
   const paperCircle = days.querySelector<SVGCircleElement>('.paper-stop')!;
   const paperPin = days.querySelector<HTMLElement>('.paper-pin')!;
   const places = story.querySelector<HTMLElement>('#places')!;
-  const placesTitle = places.querySelector<HTMLElement>('#places-title')!;
-  const placesTrail = places.querySelector<SVGSVGElement>('#places-trail')!;
-  const placesInk = placesTrail.querySelector<SVGPathElement>('.places-ink')!;
-  const placesGuide = placesTrail.querySelector<SVGPathElement>('.places-guide')!;
-  const placesStation = placesTrail.querySelector<SVGCircleElement>('#places-station')!;
-  const placesPin = places.querySelector<HTMLElement>('.places-pin')!;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const trailLength = trail.getTotalLength();
 
@@ -116,17 +112,7 @@ export function observeLandingRoute(story: HTMLElement) {
     const daysEnd = Math.max(crossing + 1, placesTop - viewHeight);
     const paperArrive = Math.max(crossing + 1, Math.min(daysEnd, paperTop - viewHeight * 0.04));
     const paperDeparture = Math.min(paperLength, paperStop + Math.max(0, daysEnd - paperArrive));
-    const placesHandoff = Math.max(daysEnd + 1, placesTop - viewHeight * 0.44);
-    const heading = placesTitle.getBoundingClientRect();
-    const endX = stationBounds.left - placesBounds.left;
-    const endY = heading.top - placesBounds.top + Math.min(25, heading.height * 0.16);
-    const continuation = `M ${endX} 0 V ${endY}`;
-    placesTrail.setAttribute('viewBox', `0 0 ${places.clientWidth} ${places.clientHeight}`);
-    placesInk.setAttribute('d', continuation);
-    placesGuide.setAttribute('d', continuation);
-    placeCircle(placesStation, endX, endY, 4);
-    const placesLength = placesInk.getTotalLength();
-    placesInk.setAttribute('stroke-dasharray', `${placesLength} ${placesLength}`);
+    const placesHandoff = Math.max(daysEnd + 1, placesTop - viewHeight * landingApproachScreens / 2);
     return {
       storyTop,
       viewHeight,
@@ -146,8 +132,6 @@ export function observeLandingRoute(story: HTMLElement) {
       paperArrive,
       paperDeparture,
       placesHandoff,
-      placesTop,
-      placesLength,
       daysEnd,
     };
   }
@@ -158,7 +142,7 @@ export function observeLandingRoute(story: HTMLElement) {
   function paint() {
     frame = 0;
     const { storyTop, viewHeight, near, scaleX, scaleY, start, exit, station, paperLength, paperStop, range, release, crossing, arrive, leave, paperArrive } = layout;
-    const { placesHandoff, placesLength, placesTop, daysEnd, paperDeparture } = layout;
+    const { placesHandoff, daysEnd, paperDeparture } = layout;
     const y = clamp(window.scrollY - storyTop, 0, range);
     const local = motion.matches ? 0 : clamp(y / release);
     backdrop.style.setProperty('--far', `${-viewHeight * 0.01 * local}px`);
@@ -168,7 +152,6 @@ export function observeLandingRoute(story: HTMLElement) {
 
     let travelled = exit;
     let onPaper = 0;
-    let onPlaces = 0;
     if (y < crossing) {
       const initial = start + (station - start) * 0.27;
       const intoPlan = clamp(y / arrive);
@@ -189,12 +172,8 @@ export function observeLandingRoute(story: HTMLElement) {
     }
     else {
       onPaper = paperLength;
-      onPlaces = placesLength * clamp((y - placesHandoff) / (placesTop - placesHandoff));
-      const point = placesInk.getPointAtLength(onPlaces);
-      placesPin.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`;
       story.dataset.surface = 'places';
     }
-    placesInk.setAttribute('stroke-dashoffset', motion.matches ? '0' : String(placesLength - onPlaces));
     photoInk.setAttribute('stroke-dashoffset', motion.matches ? '0' : String(trailLength - travelled));
     paperInk.setAttribute('stroke-dashoffset', motion.matches ? '0' : String(paperLength - onPaper));
     const example = motion.matches ? 1 : clamp((y - arrive + viewHeight * 0.32) / (viewHeight * 0.32));

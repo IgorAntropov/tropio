@@ -304,13 +304,28 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.together-static-meeting { display: none; }
+#together:has(.together-overview) .together-static-meeting {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 4px;
+  color: #fff1d5;
+  background: #163c34;
+  font-size: 12px;
+}
 @media (max-width: 850px) {
   #together { min-height: 100svh; }
   .together-layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "intro" "map" "card";
     row-gap: clamp(12px, 2vh, 25px);
-    padding: clamp(40px, 7svh, 76px) 0 calc(48px + env(safe-area-inset-bottom));
+    padding: clamp(40px, 7svh, 76px) 0 max(28px, env(safe-area-inset-bottom));
   }
   #together::after {
     left: 0;
@@ -347,6 +362,9 @@
   .together-layout { padding-top: 36px; padding-bottom: 34px; row-gap: 19px; }
   #together { min-height: max(640px, 100svh); }
   #together-title { font-size: clamp(60px, 6.3vw, 88px); }
+}
+@media (max-width: 370px) {
+  #together-route-space { min-height: max(269px, 34svh); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .together-panel:not([hidden]) { animation: together-panel-in 200ms ease-out both; }

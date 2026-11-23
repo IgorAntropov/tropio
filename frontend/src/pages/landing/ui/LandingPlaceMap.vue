@@ -9,6 +9,10 @@ import {
   projectLandingLines,
 } from '../model/landing-map-layout';
 import atlas from './assets/tomsk-map.svg?url';
+import {
+  landingApproachScreens,
+  measureLandingLeg,
+} from '../model/landing-walk';
 import { useLandingMapTransition } from './landing-map-transition';
 import './landing-atlas.css';
 
@@ -22,9 +26,18 @@ const size = shallowRef({
   height: 900,
   dayWidth: 740,
   dayHeight: 610,
+  rail: 0,
+  viewportWidth: 1440,
+  viewportHeight: 900,
 });
-const progress = ref(1);
 const measured = ref(false);
+const progress = computed(() => {
+  if (!transition.overview.value || transition.reduced.value) {
+    return 1;
+  }
+  const distance = transition.overview.value.sourceTop - transition.scroll.value;
+  return Math.max(0, Math.min(1, 1 - distance / (size.value.viewportHeight * landingApproachScreens)));
+});
 const lines = computed(() => projectLandingLines(props.day));
 const route = computed(() => landingRoutePath(lines.value));
 const approachLine = computed(() => {
@@ -33,31 +46,9 @@ const approachLine = computed(() => {
 });
 const approachPath = computed(() => landingRoutePath([approachLine.value]));
 const destination = computed(() => approachLine.value.at(-1)!);
-const approachSegments = computed(() => {
-  let length = 0;
-  return approachLine.value.slice(1).map((end, index) => {
-    const start = approachLine.value[index]!;
-    const distance = Math.hypot(end[0] - start[0], end[1] - start[1]);
-    length += distance;
-    return {
-      start,
-      end,
-      distance,
-      length,
-    };
-  });
-});
-const approachLength = computed(() => approachSegments.value.at(-1)!.length);
+const approachLeg = computed(() => measureLandingLeg(approachLine.value));
+const groupLeg = computed(() => measureLandingLeg(lines.value[props.stopIndex]!));
 const initial = computed(() => landingMapCamera(lines.value, size.value.dayWidth, size.value.dayHeight));
-function pointAlongApproach(distance: number): Point {
-  const segment = approachSegments.value.find(segment => segment.length >= distance && segment.distance > 0);
-  if (!segment) {
-    return destination.value;
-  }
-  const fraction = 1 - (segment.length - distance) / segment.distance;
-  const [x, y] = segment.start;
-  return [x + (segment.end[0] - x) * fraction, y + (segment.end[1] - y) * fraction];
-}
 const camera = computed(() => {
   const { width, height, dayWidth, dayHeight } = size.value;
   const compact = width <= 850;
@@ -71,11 +62,19 @@ const camera = computed(() => {
   const [east, south] = destination.value;
   const entryX = initial.value.left + dayWidth / (2 * initial.value.scale);
   const entryY = initial.value.top + dayHeight / (2 * initial.value.scale);
-  const x = (measured.value ? mix(width / 2, endX) : 0) - scale * mix(entryX, east);
-  const y = (measured.value ? mix(height * (compact ? 0.64 : 0.53), endY) : 0) - scale * mix(entryY, south);
-  const start = Math.max(0, approachLength.value - (compact ? 135 : 210) / endScale);
-  const distance = mix(start, approachLength.value);
-  const [travellerX, travellerY] = pointAlongApproach(distance);
+  const firstY = height * (compact ? 0.64 : 0.53);
+  const length = approachLeg.value.length;
+  const start = Math.max(0, length - (compact ? 135 : 210) / endScale);
+  const midScale = Math.sqrt(initial.value.scale * endScale);
+  const midPoint = approachLeg.value.sample((start + length) / 2).point;
+  const midX = (width / 2 + endX) / 2 + midScale * (midPoint[0] - (entryX + east) / 2);
+  const midY = (firstY + endY) / 2 + midScale * (midPoint[1] - (entryY + south) / 2);
+  const remaining = Math.min(1, (1 - fraction) * 2);
+  const correction = remaining * remaining * (3 - 2 * remaining);
+  const x = (measured.value ? mix(width / 2, endX) + correction * (size.value.rail - midX) : 0) - scale * mix(entryX, east);
+  const y = (measured.value ? mix(firstY, endY) - correction * midY : 0) - scale * mix(entryY, south);
+  const distance = mix(start, length);
+  const [travellerX, travellerY] = approachLeg.value.sample(distance).point;
   const metres = [500, 200, 100, 50, 20, 10].find(n => n * scale < (width < 590 ? 63 : 86)) ?? 10;
   return {
     x,
@@ -83,8 +82,7 @@ const camera = computed(() => {
     transform: `translate(${x} ${y}) scale(${scale})`,
     markerX: x + scale * east,
     markerY: y + scale * south,
-    travellerX: x + scale * travellerX,
-    travellerY: y + scale * travellerY,
+    approachPoint: [x + scale * travellerX, y + scale * travellerY] as Point,
     start,
     dash: distance - start,
     scale,
@@ -93,8 +91,17 @@ const camera = computed(() => {
 });
 watchEffect(() => {
   if (measured.value) {
-    const { x, y, scale } = camera.value;
-    transition.closeup.value = { x, y, scale };
+    const { x, y, scale, approachPoint } = camera.value;
+    const { viewportWidth, viewportHeight } = size.value;
+    transition.closeup.value = {
+      x,
+      y,
+      scale,
+      approachPoint,
+      viewportWidth,
+      viewportHeight,
+      groupLeg: groupLeg.value,
+    };
   }
 });
 const markerStyle = computed(() => measured.value
@@ -115,18 +122,7 @@ onMounted(() => {
   const map = frame.value!;
   const story = map.closest('main')!;
   const dayMap = story.querySelector<HTMLElement>('#route-map')!;
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let nextFrame = 0;
-  function paint() {
-    nextFrame = 0;
-    const range = document.documentElement.clientHeight * 0.88;
-    progress.value = motion.matches ? 1 : Math.max(0, Math.min(1, 1 - map.getBoundingClientRect().top / range));
-  }
-  function schedule() {
-    if (!nextFrame) {
-      nextFrame = window.requestAnimationFrame(paint);
-    }
-  }
+  const station = story.querySelector<HTMLElement>('#days-pin')!;
   function measure() {
     if (!map.clientWidth || !map.clientHeight || !dayMap.clientWidth || !dayMap.clientHeight) {
       return;
@@ -136,24 +132,24 @@ onMounted(() => {
       height: map.clientHeight,
       dayWidth: dayMap.clientWidth,
       dayHeight: dayMap.clientHeight,
+      rail: station.getBoundingClientRect().left - map.getBoundingClientRect().left,
+      viewportWidth: document.documentElement.clientWidth,
+      viewportHeight: document.documentElement.clientHeight,
     };
     measured.value = true;
-    paint();
   }
   const observer = new ResizeObserver(measure);
   observer.observe(map);
   observer.observe(dayMap);
   observer.observe(story);
-  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', measure);
   window.addEventListener('pageshow', measure);
-  motion.addEventListener('change', schedule);
   measure();
   dispose = () => {
     observer.disconnect();
-    window.cancelAnimationFrame(nextFrame);
-    window.removeEventListener('scroll', schedule);
+    window.removeEventListener('resize', measure);
     window.removeEventListener('pageshow', measure);
-    motion.removeEventListener('change', schedule);
+    transition.closeup.value = undefined;
   };
 });
 onBeforeUnmount(() => dispose?.());
@@ -201,25 +197,20 @@ onBeforeUnmount(() => dispose?.());
               fill="none"
               :opacity="view?.approachOpacity ?? 1"
               stroke="#ffe5ad"
-              :stroke-dasharray="`${camera.dash} ${approachLength + 1}`"
+              :stroke-dasharray="`${camera.dash} ${approachLeg.length + 1}`"
               :stroke-dashoffset="-camera.start"
               :stroke-width="5 / camera.scale"
             />
+            <path
+              id="group-ink"
+              :d="view?.inkPath"
+              fill="none"
+              stroke="#ffcd85"
+              stroke-width="3.8"
+              vector-effect="non-scaling-stroke"
+            />
           </g>
         </g>
-      </g>
-      <g
-        id="place-arrival"
-        :opacity="Math.min(1, (1 - progress) * 10)"
-        :transform="`translate(${camera.travellerX} ${camera.travellerY})`"
-      >
-        <circle
-          fill="#153d37"
-          r="9"
-          stroke="#ffe5ad"
-          stroke-width="2"
-        />
-        <circle fill="#ffe5ad" r="3.5" />
       </g>
       <use v-if="view?.leaving" href="#together-map-stops" :transform="`translate(0 ${view.stopsOffset})`" />
     </svg>

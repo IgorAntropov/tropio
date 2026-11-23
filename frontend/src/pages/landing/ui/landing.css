@@ -19,6 +19,7 @@
 }
 
 .map-scene {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -62,7 +63,7 @@
   #map-attribution { margin-right: max(12px, env(safe-area-inset-right)); gap: 8px; font-size: 10px; }
 }
 
-.story:not([data-surface="photo"]) .photo-pin, .story:not([data-surface="paper"]) .paper-pin, .story:not([data-surface="places"]) .places-pin {
+.story:not([data-surface="photo"]) .photo-pin, .story:not([data-surface="paper"]) .paper-pin {
   display: none;
 }
 
@@ -530,27 +531,18 @@
   }
 }
 
-#places-trail {
+#group-walk {
   position: absolute;
+  z-index: 2;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  fill: none;
   overflow: visible;
 }
-.places-guide, .places-ink { stroke-linejoin: round; stroke-linecap: round; }
-.places-guide {
-  stroke: #d8b483;
-  stroke-width: 1.3;
-  stroke-dasharray: 2 6;
-  opacity: .8;
-}
-.places-ink { stroke: #e6af69; stroke-width: 2; }
-#places-station {
-  fill: #24473e;
-  stroke: #efc082;
-  stroke-width: 2;
+.walking-badge { filter: drop-shadow(0 2px 3px #102b2466); }
+@media (max-width: 590px) {
+  .walking-badge { transform: scale(.86); }
 }
 
 #place-transition, #together-transition {

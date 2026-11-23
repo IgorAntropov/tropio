@@ -8,7 +8,6 @@ import LandingPlaces from './LandingPlaces.vue';
 import LandingRoutePin from './LandingRoutePin.vue';
 import LandingRouteTicket from './LandingRouteTicket.vue';
 import LandingTogether from './LandingTogether.vue';
-import LandingTogetherMap from './LandingTogetherMap.vue';
 import { provideLandingMapTransition } from './landing-map-transition';
 import { observeLandingRoute } from './observe-landing-route';
 import { useLandingDayNavigation } from './use-landing-day-navigation';
@@ -17,7 +16,7 @@ const { t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
-provideLandingMapTransition();
+const { view } = provideLandingMapTransition();
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
 const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
 let releaseScene: (() => void) | undefined;
@@ -125,16 +124,42 @@ onBeforeUnmount(() => {
       <div class="map-chapters">
         <LandingPlaces :day-href="dayHref" :day-index="selectedDay" @return-to-day="returnToDay">
           <span id="together-transition" aria-hidden="true" />
-          <svg id="places-trail" aria-hidden="true">
-            <path class="places-guide" /><path class="places-ink" />
-            <circle id="places-station" r="4" />
-          </svg>
-          <LandingRoutePin class="places-pin" />
         </LandingPlaces>
-        <LandingTogether :day-index="selectedDay">
-          <LandingTogetherMap :day-index="selectedDay" />
-        </LandingTogether>
+        <LandingTogether :day-index="selectedDay" />
       </div>
+      <svg
+        v-if="view"
+        id="group-walk"
+        aria-hidden="true"
+        :data-destination="place.stopIndex + 2"
+        :data-origin="place.stopIndex + 1"
+        :data-progress="view.progress"
+        :data-walked="view.walked"
+      >
+        <g id="group-walker" :transform="`translate(${view.walker[0]} ${view.walker[1]})`" :visibility="view.walkerVisible ? 'visible' : 'hidden'">
+          <g class="walking-badge">
+            <path
+              d="M0 -4 C-2 -6 -14 -13 -14 -23 A14 14 0 1 1 14 -23 C14 -13 2 -6 0 -4Z"
+              fill="#ffe0ac"
+              stroke="#fff2d3"
+              stroke-width="1.6"
+            />
+            <text
+              class="material-symbols-rounded"
+              fill="#18473e"
+              font-size="19"
+              text-anchor="middle"
+              y="-17"
+            >&#xe536;</text>
+          </g>
+          <circle
+            fill="#da883d"
+            r="3"
+            stroke="#fff2d3"
+            stroke-width="1.25"
+          />
+        </g>
+      </svg>
       <div id="map-attribution">
         <LandingPlaceCredit :place="place" prefix="thumbnail" />
         <a

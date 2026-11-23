@@ -56,12 +56,13 @@
 }
 .place-marker {
   position: absolute;
+  --stem-height: 50px;
   z-index: 2;
   top: var(--place-marker-y,50%);
   left: var(--place-marker-x,70%);
   font: inherit;
   border: 0;
-  padding: 0 0 24px;
+  padding: 0 0 var(--stem-height);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -117,7 +118,7 @@
 .place-stem {
   position: absolute;
   width: 2px;
-  height: 24px;
+  height: var(--stem-height);
   background: #f2d7a4;
   bottom: 0;
   left: calc(50% - 1px);
@@ -277,6 +278,7 @@
 }
 
 @media (max-width:590px) {
+  .place-marker { --stem-height: 42px; }
   .places-chapter { min-height: max(595px,100svh); padding: clamp(36px,6svh,68px) max(34px,var(--gutter)) 80px; }
   .places-copy { max-width: 100%; }
   #places-title {
@@ -326,6 +328,7 @@
 }
 
 @media (prefers-reduced-motion:reduce) {
+  .place-marker { --stem-height: 24px; }
   .place-label { transition: none; }
 }
 #place-card[data-portrait="true"] .place-image-frame { background: #dce3dd; }

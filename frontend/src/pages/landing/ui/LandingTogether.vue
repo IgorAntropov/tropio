@@ -2,12 +2,14 @@
 import { UiAvatar } from '@fsd/shared/ui/kit';
 import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
+import LandingTogetherMap from './LandingTogetherMap.vue';
 
 const props = defineProps<{ dayIndex: number }>();
 const { locale, t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const day = computed(() => landingDays[props.dayIndex]!);
 const place = computed(() => landingPlaces[day.value.district]);
+const dayLabelOpacity = ref(1);
 const duration = computed(() => {
   const count = landingDays.length;
   const form = new Intl.PluralRules(locale.value).select(count);
@@ -44,14 +46,19 @@ function onTabKeydown(event: KeyboardEvent) {
 
 <template>
   <section id="together" aria-labelledby="together-title" :data-applied="applied || undefined">
-    <slot />
+    <LandingTogetherMap :day-index="props.dayIndex" @day-label-opacity="dayLabelOpacity = $event" />
     <div class="together-layout">
       <header class="together-intro">
         <h2 id="together-title">{{ t('landing.together.heading') }} <span>{{ t('landing.together.headingEnd') }}</span></h2>
         <p>{{ t('landing.together.hint') }}</p>
       </header>
       <div id="together-route-space">
-        <p id="together-day-label">{{ t('landing.places.dayContext', { day: props.dayIndex + 1, title: t(day.titleKey) }) }}</p>
+        <p id="together-day-label" :style="{opacity: dayLabelOpacity}">{{ t('landing.places.dayContext', { day: props.dayIndex + 1, title: t(day.titleKey) }) }}</p>
+        <p id="group-walk-summary" class="together-sr">{{ t('landing.together.walkSummary', {
+          origin: t(day.stopKeys[place.stopIndex]!),
+          destination: t(day.stopKeys[place.stopIndex + 1]!),
+        }) }}</p>
+        <p aria-hidden="true" class="together-static-meeting">{{ t('landing.together.meeting') }} · {{ t(day.stopKeys[place.stopIndex + 1]!) }}</p>
       </div>
       <div class="together-sheet">
         <article aria-labelledby="together-trip" class="together-card">

@@ -626,11 +626,11 @@ it('serves the public landing in SSR and advertises its clean address', async ()
   expect(locations).toHaveLength(1);
   const canonical = locations[0]![1];
 
-  for (const [path, robots, day, place] of [
-    ['/welcome', 'index,follow', 'Университетский квартал', 'Университетская роща'],
-    ['/welcome?utm_source=shared', 'noindex,follow', 'Университетский квартал', 'Университетская роща'],
-    ['/welcome?day=2', 'noindex,follow', 'Набережная Томи', 'Памятник Чехову'],
-    ['/welcome?day=3', 'noindex,follow', 'Белое озеро', 'Южный берег озера'],
+  for (const [path, robots, day, place, meeting] of [
+    ['/welcome', 'index,follow', 'Университетский квартал', 'Университетская роща', 'Новособорная площадь'],
+    ['/welcome?utm_source=shared', 'noindex,follow', 'Университетский квартал', 'Университетская роща', 'Новособорная площадь'],
+    ['/welcome?day=2', 'noindex,follow', 'Набережная Томи', 'Памятник Чехову', 'Театральный сквер'],
+    ['/welcome?day=3', 'noindex,follow', 'Белое озеро', 'Южный берег озера', 'Памятник Рукавишникову'],
   ] as const) {
     const response = await fetch(path, { redirect: 'manual' });
     expect(response.status).toBe(200);
@@ -644,6 +644,9 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(html.match(/<button\b[^>]*id="place-marker"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain(place);
     expect(html.match(/<a\b[^>]*id="place-day"[^>]*>/)?.[0]).toContain(`href="${path}#days"`);
     expect(html.match(/<[^>]*\bid="together-day-label"[^>]*>(.*?)<\//)?.[1]).toContain(day);
+    const walkSummary = html.match(/<p\b[^>]*id="group-walk-summary"[^>]*>(.*?)<\/p>/)?.[1];
+    expect(walkSummary).toContain(place);
+    expect(walkSummary).toContain(meeting);
     expect(html.match(/<button\b[^>]*id="together-apply"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain('Отправить запрос на участие');
     expect(html).toMatch(/<[^>]+\bid="together-count"[^>]*>0<\//);
     const mapScene = html.slice(html.indexOf('class="map-scene"'), html.indexOf('</main>'));

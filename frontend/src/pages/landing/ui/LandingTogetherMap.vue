@@ -5,17 +5,26 @@ import {
   landingMapCamera,
   projectLandingLines,
 } from '../model/landing-map-layout';
+import {
+  placeMeetingLabels,
+  walkerLabelOpacity,
+} from '../model/landing-meeting-labels';
+import type { LabelBox } from '../model/landing-meeting-labels';
 import { landingPlaces } from '../model/landing-places';
 import { useLandingMapTransition } from './landing-map-transition';
 
 const props = defineProps<{ dayIndex: number }>();
+const emit = defineEmits<{ 'day-label-opacity': [opacity: number] }>();
 const { t } = useI18n();
 const transition = useLandingMapTransition();
 const { view } = transition;
 const frame = useTemplateRef('frame');
+const measureLabel = useTemplateRef('measure-label');
 const day = computed(() => landingDays[props.dayIndex]!);
 const lines = computed(() => projectLandingLines(day.value));
 const stops = computed(() => [lines.value[0]![0]!, ...lines.value.map(line => line.at(-1)!)]);
+const meetingIndex = computed(() => landingPlaces[day.value.district].stopIndex + 1);
+const meetingName = computed(() => (meetingIndex.value + 1) + ' · ' + t(day.value.stopKeys[meetingIndex.value]!));
 const bounds = computed(() => {
   const points = lines.value.flat();
   const xs = points.map(point => point[0]);
@@ -38,46 +47,47 @@ const layout = shallowRef<{
   width: number;
   height: number;
   font: number;
-  labels: (Point | undefined)[];
+  labels: (LabelBox | undefined)[];
+  dayLabel: LabelBox;
 }>();
-interface Box {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-function labelOffsets(sites: Point[], widths: number[], font: number, region: Box) {
-  const occupied = sites.map(([x, y]) => ({
-    left: x - 11,
-    top: y - 11,
-    right: x + 11,
-    bottom: y + 11,
-  }));
-  return sites.map(([x, y], index): Point | undefined => {
-    const width = widths[index]!;
-    const choices = [
-      [15, 3], [-width - 15, 3], [-width / 2, -16], [-width / 2, font + 16],
-      [15, -11], [-width - 15, -11], [15, font + 10], [-width - 15, font + 10],
-    ] as const;
-    for (const [dx, dy] of choices) {
-      const left = Math.min(region.right - width - 2, Math.max(region.left + 2, x + dx));
-      const right = left + width;
-      const bottom = y + dy + 3;
-      const top = bottom - font - 4;
-      if (top < region.top + 28 || bottom > region.bottom || occupied.some(box => box.left < right && left < box.right && box.top < bottom && top < box.bottom)) {
-        continue;
-      }
-      occupied.push({
-        left: left - 2,
-        top: top - 2,
-        right: right + 2,
-        bottom: bottom + 2,
-      });
-      return [left - x, dy];
-    }
-  });
-}
+const walkerBox = computed<LabelBox | undefined>(() => {
+  if (!view.value?.walkerVisible || !layout.value || !view.value.progress) {
+    return;
+  }
+  const size = layout.value.width <= 590 ? 0.86 : 1;
+  const [x, y] = view.value.walker;
+  return {
+    x: x - 14.8 * size,
+    y: y - view.value.stopsOffset - 37.8 * size,
+    width: 29.6 * size,
+    height: 37.8 * size + 3.625,
+  };
+});
+const dayLabelOpacity = computed(() => {
+  const walker = walkerBox.value;
+  const metrics = layout.value;
+  return walker && metrics ? walkerLabelOpacity(walker, metrics.dayLabel, 8) : 1;
+});
+watch(dayLabelOpacity, opacity => emit('day-label-opacity', opacity));
+const markers = computed(() => stops.value.map(([east, south], i) => {
+  const camera = view.value;
+  const label = layout.value?.labels[i];
+  const x = camera ? camera.x + east * camera.scale : east;
+  const y = camera ? camera.y + south * camera.scale : south;
+  const meeting = i === meetingIndex.value;
+  const numberOpacity = meeting ? 1 - (camera?.stationOpacity ?? 1) : 1;
+  const walker = walkerBox.value;
+  const margin = camera ? Math.max(1, 5 * Math.min(1, (1 - camera.progress) / 0.04)) : 5;
+  const clearance = walker && label ? walkerLabelOpacity(walker, { ...label, x: label.x + x, y: label.y + y }, margin) : 1;
+  return {
+    x,
+    y,
+    label,
+    numberOpacity,
+    labelOpacity: numberOpacity * clearance,
+  };
+}));
+const station = computed(() => markers.value[meetingIndex.value]!);
 
 let measure: (() => void) | undefined;
 let dispose: (() => void) | undefined;
@@ -89,8 +99,16 @@ onMounted(() => {
   const windowBox = section.querySelector<HTMLElement>('#together-route-space')!;
   const places = story.querySelector<HTMLElement>('#place-map')!;
   const dayMap = story.querySelector<HTMLElement>('#route-map')!;
+  const dayLabel = section.querySelector<HTMLElement>('#together-day-label')!;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const text = document.createElement('canvas').getContext('2d')!;
+  const ruler = measureLabel.value!;
+  function labelWidth(label: string, font: number, weight: number, spacing = 0) {
+    ruler.setAttribute('font-size', String(font));
+    ruler.setAttribute('font-weight', String(weight));
+    ruler.setAttribute('letter-spacing', String(spacing));
+    ruler.textContent = label;
+    return ruler.getComputedTextLength();
+  }
   let nextFrame = 0;
   function position() {
     nextFrame = 0;
@@ -111,7 +129,7 @@ onMounted(() => {
     }
     const compact = area.width < 600;
     const font = compact ? 10.5 : 12.5;
-    const topPad = compact ? 39 : 48;
+    const topPad = compact ? 76 : 65;
     const bottomPad = 46;
     const sidePad = compact ? 24 : Math.min(80, target.width * 0.13);
     const dayCamera = landingMapCamera(lines.value, dayMap.clientWidth, dayMap.clientHeight);
@@ -120,24 +138,33 @@ onMounted(() => {
     const fit = Math.min((target.width - sidePad * 2) / Math.max(1, width), (target.height - topPad - bottomPad) / Math.max(1, height));
     const scale = Math.max(0.02, Math.min(fit, closeup * 0.68));
     const region = {
-      left: target.left - area.left,
-      top: target.top - area.top,
-      right: target.right - area.left,
-      bottom: target.bottom - area.top,
+      x: target.left - area.left,
+      y: target.top - area.top,
+      width: target.width,
+      height: target.height,
     };
-    const x = region.left + target.width / 2 - (left + width / 2) * scale;
-    const y = region.top + (target.height + topPad - bottomPad) / 2 - (top + height / 2) * scale;
-    text.font = '575 ' + font + 'px Inter, Arial, sans-serif';
+    const x = region.x + target.width / 2 - (left + width / 2) * scale;
+    const y = region.y + (target.height + topPad - bottomPad) / 2 - (top + height / 2) * scale;
     const sites: Point[] = stops.value.map(([px, py]) => [x + scale * px, y + scale * py]);
-    const widths = day.value.stopKeys.map(key => text.measureText(t(key)).width + 3);
+    const widths = day.value.stopKeys.map(key => labelWidth(t(key), font, 575) + 6);
+    const headingWidth = labelWidth(t('landing.together.meeting'), 11.5, 650, -0.12);
+    const placeWidth = labelWidth(meetingName.value, 10.5, 500, -0.12);
+    widths[meetingIndex.value] = Math.ceil(Math.max(headingWidth, placeWidth)) + 18;
+    const heading = dayLabel.getBoundingClientRect();
     layout.value = {
       width: area.width,
       height: area.height,
       font,
-      labels: labelOffsets(sites, widths, font, region),
+      labels: placeMeetingLabels(sites, widths, meetingIndex.value, font, region),
+      dayLabel: {
+        x: heading.left - area.left,
+        y: heading.top - area.top,
+        width: heading.width,
+        height: heading.height,
+      },
     };
-    section.style.setProperty('--together-route-top', region.top + 'px');
-    section.style.setProperty('--together-route-bottom', region.bottom + 'px');
+    section.style.setProperty('--together-route-top', region.y + 'px');
+    section.style.setProperty('--together-route-bottom', region.y + region.height + 'px');
     transition.reduced.value = motion.matches;
     const targetTop = window.scrollY + area.top;
     const sourceTop = window.scrollY + source.top;
@@ -181,6 +208,9 @@ onBeforeUnmount(() => dispose?.());
 
 <template>
   <div id="together-map" ref="frame" aria-hidden="true">
+    <svg class="label-measure" height="1" width="1">
+      <text ref="measure-label" font-family="Inter,Arial,sans-serif" />
+    </svg>
     <svg
       id="together-atlas"
       :class="{ 'together-overview': !view || !layout }"
@@ -190,29 +220,35 @@ onBeforeUnmount(() => dispose?.());
     >
       <template v-if="!view || !layout">
         <use href="#place-world" />
-        <circle
-          v-for="([east, south], index) of stops"
-          :key="index"
-          :cx="east"
-          :cy="south"
-          fill="#215246"
-          :r="Math.max(bounds.width, bounds.height) * 0.016"
-          stroke="#ffe7bc"
-          stroke-width="2"
-          vector-effect="non-scaling-stroke"
-        />
+        <g v-for="([east, south], i) of stops" :key="i" :transform="`translate(${east} ${south})`">
+          <circle
+            :fill="i === meetingIndex ? '#f4c487' : '#215246'"
+            :r="Math.max(bounds.width, bounds.height) * 0.025"
+            stroke="#ffe7bc"
+            stroke-width="2"
+            vector-effect="non-scaling-stroke"
+          />
+          <text
+            dominant-baseline="central"
+            :fill="i === meetingIndex ? '#173e34' : '#fff5df'"
+            :font-size="Math.max(bounds.width, bounds.height) * 0.035"
+            font-weight="700"
+            text-anchor="middle"
+          >{{ i + 1 }}</text>
+        </g>
       </template>
       <template v-else>
         <g id="together-map-camera" :transform="view.togetherTransform"><use href="#place-geography" /></g>
         <g id="together-map-stops" font-family="Inter,Arial,sans-serif" :opacity="view.stopOpacity">
           <g
-            v-for="([x, y], i) of stops"
+            v-for="(marker, i) of markers"
             :key="i"
             :data-together-stop="i + 1"
-            :transform="`translate(${view.x + view.scale * x} ${view.y + view.scale * y})`"
+            :transform="`translate(${marker.x} ${marker.y})`"
           >
             <circle
               :fill="i === stops.length - 1 ? '#f4c487' : '#215246'"
+              :opacity="marker.numberOpacity"
               r="9.5"
               stroke="#ffe7bc"
               stroke-width="1.9"
@@ -221,21 +257,56 @@ onBeforeUnmount(() => dispose?.());
               :fill="i === stops.length - 1 ? '#173e34' : '#fff5df'"
               font-size="10.5"
               font-weight="700"
+              :opacity="marker.numberOpacity"
               text-anchor="middle"
               y="3.4"
             >{{ i + 1 }}</text>
             <text
-              v-if="layout.labels[i]"
+              v-if="marker.label"
               fill="#fff4d9"
               :font-size="layout.font"
               font-weight="575"
+              :opacity="marker.labelOpacity"
               paint-order="stroke fill"
               stroke="#274c3e"
               stroke-linejoin="round"
               stroke-width="3.8"
-              :x="layout.labels[i]![0]"
-              :y="layout.labels[i]![1]"
+              :x="marker.label.x + 3"
+              :y="marker.label.y + marker.label.height - 4"
             >{{ t(day.stopKeys[i]!) }}</text>
+          </g>
+          <g id="group-station" :opacity="view.stationOpacity" :transform="`translate(${station.x} ${station.y})`">
+            <circle
+              fill="#20473d"
+              r="15"
+              stroke="#ffdea6"
+              stroke-width="1.8"
+            />
+            <circle fill="#f4c487" r="10.3" />
+            <g v-if="station.label" id="group-station-caption" :transform="`translate(${station.label.x} ${station.label.y})`">
+              <rect
+                fill="#163c34"
+                height="37"
+                rx="6"
+                stroke="#d7be9211"
+                :width="station.label.width"
+              />
+              <text
+                fill="#ffdfb2"
+                font-size="11.5"
+                font-weight="650"
+                x="9"
+                y="14"
+              >{{ t('landing.together.meeting') }}</text>
+              <text
+                id="group-station-place"
+                fill="#e2e8da"
+                font-size="10.5"
+                font-weight="500"
+                x="9"
+                y="28"
+              >{{ meetingName }}</text>
+            </g>
           </g>
         </g>
       </template>
@@ -259,6 +330,7 @@ onBeforeUnmount(() => dispose?.());
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.label-measure { position: absolute; visibility: hidden; }
 #together-atlas.together-overview {
   position: absolute;
   left: 52%;
@@ -267,7 +339,8 @@ onBeforeUnmount(() => dispose?.());
   height: 54%;
   overflow: visible;
 }
+#group-station-caption { letter-spacing: -.12px; }
 @media (max-width: 850px) {
-  #together-atlas.together-overview { left: 8%; top: 26%; width: 84%; height: 25%; }
+  #together-atlas.together-overview { left: 8%; top: 28.5%; width: 84%; height: 21.5%; }
 }
 </style>
