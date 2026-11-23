@@ -3,6 +3,8 @@ import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
 import brand from './assets/brand-light.svg';
 import LandingDays from './LandingDays.vue';
+import LandingFeed from './LandingFeed.vue';
+import LandingFeedMap from './LandingFeedMap.vue';
 import LandingOffline from './LandingOffline.vue';
 import LandingPlaceCredit from './LandingPlaceCredit.vue';
 import LandingPlaces from './LandingPlaces.vue';
@@ -13,15 +15,17 @@ import LandingTogether from './LandingTogether.vue';
 import { provideLandingMapTransition } from './landing-map-transition';
 import { observeLandingRoute } from './observe-landing-route';
 import { useLandingDayNavigation } from './use-landing-day-navigation';
+import { useLandingFeedTransition } from './use-landing-feed-transition';
 
 const { t } = useI18n();
 const { baseURL } = useRuntimeConfig().app;
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
-const { view, preparationView, offlineView } = provideLandingMapTransition();
+const { view, preparationView, offline, offlineView, scroll, reduced } = provideLandingMapTransition();
 const walker = computed(() => offlineView.value?.walker ?? preparationView.value?.walker ?? view.value?.walker);
 const photoCreditVisible = ref(true);
 const { selectedDay, selectDay, dayHref, returnToDay } = useLandingDayNavigation();
+const feed = useLandingFeedTransition(story, offline, selectedDay, scroll, reduced);
 const place = computed(() => landingPlaces[landingDays[selectedDay.value]!.district]);
 let releaseScene: (() => void) | undefined;
 
@@ -126,13 +130,22 @@ onBeforeUnmount(() => {
     </LandingDays>
     <div
       class="map-scene"
+      :data-feed-credit-in-card="feed?.creditInCard ? '' : undefined"
+      :data-feed-hidden="feed && feed.postOpacity < 0.06 ? '' : undefined"
+      :data-feed-phase="feed?.phase"
       :data-map-ready="preparationView ? '' : undefined"
-      :data-offline-faded="offlineView?.contentOpacity === 0 ? '' : undefined"
+      :data-offline-faded="offlineView?.contentOpacity === 0 || (feed && feed.offlineOpacity < 0.06) ? '' : undefined"
       :data-preparation-faded="preparationView?.contentOpacity === 0 || offlineView?.departureOpacity === 0 ? '' : undefined"
       :data-together-faded="preparationView?.departureOpacity === 0 ? '' : undefined"
       :style="{
+        '--feed-ground-alpha': feed?.groundOpacity,
+        '--feed-ground-edge': feed && feed.groundEdge + '%',
+        '--feed-head-opacity': feed?.headingOpacity,
+        '--feed-post-opacity': feed?.postOpacity,
+        '--feed-shift-x': feed && feed.shiftX + 'px',
+        '--feed-shift-y': feed && feed.shiftY + 'px',
         '--offline-depart-content': offlineView?.departureOpacity,
-        '--offline-enter-content': offlineView?.contentOpacity,
+        '--offline-enter-content': (offlineView?.contentOpacity ?? 1) * (feed?.offlineOpacity ?? 1),
         '--prep-depart-content': preparationView?.departureOpacity,
         '--prep-enter-content': preparationView?.contentOpacity,
         '--prep-intro-clear': preparationView?.introOpacity,
@@ -145,6 +158,9 @@ onBeforeUnmount(() => {
         <LandingTogether :day-index="selectedDay" @photo-credit-visible="photoCreditVisible = $event" />
         <LandingPreparation :day-index="selectedDay" />
         <LandingOffline :day-index="selectedDay" />
+        <LandingFeed :day-index="selectedDay">
+          <LandingFeedMap v-if="feed?.phase !== 'moving'" :day-index="selectedDay" :view="feed" />
+        </LandingFeed>
       </div>
       <svg
         v-if="view && walker"
@@ -156,29 +172,32 @@ onBeforeUnmount(() => {
         :data-walked="view.walked"
       >
         <g id="group-walker" :transform="`translate(${walker[0]} ${walker[1]})`" :visibility="view.walkerVisible ? 'visible' : 'hidden'">
-          <g class="walking-badge">
-            <path
-              d="M0 -4 C-2 -6 -14 -13 -14 -23 A14 14 0 1 1 14 -23 C14 -13 2 -6 0 -4Z"
-              fill="#ffe0ac"
+          <g id="landing-walker-mark">
+            <g class="walking-badge">
+              <path
+                d="M0 -4 C-2 -6 -14 -13 -14 -23 A14 14 0 1 1 14 -23 C14 -13 2 -6 0 -4Z"
+                fill="#ffe0ac"
+                stroke="#fff2d3"
+                stroke-width="1.6"
+              />
+              <text
+                class="material-symbols-rounded"
+                fill="#18473e"
+                font-size="19"
+                text-anchor="middle"
+                y="-17"
+              >&#xe536;</text>
+            </g>
+            <circle
+              fill="#da883d"
+              r="3"
               stroke="#fff2d3"
-              stroke-width="1.6"
+              stroke-width="1.25"
             />
-            <text
-              class="material-symbols-rounded"
-              fill="#18473e"
-              font-size="19"
-              text-anchor="middle"
-              y="-17"
-            >&#xe536;</text>
           </g>
-          <circle
-            fill="#da883d"
-            r="3"
-            stroke="#fff2d3"
-            stroke-width="1.25"
-          />
         </g>
       </svg>
+      <LandingFeedMap v-if="feed?.phase === 'moving'" :day-index="selectedDay" :view="feed" />
       <div id="map-attribution">
         <LandingPlaceCredit :hidden="!photoCreditVisible" :place="place" prefix="thumbnail" />
         <a

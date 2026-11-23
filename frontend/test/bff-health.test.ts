@@ -650,11 +650,21 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(html.match(/<button\b[^>]*id="together-apply"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain('Отправить запрос на участие');
     expect(html).toMatch(/<[^>]+\bid="together-count"[^>]*>0<\//);
     const mapScene = html.slice(html.indexOf('class="map-scene"'), html.indexOf('</main>'));
+    const feed = mapScene.match(/<section\b[^>]*\bid="feed"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    expect(feed.match(/<span\b[^>]*\bid="feed-day-name"[^>]*>(.*?)<\/span>/)?.[1]).toBe(day);
+    expect(feed).toContain('id="feed-map-frame"');
+    expect(feed).toContain('href="#offline-routes"');
+    expect(feed.match(/href="https:\/\/www\.openstreetmap\.org\/copyright"/g)).toHaveLength(1);
+    for (const detail of ['award', 'host']) {
+      const trigger = feed.match(new RegExp(`<button\\b[^>]*\\bid="feed-${detail}-open"[^>]*>`))?.[0];
+      expect(trigger).toContain('disabled');
+      expect(trigger).toContain(`aria-controls="feed-${detail}-dialog"`);
+    }
     const credits = mapScene.match(/<div\b[^>]*id="map-attribution"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     expect(credits).toContain('href="https://commons.wikimedia.org/wiki/File:');
     expect(credits).toContain('href="https://creativecommons.org/licenses/by-sa/');
     expect(credits).toContain('href="https://www.openstreetmap.org/copyright"');
-    expect(mapScene.match(/href="https:\/\/www\.openstreetmap\.org\/copyright"/g)).toHaveLength(1);
+    expect(mapScene.replace(feed, '').match(/href="https:\/\/www\.openstreetmap\.org\/copyright"/g)).toHaveLength(1);
     expect(mapScene.match(/href="https:\/\/commons\.wikimedia\.org\/wiki\/File:/g)).toHaveLength(2);
     expect(html).toContain(`rel="canonical" href="${canonical}"`);
     expect(html).toContain(`property="og:url" content="${canonical}"`);

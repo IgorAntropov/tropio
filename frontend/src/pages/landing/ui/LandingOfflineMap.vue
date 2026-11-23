@@ -77,6 +77,7 @@ onMounted(() => {
         <g id="offline-linework" stroke-linecap="round" stroke-linejoin="round">
           <path
             v-if="view"
+            id="offline-surroundings"
             :d="view.viewportPath + map.coverage"
             fill="#082923"
             fill-rule="evenodd"
@@ -120,6 +121,7 @@ onMounted(() => {
         <use href="#landing-map-ground" />
         <use v-if="view" href="#preparation-linework" :opacity="1 - view.routeOpacity" />
         <use href="#offline-linework" :opacity="view?.overlayOpacity ?? 1" />
+        <use v-if="view" class="feed-departure-shade" href="#offline-surroundings" />
       </g>
       <g id="offline-stops" font-family="Inter,Arial,sans-serif" :opacity="view?.stopsOpacity ?? 1">
         <circle
@@ -136,19 +138,21 @@ onMounted(() => {
           :data-offline-stop="i + 1"
           :transform="marker(point)"
         >
-          <circle
-            :fill="i === map.stops.length - 1 ? '#ffd295' : '#204c3d'"
-            r="8.6"
-            stroke="#ffe4af"
-            stroke-width="1.5"
-          />
-          <text
-            :fill="i === map.stops.length - 1 ? '#163c32' : '#ffeaca'"
-            font-size="10.2"
-            font-weight="700"
-            text-anchor="middle"
-            y="3.5"
-          >{{ i + 1 }}</text>
+          <g :id="'offline-mark-' + (i + 1)">
+            <circle
+              :fill="i === map.stops.length - 1 ? '#ffd295' : '#204c3d'"
+              r="8.6"
+              stroke="#ffe4af"
+              stroke-width="1.5"
+            />
+            <text
+              :fill="i === map.stops.length - 1 ? '#163c32' : '#ffeaca'"
+              font-size="10.2"
+              font-weight="700"
+              text-anchor="middle"
+              y="3.5"
+            >{{ i + 1 }}</text>
+          </g>
         </g>
       </g>
     </svg>
