@@ -429,11 +429,12 @@
 }
 
 .tk-select-panel {
+  --tk-select-max-height: 360px;
   position: absolute;
   z-index: 5;
   top: calc(100% + var(--tk-space-2));
   inset-inline: 0;
-  max-height: min(360px, var(--tk-select-available, 70vh));
+  max-height: min(var(--tk-select-max-height), var(--tk-select-available, 70vh));
   overflow: hidden auto;
   overscroll-behavior: contain;
   padding: var(--tk-space-2);
@@ -467,6 +468,7 @@
 }
 
 .tk-select-option {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--tk-space-2);

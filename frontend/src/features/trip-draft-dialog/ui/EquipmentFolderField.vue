@@ -13,7 +13,7 @@ import type {
   FolderChoice,
 } from '../equipment-library';
 
-const props = defineProps<{ folders: EquipmentFolder[]; level: 'group' | 'subgroup'; panelBoundary: HTMLElement | null; disabled: boolean; confirmedGroup?: boolean }>();
+const props = defineProps<{ folders: EquipmentFolder[]; level: 'group' | 'subgroup'; disabled: boolean; confirmedGroup?: boolean }>();
 const emit = defineEmits<{ editGroup: [] }>();
 const choice = defineModel<FolderChoice>();
 const { t } = useI18n();
@@ -57,7 +57,6 @@ const nameError = computed(() => validEquipmentName(name.value) ? undefined : t(
     :label="t('tripDrafts.gear.' + level)"
     label-hidden
     :options="choices"
-    :panel-boundary="panelBoundary"
   />
   <UiTextField
     v-if="selected[0] === 'new'"

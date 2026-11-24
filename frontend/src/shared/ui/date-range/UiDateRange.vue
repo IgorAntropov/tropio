@@ -408,7 +408,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', pointer));
 .date-range-month > span::first-letter { text-transform: uppercase; }
 .date-range-month :deep(.tk-label) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .date-range-month :deep(.tk-select-trigger) { gap: 6px; padding-inline: var(--tk-space-2); border-color: transparent; background: var(--tk-raised); color: var(--tk-accent); }
-.date-range-month :deep(.tk-select-panel) { inset-inline: auto 0; min-width: 100px; max-height: 230px; }
+.date-range-month :deep(.tk-select-panel) { --tk-select-max-height: 230px; inset-inline: auto 0; min-width: 100px; }
 .date-range-instruction { margin: var(--tk-space-2) 0; color: var(--tk-muted); font-size: var(--tk-text-sm); text-align: center; }
 .date-range-grid { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: center; }
 .date-range-grid th { height: 30px; font-size: var(--tk-text-sm); font-weight: 500; color: var(--tk-muted); }

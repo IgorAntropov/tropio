@@ -30,8 +30,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   pending?: boolean;
   error?: string;
-  panelBoundary?: HTMLElement | null;
-}>(), { placeholder: 'Выбрать', error: undefined, panelBoundary: undefined });
+}>(), { placeholder: 'Выбрать', error: undefined });
 
 const model = defineModel<readonly string[]>({ default: () => [] });
 const id = useId();
@@ -39,6 +38,7 @@ const root = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const panel = ref<HTMLElement>();
 const search = ref<InstanceType<typeof UiSearchField>>();
+const dialog = computed(() => trigger.value?.closest('dialog'));
 const open = ref(false);
 const opensAbove = ref(false);
 const availableHeight = ref<number>();
@@ -61,7 +61,7 @@ function close(returnFocus = false) {
   query.value = '';
   navigatingRadios = false;
   if (returnFocus) {
-    trigger.value?.focus({ preventScroll: !!props.panelBoundary });
+    trigger.value?.focus({ preventScroll: !!dialog.value });
   }
 }
 
@@ -75,55 +75,71 @@ async function toggle() {
   const option = panel.value?.querySelector<HTMLInputElement>('.tk-select-option input:checked:not(:disabled)')
     ?? panel.value?.querySelector<HTMLInputElement>('.tk-select-option input:not(:disabled)');
   const target = search.value ?? option ?? panel.value;
-  if (props.panelBoundary && target instanceof HTMLElement) {
-    target.focus({ preventScroll: true });
-    const label = option?.closest('label');
-    if (label && panel.value) {
-      const offset = label.getBoundingClientRect().top - panel.value.getBoundingClientRect().top;
-      if (offset < 0 || offset + label.offsetHeight > panel.value.clientHeight) {
-        panel.value.scrollTop += offset;
-      }
+  target?.focus({ preventScroll: !!dialog.value });
+  const label = option?.closest('label');
+  const popup = panel.value;
+  if (dialog.value && !search.value && label && popup) {
+    const offset = label.getBoundingClientRect().top - popup.getBoundingClientRect().top;
+    if (offset < 0 || offset + label.offsetHeight > popup.clientHeight) {
+      popup.scrollTop += offset;
     }
-  }
-  else {
-    target?.focus();
   }
 }
 
-watch([open, () => props.panelBoundary], ([active, boundary], _previous, onCleanup) => {
+watch([open, dialog], ([active, modal], _previous, onCleanup) => {
   const button = trigger.value;
   const popup = panel.value;
-  if (!active || !boundary || !button || !popup) {
+  if (!active || !modal || !button || !popup) {
     opensAbove.value = false;
     availableHeight.value = undefined;
     return;
   }
+  const boundaries: HTMLElement[] = [];
+  let layer: HTMLElement = modal;
+  for (let parent = button.parentElement; parent && parent !== modal; parent = parent.parentElement) {
+    if ('showPopover' in parent && parent.matches(':popover-open')) {
+      layer = parent;
+      break;
+    }
+    if (getComputedStyle(parent).overflowY !== 'visible') {
+      boundaries.push(parent);
+    }
+  }
+  boundaries.push(layer);
   const viewport = window.visualViewport;
   const place = () => {
-    const bounds = boundary.getBoundingClientRect();
+    let top = viewport?.offsetTop ?? 0;
+    let bottom = top + (viewport?.height ?? document.documentElement.clientHeight);
+    for (const boundary of boundaries) {
+      const start = boundary.getBoundingClientRect().top + boundary.clientTop;
+      top = Math.max(top, start);
+      bottom = Math.min(bottom, start + boundary.clientHeight);
+    }
     const rect = button.getBoundingClientRect();
-    if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
+    if (rect.bottom <= top || rect.top >= bottom) {
       close();
       return;
     }
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportBottom = viewportTop + (viewport?.height ?? document.documentElement.clientHeight);
-    const gap = parseFloat(getComputedStyle(popup).paddingBlockStart);
-    const below = Math.min(bounds.bottom, viewportBottom) - rect.bottom - gap;
-    const above = rect.top - Math.max(bounds.top, viewportTop) - gap;
-    const naturalHeight = popup.scrollHeight + popup.offsetHeight - popup.clientHeight;
-    opensAbove.value = below < naturalHeight && above > below;
+    const styles = getComputedStyle(popup);
+    const gap = parseFloat(styles.paddingBlockStart);
+    const below = bottom - rect.bottom - 2 * gap;
+    const above = rect.top - top - 2 * gap;
+    const height = Math.min(popup.scrollHeight + popup.offsetHeight - popup.clientHeight, parseFloat(styles.getPropertyValue('--tk-select-max-height')));
+    opensAbove.value = below < height && above > below;
     availableHeight.value = Math.max(0, Math.floor(opensAbove.value ? above : below));
   };
   place();
   const resize = new ResizeObserver(place);
-  resize.observe(boundary);
+  for (const boundary of boundaries) {
+    resize.observe(boundary);
+  }
   resize.observe(button);
   resize.observe(popup);
   const content = new MutationObserver(place);
-  content.observe(boundary, { childList: true, subtree: true, characterData: true });
+  content.observe(layer, { childList: true, subtree: true, characterData: true });
   const events = new AbortController();
   const options = { capture: true, signal: events.signal };
+  window.addEventListener('resize', place, options);
   window.addEventListener('scroll', place, options);
   viewport?.addEventListener('scroll', place, options);
   viewport?.addEventListener('resize', place, options);
@@ -238,7 +254,7 @@ watch(() => props.disabled || props.pending, (blocked) => {
         :disabled="disabled || pending"
         type="button"
         @click="toggle"
-        @mousedown.left="panelBoundary && $event.preventDefault()"
+        @mousedown.left="dialog && $event.preventDefault()"
       >
         <span v-if="showIcons" aria-hidden="true" class="tk-select-icons">
           <span v-for="option in selected" :key="option.value" :title="option.label"><UiIcon v-if="option.icon" :name="option.icon" /></span>

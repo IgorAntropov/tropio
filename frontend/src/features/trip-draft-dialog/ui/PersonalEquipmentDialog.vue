@@ -211,7 +211,6 @@ onBeforeUnmount(() => request.abort());
               :disabled="saving"
               :folders="groups"
               level="group"
-              :panel-boundary="fields"
               @edit-group="editFolderName('group')"
             />
             <button
@@ -227,7 +226,6 @@ onBeforeUnmount(() => request.abort());
               :disabled="saving"
               :folders="subgroups"
               level="subgroup"
-              :panel-boundary="fields"
             />
           </div>
           <details class="personal-gear-icons" :open="iconsInitiallyOpen">
