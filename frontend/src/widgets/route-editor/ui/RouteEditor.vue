@@ -210,7 +210,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         >
           <span aria-hidden="true">←</span>
         </UiBackLink>
-        <div>
+        <div class="editor-title-copy">
           <p v-if="dayLabel || titlePending">
             <UiSkeleton v-if="titlePending" class="editor-day-skeleton" />
             <template v-else>{{ dayLabel }}</template>
@@ -223,6 +223,9 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             <template v-else>{{ title }}</template>
           </h1>
         </div>
+      </div>
+      <div class="editor-mobile-switch">
+        <UiSegmented v-model="view" :label="t('mapScheme')" :options="viewOptions" />
       </div>
       <div class="editor-status-group">
         <UiSkeleton v-if="loading" class="editor-status-skeleton" />
@@ -263,10 +266,6 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     </header>
 
     <EditorIssue v-if="issue && !pendingPoi && !editing" :issue="issue" :sign-in-required="signInRequired" />
-
-    <div class="editor-mobile-switch">
-      <UiSegmented v-model="view" :label="t('mapScheme')" :options="viewOptions" />
-    </div>
 
     <div class="editor-workspace">
       <section

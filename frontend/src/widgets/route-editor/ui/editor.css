@@ -581,16 +581,29 @@ body:has(.route-editor) {
 
 @media (max-width: 767px) {
   .editor-header {
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--tk-space-2);
     min-height: 68px;
-    padding-block: max(12px, env(safe-area-inset-top, 0px)) 8px;
+    padding-block: max(12px, env(safe-area-inset-top, 0px)) var(--tk-space-3);
   }
 
   .editor-page-title {
+    grid-column: 1 / -1;
     gap: var(--tk-space-2);
   }
 
+  .editor-title-copy {
+    flex: 1;
+    min-width: 0;
+  }
+
   .editor-page-title h1 {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     font-size: 1.2rem;
   }
 
@@ -598,25 +611,38 @@ body:has(.route-editor) {
     font-size: .6875rem;
   }
 
+  .editor-status-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(calc(var(--tk-target) + 2 * var(--tk-space-1) + 2px), auto);
+    justify-items: end;
+    max-width: none;
+    gap: 0 var(--tk-space-1);
+  }
+
   .editor-status-group .tk-status {
     min-height: 26px;
+    overflow-wrap: anywhere;
   }
 
   .editor-status-skeleton {
     block-size: 26px;
   }
 
+  .editor-clear {
+    grid-area: 1 / 2;
+  }
+
   .editor-status-action {
-    min-height: 44px;
+    grid-column: 1 / -1;
+    min-height: var(--tk-target);
     padding: 2px 4px;
     font-size: .75rem;
+    overflow-wrap: anywhere;
   }
 
   .editor-mobile-switch {
     display: flex;
-    flex: none;
-    justify-content: center;
-    margin-bottom: 9px;
   }
 
   .editor-workspace {
@@ -676,6 +702,13 @@ body:has(.route-editor) {
 
   .editor-compare-inactive {
     display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .editor-mobile-switch .tk-segment > span {
+    padding-inline: var(--tk-space-2);
+    font-size: var(--tk-text-sm);
   }
 }
 
