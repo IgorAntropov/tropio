@@ -6,6 +6,7 @@ export type MapPoint = {
   position: MapPosition;
   label?: string;
   number?: number;
+  routeGroup?: number;
 };
 
 export type MapPoi = MapPoint;
@@ -26,6 +27,7 @@ export type MapTrack = {
   coordinates: MapCoordinate[];
   transportMode?: 'car' | 'bicycle' | 'foot';
   dashed?: boolean;
+  routeGroup?: number;
 };
 
 export type MapSelection = { kind: 'point' | 'track' | 'poi'; id: string };

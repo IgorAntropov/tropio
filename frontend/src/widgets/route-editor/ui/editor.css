@@ -56,12 +56,28 @@ body:has(.route-editor) {
   overflow-wrap: anywhere;
 }
 
+.editor-day-skeleton, .editor-summary-skeleton {
+  block-size: 1lh;
+  inline-size: 5rem;
+}
+
+.editor-title-skeleton {
+  block-size: 1lh;
+  inline-size: min(11rem, 34vw);
+}
+
 .editor-status-group {
   flex: none;
   max-width: 48%;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--tk-space-1) var(--tk-space-2);
+}
+
+.editor-status-skeleton {
+  block-size: 30px;
+  inline-size: min(6rem, 20vw);
+  border-radius: 999px;
 }
 
 .editor-status-action {
@@ -97,11 +113,32 @@ body:has(.route-editor) {
 }
 
 .editor-workspace {
+  position: relative;
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr) clamp(278px, 29vw, 394px);
   gap: clamp(12px, 1.8vw, 24px);
   min-block-size: 220px;
+}
+
+.editor-unavailable {
+  position: absolute;
+  z-index: 2;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-2);
+  max-inline-size: calc(100% - 2rem);
+  padding: var(--tk-space-4);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius-panel);
+  background: var(--tk-surface);
+}
+
+.editor-unavailable p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .editor-map, .editor-scheme {
@@ -302,6 +339,51 @@ body:has(.route-editor) {
   overscroll-behavior: contain;
 }
 
+.editor-scheme-body[data-scroll-pending="true"] {
+  overflow: hidden;
+}
+
+.editor-scheme-skeleton {
+  padding: 12px 9px 16px;
+}
+
+.editor-scheme-skeleton-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-block-size: 58px;
+  padding: 8px 11px;
+}
+
+.editor-scheme-skeleton-icon {
+  block-size: 32px;
+  border-radius: 50%;
+}
+
+.editor-scheme-skeleton-copy {
+  display: grid;
+  gap: 5px;
+  font-size: var(--tk-text-sm);
+}
+
+.editor-scheme-skeleton-copy :first-child {
+  inline-size: 55%;
+}
+
+.editor-scheme-skeleton-copy :last-child {
+  inline-size: 72%;
+  block-size: .8em;
+}
+
+.editor-scheme-skeleton-row:nth-child(even) .editor-scheme-skeleton-copy :first-child {
+  inline-size: 40%;
+}
+
+.editor-scheme-skeleton-row:nth-child(even) .editor-scheme-skeleton-copy :last-child {
+  inline-size: 60%;
+}
+
 .editor-scheme-empty {
   display: grid;
   justify-items: start;
@@ -422,7 +504,9 @@ body:has(.route-editor) {
 .editor-compare-version .route-scheme {
   max-height: 44dvh;
   overflow: auto;
-  padding: 8px 0;
+  --route-scheme-padding-start: 8px;
+  --route-scheme-padding-end: 8px;
+  --route-scheme-padding-inline: 0px;
   scrollbar-gutter: stable;
 }
 
@@ -516,6 +600,10 @@ body:has(.route-editor) {
 
   .editor-status-group .tk-status {
     min-height: 26px;
+  }
+
+  .editor-status-skeleton {
+    block-size: 26px;
   }
 
   .editor-status-action {

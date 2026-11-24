@@ -9,7 +9,7 @@ definePageMeta({
   layout: 'workspace',
   middleware: 'workspace',
   workspaceImmersive: true,
-  key: route => route.path,
+  key: route => String(route.params.tripId),
   validate: route => isResourceId(route.params.tripId) && isResourceId(route.params.dayId),
 });
 

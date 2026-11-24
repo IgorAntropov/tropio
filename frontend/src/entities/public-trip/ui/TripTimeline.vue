@@ -4,7 +4,10 @@ import {
   useId,
 } from 'vue';
 import type { PublicTrip } from '@fsd/shared/api';
-import { RouteScheme } from '@fsd/shared/ui/route-scheme';
+import {
+  RouteScheme,
+  routeSchemeWindowLimit,
+} from '@fsd/shared/ui/route-scheme';
 import type { SchemeSelection } from '@fsd/shared/ui/route-scheme';
 import { routeScheme } from '../trip-route';
 
@@ -77,6 +80,7 @@ function toggle(position: number) {
           <div>
             <p v-if="item.description" class="trip-day-description">{{ item.description }}</p>
             <RouteScheme
+              v-if="day === item.position || item.points.length + item.tracks.length <= routeSchemeWindowLimit"
               interactive
               :label="t('catalog.routeScheme')"
               :points="item.points"

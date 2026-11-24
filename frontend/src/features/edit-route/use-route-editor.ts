@@ -46,7 +46,7 @@ type RouteResult = Promise<ReadableRouteDraft>;
 type RetryAction = () => Promise<void>;
 type History = { previous: (string | null)[]; next: (string | null)[] };
 
-export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: () => Promise<string>) {
+export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: (signal: AbortSignal) => Promise<string>) {
   const saved = shallowRef<ReadableRouteDraft | null>(null);
   const working = shallowRef<WorkingRoute>(emptyRoute);
   const mode = ref<EditMode>('view');
@@ -70,7 +70,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   const comparisonError = ref<string | null>(null);
   let compareRequest: AbortController | null = null;
   let checkpoint: { route: WorkingRoute; changed: boolean; status: Status } | null = null;
-  let alive = true;
+  let routeRequest = new AbortController();
 
   const visible = computed(() => reviewingLocal.value && localVersion.value ? localVersion.value : working.value);
   const draft = computed(() => ({
@@ -109,9 +109,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       }
     : null);
 
-  function resetDraft(route: RouteDraft) {
-    readonlyRoute.value = route.availability === 'geometry_restricted';
-    saved.value = route.availability === 'available' ? route : null;
+  function resetDraft(route: RouteDraft | null) {
+    readonlyRoute.value = route?.availability === 'geometry_restricted';
+    saved.value = route?.availability === 'available' ? route : null;
     working.value = saved.value ? fromServer(saved.value) : emptyRoute;
     changed.value = false;
     signInRequired.value = false;
@@ -148,9 +148,6 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   function runFailure(error: unknown, retry?: RetryAction) {
-    if (!alive) {
-      return;
-    }
     const code = editorProblemCode(error);
     signInRequired.value = code === 'SESSION_REQUIRED';
     issue.value = describeEditorError(error);
@@ -184,9 +181,6 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   function applySaved(route: ReadableRouteDraft, revisionHistory: History) {
-    if (!alive) {
-      return;
-    }
     saved.value = route;
     working.value = fromServer(route);
     status.value = 'saved';
@@ -205,7 +199,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  async function requestWithSession<T>(send: (token: string) => Promise<T>): Promise<T> {
+  async function requestWithSession<T>(send: (token: string) => Promise<T>, signal = routeRequest.signal): Promise<T> {
+    signal.throwIfAborted();
     try {
       return await send(csrf());
     }
@@ -213,34 +208,46 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       if (editorProblemCode(error) !== 'CSRF_REJECTED' || !refreshCsrf) {
         throw error;
       }
-      return await send(await refreshCsrf());
+      signal.throwIfAborted();
+      const token = await refreshCsrf(signal);
+      signal.throwIfAborted();
+      return await send(token);
     }
   }
 
-  async function execute(command: () => RouteResult, finish: (route: ReadableRouteDraft) => void) {
+  async function execute(command: (signal: AbortSignal) => RouteResult, finish: (route: ReadableRouteDraft) => void) {
+    const { signal } = routeRequest;
     const run = async () => {
       busy.value = true;
       status.value = 'saving';
       issue.value = null;
       retryAction.value = null;
       try {
-        finish(await command());
+        const result = await command(signal);
+        if (!signal.aborted) {
+          finish(result);
+        }
       }
       catch (error) {
-        runFailure(error, run);
+        if (!signal.aborted) {
+          runFailure(error, run);
+        }
       }
       finally {
-        busy.value = false;
+        if (!signal.aborted) {
+          busy.value = false;
+        }
       }
     };
     await run();
   }
 
   async function save(next: WorkingRoute) {
+    const id = routeId();
     const value = toReplaceCommand(next, saved.value);
     const key = crypto.randomUUID();
     const previous = [...history.value.previous, saved.value?.route_revision_id ?? null];
-    await execute(() => requestWithSession(token => editorApi.replaceRoute(routeId(), value, { csrf: token, key })),
+    await execute(signal => requestWithSession(token => editorApi.replaceRoute(id, value, { csrf: token, key, signal }), signal),
       route => applySaved(route, { previous, next: [] }));
   }
 
@@ -269,6 +276,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
 
+    const { signal } = routeRequest;
     busy.value = true;
     status.value = 'saving';
     issue.value = null;
@@ -281,8 +289,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
         to,
         build_mode: 'automatic',
         transport_mode: track.transport_mode,
-      }, { csrf: token }));
-      if (!alive) {
+      }, { csrf: token, signal }), signal);
+      if (signal.aborted) {
         return;
       }
       signInRequired.value = false;
@@ -301,10 +309,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       status.value = 'idle';
     }
     catch (error) {
-      runFailure(error, () => advance(plan));
+      if (!signal.aborted) {
+        runFailure(error, () => advance(plan));
+      }
     }
     finally {
-      busy.value = false;
+      if (!signal.aborted) {
+        busy.value = false;
+      }
     }
   }
 
@@ -387,15 +399,17 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
     const key = crypto.randomUUID();
+    const { signal } = routeRequest;
     changed.value = true;
     const pending = { route_id: routeId(), route_revision_id: revision, split_position: position };
     let splitRevision: string | undefined;
-    await execute(async () => {
+    await execute(async (signal) => {
       if (!splitRevision) {
-        const result = await requestWithSession(token => editorApi.splitTrack(trackId, pending, { csrf: token, key }));
+        const result = await requestWithSession(token => editorApi.splitTrack(trackId, pending, { csrf: token, key, signal }), signal);
         splitRevision = result.route_revision_id;
       }
-      const response = await editorApi.getRoute(routeId());
+      signal.throwIfAborted();
+      const response = await editorApi.getRoute(pending.route_id, signal);
       if (response.availability !== 'available') {
         throw new EditorResponseError(422, { code: 'ROUTE_GEOMETRY_RESTRICTED' });
       }
@@ -407,7 +421,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
         issue.value = 'Маршрут обновился после деления. Открыта актуальная версия.';
       }
     });
-    if (status.value === 'error' && !retryAction.value && !splitRevision) {
+    if (!signal.aborted && status.value === 'error' && !retryAction.value && !splitRevision) {
       changed.value = false;
     }
   }
@@ -422,11 +436,12 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
     const current = saved.value?.route_revision_id ?? null;
+    const id = routeId();
     const key = crypto.randomUUID();
     changed.value = true;
-    await execute(() => requestWithSession(token => target === null
-      ? editorApi.replaceRoute(routeId(), toReplaceCommand(emptyRoute, saved.value), { csrf: token, key })
-      : editorApi.restoreRoute(routeId(), { route_revision_id: current, target_revision_id: target }, { csrf: token, key })),
+    await execute(signal => requestWithSession(token => target === null
+      ? editorApi.replaceRoute(id, toReplaceCommand(emptyRoute, saved.value), { csrf: token, key, signal })
+      : editorApi.restoreRoute(id, { route_revision_id: current, target_revision_id: target }, { csrf: token, key, signal }), signal),
     route => applySaved(route, direction === 'undo'
       ? { previous: previous.slice(0, -1), next: [...next, current] }
       : { previous: [...previous, current], next: next.slice(0, -1) }));
@@ -551,8 +566,25 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   function dispose() {
-    alive = false;
+    routeRequest.abort();
     compareRequest?.abort();
+  }
+
+  function resetRoute() {
+    dispose();
+    routeRequest = new AbortController();
+    compareRequest = null;
+    newHead = null;
+    serverVersion.value = null;
+    localVersion.value = null;
+    reviewingLocal.value = false;
+    comparison.value = 'idle';
+    comparisonError.value = null;
+    history.value = { previous: [], next: [] };
+    busy.value = false;
+    buildMode.value = 'automatic';
+    transportMode.value = 'car';
+    resetDraft(null);
   }
 
   return {
@@ -576,6 +608,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     preview: stagedPreview,
     conflict,
     resetDraft,
+    resetRoute,
     add,
     select,
     setMode,

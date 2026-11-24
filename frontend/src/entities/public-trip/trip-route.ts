@@ -29,6 +29,7 @@ export function routeScheme(day: Day) {
     if (!index) {
       points.push({
         id: day.position + ':point:0',
+        routeGroup: day.position,
         stop: 'start',
         label: leg?.start_name ?? undefined,
         position: { lon: first[0], lat: first[1] },
@@ -36,6 +37,7 @@ export function routeScheme(day: Day) {
     }
     tracks.push({
       id: day.position + ':track:' + index,
+      routeGroup: day.position,
       name: leg?.name ?? undefined,
       coordinates,
       transportMode: leg?.transport_mode,
@@ -43,6 +45,7 @@ export function routeScheme(day: Day) {
     });
     points.push({
       id: day.position + ':point:' + (index + 1),
+      routeGroup: day.position,
       stop: index === day.lines.length - 1 ? 'finish' : 'stop',
       label: leg?.end_name ?? undefined,
       position: { lon: last[0], lat: last[1] },

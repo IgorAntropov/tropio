@@ -9,6 +9,7 @@ import {
   UiBackLink,
   UiSegmented,
   UiSelect,
+  UiSkeleton,
   UiStatus,
 } from '@fsd/shared/ui/kit';
 import { UiIcon } from '@fsd/shared/ui/icon';
@@ -198,6 +199,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 
 <template>
   <main class="workspace-frame route-editor" data-scroll-region="route-editor" :data-view="view">
+    <span class="tk-sr-only" role="status">{{ loading ? t('loading') : '' }}</span>
     <header class="editor-header">
       <div class="editor-page-title">
         <UiBackLink
@@ -209,12 +211,22 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           <span aria-hidden="true">←</span>
         </UiBackLink>
         <div>
-          <p>{{ dayLabel }}</p>
-          <h1>{{ title }}</h1>
+          <p v-if="dayLabel || titlePending">
+            <UiSkeleton v-if="titlePending" class="editor-day-skeleton" />
+            <template v-else>{{ dayLabel }}</template>
+          </p>
+          <h1>
+            <template v-if="titlePending">
+              <span class="tk-sr-only">{{ title }}</span>
+              <UiSkeleton class="editor-title-skeleton" />
+            </template>
+            <template v-else>{{ title }}</template>
+          </h1>
         </div>
       </div>
       <div class="editor-status-group">
-        <UiStatus :tone="viewingLocal ? 'warning' : statusTones[status]">{{ t(viewingLocal ? 'local' : status) }}</UiStatus>
+        <UiSkeleton v-if="loading" class="editor-status-skeleton" />
+        <UiStatus v-else-if="!$slots.unavailable" :tone="viewingLocal ? 'warning' : statusTones[status]">{{ t(viewingLocal ? 'local' : status) }}</UiStatus>
         <button
           v-if="viewingLocal"
           class="tk-button tk-button-text editor-status-action"
@@ -264,9 +276,9 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :data-mode="mode"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
-        <div v-if="loading || help" class="editor-map-hint">
-          <UiStatus v-if="loading || (busy && status !== 'saving' && mode === 'draw')" tone="pending">
-            {{ loading ? t('loading') : help }}
+        <div v-if="!loading && help" class="editor-map-hint">
+          <UiStatus v-if="busy && status !== 'saving' && mode === 'draw'" tone="pending">
+            {{ help }}
           </UiStatus>
           <p v-else>{{ help }}</p>
         </div>
@@ -327,14 +339,17 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         <header class="editor-scheme-heading">
           <div>
             <h2>{{ t('route') }}</h2>
-            <p>
-              <b>{{ distanceLabel(routeDistance(draft.tracks)) }}</b>
-              <template v-if="draft.trip_type"> · {{ t(draft.trip_type) }}</template>
+            <p v-if="loading || !$slots.unavailable">
+              <UiSkeleton v-if="loading" class="editor-summary-skeleton" />
+              <template v-else>
+                <b>{{ distanceLabel(routeDistance(draft.tracks)) }}</b>
+                <template v-if="draft.trip_type"> · {{ t(draft.trip_type) }}</template>
+              </template>
             </p>
           </div>
           <nav v-if="otherDays && otherDays.length > 1 && dayIndex >= 0" :aria-label="t('dayNavigation')">
             <NuxtLink
-              v-if="otherDays[dayIndex - 1]"
+              v-if="!loading && otherDays[dayIndex - 1]"
               :aria-label="`${t('previousDay')} · ${otherDays[dayIndex - 1]!.label}`"
               class="tk-button tk-icon-button"
               :to="otherDays[dayIndex - 1]!.to"
@@ -347,7 +362,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
               type="button"
             >‹</button>
             <NuxtLink
-              v-if="otherDays[dayIndex + 1]"
+              v-if="!loading && otherDays[dayIndex + 1]"
               :aria-label="`${t('openDay')} · ${otherDays[dayIndex + 1]!.label}`"
               class="tk-button tk-icon-button"
               :to="otherDays[dayIndex + 1]!.to"
@@ -362,9 +377,17 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </nav>
         </header>
         <div class="editor-scheme-body" :data-scroll-pending="loading" data-scroll-region="route-scheme">
-          <p v-if="loading" class="editor-scheme-empty">{{ t('loading') }}</p>
+          <div v-if="loading" aria-hidden="true" class="editor-scheme-skeleton">
+            <div v-for="row in 12" :key="row" class="editor-scheme-skeleton-row">
+              <UiSkeleton class="editor-scheme-skeleton-icon" />
+              <div class="editor-scheme-skeleton-copy">
+                <UiSkeleton />
+                <UiSkeleton />
+              </div>
+            </div>
+          </div>
           <EditorTimeline
-            v-else-if="draft.points.length"
+            v-else-if="!$slots.unavailable && draft.points.length"
             :draft="draft"
             interactive
             :read-only="readOnly"
@@ -372,7 +395,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :view="view"
             @select="selectFromTimeline"
           />
-          <div v-else class="editor-scheme-empty">
+          <div v-else-if="!$slots.unavailable" class="editor-scheme-empty">
             <span aria-hidden="true" class="editor-scheme-empty-icon"><UiIcon name="routeCombined" /></span>
             <h3>{{ t(readOnly ? 'readonlyEmpty' : 'empty') }}</h3>
             <p v-if="!readOnly">{{ t('emptyHelp') }}</p>
@@ -385,6 +408,9 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
         </div>
       </aside>
+      <section v-if="!loading && $slots.unavailable" class="editor-unavailable">
+        <slot name="unavailable" />
+      </section>
     </div>
 
     <EditorConflict

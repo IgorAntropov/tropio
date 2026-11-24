@@ -7,15 +7,25 @@ import {
   ScaleControl,
 } from 'maplibre-gl';
 import type {
+  FilterSpecification,
   GeoJSONSource,
   LineLayerSpecification,
   MapMouseEvent,
+  MapSourceDataEvent,
   StyleSpecification,
 } from 'maplibre-gl';
 import {
   type ClusterLabels,
   PointClusters,
 } from './point-clusters';
+import {
+  type BoundedTrack,
+  boundTrack,
+  coordinateBounds,
+  nearestTrack,
+  trackRuns,
+  visibleRoutePoints,
+} from './route-overview';
 import { TripFlightCamera } from './trip-flight';
 import {
   continuousTrack,
@@ -46,11 +56,22 @@ type MapEvents = {
 };
 
 type MarkerRecord = { marker: Marker; button: HTMLButtonElement; label?: HTMLElement; feature: MapPoint; selection: MapSelection };
+type RouteLayers = { source: GeoJSONSource; layers: string[] };
+type RouteFeature = Extract<Parameters<GeoJSONSource['setData']>[0], { type: 'FeatureCollection' }>['features'][number];
 
 const layerPrefix = 'tropio-editor-';
 const linesSource = layerPrefix + 'tracks';
+const highlightSource = layerPrefix + 'highlight';
 const hintsSource = layerPrefix + 'hint';
+const pointsSource = layerPrefix + 'points';
+const pointsLayer = layerPrefix + 'route-points';
+const pointHitLayer = layerPrefix + 'point-hit';
 const hitLayer = layerPrefix + 'track-hit';
+const overviewHitLayer = layerPrefix + 'overview-hit';
+const selectedLayer = layerPrefix + 'selected';
+const trackLayers = [layerPrefix + 'track-casing', layerPrefix + 'track', layerPrefix + 'dashed', hitLayer, overviewHitLayer];
+const trackHitWidth = 25;
+const domPointLimit = 100;
 
 const ordinal = new Intl.NumberFormat('ru-RU');
 
@@ -66,7 +87,7 @@ function collection<T>(features: T[]) {
   return { type: 'FeatureCollection' as const, features };
 }
 
-function line(coordinates: MapCoordinate[], properties: Record<string, string | boolean>) {
+function line(coordinates: MapCoordinate[], properties: Record<string, string | boolean | number>) {
   return {
     type: 'Feature' as const,
     geometry: { type: 'LineString' as const, coordinates },
@@ -80,6 +101,10 @@ function point(position: MapPosition, kind: string) {
     geometry: { type: 'Point' as const, coordinates: coords(position) },
     properties: { kind },
   };
+}
+
+function usesPointLayer(scene: MapScene) {
+  return !scene.tripMarkers && !scene.clusterPoints && scene.points.length > domPointLimit;
 }
 
 function sameSelection(left: MapSelection | undefined | null, right: MapSelection) {
@@ -173,6 +198,15 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private readonly map: Map;
   private readonly basemap: StyleSpecification;
   private readonly markers = new globalThis.Map<string, MarkerRecord>();
+  private layerPoints = new globalThis.Map<string, MapPoint>();
+  private visiblePointIds = new Set<string>();
+  private pointGeneration = 0;
+  private readonly overviewTracks = new globalThis.Map<number, BoundedTrack[]>();
+  private readonly exactTracks = new globalThis.Map<string, BoundedTrack>();
+  private readonly pendingRouteLayers = new globalThis.Map<string, RouteLayers>();
+  private trackGeneration = 0;
+  private highlightedTrack?: { id: string; coordinates: MapCoordinate[] };
+  private highlightGeneration = 0;
   private scene: MapScene = {
     points: [],
     tracks: [],
@@ -183,6 +217,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private clusters?: PointClusters;
   private readonly flight: TripFlightCamera;
   private styleUrl?: string;
+  private hoveredPoint: string | null = null;
   private hoveredTrack: string | null = null;
 
   constructor(
@@ -219,12 +254,20 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if (options.clusterLabels) {
       this.clusters = new PointClusters(this.map, options.clusterLabels, () => this.syncMarkers());
     }
-    this.map.on('moveend', this.positionLabels);
+    this.map.on('moveend', () => {
+      this.positionLabels();
+      if (this.map.getPitch()) {
+        this.updatePointVisibility();
+      }
+    });
     this.map.on('resize', this.positionLabels);
+    this.map.on('zoomend', () => this.updatePointVisibility());
+    this.map.on('pitchend', () => this.updatePointVisibility());
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     this.map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
     this.map.on('styledata', this.prepareStyle);
+    this.map.on('sourcedata', this.showRouteLayers);
     this.map.on('error', this.fallbackStyle);
     this.map.on('click', this.handleClick);
     this.map.on('mousemove', this.handleMove);
@@ -260,18 +303,21 @@ export class MapLibreRenderer implements MapRendererAdapter {
       return;
     }
     this.clusters?.install();
+    this.pendingRouteLayers.clear();
     this.map.addSource(linesSource, { type: 'geojson', data: collection([]) });
+    this.map.addSource(highlightSource, { type: 'geojson', data: collection([]), tolerance: 0 });
+    this.highlightedTrack = undefined;
     this.map.addSource(hintsSource, { type: 'geojson', data: collection([]) });
+    this.map.addSource(pointsSource, { type: 'geojson', data: collection([]), promoteId: 'id' });
     const transport: NonNullable<LineLayerSpecification['paint']>['line-color'] = [
       'match', ['get', 'transport'], 'bicycle', '#146b6e', 'foot', '#7957a0', '#a54b25',
     ];
     const layout = { 'line-cap': 'round', 'line-join': 'round' } as const;
     this.map.addLayer({
-      id: layerPrefix + 'selected',
+      id: selectedLayer,
       type: 'line',
-      source: linesSource,
-      layout,
-      filter: ['==', ['get', 'id'], ''],
+      source: highlightSource,
+      layout: { ...layout, visibility: 'none' },
       paint: { 'line-color': '#1e575a', 'line-opacity': 0.30, 'line-width': 15 },
     });
     this.map.addLayer({
@@ -302,7 +348,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
       type: 'line',
       source: linesSource,
       layout,
-      paint: { 'line-color': '#fff', 'line-width': 25, 'line-opacity': 0 },
+      paint: { 'line-color': '#fff', 'line-width': trackHitWidth, 'line-opacity': 0 },
+    });
+    this.map.addLayer({
+      id: overviewHitLayer,
+      type: 'line',
+      source: linesSource,
+      layout,
+      paint: { 'line-color': '#fff', 'line-width': trackHitWidth, 'line-opacity': 0 },
     });
     this.map.addLayer({
       id: layerPrefix + 'proposal',
@@ -324,9 +377,30 @@ export class MapLibreRenderer implements MapRendererAdapter {
         'circle-stroke-width': 2.5,
       },
     });
+    this.map.addLayer({
+      id: pointsLayer,
+      type: 'circle',
+      source: pointsSource,
+      paint: {
+        'circle-color': '#9c4824',
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3, 14, 6, 17, 10],
+        'circle-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0, 1],
+        'circle-stroke-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0, 1],
+        'circle-stroke-color': ['case', ['boolean', ['feature-state', 'hovered'], false], '#104f52', '#fffdf6'],
+        'circle-stroke-width': ['case', ['boolean', ['feature-state', 'hovered'], false], 3, 1.5],
+      },
+    });
+    this.map.addLayer({
+      id: pointHitLayer,
+      type: 'circle',
+      source: pointsSource,
+      paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 7, 14, 11, 17, 13], 'circle-opacity': 0 },
+    });
     this.updateTracks();
+    this.updatePoints();
     this.updateHint();
     this.updateHighlight();
+    this.updateCursor();
     this.map.once('idle', this.events.ready);
   };
 
@@ -344,13 +418,26 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if (scene.clusterPoints !== previous.clusterPoints || (scene.clusterPoints && scene.points !== previous.points)) {
       this.clusters?.setPoints(scene.clusterPoints ? scene.points : []);
     }
-    if (scene.tracks !== previous.tracks) {
+    const layered = usesPointLayer(scene);
+    const changedPointLayer = layered !== usesPointLayer(previous);
+    const changedTracks = scene.tracks !== previous.tracks || (changedPointLayer && scene.tracks.length > 1);
+    if (changedTracks) {
+      this.hoveredTrack = null;
       this.updateTracks();
+    }
+    if (changedPointLayer || (layered && scene.points !== previous.points)) {
+      this.updatePoints();
+    }
+    else if (layered && scene.selection !== previous.selection) {
+      this.updatePointSelection(previous.selection);
+      if (scene.selection?.kind === 'point' || previous.selection?.kind === 'point') {
+        this.updatePointVisibility();
+      }
     }
     if (scene.hint !== previous.hint) {
       this.updateHint();
     }
-    if (scene.selection !== previous.selection) {
+    if (changedTracks || scene.selection !== previous.selection) {
       this.updateHighlight();
     }
     this.syncMarkers();
@@ -358,17 +445,140 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   private updateTracks(): void {
-    const lines = this.scene.tracks
-      .filter(track => track.coordinates.length >= 2)
-      .map(track => line(this.map.getRenderWorldCopies() ? continuousTrack(track.coordinates) : track.coordinates, {
-        id: track.id,
-        transport: track.transportMode ?? '',
-        dashed: track.dashed ?? false,
-      }));
-    this.map.getSource<GeoJSONSource>(linesSource)?.setData(collection(lines));
+    const source = this.map.getSource<GeoJSONSource>(linesSource);
+    if (!source) {
+      return;
+    }
+    const generation = ++this.trackGeneration;
+    const current: FilterSpecification = ['==', ['get', 'generation'], generation];
+    const displayed: FilterSpecification = ['==', ['get', 'display'], true];
+    this.map.setFilter(layerPrefix + 'track-casing', ['all', current, displayed]);
+    this.map.setFilter(layerPrefix + 'track', ['all', current, displayed, ['==', ['get', 'dashed'], false]]);
+    this.map.setFilter(layerPrefix + 'dashed', ['all', current, displayed, ['==', ['get', 'dashed'], true]]);
+    this.map.setFilter(hitLayer, ['all', current, ['has', 'id']]);
+    this.map.setFilter(overviewHitLayer, ['all', current, ['has', 'overview']]);
+
+    this.overviewTracks.clear();
+    this.exactTracks.clear();
+    const runs = trackRuns(this.scene.tracks, usesPointLayer(this.scene));
+    const worldCopies = this.map.getRenderWorldCopies();
+    const lines = runs.flatMap((run, index) => {
+      const display = run.tracks.length === 1;
+      const style = { transport: run.tracks[0]?.transportMode ?? '', dashed: run.tracks[0]?.dashed ?? false, generation };
+      const exact = run.tracks.map((track) => {
+        const coordinates = worldCopies ? continuousTrack(track.coordinates) : track.coordinates;
+        this.exactTracks.set(track.id, boundTrack(coordinates === track.coordinates ? track : { ...track, coordinates }));
+        return line(coordinates, { ...style, id: track.id, display });
+      });
+      if (!display) {
+        const overview = worldCopies ? continuousTrack(run.coordinates) : run.coordinates;
+        let start = 0;
+        const originals = worldCopies
+          ? run.tracks.map((track) => {
+              const end = start + track.coordinates.length;
+              const coordinates = overview.slice(start, end);
+              start = end - 1;
+              return boundTrack({ ...track, coordinates });
+            })
+          : run.tracks.map(track => this.exactTracks.get(track.id)!);
+        this.overviewTracks.set(index, originals);
+        exact.push(line(overview, { ...style, overview: index, display: true }));
+      }
+      return exact;
+    });
+    this.setRouteData(source, trackLayers, lines);
+  }
+
+  private setRouteData(source: GeoJSONSource, layers: string[], features: RouteFeature[]): void {
+    const firstLayer = layers[0]!;
+    const hidden = this.map.getLayoutProperty(firstLayer, 'visibility') === 'none';
+    if (!features.length && !hidden) {
+      for (const layer of layers) {
+        this.map.setLayoutProperty(layer, 'visibility', 'none');
+      }
+    }
+    if (features.length && hidden) {
+      this.pendingRouteLayers.set(source.id, { source, layers });
+    }
+    else {
+      this.pendingRouteLayers.delete(source.id);
+    }
+    source.setData(collection(features));
+  }
+
+  private showRouteLayers = (event: MapSourceDataEvent): void => {
+    const pending = this.pendingRouteLayers.get(event.sourceId);
+    if (event.sourceDataType !== 'content' || !pending || !pending.source.loaded()
+      || this.map.getSource(event.sourceId) !== pending.source) {
+      return;
+    }
+    this.pendingRouteLayers.delete(event.sourceId);
+    for (const layer of pending.layers) {
+      this.map.setLayoutProperty(layer, 'visibility', 'visible');
+    }
+  };
+
+  private updatePoints(): void {
+    const points = usesPointLayer(this.scene) ? this.scene.points : [];
+    this.layerPoints = new globalThis.Map(points.map(point => [point.id, point]));
+    this.hoveredPoint = null;
+
+    const source = this.map.getSource<GeoJSONSource>(pointsSource);
+    if (!source) {
+      return;
+    }
+    const generation = ++this.pointGeneration;
+    this.updatePointVisibility(true);
+    this.map.removeFeatureState({ source: pointsSource });
+    this.setRouteData(source, [pointsLayer, pointHitLayer], points.map(point => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: coords(point.position) },
+      properties: { id: point.id, generation },
+    })));
+    this.updatePointSelection();
+  }
+
+  private updatePointVisibility(rebuild = false): void {
+    if (!this.map.getSource(pointsSource)) {
+      return;
+    }
+    const selected = this.scene.selection;
+    const visible = visibleRoutePoints(Array.from(this.layerPoints.values()), selected?.kind === 'point' ? selected.id : undefined,
+      point => this.map.project(coords(point.position)));
+    if (!rebuild && visible.size === this.visiblePointIds.size && [...visible].every(id => this.visiblePointIds.has(id))) {
+      return;
+    }
+    this.visiblePointIds = visible;
+    const generation: FilterSpecification = ['==', ['get', 'generation'], this.pointGeneration];
+    const filter: FilterSpecification = visible.size === this.layerPoints.size
+      ? generation
+      : ['all', generation, ['match', ['get', 'id'], [...visible], true, false]];
+    this.map.setFilter(pointsLayer, filter);
+    this.map.setFilter(pointHitLayer, filter);
+    if (this.hoveredPoint && !visible.has(this.hoveredPoint)) {
+      this.updatePointHover(null);
+      this.updateCursor();
+    }
+  }
+
+  private updatePointSelection(previous?: MapSelection | null): void {
+    if (!this.map.getSource(pointsSource)) {
+      return;
+    }
+    const selected = this.scene.selection;
+    if (previous?.kind === 'point' && this.layerPoints.has(previous.id)) {
+      this.map.removeFeatureState({ source: pointsSource, id: previous.id }, 'selected');
+    }
+    if (selected?.kind === 'point' && this.layerPoints.has(selected.id)) {
+      this.map.setFeatureState({ source: pointsSource, id: selected.id }, { selected: true });
+    }
   }
 
   private updateHint(): void {
+    const source = this.map.getSource<GeoJSONSource>(hintsSource);
+    if (!source) {
+      return;
+    }
     const hint = this.scene.hint;
     const features = [];
     if (hint) {
@@ -383,26 +593,83 @@ export class MapLibreRenderer implements MapRendererAdapter {
         features.push(line([coords(hint.requested), coords(hint.snapped)], {}), point(hint.snapped, 'snapped'));
       }
     }
-    this.map.getSource<GeoJSONSource>(hintsSource)?.setData(collection(features));
+    this.setRouteData(source, [layerPrefix + 'proposal', layerPrefix + 'proposal-point'], features);
   }
 
   private updateHighlight(): void {
     const selected = this.scene.selection;
-    if (this.map.getLayer(layerPrefix + 'selected')) {
-      const id = this.hoveredTrack ?? (selected?.kind === 'track' ? selected.id : '');
-      this.map.setFilter(layerPrefix + 'selected', ['==', ['get', 'id'], id]);
+    const id = this.hoveredTrack ?? (selected?.kind === 'track' ? selected.id : '');
+    const coordinates = this.exactTracks.get(id)?.track.coordinates;
+    const source = this.map.getSource<GeoJSONSource>(highlightSource);
+    const previous = this.highlightedTrack;
+    if (!source || (coordinates ? previous?.id === id && previous.coordinates === coordinates : !previous)) {
+      return;
     }
+    this.highlightedTrack = coordinates ? { id, coordinates } : undefined;
+    const generation = ++this.highlightGeneration;
+    this.map.setFilter(selectedLayer, ['==', ['get', 'generation'], generation]);
+    this.setRouteData(source, [selectedLayer], coordinates ? [line(coordinates, { id, generation })] : []);
   }
 
   private trackAt(event: MapMouseEvent): string | undefined {
     if (!this.map.getLayer(hitLayer)) {
       return undefined;
     }
-    const [hit] = this.map.queryRenderedFeatures(event.point, { layers: [hitLayer] });
-    return typeof hit?.properties.id === 'string' ? hit.properties.id : undefined;
+    const hits = this.map.queryRenderedFeatures(event.point, { layers: [hitLayer, overviewHitLayer] });
+    const exactIds = new Set<string>();
+    const overviewIds = new Set<number>();
+    for (const { properties } of hits) {
+      if (properties.generation !== this.trackGeneration) {
+        continue;
+      }
+      if (typeof properties.id === 'string') {
+        exactIds.add(properties.id);
+      }
+      if (typeof properties.overview === 'number') {
+        overviewIds.add(properties.overview);
+      }
+    }
+    const [firstExact] = exactIds;
+    if (!overviewIds.size) {
+      return firstExact;
+    }
+    const radius = trackHitWidth / 2;
+    const { x, y } = event.point;
+    const corners = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]] as const;
+    const bounds = coordinateBounds(corners.map(([x, y]) => this.map.unproject([x, y]).toArray()));
+    const candidates = Array.from(exactIds, id => this.exactTracks.get(id)!)
+      .concat(Array.from(overviewIds).flatMap(id => this.overviewTracks.get(id) ?? []));
+    return nearestTrack(candidates, bounds, event.point, radius, coordinate => this.map.project(coordinate)) ?? firstExact;
+  }
+
+  private pointAt(event: MapMouseEvent): MapPoint | undefined {
+    if (!this.layerPoints.size || !this.map.getLayer(pointHitLayer)) {
+      return undefined;
+    }
+    let nearest: MapPoint | undefined;
+    let distance = Infinity;
+    for (const hit of this.map.queryRenderedFeatures(event.point, { layers: [pointHitLayer] })) {
+      if (hit.properties.generation !== this.pointGeneration || typeof hit.id !== 'string' || !this.visiblePointIds.has(hit.id)) {
+        continue;
+      }
+      const point = this.layerPoints.get(hit.id);
+      if (point) {
+        const nextDistance = event.point.distSqr(this.map.project(coords(point.position)));
+        if (nextDistance < distance) {
+          distance = nextDistance;
+          nearest = point;
+        }
+      }
+    }
+    return nearest;
   }
 
   private handleClick = (event: MapMouseEvent): void => {
+    const point = this.pointAt(event);
+    if (point) {
+      this.activateMarker({ kind: 'point', id: point.id }, point.position);
+      return;
+    }
     const position = { lon: event.lngLat.wrap().lng, lat: event.lngLat.lat };
     const mode = this.scene.mode;
     if (mode === 'split' || mode === 'move' || mode === 'poi') {
@@ -425,28 +692,46 @@ export class MapLibreRenderer implements MapRendererAdapter {
       return;
     }
 
-    const id = this.trackAt(event) ?? null;
-    if (id === this.hoveredTrack) {
+    const point = this.pointAt(event)?.id ?? null;
+    const track = point === null ? this.trackAt(event) ?? null : null;
+    if (point === this.hoveredPoint && track === this.hoveredTrack) {
       return;
     }
-    this.hoveredTrack = id;
+    this.updatePointHover(point);
+    this.hoveredTrack = track;
     this.updateHighlight();
     this.updateCursor();
   };
 
   private handleLeave = (): void => {
-    if (this.hoveredTrack === null) {
+    if (this.hoveredTrack === null && this.hoveredPoint === null) {
       return;
     }
+    this.updatePointHover(null);
     this.hoveredTrack = null;
     this.updateHighlight();
     this.updateCursor();
   };
 
+  private updatePointHover(point: string | null): void {
+    if (point === this.hoveredPoint) {
+      return;
+    }
+    if (this.map.getSource(pointsSource)) {
+      if (this.hoveredPoint !== null) {
+        this.map.removeFeatureState({ source: pointsSource, id: this.hoveredPoint }, 'hovered');
+      }
+      if (point !== null) {
+        this.map.setFeatureState({ source: pointsSource, id: point }, { hovered: true });
+      }
+    }
+    this.hoveredPoint = point;
+  }
+
   private updateCursor(): void {
     const { mode } = this.scene;
     const selectingTrack = this.hoveredTrack && (mode === 'view' || mode === 'build');
-    this.map.getCanvas().style.cursor = selectingTrack ? 'pointer' : mode === 'view' ? '' : 'crosshair';
+    this.map.getCanvas().style.cursor = this.hoveredPoint !== null || selectingTrack ? 'pointer' : mode === 'view' ? '' : 'crosshair';
   }
 
   private handleKeyboard = (event: KeyboardEvent): void => {
@@ -457,6 +742,16 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const { lng, lat } = this.map.getCenter().wrap();
     this.events.coordinate({ lon: lng, lat });
   };
+
+  private activateMarker(selection: MapSelection, position: MapPosition): void {
+    const mode = this.scene.mode;
+    if (mode === 'split' || mode === 'move' || mode === 'poi') {
+      this.events.coordinate(position);
+    }
+    else {
+      this.events.select(selection, position);
+    }
+  }
 
   private addMarker(feature: MapPoint, selection: MapSelection): MarkerRecord {
     const button = document.createElement('button');
@@ -480,13 +775,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     button.addEventListener('pointerenter', this.handleLeave);
     button.addEventListener('click', (event) => {
       event.stopPropagation();
-      const mode = this.scene.mode;
-      if (mode === 'split' || mode === 'move' || mode === 'poi') {
-        this.events.coordinate(record.feature.position);
-      }
-      else {
-        this.events.select(record.selection, record.feature.position);
-      }
+      this.activateMarker(record.selection, record.feature.position);
     });
     marker.on('dragend', () => {
       const { lng, lat } = marker.getLngLat().wrap();
@@ -498,7 +787,15 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   private syncMarkers(): void {
     const visible = new Set<string>();
-    const points = this.scene.clusterPoints && this.clusters ? this.clusters.visible() : this.scene.points;
+    let points = this.scene.points;
+    if (this.scene.clusterPoints && this.clusters) {
+      points = this.clusters.visible();
+    }
+    else if (this.layerPoints.size) {
+      const { selection } = this.scene;
+      const active = selection?.kind === 'point' ? this.layerPoints.get(selection.id) : undefined;
+      points = active ? [active] : [];
+    }
     for (const [kind, features] of [['point', points], ['poi', this.scene.pois]] as const) {
       for (const feature of features) {
         const key = (kind === 'point' && this.scene.tripMarkers ? 'trip' : kind) + ':' + feature.id;
@@ -598,6 +895,8 @@ export class MapLibreRenderer implements MapRendererAdapter {
       marker.remove();
     }
     this.markers.clear();
+    this.layerPoints.clear();
+    this.pendingRouteLayers.clear();
     this.clusters?.destroy();
     this.map.remove();
   }

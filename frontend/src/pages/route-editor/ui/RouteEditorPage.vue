@@ -5,6 +5,7 @@ import {
   onMounted,
   ref,
   shallowRef,
+  watch,
 } from 'vue';
 import { RouteEditor } from '@fsd/widgets/route-editor';
 import { RouteMap } from '@fsd/shared/map';
@@ -50,7 +51,7 @@ const loading = ref(true);
 const loadIssue = ref('');
 const readStatus = ref<number>();
 const signIn = ref(false);
-const request = new AbortController();
+let request = new AbortController();
 const key = ref('');
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
@@ -65,9 +66,11 @@ const center: Position = { lon: 84.9565, lat: 56.4805 };
 let poiCommand: { token: string; key: string } | null = null;
 let focusRequest = 0;
 let poiRequest: AbortController | null = null;
+let poiListRequest = 0;
 
-async function renewCsrf() {
-  const profile = await identityApi.me(request.signal);
+async function renewCsrf(signal: AbortSignal) {
+  const profile = await identityApi.me(signal);
+  signal.throwIfAborted();
   csrf.value = profile.csrf_token;
   return profile.csrf_token;
 }
@@ -77,15 +80,20 @@ const {
   draft, mode, selection, editing, status, issue, busy, changed, readOnly, buildMode, transportMode,
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
 } = editor;
-const canClear = computed(() => canEdit.value && !poiBusy.value && draft.value.points.length > 0);
+const routeAvailable = computed(() => ready.value && !loading.value);
+const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value && draft.value.points.length > 0);
 
-const dayLabel = computed(() => day.value ? `День ${day.value.position}` : 'Маршрут дня');
+const activeDay = computed(() => loaded.value?.days.find(item => item.day_id === props.dayId));
+const systemError = computed(() => readStatus.value && (!activeDay.value || !canRetryRead(readStatus.value))
+  ? readStatus.value
+  : undefined);
+const dayLabel = computed(() => activeDay.value ? t('catalog.day', { day: activeDay.value.position }) : '');
 const tripPath = computed(() => `/trips/${props.tripId}`);
 const fromMap = computed(() => route.query.from === 'map');
 const backTo = computed(() => fromMap.value ? '/map' : tripPath.value);
 const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
   id: item.day_id,
-  label: `День ${item.position}`,
+  label: t('catalog.day', { day: item.position }),
   to: `${tripPath.value}/days/${item.day_id}/route${fromMap.value ? '?from=map' : ''}`,
 })));
 const mapMode = computed(() => mode.value === 'draw' ? 'build' as const : mode.value);
@@ -128,69 +136,107 @@ const help = computed(() => {
 });
 
 function showLoadError(error: unknown) {
-  if (request.signal.aborted) {
-    return;
-  }
   loadIssue.value = describeEditorError(error);
   signIn.value = editorProblemCode(error) === 'SESSION_REQUIRED';
 }
 
-async function loadPois() {
+async function loadPois(signal: AbortSignal) {
+  const id = ++poiListRequest;
   try {
-    const result = await editorApi.listPois({ scope: 'trip', trip_id: props.tripId, limit: 100 }, request.signal);
-    if (!request.signal.aborted) {
+    const result = await editorApi.listPois({ scope: 'trip', trip_id: props.tripId, limit: 100 }, signal);
+    if (!signal.aborted && id === poiListRequest) {
       pois.value = result.items;
     }
   }
   catch (error) {
-    if (!request.signal.aborted) {
+    if (!signal.aborted && id === poiListRequest) {
+      if (!canRetryRead(readFailureStatus(error))) {
+        pois.value = [];
+        closePoi();
+      }
       poiIssue.value = describeEditorError(error);
     }
   }
 }
 
-async function sync(next: TravelDraft) {
+async function sync(next: TravelDraft, signal: AbortSignal) {
+  signal.throwIfAborted();
   loaded.value = next;
   day.value = next.days.find(item => item.day_id === props.dayId) ?? null;
   if (!day.value) {
+    pois.value = [];
     readStatus.value = 404;
     return;
   }
   if (!day.value.route_id) {
+    void loadPois(signal);
     return;
   }
-  const data = await editorApi.getRoute(day.value.route_id, request.signal);
-  if (!request.signal.aborted) {
-    ready.value = true;
-    editor.resetDraft(data);
-    void loadPois();
-  }
+  const data = await editorApi.getRoute(day.value.route_id, signal);
+  signal.throwIfAborted();
+  editor.resetDraft(data);
+  ready.value = true;
+  loading.value = false;
+  void loadPois(signal);
+}
+
+function resetDay() {
+  request.abort();
+  request = new AbortController();
+  editor.resetRoute();
+  closePoi();
+  ready.value = false;
+  day.value = null;
+  key.value = '';
+  markerFocus.value = null;
+  pendingPoi.value = null;
+  poiCommand = null;
+  poiIssue.value = '';
+  poiBusy.value = false;
+  confirmingClear.value = false;
 }
 
 async function load() {
+  const { signal } = request;
   loading.value = true;
   loadIssue.value = '';
   readStatus.value = undefined;
   signIn.value = false;
   try {
-    await renewCsrf();
-    await sync(await editorApi.getTrip(props.tripId, request.signal));
+    if (!csrf.value) {
+      await renewCsrf(signal);
+    }
+    await sync(await editorApi.getTrip(props.tripId, signal), signal);
   }
   catch (error) {
+    if (signal.aborted) {
+      return;
+    }
     showLoadError(error);
-    if (!request.signal.aborted && !signIn.value) {
-      readStatus.value = readFailureStatus(error);
+    const status = readFailureStatus(error);
+    if (signIn.value || !canRetryRead(status)) {
+      pois.value = [];
+    }
+    if (!signIn.value) {
+      readStatus.value = status;
     }
   }
   finally {
-    loading.value = false;
+    if (!signal.aborted) {
+      loading.value = false;
+    }
   }
-  if (createdDay.value === props.dayId && day.value && !request.signal.aborted) {
+  if (!signal.aborted && createdDay.value === props.dayId && day.value) {
     createdDay.value = null;
     if (!day.value.route_id) {
       await startRoute();
     }
   }
+}
+
+function reload() {
+  resetDay();
+  void load();
 }
 
 async function startRoute() {
@@ -203,36 +249,50 @@ async function startRoute() {
   const tripRevision = loaded.value.trip_revision_id;
   const dayId = day.value.day_id;
   const commandKey = key.value;
+  const { signal } = request;
   loading.value = true;
   loadIssue.value = '';
   try {
     await sync(await editor.requestWithSession(csrf => editorApi.ensureDayRoute(dayId, { trip_revision_id: tripRevision }, {
       csrf,
       key: commandKey,
-      signal: request.signal,
-    })));
+      signal,
+    }), signal), signal);
+    signal.throwIfAborted();
     key.value = '';
     editor.setMode('draw');
   }
   catch (error) {
+    if (signal.aborted) {
+      return;
+    }
     if (editorProblemCode(error) === 'TRIP_REVISION_CONFLICT') {
       key.value = '';
       try {
-        await sync(await editorApi.getTrip(props.tripId, request.signal));
+        await sync(await editorApi.getTrip(props.tripId, signal), signal);
       }
       catch (reloadError) {
-        showLoadError(reloadError);
+        if (!signal.aborted) {
+          showLoadError(reloadError);
+        }
         return;
       }
     }
-    showLoadError(error);
+    if (!signal.aborted) {
+      showLoadError(error);
+    }
   }
   finally {
-    loading.value = false;
+    if (!signal.aborted) {
+      loading.value = false;
+    }
   }
 }
 
 function focus(item: EditSelection, openDetails: boolean) {
+  if (!routeAvailable.value) {
+    return;
+  }
   editor.select(item, openDetails);
   markerFocus.value = { kind: item.type, id: item.id, request: ++focusRequest };
 }
@@ -250,7 +310,7 @@ async function clearRoute() {
 }
 
 function beginPositionEdit(type: 'point' | 'track', id: string) {
-  if (busy.value || readOnly.value) {
+  if (!routeAvailable.value || busy.value || readOnly.value) {
     return;
   }
   selection.value = { type, id };
@@ -263,38 +323,41 @@ async function pickPoi(position: Position) {
   }
   poiIssue.value = '';
   poiBusy.value = true;
+  const { signal } = request;
   try {
-    const result = await editorApi.listPoiCategories(request.signal);
-    if (!request.signal.aborted) {
+    const result = await editorApi.listPoiCategories(signal);
+    if (!signal.aborted) {
       pendingPoi.value = { position, categories: result.items };
       poiCommand = null;
     }
   }
   catch (error) {
-    if (!request.signal.aborted) {
+    if (!signal.aborted) {
       poiIssue.value = describeEditorError(error);
     }
   }
   finally {
-    poiBusy.value = false;
+    if (!signal.aborted) {
+      poiBusy.value = false;
+    }
   }
 }
 
 async function pickCoordinate(position: Position) {
-  if (busy.value || readOnly.value) {
+  if (!routeAvailable.value || busy.value || readOnly.value) {
     return;
   }
   const item = selection.value;
   if (mode.value === 'draw') {
     await editor.add(position);
   }
-  if (mode.value === 'move' && item?.type === 'point') {
+  else if (mode.value === 'move' && item?.type === 'point') {
     await editor.move(item.id, position);
   }
-  if (mode.value === 'split' && item?.type === 'track') {
+  else if (mode.value === 'split' && item?.type === 'track') {
     await editor.split(item.id, position);
   }
-  if (mode.value === 'poi') {
+  else if (mode.value === 'poi') {
     await pickPoi(position);
   }
 }
@@ -305,6 +368,9 @@ function closePoi() {
 }
 
 async function pickMapItem(item: MapSelection) {
+  if (!routeAvailable.value) {
+    return;
+  }
   closePoi();
   if (item.kind !== 'poi') {
     editor.select({ type: item.kind, id: item.id });
@@ -345,15 +411,16 @@ async function createPoi(input: { name: string; description: string; category_id
     poiCommand = { token, key: crypto.randomUUID() };
   }
   const commandKey = poiCommand.key;
+  const { signal } = request;
   poiBusy.value = true;
   poiIssue.value = '';
   try {
     const result = await editor.requestWithSession(csrf => editorApi.createPoi(body, {
       csrf,
       key: commandKey,
-      signal: request.signal,
-    }));
-    if (request.signal.aborted) {
+      signal,
+    }), signal);
+    if (signal.aborted) {
       return;
     }
     pois.value = [...pois.value, result];
@@ -362,12 +429,14 @@ async function createPoi(input: { name: string; description: string; category_id
     activePoi.value = result;
   }
   catch (error) {
-    if (!request.signal.aborted) {
+    if (!signal.aborted) {
       poiIssue.value = describeEditorError(error);
     }
   }
   finally {
-    poiBusy.value = false;
+    if (!signal.aborted) {
+      poiBusy.value = false;
+    }
   }
 }
 
@@ -392,6 +461,7 @@ function confirmRouteChange() {
 
 onBeforeRouteLeave(confirmRouteChange);
 onBeforeRouteUpdate((to, from) => to.path === from.path || confirmRouteChange());
+watch(() => props.dayId, reload);
 onMounted(() => {
   window.addEventListener('beforeunload', guardUnsaved);
   void load();
@@ -406,7 +476,7 @@ onBeforeUnmount(() => {
 
 <template>
   <RouteEditor
-    v-if="ready"
+    v-show="!systemError"
     :active-poi="activePoi"
     :back-label="fromMap ? t('workspace.backToMap') : undefined"
     :back-to="backTo"
@@ -422,16 +492,18 @@ onBeforeUnmount(() => {
     :editing="editing"
     :has-local-version="Boolean(localVersion)"
     :issue="issue || poiIssue"
+    :loading="loading"
     :mode="mode"
     :mode-help="help"
     :other-days="otherDays"
     :pending-poi="pendingPoi"
     :preview="preview"
-    :read-only="readOnly"
+    :read-only="!routeAvailable || readOnly"
     :selection="selection"
     :sign-in-required="signInRequired"
     :status="status"
-    :title="loaded?.title ?? 'Путешествие'"
+    :title="loaded?.title ?? t('routeEditor.title')"
+    :title-pending="loading && !loaded"
     :transport-mode="transportMode"
     :viewing-local="reviewingLocal"
     @accept-preview="editor.acceptPreview"
@@ -467,8 +539,8 @@ onBeforeUnmount(() => {
           :hint="mapHint"
           :mode="mapMode"
           :points="mapPoints"
-          :pois="mapPois"
-          :route-key="day?.route_id || undefined"
+          :pois="systemError || signIn ? [] : mapPois"
+          :route-key="routeAvailable ? day?.route_id || undefined : undefined"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
           :tracks="mapTracks"
@@ -477,40 +549,35 @@ onBeforeUnmount(() => {
         />
       </ClientOnly>
     </template>
-  </RouteEditor>
-
-  <main v-else class="workspace-frame route-loading">
-    <SystemErrorState v-if="readStatus" heading="h1" :status-code="readStatus">
-      <button
-        v-if="canRetryRead(readStatus)"
-        class="tk-button tk-button-primary"
-        type="button"
-        @click="load"
-      >{{ t('catalog.retry') }}</button>
-      <UiBackLink v-if="loaded" class="tk-button" :to="backTo">{{ fromMap ? t('workspace.backToMap') : t('tripDrafts.programTitle') }}</UiBackLink>
-      <UiBackLink v-else class="tk-button" to="/trips">{{ t('workspace.trips') }}</UiBackLink>
-    </SystemErrorState>
-    <section v-else class="route-loading__panel">
-      <UiBackLink :to="backTo">{{ fromMap ? '← ' + t('workspace.backToMap') : '← К программе путешествия' }}</UiBackLink>
-      <h1>{{ loaded?.title || 'Редактор маршрута' }}</h1>
+    <template v-if="!loading && !ready && !systemError" #unavailable>
       <p v-if="loadIssue" role="alert">{{ loadIssue }}</p>
-      <p v-if="loading" role="status">Загружаем маршрут…</p>
-      <NuxtLink v-else-if="signIn" class="tk-button tk-button-primary" :to="{ path: '/login', query: { returnTo: route.fullPath } }">{{ t('identity.login.submit') }}</NuxtLink>
+      <NuxtLink v-if="signIn" class="tk-button tk-button-primary" :to="{ path: '/login', query: { returnTo: route.fullPath } }">{{ t('identity.login.submit') }}</NuxtLink>
       <button
         v-else-if="day && !day.route_id"
         class="tk-button tk-button-primary"
         type="button"
         @click="startRoute"
-      >
-        Начать маршрут · {{ dayLabel }}
-      </button>
+      >Начать маршрут · {{ dayLabel }}</button>
       <button
         v-else-if="loadIssue"
         class="tk-button"
         type="button"
-        @click="load"
-      >Повторить</button>
-    </section>
+        @click="reload"
+      >{{ t('catalog.retry') }}</button>
+    </template>
+  </RouteEditor>
+
+  <main v-if="systemError" class="workspace-frame route-load-error">
+    <SystemErrorState heading="h1" :status-code="systemError">
+      <button
+        v-if="canRetryRead(systemError)"
+        class="tk-button tk-button-primary"
+        type="button"
+        @click="reload"
+      >{{ t('catalog.retry') }}</button>
+      <UiBackLink v-if="loaded" class="tk-button" :to="backTo">{{ fromMap ? t('workspace.backToMap') : t('tripDrafts.programTitle') }}</UiBackLink>
+      <UiBackLink v-else class="tk-button" to="/trips">{{ t('workspace.trips') }}</UiBackLink>
+    </SystemErrorState>
   </main>
 
   <UiDialog
@@ -554,9 +621,11 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--tk-danger) 9%, var(--tk-surface));
 }
 
-.route-loading { display: grid; place-items: safe center; overflow: auto; background: var(--tk-canvas); color: var(--tk-ink); }
-.route-loading__panel { width: min(100% - 2rem, 32rem); box-sizing: border-box; padding: clamp(1.25rem, 4vw, 2rem); background: var(--tk-surface); border: 1px solid var(--tk-line); border-radius: var(--tk-radius-panel); }
-.route-loading__panel a { color: var(--tk-accent); text-decoration: none; }
-.route-loading__panel a.tk-button-primary { color: var(--tk-on-accent); }
-.route-loading__panel h1 { margin: 1rem 0; overflow-wrap: anywhere; }
+.route-load-error {
+  display: grid;
+  place-items: safe center;
+  overflow: auto;
+  background: var(--tk-canvas);
+  color: var(--tk-ink);
+}
 </style>

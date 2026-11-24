@@ -2,6 +2,7 @@
 import {
   computed,
   ref,
+  watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
@@ -9,6 +10,7 @@ import {
   distanceLabel,
   transportIcons,
 } from './route-scheme';
+import { useRouteSchemeWindow } from './route-scheme-window';
 import type {
   SchemePoint,
   SchemeSelection,
@@ -27,14 +29,16 @@ const emit = defineEmits<{
   select: [selection: SchemeSelection, invoker: EventTarget | null];
   edit: [selection: SchemeSelection, invoker: EventTarget | null];
 }>();
-const list = ref<HTMLOListElement>();
+const list = ref<HTMLOListElement | null>(null);
+const focused = ref<string>();
 type Row = {
   target: SchemeSelection;
   label: string;
   number?: number;
+  position?: SchemePoint['position'];
   icon?: 'route' | (typeof transportIcons)[keyof typeof transportIcons];
   detail?: string;
-  distance?: string;
+  distance?: number;
   warning?: boolean;
 };
 const rows = computed(() => {
@@ -44,7 +48,7 @@ const rows = computed(() => {
       target: { type: 'point', id: point.id },
       label: point.label,
       number: index + 1,
-      detail: coordinateLabel(point.position),
+      position: point.position,
     });
     const track = props.tracks[index];
     if (track) {
@@ -54,12 +58,29 @@ const rows = computed(() => {
         icon: track.transportMode ? transportIcons[track.transportMode] : 'route',
         detail: track.detail,
         warning: track.warning,
-        distance: track.distance === undefined ? undefined : distanceLabel(track.distance),
+        distance: track.distance,
       });
     }
   });
   return entries;
 });
+const keys = computed(() => rows.value.map(({ target }) => target.type + ':' + target.id));
+const { active: windowed, offsets, range, reveal, total } = useRouteSchemeWindow(list, keys);
+const selectedIndex = computed(() => rows.value.findIndex(({ target }) => selected(target)));
+const mountedRows = computed(() => {
+  const { from, to } = range.value;
+  const indices = Array.from({ length: to - from }, (_, index) => from + index);
+  if (windowed.value) {
+    for (const index of [selectedIndex.value, keys.value.indexOf(focused.value ?? '')]) {
+      if (index >= 0 && !indices.includes(index)) {
+        indices.push(index);
+      }
+    }
+    indices.sort((left, right) => left - right);
+  }
+  return indices.map(index => ({ index, row: rows.value[index]!, key: keys.value[index]! }));
+});
+
 function selected(target: SchemeSelection) {
   return props.selection?.type === target.type && props.selection.id === target.id;
 }
@@ -75,23 +96,88 @@ function activate(target: SchemeSelection, event: MouseEvent) {
   }
 }
 function scrollToSelection() {
-  list.value?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (windowed.value && selectedIndex.value >= 0) {
+    void reveal(selectedIndex.value);
+  }
+  else {
+    list.value?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
+
+function setFocused(event: FocusEvent) {
+  if (windowed.value && event.target instanceof Element) {
+    focused.value = event.target.closest<HTMLElement>('li[data-row-key]')?.dataset.rowKey;
+  }
+}
+
+function clearFocused(event: FocusEvent) {
+  if (!(event.relatedTarget instanceof Node) || !list.value?.contains(event.relatedTarget)) {
+    focused.value = undefined;
+  }
+}
+
+async function navigate(event: KeyboardEvent) {
+  if (!windowed.value || event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof Element)) {
+    return;
+  }
+  const row = event.target.closest<HTMLElement>('li[data-row-key]');
+  if (!row) {
+    return;
+  }
+  const index = Number(row.getAttribute('aria-posinset')) - 1;
+  const last = rows.value.length - 1;
+  const destinations = new Map([
+    ['ArrowUp', Math.max(0, index - 1)],
+    ['ArrowDown', Math.min(last, index + 1)],
+    ['Home', 0],
+    ['End', last],
+  ]);
+  const target = destinations.get(event.key);
+  if (target === undefined) {
+    return;
+  }
+  event.preventDefault();
+  const item = await reveal(target);
+  item?.querySelector<HTMLButtonElement>('.route-scheme-row')?.focus({ preventScroll: true });
+}
+
+watch([list, () => props.selection], () => {
+  if (props.interactive && windowed.value) {
+    scrollToSelection();
+  }
+}, { flush: 'post' });
+
 defineExpose({ scrollToSelection });
 </script>
 
 <template>
   <ol
     ref="list"
+    :aria-keyshortcuts="windowed && interactive ? 'ArrowUp ArrowDown Home End' : undefined"
     :aria-label="label"
     class="route-scheme"
-    :class="{ 'route-scheme-static': !interactive }"
+    :class="{ 'route-scheme-static': !interactive, 'route-scheme-windowed': windowed }"
+    @focusin="setFocused"
+    @focusout="clearFocused"
+    @keydown="navigate"
   >
     <li
-      v-for="row in rows"
-      :key="row.target.type + ':' + row.target.id"
+      v-if="windowed"
+      aria-hidden="true"
+      class="route-scheme-spacer"
+      role="presentation"
+      :style="{ blockSize: total + 'px' }"
+    />
+    <li
+      v-for="{ index, row, key } in mountedRows"
+      :key="key"
+      :aria-posinset="windowed ? index + 1 : undefined"
+      :aria-setsize="windowed ? rows.length : undefined"
+      :class="{ 'route-scheme-first': index === 0, 'route-scheme-last': index === rows.length - 1 }"
       :data-kind="row.target.type"
+      :data-row-key="windowed ? key : undefined"
       :data-selected="selected(row.target)"
+      :style="windowed ? { '--route-scheme-row-top': offsets[index] + 'px' } : undefined"
     >
       <component
         :is="interactive ? 'button' : 'div'"
@@ -107,8 +193,9 @@ defineExpose({ scrollToSelection });
         </span>
         <span class="route-scheme-entry">
           <strong>{{ row.label }}</strong>
-          <span v-if="row.detail || row.distance" :class="{ 'route-scheme-warning': row.warning }">
-            <b v-if="row.distance">{{ row.distance }}{{ row.detail ? ' · ' : '' }}</b>{{ row.detail }}
+          <span v-if="row.position">{{ coordinateLabel(row.position) }}</span>
+          <span v-else-if="row.detail || row.distance !== undefined" :class="{ 'route-scheme-warning': row.warning }">
+            <b v-if="row.distance !== undefined">{{ distanceLabel(row.distance) }}{{ row.detail ? ' · ' : '' }}</b>{{ row.detail }}
           </span>
         </span>
       </component>
@@ -130,7 +217,8 @@ defineExpose({ scrollToSelection });
   display: grid;
   gap: 0;
   margin: 0;
-  padding: 12px 9px 16px;
+  padding-block: var(--route-scheme-padding-start, 12px) var(--route-scheme-padding-end, 16px);
+  padding-inline: var(--route-scheme-padding-inline, 9px);
   list-style: none;
 }
 
@@ -138,7 +226,19 @@ defineExpose({ scrollToSelection });
   position: relative;
 }
 
-.route-scheme > li:not(:last-child)::before {
+.route-scheme-windowed {
+  position: relative;
+  display: block;
+  overflow-anchor: none;
+}
+
+.route-scheme-windowed > li[data-row-key] {
+  position: absolute;
+  inset-block-start: calc(var(--route-scheme-padding-start, 12px) + var(--route-scheme-row-top));
+  inset-inline: var(--route-scheme-padding-inline, 9px);
+}
+
+.route-scheme > li[data-kind]:not(.route-scheme-last)::before {
   position: absolute;
   inset: 40px auto -8px 26px;
   border-left: 2px dotted color-mix(in srgb, var(--tk-muted) 66%, transparent);
@@ -220,7 +320,7 @@ button.route-scheme-row:hover {
   font-variant-numeric: tabular-nums;
 }
 
-.route-scheme > li:first-child .route-scheme-number,
+.route-scheme > .route-scheme-first .route-scheme-number,
 .route-scheme > li[data-selected="true"] .route-scheme-icon {
   background: var(--tk-accent);
   color: var(--tk-on-accent);
@@ -260,7 +360,7 @@ button.route-scheme-row:hover {
   padding-inline: 3px;
 }
 
-.route-scheme-static > li:not(:last-child)::before {
+.route-scheme-static > li[data-kind]:not(.route-scheme-last)::before {
   left: 19px;
 }
 </style>

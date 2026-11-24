@@ -1,4 +1,5 @@
 export { default as RouteScheme } from './RouteScheme.vue';
+export { routeSchemeWindowLimit } from './route-scheme-window';
 export {
   coordinateLabel,
   distanceLabel,

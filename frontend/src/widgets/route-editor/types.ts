@@ -81,6 +81,7 @@ export type EditorObject = { type: 'point'; point: EditorPoint } | { type: 'trac
 
 export type EditorProps = {
   title: string;
+  titlePending?: boolean;
   dayLabel: string;
   dayId?: string;
   backTo?: string;

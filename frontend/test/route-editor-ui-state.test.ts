@@ -352,6 +352,71 @@ it('refreshes a rejected CSRF token without changing the command body or idempot
   expect(model.status.value).toBe('saved');
 });
 
+it('clears the previous day and ignores a save response arriving during the new day save', async () => {
+  const previousResponse = Promise.withResolvers<Response>();
+  const nextResponse = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(route(newRevision, 'Сохранено в первом дне')))
+    .mockReturnValueOnce(previousResponse.promise)
+    .mockReturnValueOnce(nextResponse.promise);
+  vi.stubGlobal('fetch', fetch);
+  let activeRoute = routeId;
+  const nextRoute = '4354818c-d569-4faa-9384-dc98591f1213';
+  const model = useRouteEditor(() => activeRoute, () => 'csrf');
+  model.resetDraft(route(oldRevision));
+  await changeStart(model);
+  expect(model.canUndo.value).toBe(true);
+  model.setMode('draw');
+
+  const previousSave = changeStart(model);
+  model.resetRoute();
+  expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  expect(model.draft.value.points).toHaveLength(0);
+  expect(model.mode.value).toBe('view');
+  expect(model.canUndo.value).toBe(false);
+  activeRoute = nextRoute;
+  model.resetDraft({ ...route(oldRevision, 'Второй день'), route_id: nextRoute });
+
+  const nextSave = changeStart(model);
+  previousResponse.resolve(Response.json(route(newerRevision, 'Ответ первого дня')));
+  await previousSave;
+  expect(model.draft.value.points[0]?.name).toBe('Мои правки');
+  expect(model.busy.value).toBe(true);
+  expect(model.status.value).toBe('saving');
+
+  nextResponse.resolve(Response.json({ ...route(newRevision, 'Ответ второго дня'), route_id: nextRoute }));
+  await nextSave;
+  expect(fetch.mock.calls[2]?.[0]).toBe(`/api/v1/routes/${nextRoute}`);
+  expect(model.draft.value.points[0]?.name).toBe('Ответ второго дня');
+  expect(model.busy.value).toBe(false);
+});
+
+it('does not retry the previous day command after CSRF refresh finishes', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'CSRF_REJECTED' }, { status: 403 }));
+  const refreshing = Promise.withResolvers<AbortSignal>();
+  const refreshed = Promise.withResolvers<string>();
+  vi.stubGlobal('fetch', fetch);
+  const model = useRouteEditor(() => routeId, () => 'csrf', (signal) => {
+    refreshing.resolve(signal);
+    return refreshed.promise;
+  });
+  model.resetDraft(route(oldRevision));
+
+  const previousSave = changeStart(model);
+  const signal = await refreshing.promise;
+  model.resetRoute();
+  model.resetDraft(route(newRevision, 'Второй день'));
+  expect(signal.aborted).toBe(true);
+  refreshed.resolve('rotated-csrf');
+  await previousSave;
+
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(model.draft.value.points[0]?.name).toBe('Второй день');
+  expect(model.status.value).toBe('saved');
+  expect(model.issue.value).toBeNull();
+});
+
 it('compares the newest local work after a second conflict', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ code: 'ROUTE_REVISION_CONFLICT' }, { status: 409 }))

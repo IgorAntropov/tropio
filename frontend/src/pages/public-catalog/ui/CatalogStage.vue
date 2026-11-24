@@ -57,6 +57,10 @@ function afterLeave() {
   void restore();
 }
 const { day, segment, points: routePoints, tracks, pois, selection, focus: routeFocus, select } = useTripRoute(expandedTrip);
+const mapRouteFocus = computed(() => {
+  const target = routeFocus.value;
+  return routeMap.value && target ? { ...target } : target;
+});
 const detailUnavailable = computed(() => Boolean(detail.status.value && detail.status.value !== 200));
 const routeScreen = computed(() => routeMap.value && !detailUnavailable.value);
 const displayedDay = computed(() => {
@@ -65,8 +69,10 @@ const displayedDay = computed(() => {
 });
 watch([routeMap, displayedDay, () => expandedTrip.value?.publication_id], () => {
   if (routeMap.value && displayedDay.value) {
+    if (day.value !== displayedDay.value.position || selection.value?.kind === 'poi') {
+      segment.value = '';
+    }
     day.value = displayedDay.value.position;
-    segment.value = '';
   }
 }, { immediate: true });
 const routeTitle = ref<HTMLButtonElement>();
@@ -309,7 +315,7 @@ async function focusMarker(id: string) {
     >
       <RouteMap
         cluster-points
-        :focus="expandedId ? routeFocus : focus"
+        :focus="expandedId ? mapRouteFocus : focus"
         :points="expandedId ? routePoints : points"
         :pois="routeScreen ? [] : pois"
         :route-key="expandedId ? expandedId + ':' + (expandedTrip?.publication_id ?? '') + ':' + day : filterKey"
