@@ -5,6 +5,7 @@ import {
   onMounted,
   ref,
   shallowRef,
+  useTemplateRef,
   watch,
 } from 'vue';
 import { RouteEditor } from '@fsd/widgets/route-editor';
@@ -53,6 +54,7 @@ const readStatus = ref<number>();
 const signIn = ref(false);
 let request = new AbortController();
 const key = ref('');
+const map = useTemplateRef<InstanceType<typeof RouteMap>>('routeMap');
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
 const activePoi = shallowRef<Poi | null>(null);
@@ -110,6 +112,8 @@ const mapTracks = computed(() => draft.value.tracks.map(track => ({
   transportMode: track.transport_mode,
   dashed: track.status !== 'ready' || track.build_mode === 'straight',
 })));
+const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
+  && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
 const mapPois = computed(() => pois.value.map(poi => ({ id: poi.poi_id, position: poi.position, label: poi.name })));
 const mapHint = computed(() => preview.value
   ? {
@@ -483,6 +487,7 @@ onBeforeUnmount(() => {
     :build-mode="buildMode"
     :busy="busy || poiBusy"
     :can-clear="canClear"
+    :can-fit-route="canFitRoute"
     :can-redo="canRedo"
     :can-undo="canUndo"
     :conflict="conflict"
@@ -516,6 +521,7 @@ onBeforeUnmount(() => {
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
     @create-poi="createPoi"
+    @fit-route="map?.fitRoute()"
     @keep-local="editor.keepLocal"
     @load-server="editor.loadServer"
     @mode-change="editor.setMode"
@@ -534,9 +540,11 @@ onBeforeUnmount(() => {
     <template #map>
       <ClientOnly>
         <RouteMap
+          ref="routeMap"
           :center="center"
           :focus="markerFocus"
           :hint="mapHint"
+          kit-zoom
           :mode="mapMode"
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"

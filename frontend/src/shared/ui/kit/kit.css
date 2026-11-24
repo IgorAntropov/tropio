@@ -226,6 +226,36 @@
 }
 .tk-ui-button[data-variant="danger"]:focus-visible { outline-color: var(--tk-danger); }
 
+.tk-map-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--tk-space-1);
+  padding: 5px;
+}
+
+.tk-map-controls-surface {
+  border: 1px solid rgb(255 255 255 / 72%);
+  border-radius: 999px;
+  background: var(--tk-glass);
+  box-shadow: var(--tk-shadow);
+  backdrop-filter: blur(var(--tk-glass-blur));
+}
+
+.tk-map-controls > .tk-icon-button {
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tk-ink);
+}
+
+.tk-map-controls > .tk-icon-button:disabled {
+  opacity: .46;
+}
+
+.tk-map-controls > .tk-icon-button .tk-icon {
+  font-size: var(--tk-map-control-icon-size, 1.4rem);
+}
+
 .tk-field {
   display: grid;
   min-inline-size: 0;

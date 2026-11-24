@@ -61,6 +61,7 @@ type MapEvents = {
   select(selection: MapSelection, position: MapPosition): void;
   ready(): void;
   flightEnd(): void;
+  zoomAvailability?(canZoomIn: boolean, canZoomOut: boolean): void;
 };
 
 type MarkerRecord = { marker: Marker; button: HTMLButtonElement; label?: HTMLElement; feature: MapPoint; selection: MapSelection };
@@ -275,7 +276,18 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.on('zoomend', () => this.updatePointVisibility());
     this.map.on('pitchend', () => this.updatePointVisibility());
     this.map.touchZoomRotate.disableRotation();
-    this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+    const { zoomAvailability } = events;
+    if (zoomAvailability) {
+      const updateZoom = () => {
+        const zoom = this.map.getZoom();
+        zoomAvailability(zoom < this.map.getMaxZoom(), zoom > this.map.getMinZoom());
+      };
+      this.map.on('zoom', updateZoom);
+      updateZoom();
+    }
+    else {
+      this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+    }
     this.map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
     this.map.addControl(this.attribution);
     this.map.on('styledata', this.prepareStyle);
@@ -895,11 +907,15 @@ export class MapLibreRenderer implements MapRendererAdapter {
     placeTripLabels(this.map.getContainer(), items);
   };
 
-  private fit(positions: MapCoordinate[]): boolean {
-    if (!positions.length || this.map.getContainer().clientWidth === 0) {
+  private fit(positions: MapCoordinate[], useRoutePadding = false): boolean {
+    const parent = this.map.getContainer();
+    if (!positions.length || parent.clientWidth === 0 || parent.clientHeight === 0) {
       return false;
     }
-    if (positions.length === 1) {
+    const style = useRoutePadding ? getComputedStyle(parent) : undefined;
+    const fitTop = Number.parseFloat(style?.getPropertyValue('--route-fit-top') ?? '') || 0;
+    const fitBottom = Number.parseFloat(style?.getPropertyValue('--route-fit-bottom') ?? '') || 0;
+    if (positions.length === 1 && !fitTop && !fitBottom) {
       this.map.easeTo({ center: positions[0], zoom: Math.max(this.map.getZoom(), 14), duration: duration() });
       return true;
     }
@@ -909,15 +925,31 @@ export class MapLibreRenderer implements MapRendererAdapter {
     for (const position of positions) {
       bounds.extend(copies ? nearestWorld(position, first) : position);
     }
-    const parent = this.map.getContainer();
     const padding = Math.min(92, Math.floor(Math.min(parent.clientWidth, parent.clientHeight) / 4));
-    this.map.fitBounds(bounds, { padding, maxZoom: 16, duration: duration() });
+    const top = Math.max(padding, fitTop);
+    const bottom = Math.max(padding, fitBottom);
+    const verticalScale = Math.min(1, (parent.clientHeight - 1) / Math.max(1, top + bottom));
+    this.map.fitBounds(bounds, {
+      ...(fitTop || fitBottom ? { pitch: 0 } : {}),
+      padding: {
+        top: Math.floor(top * verticalScale),
+        bottom: Math.floor(bottom * verticalScale),
+        left: padding,
+        right: fitBottom ? Math.max(82, padding) : padding,
+      },
+      maxZoom: positions.length === 1 ? 14 : 16,
+      duration: duration(),
+    });
     return true;
   }
 
   fitRoute(): boolean {
     const paths = this.scene.tracks.flatMap(track => track.coordinates);
-    return this.fit(paths.concat(this.scene.points.map(feature => coords(feature.position))));
+    return this.fit(paths.concat(this.scene.points.map(feature => coords(feature.position))), true);
+  }
+
+  zoomBy(step: -1 | 1, event: MouseEvent): void {
+    this.map.zoomTo(this.map.getZoom() + step, {}, { originalEvent: event });
   }
 
   focus(target: MapFocus): boolean {

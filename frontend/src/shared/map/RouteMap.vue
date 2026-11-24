@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {
+  computed,
   onBeforeUnmount,
   onMounted,
   ref,
   watch,
 } from 'vue';
+import { UiIcon } from '@fsd/shared/ui/icon';
+import '@fsd/shared/ui/kit/kit.css';
 import RouteMapState from './RouteMapState.vue';
 import type {
   MapFlightPhase,
@@ -33,6 +36,7 @@ const props = withDefaults(defineProps<{
   styleUrl?: string;
   clusterPoints?: boolean;
   tripMarkers?: boolean;
+  kitZoom?: boolean;
   unavailableText?: string;
   routeKey?: string;
   tripFlight?: MapTripFlight | null;
@@ -60,6 +64,8 @@ const emit = defineEmits<{
 const container = ref<HTMLElement>();
 const loading = ref(true);
 const unavailable = ref(false);
+const canZoomIn = ref(false);
+const canZoomOut = ref(false);
 const flightPhase = ref<MapFlightPhase>();
 const { app: { baseURL } } = useRuntimeConfig();
 const { t } = useI18n();
@@ -79,6 +85,20 @@ const emptyScene: MapScene = {
   mode: 'view',
 };
 
+function updateZoomAvailability(zoomIn: boolean, zoomOut: boolean): void {
+  canZoomIn.value = zoomIn;
+  canZoomOut.value = zoomOut;
+}
+
+function fitRoute(): void {
+  if (renderer?.fitRoute()) {
+    pendingFocus = null;
+    fitted = true;
+  }
+}
+
+defineExpose({ fitRoute, ready: computed(() => !loading.value && !unavailable.value) });
+
 function updateCamera(): void {
   if (!renderer || !container.value?.clientWidth || !container.value.clientHeight) {
     return;
@@ -90,7 +110,7 @@ function updateCamera(): void {
     }
   }
   else if (!fitted) {
-    fitted = renderer.fitRoute();
+    fitRoute();
   }
 }
 
@@ -177,6 +197,7 @@ onMounted(async () => {
         loading.value = false;
         emit('ready');
       },
+      zoomAvailability: props.kitZoom ? updateZoomAvailability : undefined,
     }, {
       baseURL,
       center: props.center,
@@ -218,6 +239,31 @@ onBeforeUnmount(() => {
     :data-trip-flight="flightPhase"
   >
     <div ref="container" class="route-map__canvas" :inert="flightPhase === 'flying' || (tripMarkers && loading)" />
+    <div
+      v-if="kitZoom && !unavailable"
+      :aria-label="t('mapControls.zoom')"
+      class="route-map__zoom tk-map-controls"
+      :inert="flightPhase === 'flying'"
+      role="group"
+    >
+      <span aria-hidden="true" class="route-map__zoom-surface tk-map-controls-surface" />
+      <button
+        :aria-label="t('mapControls.zoomIn')"
+        class="tk-button tk-icon-button"
+        :disabled="loading || !canZoomIn"
+        :title="t('mapControls.zoomIn')"
+        type="button"
+        @click="renderer?.zoomBy(1, $event)"
+      ><span class="route-map__zoom-glyph"><UiIcon name="plus" /></span></button>
+      <button
+        :aria-label="t('mapControls.zoomOut')"
+        class="tk-button tk-icon-button"
+        :disabled="loading || !canZoomOut"
+        :title="t('mapControls.zoomOut')"
+        type="button"
+        @click="renderer?.zoomBy(-1, $event)"
+      ><span class="route-map__zoom-glyph"><UiIcon name="minus" /></span></button>
+    </div>
     <RouteMapState v-if="loading || unavailable" :error="unavailable ? unavailableText : undefined" :skeleton="loading && tripMarkers" />
   </div>
 </template>
@@ -234,6 +280,56 @@ onBeforeUnmount(() => {
 .route-map__canvas {
   position: absolute;
   inset: 0;
+}
+
+.route-map__zoom {
+  --tk-map-control-icon-size: 1.1875rem;
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: 7px;
+  inset-block-end: var(--route-control-bottom, 10px);
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+
+.route-map__zoom-surface {
+  position: absolute;
+  inset: .625rem .1875rem;
+  pointer-events: none;
+}
+
+.route-map__zoom > .tk-icon-button {
+  position: relative;
+  align-items: flex-start;
+}
+
+.route-map__zoom > .tk-icon-button:first-of-type {
+  align-items: flex-end;
+}
+
+.route-map__zoom-glyph {
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: 50%;
+}
+
+.route-map__zoom > .tk-icon-button:hover:not(:disabled) {
+  background: transparent;
+}
+
+.route-map__zoom > .tk-icon-button:hover:not(:disabled) .route-map__zoom-glyph {
+  background: var(--tk-raised);
+}
+
+.route-map__zoom > .tk-icon-button:focus-visible {
+  outline: none;
+}
+
+.route-map__zoom > .tk-icon-button:focus-visible .route-map__zoom-glyph {
+  outline: 2px solid var(--tk-focus);
 }
 
 .route-map :deep(.maplibregl-ctrl-top-right) {

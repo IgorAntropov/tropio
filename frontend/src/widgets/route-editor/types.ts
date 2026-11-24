@@ -103,6 +103,7 @@ export type EditorProps = {
   canUndo?: boolean;
   canRedo?: boolean;
   canClear?: boolean;
+  canFitRoute?: boolean;
   hasLocalVersion?: boolean;
   viewingLocal?: boolean;
   preview?: EditorPreview | null;

@@ -60,6 +60,7 @@ export interface MapRendererAdapter {
   leaveTrip(): boolean;
   focus(target: MapFocus): boolean;
   fitRoute(): boolean;
+  zoomBy(step: -1 | 1, event: MouseEvent): void;
   center(position: MapPosition): void;
   resize(): void;
   destroy(): void;

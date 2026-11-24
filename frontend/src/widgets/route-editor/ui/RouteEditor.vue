@@ -41,6 +41,7 @@ import {
 const props = defineProps<EditorProps>();
 const emit = defineEmits<{
   'mode-change': [mode: 'view' | 'draw' | 'poi' | 'split' | 'move'];
+  'fit-route': [];
   'transport-change': [mode: EditorTransportMode];
   'build-change': [mode: EditorBuildMode];
   'select': [selection: EditorSelection, openDetails: boolean];
@@ -275,31 +276,32 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :data-mode="mode"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
-        <div v-if="!loading && help" class="editor-map-hint">
-          <UiStatus v-if="busy && status !== 'saving' && mode === 'draw'" tone="pending">
-            {{ help }}
-          </UiStatus>
-          <p v-else>{{ help }}</p>
+        <div v-if="!loading && (help || (isBuild && !readOnly))" class="editor-map-guidance">
+          <div v-if="isBuild && !readOnly" :aria-label="t('segmentMode')" class="editor-build-options">
+            <UiSelect
+              :disabled="blocked"
+              :label="t('transport')"
+              :model-value="[transportMode]"
+              :options="transportOptions"
+              @update:model-value="$event[0] && emit('transport-change', $event[0] as EditorTransportMode)"
+            />
+            <UiSelect
+              :disabled="blocked"
+              :label="t('segmentMode')"
+              :model-value="[buildMode]"
+              :options="buildOptions"
+              @update:model-value="$event[0] && emit('build-change', $event[0] as EditorBuildMode)"
+            />
+          </div>
+          <div v-if="help" class="editor-map-hint">
+            <UiStatus v-if="busy && status !== 'saving' && isBuild" tone="pending">
+              {{ help }}
+            </UiStatus>
+            <p v-else>{{ help }}</p>
+          </div>
         </div>
 
-        <div v-if="isBuild && !readOnly" :aria-label="t('segmentMode')" class="editor-build-options">
-          <UiSelect
-            :disabled="blocked"
-            :label="t('transport')"
-            :model-value="[transportMode]"
-            :options="transportOptions"
-            @update:model-value="$event[0] && emit('transport-change', $event[0] as EditorTransportMode)"
-          />
-          <UiSelect
-            :disabled="blocked"
-            :label="t('segmentMode')"
-            :model-value="[buildMode]"
-            :options="buildOptions"
-            @update:model-value="$event[0] && emit('build-change', $event[0] as EditorBuildMode)"
-          />
-        </div>
-
-        <div :aria-label="t('tools')" class="editor-tools" role="group">
+        <div :aria-label="t('tools')" class="editor-tools tk-map-controls tk-map-controls-surface" role="group">
           <button
             v-for="tool in tools"
             :key="tool.mode"
@@ -314,6 +316,14 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           >
             <UiIcon :name="tool.icon" />
           </button>
+          <button
+            :aria-label="t('fitRoute')"
+            class="tk-button tk-icon-button editor-tool"
+            :disabled="!canFitRoute"
+            :title="t('fitRoute')"
+            type="button"
+            @click="emit('fit-route')"
+          ><UiIcon name="fit" /></button>
           <span aria-hidden="true" class="editor-tools-rule" />
           <button
             :aria-label="t('undo')"
