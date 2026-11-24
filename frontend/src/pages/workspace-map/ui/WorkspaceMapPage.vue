@@ -83,7 +83,7 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 </script>
 
 <template>
-  <main class="workspace-map">
+  <main class="workspace-frame workspace-map" data-scroll-region="workspace-map">
     <section aria-labelledby="workspace-map-title" class="workspace-map__panel">
       <h1 id="workspace-map-title">{{ t('title') }}</h1>
 
@@ -169,13 +169,11 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 
 <style scoped>
 .workspace-map {
-  box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(min-content, 1fr);
   gap: var(--tk-space-4);
-  min-height: var(--workspace-content-height, 100dvh);
-  padding: clamp(.75rem, 2vw, 1.5rem);
+  overflow: auto;
   color: var(--tk-ink);
   background: var(--tk-canvas);
 }
@@ -240,13 +238,19 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 .workspace-map__canvas {
   isolation: isolate;
   min-width: 0;
-  min-height: clamp(19rem, 56svh, 38rem);
   overflow: hidden;
   border: 1px solid var(--tk-line);
   border-radius: var(--tk-radius-panel);
 }
 
 .workspace-map__canvas :deep(.maplibregl-ctrl-top-right) { top: 0; }
+
+@media (max-width: 699px) {
+  .workspace-map__panel, .workspace-map__canvas {
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+}
 
 @media (min-width: 36rem) and (max-width: 63.999rem) {
   .workspace-map__selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -255,8 +259,7 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 @media (min-width: 64rem) {
   .workspace-map {
     grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: minmax(min-content, 1fr);
   }
-
 }
 </style>

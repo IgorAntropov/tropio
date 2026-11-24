@@ -479,7 +479,7 @@ onBeforeUnmount(() => {
     </template>
   </RouteEditor>
 
-  <main v-else class="route-loading">
+  <main v-else class="workspace-frame route-loading">
     <SystemErrorState v-if="readStatus" heading="h1" :status-code="readStatus">
       <button
         v-if="canRetryRead(readStatus)"
@@ -554,8 +554,8 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--tk-danger) 9%, var(--tk-surface));
 }
 
-.route-loading { min-height: var(--workspace-content-height, 100dvh); display: grid; place-items: center; padding: 1rem; background: var(--tk-canvas); color: var(--tk-ink); }
-.route-loading__panel { width: min(100%, 32rem); box-sizing: border-box; padding: clamp(1.25rem, 4vw, 2rem); background: var(--tk-surface); border: 1px solid var(--tk-line); border-radius: var(--tk-radius-panel); }
+.route-loading { display: grid; place-items: safe center; overflow: auto; background: var(--tk-canvas); color: var(--tk-ink); }
+.route-loading__panel { width: min(100% - 2rem, 32rem); box-sizing: border-box; padding: clamp(1.25rem, 4vw, 2rem); background: var(--tk-surface); border: 1px solid var(--tk-line); border-radius: var(--tk-radius-panel); }
 .route-loading__panel a { color: var(--tk-accent); text-decoration: none; }
 .route-loading__panel a.tk-button-primary { color: var(--tk-on-accent); }
 .route-loading__panel h1 { margin: 1rem 0; overflow-wrap: anywhere; }

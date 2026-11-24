@@ -197,7 +197,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 </script>
 
 <template>
-  <main class="route-editor" :data-view="view">
+  <main class="workspace-frame route-editor" data-scroll-region="route-editor" :data-view="view">
     <header class="editor-header">
       <div class="editor-page-title">
         <UiBackLink
