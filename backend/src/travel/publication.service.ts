@@ -21,7 +21,10 @@ import {
 } from './publication-state.js';
 import type { PublicationTrip } from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
-import { participantCountSql } from './trip-applications.js';
+import {
+  enrollmentOpenSql,
+  participantCountSql,
+} from './trip-applications.js';
 import { getDraft } from './travel.service.js';
 import type { TravelEditor } from './travel.service.js';
 
@@ -310,6 +313,13 @@ export class PublicationService {
       await client.query(
         `INSERT INTO travel.trip_versions (publication_id, trip_id, trip_version, operation_id, snapshot, cover_id)
          VALUES ($1,$2,$3,$4,$5,$6)`, [publicationId, trip.trip_id, state!.version, job.id, snapshot, draft.cover_id],
+      );
+      await client.query(
+        `UPDATE travel.trip_invitations SET revoked_at = greatest(created_at, clock_timestamp())
+         WHERE trip_id = $1 AND revoked_at IS NULL AND NOT EXISTS (
+           SELECT FROM travel.trips t JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
+           WHERE t.id = $1 AND ${enrollmentOpenSql}
+         )`, [trip.trip_id],
       );
       await client.query(
         `UPDATE travel.trips SET publication_id = $2, trip_revision_id = $3, version = version + 1,

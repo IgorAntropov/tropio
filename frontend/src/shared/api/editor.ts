@@ -41,6 +41,8 @@ export type PublicationOperation = Schemas['PublicationOperation'];
 export type PublicTrip = Schemas['PublicTrip'];
 export type PublicTripSummary = Schemas['PublicTripSummary'];
 export type PublicTripPage = Schemas['PublicTripPage'];
+export type TripInvitation = Schemas['TripInvitation'];
+export type TripInvitationLink = Schemas['TripInvitationLink'];
 export type CatalogFilterOptions = Output<'getCatalogFilterOptions'>;
 export type CatalogQuery = NonNullable<operations['listPublicTrips']['parameters']['query']>;
 export type EnsureTripDayRouteRequest = Input<'ensureTripDayRoute'>;
@@ -106,7 +108,7 @@ function queryPath(path: string, query: Record<string, string | number | readonl
 }
 
 async function call<T>(path: string, options: {
-  method?: 'POST' | 'PUT' | 'PATCH';
+  method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: object;
   csrf?: string;
   key?: string;
@@ -165,6 +167,21 @@ export const editorApi = {
     call<Output<'getTripRoster'>>(`/trips/${encodeURIComponent(tripId)}/roster`, { signal }),
   updateTripRoster: (tripId: string, entryId: string, body: Input<'updateTripRoster'>, options: EditorRequest) =>
     call<undefined>(`/trips/${encodeURIComponent(tripId)}/roster/${encodeURIComponent(entryId)}`, { ...options, method: 'PUT', body }),
+  getTripInvitationLink: (tripId: string, signal: AbortSignal) =>
+    call<Output<'getTripInvitationLink'>>(`/trips/${encodeURIComponent(tripId)}/invitation`, { signal }),
+  createTripInvitationLink: (tripId: string, options: EditorCommand) =>
+    call<Output<'createTripInvitationLink'>>(`/trips/${encodeURIComponent(tripId)}/invitation`, { ...options, method: 'POST', body: {} }),
+  revokeTripInvitationLink: (tripId: string, invitationId: string, options: EditorRequest) =>
+    call<undefined>(`/trips/${encodeURIComponent(tripId)}/invitation/${encodeURIComponent(invitationId)}`, { ...options, method: 'DELETE' }),
+  getTripInvitation: (invitationId: string, signal: AbortSignal) =>
+    call<Output<'getTripInvitation'>>(`/trip-invitations/${encodeURIComponent(invitationId)}`, { signal }),
+  acceptTripInvitation: (invitationId: string, body: Input<'acceptTripInvitation'>, options: EditorRequest) =>
+    call<Output<'acceptTripInvitation'>>(`/trip-invitations/${encodeURIComponent(invitationId)}/participation`, {
+      ...options,
+      method: 'POST',
+      body,
+      changesOverview: result => result.status === 'joined',
+    }),
   getCatalogParticipation: (ids: readonly string[], signal: AbortSignal) =>
     call<Output<'getCatalogParticipation'>>(queryPath('/catalog/participation', { trip_ids: ids.join(',') }), { signal }),
   requestTripParticipation: (tripId: string, mode: Schemas['TripAdmissionMode'], options: EditorRequest) =>

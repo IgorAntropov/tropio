@@ -85,6 +85,12 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath('/catalog/no-id#participation')).toBeUndefined();
     expect(workspaceReturnPath(`/catalog/${trip}?next=/login#participation`)).toBeUndefined();
     expect(workspaceReturnPath(`https://other.test/catalog/${trip}#participation`)).toBeUndefined();
+    expect(workspaceReturnPath(`/invite/${trip}`)).toBe(`/invite/${trip}`);
+    expect(workspaceReturnPath(`/invite/${trip}?next=/login`)).toBeUndefined();
+    expect(workspaceReturnPath(`/invite/${trip}#participation`)).toBeUndefined();
+    expect(workspaceReturnPath(`/invite/${trip}/extra`)).toBeUndefined();
+    expect(workspaceReturnPath(`/invite/${trip}%2fextra`)).toBeUndefined();
+    expect(workspaceReturnPath(`https://other.test/invite/${trip}`)).toBeUndefined();
     expect(workspaceReturnPath('/login')).toBeUndefined();
     expect(workspaceReturnPath('/api/v1/me')).toBeUndefined();
     expect(workspaceReturnPath('/trips/not-a-uuid')).toBeUndefined();

@@ -1,12 +1,11 @@
 openapi: 3.1.1
 info:
   title: Трулала GIS MVP
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
-    Недоступные или неизвестные объекты дают одинаковый 404. Публичные операции
-    используют гостевой контекст, даже если браузер отправил сессию.
+    Недоступные или неизвестные объекты дают одинаковый 404. Общая выдача каталога использует гостевой контекст. Приглашение учитывает необязательную сессию для статуса участия.
 servers:
   - url: /api/v1
 security:
@@ -1081,6 +1080,138 @@ paths:
         '404': {$ref: '#/components/responses/TravelDraftNotFound'}
         '409': {$ref: '#/components/responses/TravelApplicationUnavailable'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trips/{tripId}/invitation:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: getTripInvitationLink
+      tags: [Travel invitations]
+      summary: Получить действующую ссылку организатора
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Ссылка владельца и возможность её создания.
+          headers:
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripInvitationLink'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+    post:
+      operationId: createTripInvitationLink
+      tags: [Travel invitations]
+      summary: Создать или получить действующую ссылку организатора
+      description: У опубликованной бесплатной поездки с открытым набором одна действующая ссылка. Повтор с прежним ключом возвращает текущее состояние без выпуска новой ссылки.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Текущее состояние ссылки владельца.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripInvitationLink'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '409': {$ref: '#/components/responses/TravelInvitationWriteConflict'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trips/{tripId}/invitation/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/TripInvitationId'
+    delete:
+      operationId: revokeTripInvitationLink
+      tags: [Travel invitations]
+      summary: Отозвать конкретную ссылку организатора
+      description: Повтор команды сохраняет результат. Заявки, участники и новая ссылка сохраняются.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204': {description: Ссылка отозвана или уже была отозвана.}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trip-invitations/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/TripInvitationId'
+    get:
+      operationId: getTripInvitation
+      tags: [Travel invitations]
+      summary: Открыть приглашение с актуальным остатком мест
+      description: Действующая ссылка открывает краткую карточку из доступной публичной версии. Сессия добавляет статус текущего пользователя.
+      security:
+        - {}
+        - session: []
+      responses:
+        '200':
+          description: Краткая карточка приглашения.
+          headers:
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripInvitation'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trip-invitations/{invitationId}/participation:
+    parameters:
+      - $ref: '#/components/parameters/TripInvitationId'
+    post:
+      operationId: acceptTripInvitation
+      tags: [Travel invitations]
+      summary: Отправить заявку или вступить по приглашению
+      description: Travel проверяет ссылку, актуальный режим набора и остаток мест в транзакции участия. Команда request создаёт заявку, open подтверждает участие.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [admission_mode]
+              properties:
+                admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
+      responses:
+        '200':
+          description: Текущее состояние участия пользователя.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: {type: string, enum: [pending, joined]}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '409': {$ref: '#/components/responses/TravelApplicationUnavailable'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
   /trips/{tripId}/applications:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -1791,6 +1922,11 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Uuid'}
+    TripInvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
     TripId:
       name: tripId
       in: path
@@ -2157,6 +2293,17 @@ components:
                 properties:
                   status: {const: 409}
                   code: {const: TRIP_APPLICATION_UNAVAILABLE}
+    TravelInvitationWriteConflict:
+      description: Создание ссылки недоступно либо ключ повтора уже занят.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [TRIP_APPLICATION_UNAVAILABLE, IDEMPOTENCY_KEY_REUSED]}
     TravelWriteConflict:
       description: Текущая ревизия поездки изменилась либо ключ повтора занят.
       content:
@@ -3137,6 +3284,33 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ProfileAvatar'
             - type: 'null'
+    TripInvitationLink:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, invitation_id, can_create]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        invitation_id: {$ref: '#/components/schemas/NullableUuid'}
+        can_create: {type: boolean}
+    TripInvitation:
+      type: object
+      additionalProperties: false
+      required: [trip_id, title, start_date, end_date, cover_id, trip_type, organizer, available_seats, admission_mode, viewer_id, participation_status]
+      properties:
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        title: {type: string}
+        start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        cover_id: {$ref: '#/components/schemas/NullableUuid'}
+        trip_type: {enum: [foot, bicycle, car, combined, null]}
+        organizer:
+          anyOf:
+            - $ref: '#/components/schemas/PublicOrganizer'
+            - type: 'null'
+        available_seats: {type: [integer, 'null'], minimum: 0, description: Текущий остаток мест. Null означает неуказанную вместимость.}
+        admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
+        viewer_id: {$ref: '#/components/schemas/NullableUuid'}
+        participation_status: {enum: [owner, pending, joined, null]}
     TripRoster:
       type: object
       additionalProperties: false

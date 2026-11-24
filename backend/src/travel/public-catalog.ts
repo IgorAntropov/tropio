@@ -16,6 +16,7 @@ import type {
 } from './travel-input.js';
 import {
   applicationsOpenSql,
+  enrollmentOpenSql,
   participantCountSql,
 } from './trip-applications.js';
 
@@ -44,6 +45,8 @@ export interface Candidate extends GeoManifest {
   access_generation: string;
   snapshot: Snapshot;
 }
+
+type InvitationCandidate = Candidate & { participation_status: 'owner' | 'joined' | 'pending' | null };
 
 interface FilterOption {
   value: string;
@@ -76,6 +79,22 @@ export class PublicCatalog {
   candidate(id: string) {
     return this.database.transaction(async (client) => {
       const { rows: [row] } = await client.query<Candidate>(`${candidateQuery()} AND t.id = $1`, [id]);
+      return row;
+    });
+  }
+
+  invitation(id: string, viewerId: string | null) {
+    return this.database.transaction(async (client) => {
+      const { rows: [row] } = await client.query<InvitationCandidate>(
+        `SELECT candidate.*, CASE
+           WHEN candidate."ownerId" = $2::uuid THEN 'owner'
+           WHEN EXISTS (SELECT FROM travel.trip_participants WHERE trip_id = candidate."tripId" AND user_id = $2 AND status = 'confirmed') THEN 'joined'
+           WHEN EXISTS (SELECT FROM travel.trip_applications WHERE trip_id = candidate."tripId" AND applicant_user_id = $2 AND status = 'pending') THEN 'pending'
+         END AS participation_status
+         FROM (${candidateQuery()} AND ${enrollmentOpenSql}
+           AND EXISTS (SELECT FROM travel.trip_invitations WHERE id = $1 AND trip_id = t.id AND revoked_at IS NULL)
+         ) candidate`, [id, viewerId],
+      );
       return row;
     });
   }

@@ -1,0 +1,37 @@
+{
+  "version": 9,
+  "journeys": [
+    {
+      "id": "75bd0367-aca8-4422-ad56-a9746d559652",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "Прогулка по Университетской роще",
+      "description": "Встретимся у входа в рощу, пройдём по аллеям и заглянем в университетский двор.",
+      "startsInDays": 12,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 1,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "stops": [
+        { "name": "Вход в Университетскую рощу", "lon": 84.94981, "lat": 56.46957 },
+        { "name": "Университетский двор", "lon": 84.94776, "lat": 56.46964 }
+      ]
+    },
+    {
+      "id": "19c57f8c-a28c-4d43-93bf-19af2ad4aa14",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "Вечерняя прогулка по набережной Томи",
+      "description": "Пройдём от Лагерного сада к берегу Томи и остановимся у смотровой площадки.",
+      "startsInDays": 15,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 3,
+      "admissionMode": "request",
+      "lifecycle": "planned",
+      "stops": [
+        { "name": "Лагерный сад", "lon": 84.94886, "lat": 56.45624 },
+        { "name": "Смотровая площадка", "lon": 84.94565, "lat": 56.45602 }
+      ]
+    }
+  ]
+}

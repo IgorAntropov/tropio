@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -95,6 +96,49 @@ export class PublicationController {
   async roster(@Param('tripId') tripId: string, @Req() request: NodeRequest) {
     const viewerId = await this.identity.authenticate(requireSession(request));
     return this.catalog.roster(travelUuid(tripId), viewerId);
+  }
+
+  @Get('trips/:tripId/invitation')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async invitationForOwner(@Param('tripId') tripId: string, @Req() request: NodeRequest) {
+    const viewerId = await this.identity.authenticate(requireSession(request));
+    return this.catalog.invitationForOwner(travelUuid(tripId), viewerId);
+  }
+
+  @Post('trips/:tripId/invitation')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async createInvitation(@Param('tripId') tripId: string, @Body() body: unknown, @Req() request: NodeRequest) {
+    const { editor, key } = await travelCommandContext(request, this.identity, this.settings.browserOrigin);
+    fields(body, []);
+    return this.catalog.createInvitation(travelUuid(tripId), editor, key);
+  }
+
+  @Delete('trips/:tripId/invitation/:invitationId')
+  @HttpCode(204)
+  @Header('Cache-Control', 'private, no-store')
+  async revokeInvitation(@Param('tripId') tripId: string, @Param('invitationId') invitationId: string, @Req() request: NodeRequest) {
+    const editor = await travelActor(request, this.identity, this.settings.browserOrigin);
+    await this.catalog.revokeInvitation(travelUuid(tripId), travelUuid(invitationId), editor);
+  }
+
+  @Get('trip-invitations/:invitationId')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async invitation(@Param('invitationId') invitationId: string, @Req() request: NodeRequest) {
+    const viewerId = await this.identity.optionalViewer(readToken(request, sessionCookie));
+    return this.catalog.invitation(travelUuid(invitationId), viewerId);
+  }
+
+  @Post('trip-invitations/:invitationId/participation')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  async acceptInvitation(@Param('invitationId') invitationId: string, @Body() body: unknown, @Req() request: NodeRequest) {
+    const applicant = await travelActor(request, this.identity, this.settings.browserOrigin);
+    requireJson(request);
+    const { admission_mode } = fields(body, ['admission_mode']);
+    return this.catalog.acceptInvitation(travelUuid(invitationId), applicant, admissionMode(admission_mode));
   }
 
   @Put('trips/:tripId/roster/:entryId')

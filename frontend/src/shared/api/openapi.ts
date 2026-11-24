@@ -393,6 +393,24 @@ export interface components {
             display_name: string;
             avatar: components["schemas"]["ProfileAvatar"] | null;
         };
+        TripInvitationLink: {
+            viewer_id: components["schemas"]["Uuid"];
+            invitation_id: components["schemas"]["NullableUuid"];
+            can_create: boolean;
+        };
+        TripInvitation: {
+            trip_id: components["schemas"]["Uuid"];
+            title: string;
+            start_date: components["schemas"]["TripCalendarDate"];
+            end_date: components["schemas"]["TripCalendarDate"];
+            cover_id: components["schemas"]["NullableUuid"];
+            trip_type: "foot" | "bicycle" | "car" | "combined" | null;
+            organizer: components["schemas"]["PublicOrganizer"] | null;
+            available_seats: number | null;
+            admission_mode: components["schemas"]["TripAdmissionMode"];
+            viewer_id: components["schemas"]["NullableUuid"];
+            participation_status: "owner" | "pending" | "joined" | null;
+        };
         TripRoster: {
             viewer_id: components["schemas"]["Uuid"];
             can_manage: boolean;
@@ -821,6 +839,17 @@ export interface components {
                 };
             };
         };
+        TravelInvitationWriteConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "TRIP_APPLICATION_UNAVAILABLE" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
         TravelWriteConflict: {
             headers: {
                 [name: string]: unknown;
@@ -918,6 +947,7 @@ export interface components {
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
         MyTripsLimit: number;
+        TripInvitationId: components["schemas"]["Uuid"];
         TripId: components["schemas"]["Uuid"];
         RouteId: components["schemas"]["Uuid"];
         PoiId: components["schemas"]["Uuid"];
@@ -1213,6 +1243,155 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            409: components["responses"]["TravelApplicationUnavailable"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    getTripInvitationLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripInvitationLink"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    createTripInvitationLink: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripInvitationLink"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            409: components["responses"]["TravelInvitationWriteConflict"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    revokeTripInvitationLink: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+                invitationId: components["parameters"]["TripInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    getTripInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitationId: components["parameters"]["TripInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripInvitation"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    acceptTripInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                invitationId: components["parameters"]["TripInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    admission_mode: components["schemas"]["TripAdmissionMode"];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: "pending" | "joined";
+                    };
+                };
             };
             400: components["responses"]["TravelInvalidRequest"];
             401: components["responses"]["TravelSessionRequired"];

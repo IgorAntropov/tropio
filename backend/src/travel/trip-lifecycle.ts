@@ -2,6 +2,7 @@ import { BffProblem } from '../http/bff-problem.js';
 import {
   checkRevision,
   publicationTrip,
+  revokeActiveTripInvitation,
 } from './publication-state.js';
 import type { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
@@ -35,6 +36,7 @@ export async function recordLifecycle(
        updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,
       [tripId, lifecycle],
     );
+    await revokeActiveTripInvitation(client, tripId);
     await client.query(
       'INSERT INTO travel.trip_audit_events (id, trip_id, actor_user_id, action, object_id) VALUES ($1, $2, $3, $4, $5)',
       [key, tripId, editor.userId, action, expectedRevision],

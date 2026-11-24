@@ -15,6 +15,7 @@ import {
 import type { TravelOptions } from './travel.config.js';
 import { TravelService } from './travel.service.js';
 import { TripApplications } from './trip-applications.js';
+import { TripInvitations } from './trip-invitations.js';
 
 @Module({})
 export class TravelModule {
@@ -33,8 +34,9 @@ export class TravelModule {
         ProfileTrips,
         PublicCatalog,
         TripApplications,
+        TripInvitations,
       ],
-      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications],
+      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripInvitations],
     };
   }
 }

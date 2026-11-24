@@ -14,6 +14,7 @@ import type { AdmissionMode } from '../travel/travel-input.js';
 import type { TravelEditor } from '../travel/travel.service.js';
 import type { RosterAction } from '../travel/trip-applications.js';
 import { TripApplications } from '../travel/trip-applications.js';
+import { TripInvitations } from '../travel/trip-invitations.js';
 import type { catalogInput } from './publication-input.js';
 
 function accountFields({ tripId, publication_id, cover_id, snapshot, confirmed_participants, current_lifecycle }: Candidate, organizer: PublicOrganizer | null) {
@@ -63,6 +64,7 @@ export class CatalogService {
     @Inject(GeoPublicationService) private readonly geo: GeoPublicationService,
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(TripApplications) private readonly applications: TripApplications,
+    @Inject(TripInvitations) private readonly invitations: TripInvitations,
     @Inject(AccountTrips) private readonly account: AccountTrips,
   ) {}
 
@@ -70,9 +72,17 @@ export class CatalogService {
     return this.travel.filterOptions();
   }
 
-  async apply(tripId: string, applicant: TravelEditor, mode: AdmissionMode) {
+  apply(tripId: string, applicant: TravelEditor, mode: AdmissionMode) {
+    return this.applyParticipation(() => this.travel.candidate(tripId), applicant, mode);
+  }
+
+  acceptInvitation(invitationId: string, applicant: TravelEditor, mode: AdmissionMode) {
+    return this.applyParticipation(() => this.travel.invitation(invitationId, null), applicant, mode, invitationId);
+  }
+
+  private async applyParticipation(load: () => Promise<Candidate | undefined>, applicant: TravelEditor, mode: AdmissionMode, invitationId?: string) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const candidate = await this.travel.candidate(tripId);
+      const candidate = await load();
       if (!candidate) {
         throw new BffProblem('NOT_FOUND');
       }
@@ -81,10 +91,67 @@ export class CatalogService {
         if (!summary) {
           throw new BffProblem('NOT_FOUND');
         }
-      });
+      }, invitationId);
       if (status) {
         return { status };
       }
+    }
+    throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+
+  async invitationForOwner(tripId: string, userId: string) {
+    const state = await this.invitations.ownerState(tripId, userId);
+    return { ...state, viewer_id: userId, can_create: state.can_create && await this.visibleRoute(tripId) };
+  }
+
+  async createInvitation(tripId: string, editor: TravelEditor, key: string) {
+    const candidate = await this.travel.candidate(tripId);
+    const state = await this.invitations.create(tripId, editor, key, async (publicationId) => {
+      if (!candidate || candidate.publication_id !== publicationId) {
+        return false;
+      }
+      const [summary] = await this.geo.readSummaries([manifest(candidate)]);
+      return !!summary;
+    });
+    return { ...state, viewer_id: editor.userId };
+  }
+
+  revokeInvitation(tripId: string, invitationId: string, editor: TravelEditor) {
+    return this.invitations.revoke(tripId, invitationId, editor);
+  }
+
+  async invitation(invitationId: string, viewerId: string | null) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const candidate = await this.travel.invitation(invitationId, viewerId);
+      if (!candidate) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const [summary] = await this.geo.readSummaries([manifest(candidate)]);
+      const organizer = summary ? (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null : null;
+      const current = await this.travel.invitation(invitationId, viewerId);
+      if (!current) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (!matches(candidate, current)) {
+        continue;
+      }
+      if (!summary) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const capacity = current.snapshot.free_capacity;
+      return {
+        trip_id: current.tripId,
+        title: current.snapshot.title,
+        start_date: current.snapshot.start_date,
+        end_date: current.snapshot.end_date,
+        cover_id: current.cover_id,
+        trip_type: current.snapshot.trip_type,
+        organizer,
+        available_seats: capacity === null ? null : Math.max(0, capacity - current.confirmed_participants),
+        admission_mode: current.snapshot.admission_mode ?? 'request',
+        viewer_id: viewerId,
+        participation_status: current.participation_status,
+      };
     }
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }

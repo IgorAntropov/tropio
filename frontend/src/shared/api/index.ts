@@ -49,6 +49,8 @@ export type {
   TravelDraft,
   TripDraft,
   TripDraftSummary,
+  TripInvitation,
+  TripInvitationLink,
   TripListQuery,
 } from './editor';
 export {

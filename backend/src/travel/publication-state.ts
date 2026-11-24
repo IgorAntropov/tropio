@@ -77,6 +77,13 @@ export async function failPending(client: PoolClient, tripId: string, code: stri
   return rowCount ?? 0;
 }
 
+export async function revokeActiveTripInvitation(client: PoolClient, tripId: string) {
+  await client.query(
+    'UPDATE travel.trip_invitations SET revoked_at = greatest(created_at, clock_timestamp()) WHERE trip_id = $1 AND revoked_at IS NULL',
+    [tripId],
+  );
+}
+
 export async function revokePublication(
   client: PoolClient, trip: Pick<PublicationTrip, 'trip_id' | 'publication_id' | 'trip_revision_id'>,
   actor: string, correlation: string, change: 'unpublish' | 'private' | 'archive',
@@ -92,6 +99,7 @@ export async function revokePublication(
      archived_at = CASE WHEN $2 = 'archive' THEN clock_timestamp() ELSE archived_at END
      WHERE id = $1 RETURNING trip_revision_id`, [trip.trip_id, change],
   );
+  await revokeActiveTripInvitation(client, trip.trip_id);
   await client.query('DELETE FROM travel.trip_catalog_entries WHERE trip_id = $1', [trip.trip_id]);
   if (trip.publication_id) {
     await publicationEvent(client, trip.trip_id, actor, correlation, 'trip.unpublished', trip.publication_id);

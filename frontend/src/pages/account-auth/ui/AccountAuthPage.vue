@@ -5,6 +5,8 @@ import {
   useIdentityAction,
 } from '@fsd/shared/api';
 import {
+  invitationFocusKey,
+  invitationReturnPath,
   participationReturnPath,
   workspaceHome,
   workspaceReturnPath,
@@ -23,6 +25,7 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const route = useRoute();
+const focusInvitation = useState<string | undefined>(invitationFocusKey, () => undefined);
 const resetFlow = props.mode === 'recovery' || props.mode === 'reset';
 const emailLink = props.mode === 'verify' || props.mode === 'reset';
 const emailLifetime = resetFlow ? 1800 : 3600;
@@ -165,7 +168,9 @@ async function submit() {
       if (await run(signal => identityApi.login(credentials, signal), () => {
         password.value = '';
       })) {
-        await navigateTo(returnTo.value ?? workspaceHome, { replace: true });
+        const target = returnTo.value ?? workspaceHome;
+        focusInvitation.value = invitationReturnPath(target);
+        await navigateTo(target, { replace: true });
       }
       break;
     case 'register':

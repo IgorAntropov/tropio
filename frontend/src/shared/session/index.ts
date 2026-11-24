@@ -7,6 +7,7 @@ const workspacePaths = new RegExp(
 );
 const localOrigin = 'https://tropio.invalid';
 const participationTarget = new RegExp(`^/catalog/${uuid}#participation$`, 'i');
+const invitationTarget = new RegExp(`^/invite/${uuid}$`, 'i');
 const sessionCookie = /(?:^|;\s*)tropio_session=[^;\s]+/;
 
 export const guestHome = '/catalog';
@@ -15,6 +16,7 @@ export const workspaceConfirmedKey = 'workspace-session-confirmed';
 export const workspaceReloadNoticeKey = 'workspace-reload-notice';
 export const workspaceMemberKey = 'workspace-member';
 export const loginReadyKey = 'workspace-login-ready';
+export const invitationFocusKey = 'invitation-focus-after-login';
 
 export type WorkspaceSession = 'authenticated' | 'guest' | 'unavailable';
 export type WorkspaceMember = Pick<IdentityProfile, 'id' | 'avatar' | 'display_name'>;
@@ -41,6 +43,13 @@ export function getWorkspaceSessionStatus(status: number, data: unknown): Worksp
 
 export function participationReturnPath(value: unknown): string | undefined {
   if (typeof value === 'string' && participationTarget.test(value)) {
+    return value;
+  }
+  return invitationReturnPath(value);
+}
+
+export function invitationReturnPath(value: unknown): string | undefined {
+  if (typeof value === 'string' && invitationTarget.test(value)) {
     return value;
   }
 }

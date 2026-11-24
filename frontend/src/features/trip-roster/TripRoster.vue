@@ -18,11 +18,12 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import TripInvitationLinkDialog from './TripInvitationLinkDialog.vue';
 
 type Roster = Awaited<ReturnType<typeof editorApi.getTripRoster>>;
 type Entry = Roster['items'][number];
 type Action = Parameters<typeof editorApi.updateTripRoster>[2]['action'];
-const props = defineProps<{ tripId: string; revision: string }>();
+const props = defineProps<{ tripId: string; revision: string; published?: boolean }>();
 const route = useRoute();
 const { t } = useI18n();
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
@@ -39,6 +40,7 @@ const tabs = computed(() => [
 ]);
 const confirmation = shallowRef<{ entry: Entry; action: 'decline' | 'remove' }>();
 const dialogOpen = ref(false);
+const invitationOpen = ref(false);
 const readError = ref<number>();
 const message = ref('');
 const saving = ref(false);
@@ -53,6 +55,7 @@ function sessionChanged() {
   roster.value = undefined;
   confirmation.value = undefined;
   dialogOpen.value = false;
+  invitationOpen.value = false;
   message.value = '';
   reloadNotice.value = t('tripDrafts.accountChanged');
   window.location.reload();
@@ -85,6 +88,7 @@ async function load() {
   readError.value = undefined;
   saving.value = false;
   dialogOpen.value = false;
+  invitationOpen.value = false;
   message.value = '';
   try {
     await read(signal);
@@ -153,6 +157,7 @@ function visibilityChanged() {
     roster.value = undefined;
     confirmation.value = undefined;
     dialogOpen.value = false;
+    invitationOpen.value = false;
     message.value = '';
     return;
   }
@@ -176,10 +181,21 @@ onBeforeUnmount(() => {
 <template>
   <section ref="section" :aria-label="t('tripRoster.title')" class="trip-roster">
     <div class="trip-roster-heading">
-      <h2>{{ t('tripRoster.title') }}</h2>
-      <span v-if="roster" class="trip-roster-capacity">{{ roster.capacity === null
-        ? t('tripRoster.occupied', { n: roster.occupied_slots })
-        : t('tripRoster.capacity', { n: roster.occupied_slots, limit: roster.capacity }) }}</span>
+      <div>
+        <h2>{{ t('tripRoster.title') }}</h2>
+        <span v-if="roster" class="trip-roster-capacity">{{ roster.capacity === null
+          ? t('tripRoster.occupied', { n: roster.occupied_slots })
+          : t('tripRoster.capacity', { n: roster.occupied_slots, limit: roster.capacity }) }}</span>
+      </div>
+      <template v-if="roster?.can_manage && published">
+        <UiButton aria-haspopup="dialog" class="tk-button-primary" @click="invitationOpen = true">{{ t('tripInvitation.manage.open') }}</UiButton>
+        <TripInvitationLinkDialog
+          v-model="invitationOpen"
+          :revision="revision"
+          :trip-id="tripId"
+          :viewer-id="roster.viewer_id"
+        />
+      </template>
     </div>
     <SystemErrorState
       v-if="readError"

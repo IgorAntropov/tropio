@@ -60,6 +60,12 @@ const optionsPath = '/catalog/filter-options';
 const applicationPath = contractTrip + '/applications';
 const participationPath = '/catalog/participation';
 const pollPath = contractTrip + '/publication-operations/{operationId}';
+const ownerInvitationPath = contractTrip + '/invitation';
+const revokeInvitationPath = ownerInvitationPath + '/{invitationId}';
+const invitationPath = '/trip-invitations/{invitationId}';
+const acceptInvitationPath = invitationPath + '/participation';
+
+type OwnerInvitation = { viewer_id: string; invitation_id: string | null; can_create: boolean };
 
 function manifest(draft: Trip, route: Route, poiIds: string[] = []) {
   const day = draft.days[0]!;
@@ -113,6 +119,24 @@ async function publish(path: string, body: ReturnType<typeof manifest>, key = ra
   const terminal = await waitForOperation(path, pending.operation_id);
   expect(terminal).toMatchObject({ status: 'succeeded', publication_id: expect.any(String) });
   return terminal;
+}
+
+async function prepareInvitationTrip(admissionMode: 'open' | 'request') {
+  const { draft, path, route } = await prepareTrip();
+  const configured = await json<Draft>(await send('PATCH', path, owner, {
+    trip_revision_id: draft.trip_revision_id,
+    admission_mode: admissionMode,
+    start_date: '2200-01-01',
+    end_date: '2200-01-02',
+    free_capacity: 1,
+    description: 'Детали программы путешествия',
+  }), 200);
+  return {
+    draft: configured,
+    path,
+    route,
+    manage: `${path}/invitation`,
+  };
 }
 
 describe('GIS-06 through the BFF', () => {
@@ -1105,6 +1129,199 @@ describe('GIS-06 through the BFF', () => {
         'POST', contractTrip + '/' + action, 409, 'IDEMPOTENCY_KEY_REUSED');
       current = response;
     }
-    expect([...seen].sort()).toEqual([...declaredErrors('Travel publications'), ...declaredErrors('Travel participation'), ...declaredErrors('Account trips')].sort());
+    const invitations = new Set(declaredErrors('Travel invitations'));
+    expect([...seen].filter(error => !invitations.has(error)).sort()).toEqual([
+      ...declaredErrors('Travel publications'), ...declaredErrors('Travel participation'), ...declaredErrors('Account trips'),
+    ].sort());
+  }, 30_000);
+});
+
+describe('SOC-01 link invitations through the BFF', () => {
+  it('keeps one owner-managed link, preserves queued requests after revoke and does not replay a revoked link', async () => {
+    const { draft, path, route, manage } = await prepareInvitationTrip('request');
+    expect(await json(await send('GET', manage, owner), 200)).toEqual({
+      viewer_id: owner.id,
+      invitation_id: null,
+      can_create: false,
+    });
+    await problem(await send('POST', manage, owner, {}), 'POST', ownerInvitationPath, 409, 'TRIP_APPLICATION_UNAVAILABLE');
+    await publish(path, manifest(draft, route));
+
+    await problem(await send('GET', manage, visitor), 'GET', ownerInvitationPath, 404, 'NOT_FOUND');
+    await problem(await send('POST', manage, visitor, {}), 'POST', ownerInvitationPath, 404, 'NOT_FOUND');
+    await problem(await send('POST', manage, owner, {}, { csrf: 'foreign' }), 'POST', ownerInvitationPath, 403, 'CSRF_REJECTED');
+    const key = randomUUID();
+    const replies = await Promise.all([send('POST', manage, owner, {}, { key }), send('POST', manage, owner, {})]);
+    const first = await json<OwnerInvitation>(replies[0]!, 200);
+    expect(first).toEqual({ viewer_id: owner.id, invitation_id: expect.stringMatching(/^[a-f0-9-]{36}$/), can_create: true });
+    expect(await json(replies[1]!, 200)).toEqual(first);
+    expect(await json(await send('POST', manage, owner, {}, { key }), 200)).toEqual(first);
+    expect(await json(await send('GET', manage, owner), 200)).toEqual(first);
+    const another = await trip(owner);
+    await problem(await send('POST', `/trips/${another.trip_id}/invitation`, owner, {}, { key }),
+      'POST', ownerInvitationPath, 409, 'IDEMPOTENCY_KEY_REUSED');
+
+    const target = `/trip-invitations/${first.invitation_id}`;
+    const join = `${target}/participation`;
+    const revoke = `${manage}/${first.invitation_id}`;
+    const guest = await send('GET', target);
+    expect(guest.headers.get('cache-control')).toContain('private, no-store');
+    expect(guest.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+    expect(await json(guest, 200)).toEqual({
+      trip_id: draft.trip_id,
+      title: expect.any(String),
+      start_date: '2200-01-01',
+      end_date: '2200-01-02',
+      cover_id: null,
+      trip_type: 'foot',
+      organizer: { id: owner.id, display_name: expect.any(String), avatar: expect.objectContaining({ url: expect.any(String) }) },
+      available_seats: 1,
+      admission_mode: 'request',
+      viewer_id: null,
+      participation_status: null,
+    });
+    expect(await json(await send('GET', target, owner), 200)).toMatchObject({ viewer_id: owner.id, participation_status: 'owner' });
+    await problem(await send('POST', join), 'POST', acceptInvitationPath, 401, 'SESSION_REQUIRED');
+    await problem(await send('POST', join, owner, { admission_mode: 'request' }), 'POST', acceptInvitationPath, 409, 'TRIP_APPLICATION_UNAVAILABLE');
+    await problem(await send('POST', join, visitor, { admission_mode: 'open' }), 'POST', acceptInvitationPath, 409, 'TRIP_APPLICATION_UNAVAILABLE');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await json(await send('POST', join, visitor, { admission_mode: 'request' }), 200)).toEqual({ status: 'pending' });
+    }
+    expect(await json(await send('GET', target, visitor), 200)).toMatchObject({ viewer_id: visitor.id, participation_status: 'pending', available_seats: 1 });
+    expect(await json(await send('GET', target, moderator), 200)).toMatchObject({ viewer_id: moderator.id, participation_status: null, available_seats: 1 });
+
+    await problem(await send('DELETE', revoke, visitor), 'DELETE', revokeInvitationPath, 404, 'NOT_FOUND');
+    expect((await send('DELETE', revoke, owner, undefined, { key: false })).status).toBe(204);
+    await problem(await send('GET', target), 'GET', invitationPath, 404, 'NOT_FOUND');
+    await problem(await send('POST', join, moderator, { admission_mode: 'request' }), 'POST', acceptInvitationPath, 404, 'NOT_FOUND');
+    expect(await json(await send('POST', manage, owner, {}, { key }), 200)).toMatchObject({ invitation_id: null });
+    const next = await json<OwnerInvitation>(await send('POST', manage, owner, {}), 200);
+    expect(next.invitation_id).not.toBe(first.invitation_id);
+    expect((await send('DELETE', revoke, owner, undefined, { key: false })).status).toBe(204);
+    expect(await json(await send('GET', manage, owner), 200)).toEqual(next);
+    const replacement = `/trip-invitations/${next.invitation_id}`;
+    expect(await json(await send('GET', replacement, visitor), 200)).toMatchObject({ participation_status: 'pending' });
+    const applications = server.app.get(TripApplications);
+    const submit = applications.submit.bind(applications);
+    const concurrentRevoke = vi.spyOn(applications, 'submit').mockImplementationOnce(async (...args) => {
+      expect((await send('DELETE', `${manage}/${next.invitation_id}`, owner)).status).toBe(204);
+      return submit(...args);
+    });
+    try {
+      await problem(await send('POST', `${replacement}/participation`, moderator, { admission_mode: 'request' }),
+        'POST', acceptInvitationPath, 404, 'NOT_FOUND');
+    }
+    finally {
+      concurrentRevoke.mockRestore();
+    }
+    expect(await json(await send('GET', `${path}/roster`, owner), 200)).toMatchObject({
+      occupied_slots: 0,
+      items: [expect.objectContaining({ user_id: visitor.id, status: 'pending' })],
+    });
+  }, 30_000);
+
+  it('serializes the last open seat, keeps confirmed participation and invalidates a link after withdrawal', async () => {
+    const { draft, path, route, manage } = await prepareInvitationTrip('open');
+    await publish(path, manifest(draft, route));
+    const link = await json<OwnerInvitation>(await send('POST', manage, owner, {}), 200);
+    const target = `/trip-invitations/${link.invitation_id}`;
+    const join = `${target}/participation`;
+    const applicants = [visitor, moderator];
+    const replies = await Promise.all(applicants.map(user => send('POST', join, user, { admission_mode: 'open' })));
+    expect(replies.map(reply => reply.status).sort()).toEqual([200, 409]);
+    const winnerIndex = replies.findIndex(reply => reply.status === 200);
+    const loserIndex = 1 - winnerIndex;
+    const winner = applicants[winnerIndex]!;
+    const loser = applicants[loserIndex]!;
+    expect(await json(replies[winnerIndex]!, 200)).toEqual({ status: 'joined' });
+    await problem(replies[loserIndex]!, 'POST', acceptInvitationPath, 409, 'TRIP_APPLICATION_UNAVAILABLE');
+    expect(await json(await send('POST', join, winner, { admission_mode: 'open' }), 200)).toEqual({ status: 'joined' });
+    expect(await json(await send('GET', target), 200)).toMatchObject({ available_seats: 0, viewer_id: null, participation_status: null });
+    expect(await json(await send('GET', target, loser), 200)).toMatchObject({ available_seats: 0, viewer_id: loser.id, participation_status: null });
+    expect(await json(await send('GET', target, winner), 200)).toMatchObject({ available_seats: 0, viewer_id: winner.id, participation_status: 'joined' });
+    expect(await json(await send('GET', `${path}/roster`, owner), 200)).toMatchObject({
+      occupied_slots: 1,
+      items: [expect.objectContaining({ user_id: winner.id, status: 'joined' })],
+    });
+
+    const current = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    const updated = await json<Draft>(await send('PATCH', path, owner, { trip_revision_id: current.trip_revision_id, title: 'Обновлённая поездка' }), 200);
+    await publish(path, manifest(updated, route));
+    expect(await json(await send('GET', target), 200)).toMatchObject({ title: 'Обновлённая поездка', available_seats: 0 });
+
+    const active = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    await json(await send('POST', `${path}/unpublish`, owner, {
+      trip_revision_id: active.trip_revision_id,
+      publication_id: active.publication_id,
+    }), 200);
+    await problem(await send('GET', target), 'GET', invitationPath, 404, 'NOT_FOUND');
+    await problem(await send('POST', join, winner, { admission_mode: 'open' }), 'POST', acceptInvitationPath, 404, 'NOT_FOUND');
+    const closed = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    await publish(path, manifest(closed, route));
+    await problem(await send('GET', target), 'GET', invitationPath, 404, 'NOT_FOUND');
+    expect(await json(await send('GET', manage, owner), 200)).toMatchObject({ invitation_id: null });
+    expect(await json(await send('GET', `${path}/roster`, owner), 200)).toMatchObject({ occupied_slots: 1 });
+  }, 30_000);
+
+  it('returns the remaining invitation problem pairs declared in OpenAPI', async () => {
+    const { manage } = await prepareInvitationTrip('open');
+    const id = randomUUID();
+    const target = `/trip-invitations/${id}`;
+    const revoke = `${manage}/${id}`;
+    const accept = `${target}/participation`;
+    const acceptBody = { admission_mode: 'open' };
+    const down = await start(process.env.TROPIO_GEO_TEST_DATABASE_URL!, process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
+      'postgresql://127.0.0.1:1/unavailable');
+    const operations: { method: Method; path: string; spec: string; malformed: string; body?: object; guest?: boolean }[] = [
+      {
+        method: 'GET',
+        path: manage,
+        spec: ownerInvitationPath,
+        malformed: '/trips/invalid/invitation',
+      },
+      {
+        method: 'POST',
+        path: manage,
+        spec: ownerInvitationPath,
+        malformed: '/trips/invalid/invitation',
+        body: {},
+      },
+      {
+        method: 'DELETE',
+        path: revoke,
+        spec: revokeInvitationPath,
+        malformed: `${manage}/invalid`,
+      },
+      {
+        method: 'GET',
+        path: target,
+        spec: invitationPath,
+        malformed: '/trip-invitations/invalid',
+        guest: true,
+      },
+      {
+        method: 'POST',
+        path: accept,
+        spec: acceptInvitationPath,
+        malformed: '/trip-invitations/invalid/participation',
+        body: acceptBody,
+      },
+    ];
+    for (const { method, path, spec, malformed, body, guest } of operations) {
+      const session = guest ? undefined : owner;
+      await problem(await send(method, malformed, session, body), method, spec, 400, 'INVALID_REQUEST');
+      await problem(await send(method, path, session, body, { server: down }), method, spec, 503, 'DEPENDENCY_UNAVAILABLE');
+      if (!guest) {
+        await problem(await send(method, path, undefined, body), method, spec, 401, 'SESSION_REQUIRED');
+      }
+      if (method !== 'GET') {
+        await problem(await send(method, path, session, body, { origin: 'https://foreign.example' }), method, spec, 403, 'CSRF_REJECTED');
+      }
+    }
+    await problem(await send('POST', manage, owner, {}, { key: false }), 'POST', ownerInvitationPath, 400, 'INVALID_REQUEST');
+    await problem(await send('POST', accept, visitor, {}), 'POST', acceptInvitationPath, 400, 'INVALID_REQUEST');
+    await problem(await send('DELETE', revoke, owner), 'DELETE', revokeInvitationPath, 404, 'NOT_FOUND');
+    const declared = declaredErrors('Travel invitations');
+    expect([...seen].filter(item => declared.includes(item)).sort()).toEqual(declared.sort());
   }, 30_000);
 });

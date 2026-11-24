@@ -23,11 +23,13 @@ export const participantCountSql = `CROSS JOIN LATERAL (
 
 export const activeCapacitySql = `CASE WHEN v.publication_id IS NULL THEN t.free_capacity ELSE (v.snapshot->>'free_capacity')::int END`;
 
-export const applicationsOpenSql = `(t.lifecycle = 'planned' AND v.snapshot->>'lifecycle' = 'planned'
-  AND (v.snapshot->>'free_capacity' IS NULL OR seats.confirmed_participants < (v.snapshot->>'free_capacity')::int)
+export const enrollmentOpenSql = `(t.lifecycle = 'planned' AND v.snapshot->>'lifecycle' = 'planned'
   AND CASE WHEN v.meeting_at IS NOT NULL THEN v.meeting_at > statement_timestamp()
        ELSE v.snapshot->>'start_date' IS NULL OR (v.snapshot->>'start_date')::date >=
          (statement_timestamp() AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC'))::date END)`;
+
+export const applicationsOpenSql = `(${enrollmentOpenSql}
+  AND (v.snapshot->>'free_capacity' IS NULL OR seats.confirmed_participants < (v.snapshot->>'free_capacity')::int))`;
 
 async function requestParticipation(client: PoolClient, tripId: string, userId: string) {
   await client.query(
@@ -146,7 +148,7 @@ export class TripApplications {
     });
   }
 
-  submit(candidate: Candidate, applicant: TravelEditor, mode: AdmissionMode, confirmPublicRoute: () => Promise<void>) {
+  submit(candidate: Candidate, applicant: TravelEditor, mode: AdmissionMode, confirmPublicRoute: () => Promise<void>, invitationId?: string) {
     return this.database.transaction(async (client) => {
       const current = await client.query(
         `SELECT FROM travel.trips WHERE id = $1 AND publication_id = $2 AND access_generation = $3 AND owner_user_id = $4
@@ -161,14 +163,19 @@ export class TripApplications {
       if (candidate.ownerId === applicant.userId) {
         throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
       }
-      const { rows: [state] } = await client.query<{ open: boolean; pending: boolean; joined: boolean }>(
+      const { rows: [state] } = await client.query<{ open: boolean; pending: boolean; joined: boolean; invitation_open: boolean }>(
         `SELECT ${applicationsOpenSql} AS open,
+           ($3::uuid IS NULL OR (${enrollmentOpenSql}
+             AND EXISTS (SELECT FROM travel.trip_invitations WHERE id = $3 AND trip_id = $1 AND revoked_at IS NULL))) AS invitation_open,
            EXISTS (SELECT FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $2 AND status = 'confirmed') AS joined,
            EXISTS (SELECT FROM travel.trip_applications WHERE trip_id = $1 AND applicant_user_id = $2 AND status = 'pending') AS pending
          FROM travel.trips t JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
          ${participantCountSql} WHERE t.id = $1`,
-        [candidate.tripId, applicant.userId],
+        [candidate.tripId, applicant.userId, invitationId ?? null],
       );
+      if (invitationId && !state?.invitation_open) {
+        throw new BffProblem('NOT_FOUND');
+      }
       if (state?.joined) {
         return 'joined' as const;
       }

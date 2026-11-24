@@ -20,10 +20,14 @@ let upstreamStatus = 200;
 let identityDisconnected = false;
 let forwarded: Record<string, string | string[] | undefined> = {};
 let forwardedBody = '';
+let invitationForwards = 0;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
 const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
+const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
+const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
+const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
 const picture = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const catalogSummary = {
@@ -69,6 +73,42 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if (request.url?.startsWith(invitationManagementPath) || request.url?.startsWith(invitationReadPath)) {
+    invitationForwards++;
+    forwarded = request.headers;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    const requestTarget = `${request.method} ${request.url}`;
+    if (requestTarget === `GET ${invitationReadPath}`) {
+      const member = request.headers.cookie === 'tropio_session=workspace-active';
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        trip_id: routeId,
+        title: catalogSummary.title,
+        start_date: catalogSummary.start_date,
+        end_date: null,
+        cover_id: dayId,
+        trip_type: 'foot',
+        organizer: catalogSummary.organizer,
+        available_seats: 1,
+        admission_mode: 'request',
+        viewer_id: member ? dayId : null,
+        participation_status: member ? 'pending' : null,
+      }));
+    }
+    else if (requestTarget === `GET ${invitationManagementPath}` || requestTarget === `POST ${invitationManagementPath}`) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ viewer_id: dayId, invitation_id: invitationId, can_create: true }));
+    }
+    else if (requestTarget === `POST ${invitationReadPath}/participation`) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status: 'pending' }));
+    }
+    else if (requestTarget === `DELETE ${invitationManagementPath}/${invitationId}`) {
+      response.writeHead(204).end();
+    }
+    else {
+      response.writeHead(404).end();
+    }
+    return;
+  }
   if (request.url === '/api/v1/catalog/filter-options') {
     forwarded = request.headers;
     response.writeHead(200, { 'content-type': 'application/json' })
@@ -899,4 +939,84 @@ it('proxies the private roster and its organizer decisions', async () => {
   expect(forwarded.origin).toBe(headers.origin);
   expect(forwarded['x-csrf-token']).toBe(headers['x-csrf-token']);
   expect(JSON.parse(forwardedBody)).toEqual({ action: 'accept' });
+});
+
+it.each([
+  ['tropio_registration=pending; unrelated=ignored', undefined, null, null],
+  ['tropio_registration=pending; tropio_session=workspace-active; unrelated=ignored', 'tropio_session=workspace-active', dayId, 'pending'],
+] as const)('proxies invitation preview as a private optional-session read for %s', async (cookie, session, viewer, participation) => {
+  const response = await fetch(invitationReadPath, { headers: {
+    'cookie': cookie,
+    'origin': 'https://trulala.test',
+    'content-type': 'application/json',
+    'idempotency-key': revision,
+    'x-csrf-token': 'unused-on-read',
+  } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toContain('private, no-store');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(response.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+  expect(await response.json()).toMatchObject({
+    trip_id: routeId,
+    viewer_id: viewer,
+    participation_status: participation,
+  });
+  expect(forwarded.cookie).toBe(session);
+  for (const name of ['origin', 'content-type', 'idempotency-key', 'x-csrf-token']) {
+    expect(forwarded[name]).toBeUndefined();
+  }
+  expect(forwardedBody).toBe('');
+});
+
+it('proxies invitation management and acceptance with session, origin and CSRF while keeping adjacent routes closed', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  const read = await fetch(invitationManagementPath, { headers });
+  expect(read.status).toBe(200);
+  expect(read.headers.get('cache-control')).toContain('private, no-store');
+  expect(read.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+  expect(await read.json()).toEqual({ viewer_id: dayId, invitation_id: invitationId, can_create: true });
+
+  const operations = [
+    {
+      path: invitationManagementPath,
+      method: 'POST',
+      body: {},
+      key: revision,
+      status: 200,
+    },
+    {
+      path: `${invitationReadPath}/participation`,
+      method: 'POST',
+      body: { admission_mode: 'request' },
+      status: 200,
+    },
+    { path: `${invitationManagementPath}/${invitationId}`, method: 'DELETE', status: 204 },
+  ] as const;
+  for (const operation of operations) {
+    const body = 'body' in operation ? JSON.stringify(operation.body) : undefined;
+    const key = 'key' in operation ? operation.key : undefined;
+    const response = await fetch(operation.path, { method: operation.method, headers: {
+      ...headers,
+      ...(key ? { 'idempotency-key': key } : {}),
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    }, body });
+    expect(response.status).toBe(operation.status);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=workspace-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+    expect(forwardedBody).toBe(body ?? '');
+    expect(forwarded['idempotency-key']).toBe(key);
+  }
+
+  const priorForwards = invitationForwards;
+  for (const [path, method] of [
+    [invitationManagementPath, 'PUT'],
+    [`${invitationReadPath}/participation`, 'GET'],
+    [`${invitationManagementPath}/${invitationId}/accept`, 'POST'],
+    [invitationReadPath, 'DELETE'],
+  ] as const) {
+    const response = await fetch(path, { method, headers });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: 'NOT_FOUND' });
+  }
+  expect(invitationForwards).toBe(priorForwards);
 });

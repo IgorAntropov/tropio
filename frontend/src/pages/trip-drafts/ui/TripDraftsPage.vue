@@ -143,7 +143,12 @@ onBeforeUnmount(() => request.abort());
           </li>
         </ul>
       </section>
-      <TripRoster v-if="draft" :revision="draft.trip_revision_id" :trip-id="draft.trip_id" />
+      <TripRoster
+        v-if="draft"
+        :published="draft.publication_id !== null && draft.visibility === 'public'"
+        :revision="draft.trip_revision_id"
+        :trip-id="draft.trip_id"
+      />
       <TripPublication
         v-if="draft"
         :key="settingsRevision || draft.trip_id"

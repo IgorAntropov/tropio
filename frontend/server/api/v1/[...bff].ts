@@ -34,6 +34,10 @@ const editorPaths = [
   /^GET me\/visiting\/[^/]+$/,
   /^GET trips\/[^/]+\/roster$/,
   /^PUT trips\/[^/]+\/roster\/[^/]+$/,
+  /^(GET|POST) trips\/[^/]+\/invitation$/,
+  /^DELETE trips\/[^/]+\/invitation\/[^/]+$/,
+  /^GET trip-invitations\/[^/]+$/,
+  /^POST trip-invitations\/[^/]+\/participation$/,
   /^(GET|PUT) me\/favorites\/[^/]+$/,
   /^POST trips\/[^/]+\/applications$/,
   /^PATCH trips\/[^/]+$/,
@@ -121,12 +125,16 @@ export default defineEventHandler(async (event) => {
   const requestId = incomingId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(incomingId) ? incomingId : randomUUID();
   const methodPath = `${method} ${path}`;
   const participation = methodPath === 'GET catalog/participation';
-  const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path);
+  const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
+  const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation;
   if (account) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
   if (participation || account) {
     setResponseHeader(event, 'vary', 'Cookie');
+  }
+  if (invitation) {
+    setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
   const publicProfile = /^GET users\/[^/]+(?:\/overview)?$/.test(methodPath);
@@ -145,7 +153,7 @@ export default defineEventHandler(async (event) => {
   const media = avatarImage || mediaPath.test(path);
   const accept = media ? imageTypes.join(', ') : 'application/json';
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
-  const allowedHeaders = publicRead || participation ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];
+  const allowedHeaders = publicRead || participation || (invitation && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {
