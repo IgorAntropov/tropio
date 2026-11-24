@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Друзья и запросы — справочник Трулала</title>
+  <link rel="icon" href="../generated/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="../handbook.css">
+</head>
+<body>
+  <main>
+    <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Социальные функции и общение</nav>
+    <h1>Друзья и запросы</h1>
+    <p>Дружба становится взаимной, когда получатель принимает запрос. Подтверждённая связь используется для полей профиля с аудиторией «Только друзья» и для личных достижений. <a href="../../.agents/docs/tropio_tz_v1.1.md#141-друзья-и-лента">ТЗ, § 14.1</a> · <a href="../identity/account.html#visitor">Доступ к профилю</a> · <a href="../identity/account.html#overview">Достижения в профиле</a></p>
+    <p class="document-note"><strong>Статус SOC-02.</strong> Сценарий реализован и прошёл визуальную приёмку. Центр уведомлений и чаты описаны отдельно. <a href="notifications.html">Уведомления</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#16-fr-10-чаты">Чаты</a></p>
+
+    <nav class="document-links" aria-label="На этой странице">
+      <ul>
+        <li><a href="#flow">Отправка и обработка запросов</a></li>
+        <li><a href="#interface">Состояния экрана</a></li>
+        <li><a href="#api">Операции API</a></li>
+        <li><a href="#errors">Ошибки и восстановление</a></li>
+        <li><a href="#data">Владение данными</a></li>
+        <li><a href="#acceptance">Приёмка</a></li>
+      </ul>
+    </nav>
+
+    <section aria-labelledby="flow">
+      <h2 id="flow">Отправка и обработка запросов</h2>
+      <ol>
+        <li>Войди и открой доступный профиль другого путешественника по его имени или аватару. Нажми «Добавить в друзья». Появятся статус «Запрос отправлен» и ссылка «К отправленным». Гость видит доступные публичные поля профиля, действия дружбы появляются после входа. <a href="../identity/account.html#visitor">Профиль другого путешественника</a></li>
+        <li>Действия с запросами собраны в разделе «Мой профиль» → «Друзья и запросы» на странице <code>/profile/friends</code>. По умолчанию открывается вкладка «Друзья». Если от человека уже пришёл запрос, ссылка «Ответить на запрос» в его профиле открывает вкладку «Входящие».</li>
+        <li>Во «Входящих» получатель нажимает «Принять» или «Отклонить». После принятия человек появляется во вкладке «Друзья», а в профиле показывается «Вы друзья». После обоих решений строка исчезает из входящих, счётчик обновляется.</li>
+        <li>Во вкладке «Отправленные» отправитель нажимает «Отозвать запрос». Строка исчезает. Если открыть профиль снова, можно отправить новый запрос.</li>
+      </ol>
+      <p>Встречная отправка открывает путь к обработке входящего запроса. Для дружбы получатель явно нажимает «Принять».</p>
+    </section>
+
+    <section aria-labelledby="interface">
+      <h2 id="interface">Состояния экрана</h2>
+      <p>На широком экране действия расположены справа от имени. На смартфоне они идут под именем. Пока сервер сохраняет решение, кнопки в строке недоступны. При успешной обработке экран остаётся на той же вкладке и показывает результат под списком. <a href="../../.agents/images/layouts/desktop/friends-requests-incoming.png">Макет для десктопа</a> · <a href="../../.agents/images/layouts/mobile/friends-requests-incoming.png">Макет для смартфона</a></p>
+      <p>Список и счётчик входящих загружаются отдельно. Скелетоны обозначают ожидаемые данные. При ошибке списка, продолжения или счётчика доступна собственная кнопка повторной загрузки. Строки появляются по мере загрузки страниц. Нулевой бейдж скрыт. Для подтверждённых пустых списков действуют подписи «Пока нет друзей.», «Новых запросов нет.» и «Нет ожидающих исходящих запросов.».</p>
+      <p>Строка показывает аватар и имя путешественника. Если сведения о присутствии недоступны зрителю, у аватара нет маркера. <a href="../../.agents/docs/tropio_tz_v1.1.md#72-профиль-туриста">Правила аватара, § 7.2</a></p>
+    </section>
+
+    <section aria-labelledby="api">
+      <h2 id="api">Операции API</h2>
+      <p>В OpenAPI 0.11.0 операции доступны через BFF с cookie <code>tropio_session</code>. Изменения требуют <code>Origin</code> приложения и <code>X-CSRF-Token</code> из <code>csrf_token</code> ответа <code>GET /api/v1/me</code>. Команды дружбы передают параметры в пути и обходятся без тела. Успешные ответы с JSON содержат <code>viewer_id</code>, который клиент сверяет с активным аккаунтом. <a href="../contracts/openapi.yaml">OpenAPI 0.11.0 · Social</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Операции друзей и запросов">
+        <table>
+          <thead><tr><th scope="col">Метод, путь и operationId</th><th scope="col">Параметры и успешный ответ</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>GET /api/v1/me/friends</code><br><code>listFriends</code></th><td>Список текущего пользователя. Обязательный <code>kind</code> принимает <code>friends</code>, <code>incoming</code> или <code>sent</code>. Необязательный <code>cursor</code> берётся из прошлого ответа. <code>200</code> возвращает до 24 доступных профилей по UUID. <code>next_cursor: null</code> означает конец выдачи. У друга <code>request_id: null</code>.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/me/friends/incoming-count</code><br><code>getIncomingFriendRequestCount</code></th><td><code>200</code> и <code>count</code> ожидающих запросов от доступных профилей.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/me/friend-requests/with/{userId}</code><br><code>getFriendshipState</code></th><td><code>200</code> и состояние со стороны зрителя. <code>none</code> означает отсутствие действующей связи и ожидающего запроса, <code>incoming</code> — входящий, <code>sent</code> — исходящий, <code>friends</code> — подтверждённую дружбу.</td></tr>
+            <tr><th scope="row"><code>PUT /api/v1/me/friend-requests/with/{userId}</code><br><code>sendFriendRequest</code></th><td>Отправка другому доступному пользователю по UUID. Заголовок <code>Idempotency-Key</code> содержит UUID команды. <code>200</code> возвращает актуальное состояние. Встречный запрос остаётся входящим до явного принятия.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/me/friend-requests/{requestId}/{action}</code><br><code>respondToFriendRequest</code></th><td>Получатель использует <code>accept</code> или <code>decline</code>, отправитель — <code>revoke</code>. Успех и повтор того же решения по тому же UUID дают <code>204</code> без тела.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Если ответ отправки потерян, повторяется тот же <code>PUT</code> с тем же <code>Idempotency-Key</code> и получателем. Повтор прочитает актуальное отношение, даже если запрос уже отклонили или отозвали. Когда пользователь после отзыва явно отправляет новый запрос, для него используется новый UUID команды.</p>
+      <p>Например, <code>GET /api/v1/me/friends?kind=incoming</code> возвращает одну строку. Для её принятия получатель передаёт <code>request_id</code> в <code>POST /api/v1/me/friend-requests/cb85b681-2635-488b-8bd7-94407fabfde6/accept</code>.</p>
+      <pre><code id="incoming-example">{
+  "viewer_id": "387228cf-6d6f-43f0-9ff8-e7d895af71da",
+  "items": [
+    {
+      "request_id": "cb85b681-2635-488b-8bd7-94407fabfde6",
+      "user": {
+        "id": "2e688c11-76b5-43d3-8fd3-c37a1f22620d",
+        "display_name": "Анна Лебедева",
+        "avatar": null
+      }
+    }
+  ],
+  "next_cursor": null
+}</code></pre>
+      <p>Для той же учётной записи <code>GET /api/v1/me/friends/incoming-count</code> вернёт <code>{"viewer_id":"387228cf-6d6f-43f0-9ff8-e7d895af71da","count":1}</code>. <code>GET /api/v1/me/friend-requests/with/2e688c11-76b5-43d3-8fd3-c37a1f22620d</code> вернёт <code>{"viewer_id":"387228cf-6d6f-43f0-9ff8-e7d895af71da","state":"incoming"}</code>. Встречная команда <code>PUT</code> по этому пути с <code>Idempotency-Key: 1523038e-ccaa-45f4-9135-8281743c3382</code> вернёт то же состояние. После успешного <code>POST</code> с действием <code>accept</code> повторное чтение вернёт <code>state: "friends"</code>.</p>
+    </section>
+
+    <section aria-labelledby="errors">
+      <h2 id="errors">Ошибки и восстановление</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Ошибки друзей и запросов">
+        <table>
+          <thead><tr><th scope="col">Код</th><th scope="col">Причина и реакция</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Некорректный UUID пользователя или запроса, неверные вкладка, курсор или действие, отсутствующий или некорректный UUID команды отправки либо обращение к себе через операцию дружбы. Клиент предлагает доступное действие после сверки параметров.</td></tr>
+            <tr><th scope="row"><code>401 SESSION_REQUIRED</code><br><code>403 CSRF_REJECTED</code></th><td>Запрос требует действующей сессии или защиты команды. Для продолжения восстанови сессию, открой актуальный экран и повтори нужное действие.</td></tr>
+            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Профиль или запрос недоступен, неизвестен либо операция с запросом требует другой роли. При обработке строки экран убирает её и показывает «Запрос больше недоступен.».</td></tr>
+            <tr><th scope="row"><code>409 FRIEND_REQUEST_ALREADY_HANDLED</code></th><td>Запрос уже обработан другим решением. Экран убирает строку и показывает «Запрос уже обработан.». Счётчик входящих перечитывается после обработки входящего.</td></tr>
+            <tr><th scope="row"><code>409 IDEMPOTENCY_KEY_REUSED</code></th><td>Тот же аккаунт уже использовал ключ отправки для другого получателя. Для отдельного запроса отправитель подтверждает действие заново, клиент создаёт новый ключ.</td></tr>
+            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Сервис, нужный для операции, недоступен. Ошибка чтения показывает повтор загрузки. При сбое команды строка остаётся, и действие можно повторить после восстановления связи.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Ошибки BFF используют <code>application/problem+json</code>. При одновременном принятии и отзыве результат определяет первая сохранённая команда. <a href="../contracts/bff-errors.html#response">Формат ответа и идентификатор запроса</a></p>
+    </section>
+
+    <section aria-labelledby="data">
+      <h2 id="data">Владение данными</h2>
+      <p>Social ведёт историю запросов и взаимных связей. На пару пользователей допускается один ожидающий запрос в любом направлении. При принятии Social сохраняет решение и взаимную связь в одной транзакции. Ключ отправки привязывается к отправителю и получателю в журнале Social. Identity подтверждает сессию и отдаёт имена и аватары доступных активных профилей. BFF исключает недоступные профили из трёх списков и счётчика. <a href="../contracts/postgres-migrations.html#owners">Миграции по владельцам</a> · <a href="../../backend/migrations/social/0002_friend_requests.sql">Social 0002</a> · <a href="../../backend/migrations/social/0003_friend_request_commands.sql">Social 0003</a></p>
+    </section>
+
+    <section aria-labelledby="acceptance">
+      <h2 id="acceptance">Приёмка</h2>
+      <ol>
+        <li>Открой доступный профиль гостем и после входа. Отправь запрос и проверь список «Отправленные». Отзови запрос и снова открой профиль.</li>
+        <li>Из своего профиля открой «Друзья и запросы». Прими один входящий и отклони другой. Проверь перевод принятого во вкладку «Друзья», счётчик и пустое состояние входящих. Повтори на смартфоне касанием.</li>
+        <li>На локальном стенде версия демоданных <code>0010-personal-friends.json</code> добавляет одного друга и два входящих запроса тестовому путешественнику. <a href="../identity/account.html#demo-login">Вход на стенд</a> · <a href="../contracts/postgres-migrations.html#demo-data">Обновление демоданных</a></li>
+        <li><code>pnpm db:test:friendships</code> проверяет на временной PostgreSQL права сторон, защиту команд, встречную отправку, принятие, отзыв, повторы, выдачу и счётчик. При проверке повтора отправки закрой запрос и повтори исходную команду с прежним ключом. В списках не появится новый запрос. Для проверки миграции и сохранения предыдущих связей используй <code>pnpm db:test:migrations</code>. <a href="../../backend/test/friendships-http.test.ts">HTTP-проверки</a> · <a href="../contracts/postgres-migrations.html#checks">Проверка миграций</a></li>
+      </ol>
+    </section>
+  </main>
+</body>
+</html>

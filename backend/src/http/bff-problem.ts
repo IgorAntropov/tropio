@@ -20,6 +20,7 @@ const problems = {
   TRIP_REVISION_CONFLICT: [409, 'Trip revision conflict'],
   TRIP_FAVORITE_OWN: [409, 'Organizers cannot save their own trip'],
   TRIP_APPLICATION_UNAVAILABLE: [409, 'Participation requests are closed for this user or trip'],
+  FRIEND_REQUEST_ALREADY_HANDLED: [409, 'Friend request already handled'],
   ROUTE_REVISION_CONFLICT: [409, 'Route revision conflict'],
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
   INVALID_PUBLICATION_MANIFEST: [422, 'Invalid publication manifest'],

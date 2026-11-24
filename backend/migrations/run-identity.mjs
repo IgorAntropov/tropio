@@ -160,6 +160,7 @@ const testCommands = {
   'test-geo': 'geo',
   'test-publication': 'publication',
   'test-demo': 'demo',
+  'test-friendships': 'friendships',
 };
 if (['dev', 'start', 'demo-data'].includes(command)) {
   process.exitCode = await runLocal(command);

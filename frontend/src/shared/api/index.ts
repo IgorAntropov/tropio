@@ -53,6 +53,13 @@ export type {
   TripInvitationLink,
   TripListQuery,
 } from './editor';
+export { friendshipApi } from './friendship';
+export type {
+  FriendRequestAction,
+  FriendsKind,
+  FriendsPage,
+  FriendshipState,
+} from './friendship';
 export {
   identityApi,
   identityErrorMessage,

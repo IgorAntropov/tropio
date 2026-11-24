@@ -79,6 +79,8 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath(route)).toBe(route);
     expect(workspaceReturnPath('/trips?new=1')).toBe('/trips?new=1');
     expect(workspaceReturnPath('/map')).toBe('/map');
+    expect(workspaceReturnPath('/profile/friends?tab=sent')).toBe('/profile/friends?tab=sent');
+    expect(workspaceReturnPath('/profile/unimplemented')).toBeUndefined();
     expect(workspaceReturnPath('/chats')).toBe('/chats');
     expect(workspaceReturnPath('/chats/unimplemented')).toBeUndefined();
     expect(workspaceReturnPath(`/catalog/${trip}#participation`)).toBe(`/catalog/${trip}#participation`);

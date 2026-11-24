@@ -39,7 +39,12 @@ interface AppliedVersion {
   applied_at: Date | null;
 }
 
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('friendRequests' in data) {
+    return filename.endsWith('-personal-friends.json') && Array.isArray(data.friendRequests);
+  }
   if ('avatars' in data) {
     return filename.endsWith('-personal-avatars.json') && data.initialAvatarId && Array.isArray(data.avatars);
   }
@@ -73,6 +78,8 @@ function readDemoVersions(directory: string) {
   const ids = new Set<string>();
   const slugs = new Set<string>();
   const users = new Set([demoAccount.id]);
+  const requestIds = new Set<string>();
+  const friendPairs = new Set<string>();
   const completed = new Map<string, { ownerId: string; confirmed?: string[] }>();
   return files.map((filename, index) => {
     const bytes = readFileSync(join(directory, filename));
@@ -97,6 +104,22 @@ function readDemoVersions(directory: string) {
           throw new Error(`Повтор UUID демонстрационного путешественника: ${user.id}`);
         }
         users.add(user.id);
+      }
+    }
+    if ('friendRequests' in data) {
+      for (const request of data.friendRequests) {
+        if (!request || typeof request.id !== 'string' || !uuidPattern.test(request.id)
+          || !users.has(request.senderId) || !users.has(request.recipientId) || request.senderId === request.recipientId
+          || !['pending', 'accepted'].includes(request.status)) {
+          throw new Error(`Некорректные запросы в друзья: ${filename}`);
+        }
+        const id = request.id.toLowerCase();
+        const pair = [request.senderId, request.recipientId].sort().join('/');
+        if (requestIds.has(id) || friendPairs.has(pair)) {
+          throw new Error(`Некорректные запросы в друзья: ${filename}`);
+        }
+        requestIds.add(id);
+        friendPairs.add(pair);
       }
     }
     if ('journeys' in data) {

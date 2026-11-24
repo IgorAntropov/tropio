@@ -19,6 +19,8 @@ const identityRoutes = new Set([
 const editorRoutes = new Set([
   'GET me/overview',
   'GET me/trips',
+  'GET me/friends',
+  'GET me/friends/incoming-count',
   'GET me/equipment',
   'POST me/equipment',
   'GET catalog/participation',
@@ -32,6 +34,8 @@ const editorRoutes = new Set([
 
 const editorPaths = [
   /^GET me\/visiting\/[^/]+$/,
+  /^(GET|PUT) me\/friend-requests\/with\/[^/]+$/,
+  /^POST me\/friend-requests\/[^/]+\/[^/]+$/,
   /^GET trips\/[^/]+\/roster$/,
   /^PUT trips\/[^/]+\/roster\/[^/]+$/,
   /^(GET|POST) trips\/[^/]+\/invitation$/,
@@ -126,7 +130,8 @@ export default defineEventHandler(async (event) => {
   const methodPath = `${method} ${path}`;
   const participation = methodPath === 'GET catalog/participation';
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
-  const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation;
+  const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
+  const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
   if (account) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }

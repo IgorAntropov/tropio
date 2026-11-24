@@ -59,6 +59,7 @@ export default defineNuxtConfig({
     '/request-password-reset': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/reset-password': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/profile': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
+    '/profile/friends': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
     '/trips': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/trips/**': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
   },

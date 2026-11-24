@@ -116,6 +116,27 @@ INSERT INTO travel.trip_favorites (trip_id, user_id)
 SELECT id, owner_user_id FROM travel.trips WHERE title = 'Travel upgrade fixture'
 UNION ALL SELECT trip_id, applicant_user_id FROM travel.trip_applications;
 `);
+    const socialPlatform = '0002_social.sql';
+    cpSync(join(migrationDirectory, 'platform', socialPlatform), join(beforeCovers, 'platform', socialPlatform));
+    cpSync(join(migrationDirectory, 'social'), join(beforeCovers, 'social'), {
+      recursive: true,
+      filter: entry => !entry.endsWith('.sql') || basename(entry) === '0001_profile.sql',
+    });
+    applyMigrations({ database, directory: beforeCovers, owners: [...previousOwners, 'social'] });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.friendships (first_user_id, second_user_id, confirmed_at, ended_at)
+VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '2025-01-01 UTC', '2025-02-01 UTC'),
+       ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '2025-03-01 UTC', NULL);
+`);
+    const socialRequests = '0002_friend_requests.sql';
+    cpSync(join(migrationDirectory, 'social', socialRequests), join(beforeCovers, 'social', socialRequests));
+    applyMigrations({ database, directory: beforeCovers, owners: [...previousOwners, 'social'] });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.friend_requests (id, sender_id, recipient_id)
+VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003');
+`);
   }
   finally {
     rmSync(beforeCovers, { recursive: true, force: true });
@@ -146,6 +167,18 @@ BEGIN
                    WHERE e.label = 'Старая личная вещь' AND e.group_id IS NULL AND e.subgroup_id IS NULL
                        AND e.icon IS NULL AND c.request_options = '{}' AND c.request_label = e.label) THEN
         RAISE EXCEPTION 'Personal equipment or command replay missing after upgrade';
+    END IF;
+    IF (SELECT count(*) FROM social.friendships
+        WHERE first_user_id = '00000000-0000-4000-8000-000000000001'
+            AND second_user_id = '00000000-0000-4000-8000-000000000002'
+            AND ((confirmed_at = '2025-01-01 UTC' AND ended_at = '2025-02-01 UTC')
+                OR (confirmed_at = '2025-03-01 UTC' AND ended_at IS NULL))) <> 2
+       OR NOT EXISTS (SELECT FROM social.friend_requests
+                      WHERE id = '00000000-0000-4000-8000-000000000004'
+                        AND sender_id = '00000000-0000-4000-8000-000000000001'
+                        AND recipient_id = '00000000-0000-4000-8000-000000000003'
+                        AND resolved_at IS NULL) THEN
+        RAISE EXCEPTION 'Existing friendship or request history changed during upgrade';
     END IF;
 END;
 $fixture$;

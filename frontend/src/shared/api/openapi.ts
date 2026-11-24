@@ -393,6 +393,24 @@ export interface components {
             display_name: string;
             avatar: components["schemas"]["ProfileAvatar"] | null;
         };
+        FriendsKind: "friends" | "incoming" | "sent";
+        FriendsPage: {
+            viewer_id: components["schemas"]["Uuid"];
+            items: {
+                user: components["schemas"]["PublicOrganizer"];
+                request_id: components["schemas"]["NullableUuid"];
+            }[];
+            next_cursor: components["schemas"]["NullableUuid"];
+        };
+        FriendRequestCount: {
+            viewer_id: components["schemas"]["Uuid"];
+            count: number;
+        };
+        FriendshipState: {
+            viewer_id: components["schemas"]["Uuid"];
+            state: "none" | "incoming" | "sent" | "friends";
+        };
+        FriendRequestAction: "accept" | "decline" | "revoke";
         TripInvitationLink: {
             viewer_id: components["schemas"]["Uuid"];
             invitation_id: components["schemas"]["NullableUuid"];
@@ -919,6 +937,17 @@ export interface components {
                 };
             };
         };
+        IdentityCsrfRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 403;
+                    code?: "CSRF_REJECTED";
+                };
+            };
+        };
         IdentityNotFound: {
             headers: {
                 [name: string]: unknown;
@@ -927,6 +956,39 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 404;
                     code?: "NOT_FOUND";
+                };
+            };
+        };
+        FriendRequestNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 404;
+                    code?: "NOT_FOUND";
+                };
+            };
+        };
+        FriendRequestKeyReused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        FriendRequestAlreadyHandled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "FRIEND_REQUEST_ALREADY_HANDLED";
                 };
             };
         };
@@ -1131,6 +1193,135 @@ export interface operations {
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             404: components["responses"]["IdentityNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listFriends: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["FriendsKind"];
+                cursor?: components["schemas"]["Uuid"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FriendsPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getIncomingFriendRequestCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FriendRequestCount"];
+                };
+            };
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getFriendshipState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FriendshipState"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["IdentityNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    sendFriendRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                userId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FriendshipState"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["IdentityNotFound"];
+            409: components["responses"]["FriendRequestKeyReused"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    respondToFriendRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                requestId: components["schemas"]["Uuid"];
+                action: components["schemas"]["FriendRequestAction"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["FriendRequestNotFound"];
+            409: components["responses"]["FriendRequestAlreadyHandled"];
             503: components["responses"]["IdentityUnavailable"];
         };
     };

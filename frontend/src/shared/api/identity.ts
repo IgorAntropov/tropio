@@ -40,9 +40,10 @@ export function identityErrorMessage(error: unknown) {
 }
 
 async function call<T>(path: string, options: {
-  method?: 'POST' | 'PATCH';
+  method?: 'POST' | 'PATCH' | 'PUT';
   body?: object;
   csrf?: string;
+  key?: string;
   signal?: AbortSignal;
 } = {}): Promise<T> {
   const headers = new Headers({ accept: 'application/json, application/problem+json' });
@@ -51,6 +52,9 @@ async function call<T>(path: string, options: {
   }
   if (options.csrf) {
     headers.set('x-csrf-token', options.csrf);
+  }
+  if (options.key) {
+    headers.set('idempotency-key', options.key);
   }
 
   const revision = browserSession?.revision();
@@ -138,3 +142,5 @@ export const identityApi = {
     }
   },
 };
+
+export { call as identityRequest };

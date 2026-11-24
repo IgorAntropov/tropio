@@ -13,6 +13,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import account from '../../fixtures/demo-account.json' with { type: 'json' };
 import firstVersion from '../../fixtures/demo/0001-travel.json' with { type: 'json' };
 import {
   applyLocalDemoData,
@@ -42,6 +43,50 @@ it('rejects repeated trip identifiers or slugs across versions before opening a 
         socialUrl: url,
       }, directory))
         .rejects.toThrow(/Повтор UUID или slug/);
+    }
+    expect(connect).not.toHaveBeenCalled();
+  }
+  finally {
+    connect.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('rejects invalid demo friendship history before opening a database connection', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'tropio-demo-friends-'));
+  const connect = vi.spyOn(pg.Client.prototype, 'connect').mockImplementation(() => {
+    throw new Error('Unexpected database connection');
+  });
+  try {
+    await copyFile(new URL('../../fixtures/demo/0001-travel.json', import.meta.url), join(directory, '0001-travel.json'));
+    const request = {
+      id: randomUUID(),
+      senderId: firstVersion.organizer.id,
+      recipientId: account.id,
+      status: 'pending',
+    };
+    const conflicts = [
+      [{ ...request, id: 'invalid' }],
+      [{ ...request, recipientId: randomUUID() }],
+      [{ ...request, recipientId: request.senderId }],
+      [{ ...request, status: 'declined' }],
+      [request, { ...request, id: request.id.toUpperCase() }],
+      [request, {
+        ...request,
+        id: randomUUID(),
+        senderId: request.recipientId,
+        recipientId: request.senderId,
+      }],
+    ];
+    const url = 'postgresql://127.0.0.1/tropio';
+    for (const friendRequests of conflicts) {
+      await writeFile(join(directory, '0002-personal-friends.json'), JSON.stringify({ version: 2, friendRequests }));
+      await expect(applyLocalDemoData({
+        identityUrl: url,
+        travelUrl: url,
+        geoUrl: url,
+        socialUrl: url,
+      }, directory)).rejects.toThrow(/Некорректные запросы в друзья/);
     }
     expect(connect).not.toHaveBeenCalled();
   }

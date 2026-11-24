@@ -5,6 +5,7 @@ import {
   TravelerProfileLayout,
   TravelerRating,
 } from '@fsd/entities/traveler';
+import { FriendRequestControl } from '@fsd/features/friendship-request';
 import type {
   PublicIdentityProfile,
   PublicProfileOverview,
@@ -152,6 +153,7 @@ if (import.meta.server) {
             <UiSkeleton class="public-avatar-placeholder" />
             <UiSkeleton class="public-name-placeholder" />
           </div>
+          <FriendRequestControl v-if="profile && viewer && viewer !== profile.id" :user-id="profile.id" :viewer-id="viewer" />
           <p v-if="profile?.bio" class="public-profile-bio">{{ profile.bio }}</p>
           <ProfileTripStats v-if="overview?.trips || !overviewStatus" :trips="overview?.trips ?? undefined" visitor />
         </template>

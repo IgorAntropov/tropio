@@ -8,6 +8,7 @@ import { IdentityService } from '../src/identity/identity.service.js';
 import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
+import { SocialFriendships } from '../src/social/friendships.js';
 import { ProfileSocial } from '../src/social/profile-social.js';
 import { parsePersonalEquipment } from '../src/travel/equipment/equipment-input.js';
 import { EquipmentLibrary } from '../src/travel/equipment/equipment-library.service.js';
@@ -84,6 +85,11 @@ interface AvatarsVersion {
   avatars: { userId: string; avatarId: string }[];
 }
 
+interface FriendsVersion {
+  version: number;
+  friendRequests: { id: string; senderId: string; recipientId: string; status: 'pending' | 'accepted' }[];
+}
+
 interface Journey {
   id: string;
   ownerId: string;
@@ -107,7 +113,7 @@ interface JourneysVersion {
   completions?: { tripId: string; participantId: string; stars?: number }[];
 }
 
-export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion;
+export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -387,6 +393,25 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     const identity = application.get(IdentityService);
     if ('avatars' in version) {
       await identity.replaceInitialAvatars(version.initialAvatarId, version.avatars);
+      return;
+    }
+    if ('friendRequests' in version) {
+      const friendships = application.get(SocialFriendships);
+      for (const { id, senderId, recipientId, status } of version.friendRequests) {
+        const requestId = id.toLowerCase();
+        try {
+          await Promise.all([identity.getPublicProfile(senderId), identity.getPublicProfile(recipientId)]);
+          await friendships.send(senderId, recipientId, requestId);
+          if (status === 'accepted') {
+            await friendships.respond(recipientId, requestId, 'accept');
+          }
+        }
+        catch (error) {
+          if (!(error instanceof BffProblem) || !['NOT_FOUND', 'FRIEND_REQUEST_ALREADY_HANDLED'].includes(error.code)) {
+            throw error;
+          }
+        }
+      }
       return;
     }
     const owner = (userId: string): TravelEditor => ({ userId, confirmSession: async () => {

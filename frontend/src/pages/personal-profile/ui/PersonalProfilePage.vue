@@ -381,6 +381,7 @@ async function saveProfile() {
               @click="reloadProfile"
             >{{ t('identity.retry') }}</button>
           </SystemErrorState>
+          <NuxtLink v-if="member" class="profile-friends-link tk-button" to="/profile/friends">{{ t('friendships.title') }}</NuxtLink>
           <ProfileTripStats v-if="!overviewError" :trips="overview?.trips" />
         </template>
         <SystemErrorState
@@ -430,6 +431,7 @@ async function saveProfile() {
 .profile-person { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tk-space-4); }
 .profile-name { display: grid; gap: var(--tk-space-2); }
 .profile-overview-error { align-self: center; justify-self: center; }
+.profile-friends-link { align-self: flex-start; text-decoration: none; }
 .profile-avatar-button { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 .profile-avatar-button :deep(.tk-avatar), .profile-avatar-placeholder { inline-size: clamp(4.25rem, 7.5vw, 6rem); block-size: auto; aspect-ratio: 1; border-radius: 50%; }
 .profile-avatar-edit { position: absolute; display: grid; place-items: center; inset: auto 0 0 auto; inline-size: 1.7rem; aspect-ratio: 1; border: 2px solid var(--tk-surface); border-radius: 50%; background: var(--tk-accent); color: var(--tk-on-accent); font-size: .9rem; }

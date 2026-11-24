@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Трулала GIS MVP
-  version: 0.10.0
+  version: 0.11.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -492,6 +492,98 @@ paths:
               schema: {$ref: '#/components/schemas/AccountOverview'}
         '401': {$ref: '#/components/responses/TravelSessionRequired'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /me/friends:
+    get:
+      operationId: listFriends
+      tags: [Social]
+      summary: Открыть список друзей или запросов текущего пользователя
+      description: В списках запросов только ожидающие записи. Профили возвращаются в порядке UUID пользователя, если Identity открывает их к просмотру. Размер страницы до 24 строк.
+      parameters:
+        - {in: query, name: kind, required: true, schema: {$ref: '#/components/schemas/FriendsKind'}}
+        - {in: query, name: cursor, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Страница выбранного списка.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FriendsPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /me/friends/incoming-count:
+    get:
+      operationId: getIncomingFriendRequestCount
+      tags: [Social]
+      summary: Узнать число ожидающих входящих запросов
+      responses:
+        '200':
+          description: Число ожидающих запросов от доступных профилей.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FriendRequestCount'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /me/friend-requests/with/{userId}:
+    parameters:
+      - {in: path, name: userId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getFriendshipState
+      tags: [Social]
+      summary: Узнать состояние дружбы с другим пользователем
+      responses:
+        '200':
+          description: Отношение к другому пользователю со стороны зрителя.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FriendshipState'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/IdentityNotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: sendFriendRequest
+      tags: [Social]
+      summary: Отправить запрос на добавление в друзья
+      description: Для пары с ожидающим запросом или действующей дружбой возвращается текущее отношение. Встречный запрос ждёт явного принятия. Повтор команды с тем же ключом и профилем возвращает текущее отношение без новой отправки. Ключ действует в пределах отправителя.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Актуальное отношение после отправки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FriendshipState'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/IdentityNotFound'}
+        '409': {$ref: '#/components/responses/FriendRequestKeyReused'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /me/friend-requests/{requestId}/{action}:
+    post:
+      operationId: respondToFriendRequest
+      tags: [Social]
+      summary: Принять, отклонить или отозвать запрос в друзья
+      description: Получатель принимает или отклоняет запрос, отправитель отзывает. Повтор той же команды над тем же запросом успешен. Конкурирующие решения дают конфликт после первого сохранённого решения.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {in: path, name: requestId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: action, required: true, schema: {$ref: '#/components/schemas/FriendRequestAction'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204': {description: Решение сохранено.}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/FriendRequestNotFound'}
+        '409': {$ref: '#/components/responses/FriendRequestAlreadyHandled'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /me/trips:
     get:
       operationId: listAccountTrips
@@ -2411,6 +2503,39 @@ components:
                 properties:
                   status: {const: 404}
                   code: {const: NOT_FOUND}
+    FriendRequestNotFound:
+      description: Запрос отсутствует или действие недоступно текущему пользователю.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 404}
+                  code: {const: NOT_FOUND}
+    FriendRequestKeyReused:
+      description: Отправитель уже использовал ключ для запроса другому пользователю.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: IDEMPOTENCY_KEY_REUSED}
+    FriendRequestAlreadyHandled:
+      description: Запрос уже обработан другой командой.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: FRIEND_REQUEST_ALREADY_HANDLED}
     IdentityInvalidAuthToken:
       description: Ссылка недействительна или больше не может быть использована.
       content:
@@ -3284,6 +3409,45 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ProfileAvatar'
             - type: 'null'
+    FriendsKind:
+      type: string
+      enum: [friends, incoming, sent]
+    FriendsPage:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, items, next_cursor]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        items:
+          type: array
+          maxItems: 24
+          items:
+            type: object
+            additionalProperties: false
+            required: [user, request_id]
+            properties:
+              user: {$ref: '#/components/schemas/PublicOrganizer'}
+              request_id:
+                $ref: '#/components/schemas/NullableUuid'
+                description: UUID ожидающего запроса. Во вкладке друзей значение null.
+        next_cursor: {$ref: '#/components/schemas/NullableUuid'}
+    FriendRequestCount:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, count]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        count: {type: integer, minimum: 0}
+    FriendshipState:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, state]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        state: {type: string, enum: [none, incoming, sent, friends]}
+    FriendRequestAction:
+      type: string
+      enum: [accept, decline, revoke]
     TripInvitationLink:
       type: object
       additionalProperties: false
