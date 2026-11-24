@@ -257,8 +257,8 @@ onBeforeUnmount(() => {
             <UiButton
               v-else-if="canAct"
               ref="acceptanceButton"
-              class="tk-button-primary"
               :disabled="loading || sending"
+              variant="primary"
               @click="submit"
             >
               {{ t(sending ? requestMode ? 'participation.sending' : 'participation.joining' : requestMode ? 'tripInvitation.apply' : 'tripInvitation.accept') }}

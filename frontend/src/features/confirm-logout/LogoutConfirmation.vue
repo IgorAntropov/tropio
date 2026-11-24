@@ -21,7 +21,7 @@ const { t } = useI18n();
     <p v-if="error" class="logout-error" role="alert">{{ error }}</p>
     <div class="logout-actions">
       <UiButton autofocus :disabled="pending" @click="open = false">{{ t('identity.stay') }}</UiButton>
-      <UiButton class="tk-button-primary" :disabled="pending" @click="emit('confirm')">
+      <UiButton :disabled="pending" variant="primary" @click="emit('confirm')">
         {{ t(pending ? 'identity.working' : 'identity.logout') }}
       </UiButton>
     </div>
@@ -33,4 +33,5 @@ const { t } = useI18n();
 .logout-hint { color: var(--tk-muted); }
 .logout-error { color: var(--tk-danger); font-size: var(--tk-text-sm); }
 .logout-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--tk-space-2); }
+.logout-actions > :deep(.tk-ui-button) { flex: 0 1 max-content; }
 </style>

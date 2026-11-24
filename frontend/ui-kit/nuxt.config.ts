@@ -8,7 +8,10 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   css: [`${shared}/styles/main.css`, `${shared}/ui/kit/kit.css`],
   alias: { '@kit': `${shared}/ui/kit/index.ts` },
-  vite: { plugins: [tailwindcss()] },
+  vite: {
+    plugins: [tailwindcss()],
+    ssr: { noExternal: ['@phosphor-icons/vue'] },
+  },
   nitro: {
     publicAssets: [{ dir: fileURLToPath(new URL('../public', import.meta.url)) }],
   },

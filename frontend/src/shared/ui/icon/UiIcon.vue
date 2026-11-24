@@ -1,26 +1,25 @@
 <script setup lang="ts">
-import { iconPaths } from './icon-paths';
-import type { IconName } from './icon-paths';
+import { icons } from './icons';
+import type { IconName } from './icons';
 
 defineProps<{ name: IconName }>();
-
-const scale = 'scale(0.09375)';
-const centering: Partial<Record<IconName, string>> = {
-  route: 'translate(0 -1.125)',
-  routeCombined: 'translate(-1.125 0)',
-};
 </script>
 
 <template>
-  <svg
+  <component
+    :is="icons[name]"
     aria-hidden="true"
     class="tk-icon"
-    fill="currentColor"
+    color="currentColor"
+    :data-icon="name"
     focusable="false"
-    height="1em"
-    viewBox="0 0 24 24"
-    width="1em"
-  >
-    <path :d="iconPaths[name]" :transform="centering[name] ? `${centering[name]} ${scale}` : scale" />
-  </svg>
+    size="1em"
+    weight="regular"
+  />
 </template>
+
+<style scoped>
+.tk-icon:is([data-icon="route"], [data-icon="routeCombined"]) :deep(path) { transform-box: view-box; }
+.tk-icon[data-icon="route"] :deep(path) { transform: translateY(-4.6875%); }
+.tk-icon[data-icon="routeCombined"] :deep(path) { transform: translateX(-4.6875%); }
+</style>

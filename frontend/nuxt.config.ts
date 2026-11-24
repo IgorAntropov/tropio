@@ -68,6 +68,7 @@ export default defineNuxtConfig({
   },
   vite: {
     plugins: [tailwindcss()],
+    ssr: { noExternal: ['@phosphor-icons/vue'] },
   },
   hooks: {
     async 'nitro:config'(config) {

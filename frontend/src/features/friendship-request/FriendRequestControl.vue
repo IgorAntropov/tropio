@@ -114,8 +114,8 @@ onBeforeUnmount(() => {
   <div ref="controls" class="friend-request">
     <div v-if="relationship === 'none'" class="friend-request-actions">
       <UiButton
-        class="tk-button-primary"
         :disabled="sending"
+        variant="primary"
         @click="load(true)"
       >{{ t(sending ? 'friendships.sending' : 'friendships.send') }}</UiButton>
     </div>

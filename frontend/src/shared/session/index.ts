@@ -61,6 +61,16 @@ export function accountTripsReturnPath(value: unknown): string | undefined {
   }
 }
 
+export function tripRosterReturnPath(value: unknown): string | undefined {
+  const path = workspaceReturnPath(value);
+  if (path) {
+    const { pathname, hash } = new URL(path, localOrigin);
+    if (new RegExp(`^/trips/${uuid}/?$`, 'i').test(pathname) && (hash === '#members' || hash === '#requests')) {
+      return path;
+    }
+  }
+}
+
 export function workspaceReturnPath(value: unknown): string | undefined {
   const participation = participationReturnPath(value);
   if (participation) {

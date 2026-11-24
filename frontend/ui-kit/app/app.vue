@@ -73,11 +73,13 @@ const colors = [
 ];
 const spacings = [4, 8, 12, 16, 24, 32];
 const buttonSizes = [
-  { value: 'small', label: 'Маленькая' },
-  { value: 'medium', label: 'Средняя' },
-  { value: 'large', label: 'Большая' },
+  { value: '2xs', label: '2XS' },
+  { value: 'xs', label: 'XS' },
+  { value: 'sm', label: 'S' },
+  { value: 'md', label: 'M' },
+  { value: 'lg', label: 'L' },
 ] as const;
-const formButtonSize = ref<(typeof buttonSizes)[number]['value']>('medium');
+const formButtonSize = ref<(typeof buttonSizes)[number]['value']>('md');
 const sections = [
   { id: 'controls', label: 'Управление' },
   { id: 'feedback', label: 'Состояния' },
@@ -262,8 +264,8 @@ function openForm(mode: 'track' | 'trip') {
                 </div>
               </fieldset>
               <div class="form-examples">
-                <button class="tk-button tk-button-primary" type="button" @click="openForm('track')">Редактировать трек</button>
-                <button class="tk-button" type="button" @click="openForm('trip')">Новое путешествие</button>
+                <UiButton variant="primary" @click="openForm('track')">Редактировать трек</UiButton>
+                <UiButton @click="openForm('trip')">Новое путешествие</UiButton>
               </div>
               <p v-if="formSaved" class="save-confirmation"><UiStatus tone="success">Пример сохранён</UiStatus></p>
             </article>
@@ -330,7 +332,7 @@ function openForm(mode: 'track' | 'trip') {
         />
         <div class="dialog-actions">
           <UiButton :size="formButtonSize" @click="dialogOpen = false">Отмена</UiButton>
-          <UiButton class="tk-button-primary" :size="formButtonSize" type="submit">Сохранить пример</UiButton>
+          <UiButton :size="formButtonSize" type="submit" variant="primary">Сохранить пример</UiButton>
         </div>
       </form>
     </UiDialog>
@@ -403,6 +405,7 @@ body { margin: 0; }
 .button-size-field { margin: var(--tk-space-4) 0; padding: 0; border: 0; min-width: 0; }
 .button-size-field legend { padding: 0; font-weight: 600; font-size: var(--tk-text-sm); }
 .button-size-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--tk-space-3); padding-block: var(--tk-space-2); }
+.dialog-actions > .tk-ui-button, .form-examples > .tk-ui-button, .button-size-options > .tk-ui-button { flex: 0 1 max-content; }
 .button-size-options [aria-pressed=true] { border-color: var(--tk-accent); background: var(--tk-selected); }
 .showcase .save-confirmation { margin-top: var(--tk-space-3); }
 .sample-colors { grid-column: 1 / -1; }

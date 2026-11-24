@@ -16,6 +16,7 @@ import {
   workspaceReloadNoticeKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiButton } from '@fsd/shared/ui/kit';
 
 const props = defineProps<{ tripId: string; title: string; saved: boolean }>();
 const emit = defineEmits<{ changed: [saved: boolean] }>();
@@ -88,14 +89,16 @@ onBeforeUnmount(() => request?.abort());
 
 <template>
   <div v-if="member" class="trip-favorite">
-    <button
-      :aria-busy="busy"
+    <UiButton
       :aria-label="caption"
       :aria-pressed="saved"
-      class="tk-button trip-favorite-control"
-      :disabled="busy"
+      class="trip-favorite-control"
+      :expand-hit-area="false"
+      icon-only
+      :loading="busy"
+      size="2xs"
       :title="caption"
-      type="button"
+      variant="ghost"
       @click="favorite"
     >
       <svg
@@ -109,17 +112,15 @@ onBeforeUnmount(() => request?.abort());
       >
         <path d="M20.7 4.9a5.3 5.3 0 0 0-7.5 0L12 6.1l-1.2-1.2a5.3 5.3 0 0 0-7.5 7.5L12 21l8.7-8.6a5.3 5.3 0 0 0 0-7.5Z" />
       </svg>
-    </button>
+    </UiButton>
     <p v-if="issue" class="tk-field-error" role="alert">{{ t(issue) }}</p>
   </div>
 </template>
 
 <style scoped>
-.trip-favorite { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: 0; }
-.trip-favorite .trip-favorite-control { display: grid; place-items: center; inline-size: var(--tk-target); block-size: var(--tk-target); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--tk-success); }
-.trip-favorite svg { display: block; inline-size: 1rem; block-size: 1rem; filter: drop-shadow(0 0 1px white) drop-shadow(0 1px 1px rgb(255 255 255 / 85%)); }
+.trip-favorite { position: absolute; z-index: 2; inset-block-start: 0; inset-inline-end: 0; display: grid; inline-size: var(--tk-button-height-2xs); }
+.trip-favorite-control { color: var(--tk-success); }
+.trip-favorite svg { display: block; inline-size: var(--tk-space-4); block-size: var(--tk-space-4); filter: drop-shadow(0 0 1px var(--tk-surface)) drop-shadow(0 1px 1px var(--tk-surface)); }
 .trip-favorite-control[aria-pressed="true"] svg { fill: currentColor; }
-.trip-favorite-control:hover:not(:disabled) { background: transparent; }
-.trip-favorite-control:hover:not(:disabled) svg { transform: scale(1.1); }
 .trip-favorite p { position: absolute; z-index: 1; inset-inline-start: 0; min-inline-size: 10rem; max-inline-size: 13rem; margin: 0; padding: var(--tk-space-2); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 </style>

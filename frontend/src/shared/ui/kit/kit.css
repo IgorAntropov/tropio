@@ -27,10 +27,17 @@
   --tk-space-5: 24px;
   --tk-space-6: 32px;
   --tk-text-sm: .8125rem;
+  --tk-text-xs: .75rem;
   --tk-text-base: .9375rem;
+  --tk-text-md: 1rem;
   --tk-text-lg: 1.25rem;
   --tk-target: 44px;
   --tk-text-input-height: max(54px, 2.8em);
+  --tk-button-height-2xs: 1.5rem;
+  --tk-button-height-xs: 1.75rem;
+  --tk-button-height-sm: 2rem;
+  --tk-button-height-md: var(--tk-target);
+  --tk-button-height-lg: 3.5rem;
 }
 
 [data-theme="dark"] {
@@ -150,11 +157,74 @@
   height: var(--tk-button-size, var(--tk-target));
 }
 
+.tk-ui-button {
+  --tk-control-height: var(--tk-button-height-md);
+  --tk-control-padding: var(--tk-space-4);
+  --tk-control-font: var(--tk-text-md);
+  position: relative;
+  width: 100%;
+  min-block-size: var(--tk-control-height);
+  min-inline-size: 0;
+  padding: 0 var(--tk-control-padding);
+  font-size: var(--tk-control-font);
+  line-height: 1.25;
+}
+
+.tk-ui-button[data-size="2xs"] {
+  --tk-control-height: var(--tk-button-height-2xs);
+  --tk-control-padding: var(--tk-space-1);
+  --tk-control-font: var(--tk-text-xs);
+}
+
+.tk-ui-button[data-size="xs"] {
+  --tk-control-height: var(--tk-button-height-xs);
+  --tk-control-padding: var(--tk-space-2);
+  --tk-control-font: var(--tk-text-xs);
+}
+
+.tk-ui-button[data-size="sm"] {
+  --tk-control-height: var(--tk-button-height-sm);
+  --tk-control-padding: var(--tk-space-3);
+  --tk-control-font: var(--tk-text-sm);
+}
+
+.tk-ui-button[data-size="lg"] {
+  --tk-control-height: var(--tk-button-height-lg);
+  --tk-control-padding: var(--tk-space-5);
+}
+
+.tk-ui-button[data-icon-only] { padding: 0; }
+
+.tk-ui-button[data-expanded-hit-area]:is([data-size="2xs"], [data-size="xs"], [data-size="sm"])::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  min-inline-size: var(--tk-target);
+  min-block-size: var(--tk-target);
+  inline-size: 100%;
+  block-size: 100%;
+  translate: -50% -50%;
+}
+
+.tk-ui-button-content { display: inline-flex; min-inline-size: 0; align-items: center; justify-content: center; gap: var(--tk-space-2); }
+.tk-ui-button[data-loading] .tk-ui-button-content { opacity: 0; }
+.tk-ui-button .tk-ui-button-spinner { position: absolute; inset: 0; margin: auto; }
+
+.tk-ui-button[data-variant="primary"] { border-color: transparent; background: var(--tk-accent); color: var(--tk-on-accent); }
+.tk-ui-button[data-variant="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--tk-accent) 90%, var(--tk-ink)); }
+.tk-ui-button[data-variant="danger"] { color: var(--tk-danger); }
+.tk-ui-button[data-variant="danger"]:hover:not(:disabled) { background: color-mix(in srgb, var(--tk-danger) 10%, var(--tk-surface)); }
+.tk-ui-button[data-variant="info"] { background: var(--tk-raised); color: var(--tk-accent); }
+.tk-ui-button[data-variant="info"]:hover:not(:disabled) { background: var(--tk-selected); }
+.tk-ui-button[data-variant="ghost"] { border-color: transparent; background: transparent; color: var(--tk-accent); }
+.tk-ui-button[data-variant="ghost"]:hover:not(:disabled) { background: var(--tk-raised); }
+
 .tk-button:focus-visible, .tk-input:focus-visible, .tk-select-trigger:focus-visible,
 .tk-select-option:has(input:focus-visible), .tk-segment > input:focus-visible + span {
   outline: 2px solid var(--tk-focus);
   outline-offset: 2px;
 }
+.tk-ui-button[data-variant="danger"]:focus-visible { outline-color: var(--tk-danger); }
 
 .tk-field {
   display: grid;

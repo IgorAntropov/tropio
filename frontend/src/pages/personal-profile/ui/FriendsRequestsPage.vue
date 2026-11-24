@@ -109,8 +109,8 @@ async function respond(event: MouseEvent, id: string, action: FriendRequestActio
                   v-for="action in actions[tab]"
                   :key="action"
                   :aria-label="t('friendships.actionFor', { action: t('friendships.action.' + action), name: row.user.display_name })"
-                  :class="{ 'tk-button-primary': action === 'accept' }"
                   :disabled="pending.has(row.request_id)"
+                  :variant="action === 'accept' ? 'primary' : 'secondary'"
                   @click="respond($event, row.request_id, action)"
                 >{{ t('friendships.action.' + action) }}</UiButton>
               </div>
@@ -168,6 +168,7 @@ async function respond(event: MouseEvent, id: string, action: FriendRequestActio
 .friends-row :deep(.tk-avatar), .friends-avatar-skeleton { inline-size: 2.75rem; block-size: 2.75rem; border-radius: 50%; }
 .friends-name { overflow-wrap: anywhere; }
 .friends-actions { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }
+.friends-actions > :deep(.tk-ui-button) { flex: 0 1 max-content; }
 .friends-name-skeleton { inline-size: min(9rem, 90%); }
 .friends-action-skeleton { inline-size: 5.5rem; block-size: var(--tk-target); }
 .friends-empty, .friends-error p { margin: 0; color: var(--tk-muted); }

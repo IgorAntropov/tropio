@@ -9,7 +9,7 @@ const { t } = useI18n();
     :aria-label="t('catalog.closeDetails')"
     class="catalog-close-trip"
     icon-only
-    size="small"
+    size="sm"
     :title="t('catalog.closeDetails')"
   >
     <svg
@@ -24,3 +24,7 @@ const { t } = useI18n();
     ><path d="m1 1 12 12M13 1 1 13" /></svg>
   </UiButton>
 </template>
+
+<style scoped>
+.catalog-close-trip { inline-size: var(--tk-button-height-sm); flex: none; border-radius: var(--tk-space-2); }
+</style>

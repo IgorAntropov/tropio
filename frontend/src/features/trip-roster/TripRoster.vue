@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { TravelerRating } from '@fsd/entities/traveler';
 import {
   canRetryRead,
   editorApi,
   identityApi,
   readFailureStatus,
 } from '@fsd/shared/api';
+import type { PublicProfileOverview } from '@fsd/shared/api';
 import {
   workspaceMemberKey,
   workspaceReloadNoticeKey,
@@ -23,8 +25,10 @@ import TripInvitationLinkDialog from './TripInvitationLinkDialog.vue';
 type Roster = Awaited<ReturnType<typeof editorApi.getTripRoster>>;
 type Entry = Roster['items'][number];
 type Action = Parameters<typeof editorApi.updateTripRoster>[2]['action'];
+type Rating = PublicProfileOverview['rating'];
 const props = defineProps<{ tripId: string; revision: string; published?: boolean }>();
 const route = useRoute();
+const router = useRouter();
 const { t } = useI18n();
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const reloadNotice = useState<string | null>(workspaceReloadNoticeKey, () => null);
@@ -34,6 +38,12 @@ const selected = ref(route.hash === '#requests' ? 'pending' : 'joined');
 const pending = computed(() => roster.value?.items.filter(item => item.status === 'pending') ?? []);
 const joined = computed(() => roster.value?.items.filter(item => item.status === 'joined') ?? []);
 const visible = computed(() => selected.value === 'pending' ? pending.value : joined.value);
+const ratings = reactive(new Map<string, Rating | null>());
+const returnTo = computed(() => router.resolve({
+  path: route.path,
+  query: route.query,
+  hash: selected.value === 'pending' ? '#requests' : '#members',
+}).fullPath);
 const tabs = computed(() => [
   { value: 'joined', label: t('tripRoster.members', { n: joined.value.length }) },
   { value: 'pending', label: t('tripRoster.requests', { n: pending.value.length }) },
@@ -49,6 +59,33 @@ let current: AbortController | undefined;
 function displayName(entry: Entry) {
   return entry.profile?.display_name ?? t('tripRoster.anonymous');
 }
+
+watch(visible, async (entries, _, onCleanup) => {
+  ratings.clear();
+  const controller = new AbortController();
+  const { signal } = controller;
+  onCleanup(() => controller.abort());
+  const users = [...new Set(entries.flatMap(entry => entry.profile ? [entry.profile.id] : []))].values();
+
+  async function readRatings() {
+    for (const id of users) {
+      if (signal.aborted) {
+        return;
+      }
+      const summary = await $fetch<PublicProfileOverview>('/api/v1/users/' + encodeURIComponent(id) + '/overview', {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        cache: 'no-store',
+        credentials: 'omit',
+        retry: 0,
+      }).catch(() => null);
+      if (!signal.aborted) {
+        ratings.set(id, summary?.rating ?? null);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(4, entries.length) }, readRatings));
+});
 
 function sessionChanged() {
   current?.abort();
@@ -100,10 +137,20 @@ async function load() {
   }
 }
 
-function locateTab() {
+function locateTab(initial = false) {
   if (route.hash === '#members' || route.hash === '#requests') {
-    selected.value = route.hash === '#requests' ? 'pending' : 'joined';
-    section.value?.scrollIntoView({ block: 'start' });
+    const tab = route.hash === '#requests' ? 'pending' : 'joined';
+    if (initial || selected.value !== tab) {
+      selected.value = tab;
+      section.value?.scrollIntoView({ block: 'start' });
+    }
+  }
+}
+
+function changeTab(tab: string) {
+  selected.value = tab;
+  if (returnTo.value !== route.fullPath) {
+    void router.replace(returnTo.value);
   }
 }
 
@@ -165,10 +212,10 @@ function visibilityChanged() {
 }
 onMounted(() => {
   document.addEventListener('visibilitychange', visibilityChanged);
-  locateTab();
+  locateTab(true);
   void load();
 });
-watch(() => route.hash, locateTab);
+watch(() => route.hash, () => locateTab());
 watch(() => [props.tripId, props.revision, member.value?.id], load);
 onBeforeUnmount(() => {
   current?.abort();
@@ -179,7 +226,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="section" :aria-label="t('tripRoster.title')" class="trip-roster">
+  <section
+    ref="section"
+    :aria-label="t('tripRoster.title')"
+    class="trip-roster"
+    :data-scroll-pending="!roster && !readError || undefined"
+  >
     <div class="trip-roster-heading">
       <div>
         <h2>{{ t('tripRoster.title') }}</h2>
@@ -188,7 +240,9 @@ onBeforeUnmount(() => {
           : t('tripRoster.capacity', { n: roster.occupied_slots, limit: roster.capacity }) }}</span>
       </div>
       <template v-if="roster?.can_manage && published">
-        <UiButton aria-haspopup="dialog" class="tk-button-primary" @click="invitationOpen = true">{{ t('tripInvitation.manage.open') }}</UiButton>
+        <div class="trip-roster-invitation">
+          <UiButton aria-haspopup="dialog" variant="primary" @click="invitationOpen = true">{{ t('tripInvitation.manage.open') }}</UiButton>
+        </div>
         <TripInvitationLinkDialog
           v-model="invitationOpen"
           :revision="revision"
@@ -215,15 +269,35 @@ onBeforeUnmount(() => {
       <UiSkeleton v-for="n in 2" :key="n" />
     </div>
     <template v-else>
-      <UiSegmented v-model="selected" :label="t('tripRoster.title')" :options="tabs" />
+      <UiSegmented
+        :label="t('tripRoster.title')"
+        :model-value="selected"
+        :options="tabs"
+        @update:model-value="changeTab"
+      />
       <p v-if="selected === 'pending' && pending.length && roster.can_manage && !roster.can_accept" class="trip-roster-note">
         {{ t(roster.capacity !== null && roster.occupied_slots >= roster.capacity ? 'tripRoster.full' : 'tripRoster.closed') }}
       </p>
       <ul v-if="visible.length" class="trip-roster-list">
-        <li v-for="entry in visible" :key="entry.id">
+        <li v-for="entry in visible" :key="entry.id" :data-scroll-anchor="entry.id">
           <div class="trip-roster-person">
             <UiAvatar :name="displayName(entry)" :src="entry.profile?.avatar?.url" />
-            <span>{{ displayName(entry) }}</span>
+            <div v-if="entry.profile" class="trip-roster-identity">
+              <NuxtLink
+                class="trip-roster-profile"
+                :prefetch="false"
+                :to="{ path: '/organizers/' + entry.profile.id, query: { returnTo } }"
+              >{{ displayName(entry) }}</NuxtLink>
+              <TravelerRating v-if="ratings.get(entry.profile.id)" compact :rating="ratings.get(entry.profile.id)!" />
+              <p v-else-if="ratings.has(entry.profile.id)" class="trip-roster-rating">{{ t('tripRoster.ratingUnavailable') }}</p>
+              <div
+                v-else
+                :aria-label="t('tripRoster.ratingLoading')"
+                class="trip-roster-rating"
+                role="status"
+              ><UiSkeleton /></div>
+            </div>
+            <span v-else>{{ displayName(entry) }}</span>
           </div>
           <div v-if="roster.can_manage" class="trip-roster-actions">
             <template v-if="entry.status === 'pending'">
@@ -232,8 +306,8 @@ onBeforeUnmount(() => {
               </UiButton>
               <UiButton
                 :aria-label="t('tripRoster.acceptNamed', { name: displayName(entry) })"
-                class="tk-button-primary"
                 :disabled="saving || !roster.can_accept"
+                variant="primary"
                 @click="decide(entry, 'accept')"
               >{{ t('tripRoster.accept') }}</UiButton>
             </template>
@@ -256,7 +330,7 @@ onBeforeUnmount(() => {
         <p>{{ t(confirmation.action === 'decline' ? 'tripRoster.declineHint' : 'tripRoster.removeHint', { name: displayName(confirmation.entry) }) }}</p>
         <div class="trip-roster-actions">
           <UiButton @click="dialogOpen = false">{{ t('tripRoster.cancel') }}</UiButton>
-          <UiButton class="tk-button-primary" :disabled="saving" @click="decide(confirmation.entry, confirmation.action)">{{ t(`tripRoster.${confirmation.action}`) }}</UiButton>
+          <UiButton :disabled="saving" variant="danger" @click="decide(confirmation.entry, confirmation.action)">{{ t(`tripRoster.${confirmation.action}`) }}</UiButton>
         </div>
       </template>
     </UiDialog>
@@ -265,7 +339,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .trip-roster { display: grid; gap: var(--tk-space-3); margin-block: var(--tk-space-5); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); scroll-margin-block-start: var(--tk-space-4); }
-.trip-roster-heading, .trip-roster-list li, .trip-roster-person, .trip-roster-actions { display: flex; align-items: center; gap: var(--tk-space-2); }
+.trip-roster-heading, .trip-roster-list li, .trip-roster-person { display: flex; align-items: center; gap: var(--tk-space-2); }
 .trip-roster-heading, .trip-roster-list li { justify-content: space-between; flex-wrap: wrap; }
 .trip-roster-heading h2, .trip-roster p { margin: 0; }
 .trip-roster-capacity, .trip-roster-note, .trip-roster-empty, .trip-roster-feedback { color: var(--tk-muted); font-size: var(--tk-text-sm); }
@@ -273,14 +347,21 @@ onBeforeUnmount(() => {
 .trip-roster-list { list-style: none; margin: 0; padding: 0; }
 .trip-roster-list li { border-block-start: 1px solid var(--tk-line); padding-block: var(--tk-space-2); }
 .trip-roster-list li:last-child { padding-block-end: 0; }
-.trip-roster-person { min-inline-size: 0; font-weight: 650; }
+.trip-roster-person { position: relative; min-inline-size: 0; min-block-size: var(--tk-target); font-weight: 650; }
 .trip-roster-person :deep(.tk-avatar) { inline-size: 2rem; block-size: 2rem; flex-shrink: 0; }
-.trip-roster-actions { flex-wrap: wrap; justify-content: flex-end; }
+.trip-roster-identity { display: grid; justify-items: start; gap: var(--tk-space-1); min-inline-size: 0; }
+.trip-roster-profile { color: var(--tk-accent); text-underline-offset: .2em; overflow-wrap: anywhere; }
+.trip-roster-profile::after { position: absolute; inset: 0; content: ''; }
+.trip-roster-person:hover .trip-roster-profile, .trip-roster-profile:focus-visible { text-decoration: underline; }
+.trip-roster-profile:focus-visible { outline: 2px solid var(--tk-focus); outline-offset: 2px; }
+.trip-roster-rating { color: var(--tk-muted); font-size: var(--tk-text-sm); font-weight: 400; line-height: 1.25; }
+.trip-roster-rating :deep(.tk-skeleton) { inline-size: 8rem; block-size: 1em; }
+.trip-roster-actions { display: grid; grid-auto-columns: max-content; grid-auto-flow: column; justify-content: end; gap: var(--tk-space-2); }
 .trip-roster-empty { padding-block: var(--tk-space-2); }
 .trip-roster-loading { display: grid; gap: var(--tk-space-2); }
 .trip-roster-loading > span { block-size: var(--tk-target); }
 @media (max-width: 35rem) {
   .trip-roster-list li { align-items: start; flex-direction: column; }
-  .trip-roster-actions { max-width: 100%; }
+  .trip-roster-actions { grid-auto-columns: minmax(0, max-content); max-width: 100%; }
 }
 </style>

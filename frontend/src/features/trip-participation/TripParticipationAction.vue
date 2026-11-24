@@ -42,6 +42,6 @@ const actionLabel = computed(() => {
   font-size: .8125rem;
   font-weight: 650;
 }
-.participation-action button { max-width: 100%; color: var(--tk-accent); white-space: normal; line-height: 1.25; }
+.participation-action button { --tk-control-font: var(--tk-text-sm); max-width: 100%; color: var(--tk-accent); white-space: normal; line-height: 1.25; }
 .participation-action p[role="alert"] { display: block; color: var(--tk-danger); }
 </style>

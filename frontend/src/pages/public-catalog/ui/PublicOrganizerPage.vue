@@ -16,6 +16,7 @@ import {
 } from '@fsd/shared/api';
 import {
   accountTripsReturnPath,
+  tripRosterReturnPath,
   workspaceMemberKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
@@ -34,6 +35,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const fromTrips = computed(() => accountTripsReturnPath(route.query.returnTo));
+const fromRoster = computed(() => tripRosterReturnPath(route.query.returnTo));
 const previousCatalog = ref<string>();
 onMounted(() => {
   const previous = router.options.history.state.back;
@@ -171,9 +173,9 @@ if (import.meta.server) {
         <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
       </TravelerProfileLayout>
       <footer class="public-profile-footer">
-        <UiBackLink class="tk-button" :to="fromTrips ?? previousCatalog ?? '/catalog'">
+        <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? previousCatalog ?? '/catalog'">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
-          {{ t(fromTrips ? 'workspace.trips' : 'catalog.title') }}
+          {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : 'catalog.title') }}
         </UiBackLink>
       </footer>
     </article>

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { AccountOverview } from '@fsd/shared/api';
 
-const props = defineProps<{ rating: AccountOverview['rating'] }>();
+const props = defineProps<{ rating: AccountOverview['rating']; compact?: boolean }>();
 const { t, locale } = useI18n();
 const average = computed(() => props.rating.average?.toLocaleString(locale.value, {
   minimumFractionDigits: 1,
@@ -17,6 +17,7 @@ const snow = 'm6.2 9.8 2.1 1.3 2-1.75 2.9 1.45';
   <div
     :aria-label="t('profileOverview.rating')"
     class="traveler-rating"
+    :class="{ 'traveler-rating-compact': compact }"
     role="group"
     :title="t('profileOverview.rating')"
   >
@@ -48,4 +49,6 @@ const snow = 'm6.2 9.8 2.1 1.3 2-1.75 2.9 1.45';
 .traveler-snow { fill: none; }
 .traveler-rating-fill .traveler-snow { stroke: var(--tk-on-accent); }
 .traveler-rating strong { color: var(--tk-ink); font-variant-numeric: tabular-nums; }
+.traveler-rating-compact { gap: var(--tk-space-1); font-weight: 400; }
+.traveler-rating-compact .traveler-rating-mark { inline-size: .8rem; }
 </style>
