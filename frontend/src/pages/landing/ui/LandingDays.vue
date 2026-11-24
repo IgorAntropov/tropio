@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { landingDays } from '../model/landing-days';
 import LandingDayMap from './LandingDayMap.vue';
 
@@ -73,7 +73,7 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           <div class="day-summary">
             <h3 id="day-title">{{ t(day.titleKey) }}</h3>
             <p class="route-meta">
-              <MaterialSymbol class="walk-icon" name="directions_walk" />{{ t('landing.days.walking') }}
+              <UiIcon class="walk-icon" name="walk" />{{ t('landing.days.walking') }}
               <span aria-hidden="true" class="meta-separator" /><span id="day-distance">{{ t('landing.days.metres', { value: day.distanceMetres }) }}</span>
             </p>
           </div>

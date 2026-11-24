@@ -13,6 +13,7 @@ import {
 } from '@fsd/shared/session';
 import { AccountPanel } from '@fsd/shared/ui/account-panel';
 import { useFormValidation } from '@fsd/shared/ui/form';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { UiTextField } from '@fsd/shared/ui/kit';
 import {
   isEmailAddress,
@@ -309,18 +310,7 @@ function rememberEmail() {
             type="button"
             @click="showPassword = !showPassword"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              stroke-linecap="round"
-              stroke-width="1.7"
-              viewBox="0 0 24 24"
-            >
-              <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" />
-              <circle cx="12" cy="12" r="2.5" />
-              <path v-if="showPassword" d="m4 4 16 16" />
-            </svg>
+            <UiIcon :name="showPassword ? 'eyeOff' : 'eye'" />
           </button>
         </template>
       </UiTextField>

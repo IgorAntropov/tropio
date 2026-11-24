@@ -217,7 +217,7 @@ body:has(.route-editor) {
   color: var(--tk-on-accent);
 }
 
-.editor-tool .material-symbols-rounded {
+.editor-tool .tk-icon {
   font-size: 1.4rem;
 }
 
@@ -320,7 +320,7 @@ body:has(.route-editor) {
   color: var(--tk-ink);
 }
 
-.editor-scheme-empty .material-symbols-rounded {
+.editor-scheme-empty-icon {
   display: grid;
   width: 42px;
   height: 42px;

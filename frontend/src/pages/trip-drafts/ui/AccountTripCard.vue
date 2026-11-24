@@ -11,7 +11,7 @@ import type { AccountTripCard } from '@fsd/shared/api';
 import { formatCalendarPeriod } from '@fsd/shared/i18n/format-calendar-period';
 import type { WorkspaceMember } from '@fsd/shared/session';
 import { UiImage } from '@fsd/shared/ui/kit';
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 
 const props = defineProps<{ trip: AccountTripCard; member: WorkspaceMember | null; returnTo: string }>();
 defineEmits<{ favorite: [saved: boolean] }>();
@@ -91,7 +91,7 @@ const count = computed(() => props.trip.free_capacity === null
         <span class="account-card-date">{{ date }}</span>
       </div>
       <div class="account-card-route">
-        <span v-if="trip.trip_type" class="account-card-transport"><MaterialSymbol :name="tripTypeIcons[trip.trip_type]" />{{ t('catalog.types.' + trip.trip_type) }}</span>
+        <span v-if="trip.trip_type" class="account-card-transport"><UiIcon :name="tripTypeIcons[trip.trip_type]" />{{ t('catalog.types.' + trip.trip_type) }}</span>
         <TripRouteMetrics class="account-card-metrics" :count="trip.route_count" :distance="trip.total_distance_m" />
       </div>
       <div class="account-card-facts">
@@ -147,7 +147,7 @@ const count = computed(() => props.trip.free_capacity === null
 .account-card-route { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem var(--tk-space-2); padding-block-end: var(--tk-space-2); }
 .account-card-metrics { margin-inline-start: auto; justify-content: flex-end; }
 .account-card-transport { display: inline-flex; align-items: center; gap: .25rem; }
-.account-card-transport :deep(.material-symbols-rounded) { color: var(--tk-accent); }
+.account-card-transport :deep(.tk-icon) { color: var(--tk-accent); }
 .account-card-date, .account-card-facts, .account-card-route { color: var(--tk-muted); font-size: var(--tk-text-sm); }
 .account-card-facts { display: flex; align-items: center; gap: .5rem; min-block-size: var(--tk-target); border-block-start: 1px solid var(--tk-line); }
 .account-card-facts > * { display: inline-flex; align-items: center; gap: .25rem; }

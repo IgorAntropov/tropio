@@ -36,7 +36,7 @@ import {
   UiStatus,
   UiTextField,
 } from '@fsd/shared/ui/kit';
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page/index';
 import ProfileAvatarPicker from './ProfileAvatarPicker.vue';
@@ -296,8 +296,8 @@ async function saveProfile() {
                 >
                   <UiAvatar :name="profile.display_name" :src="avatarUrl" />
                   <span aria-hidden="true" class="profile-avatar-edit">
-                    <svg v-if="editingAvatar" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" /></svg>
-                    <MaterialSymbol v-else name="edit" />
+                    <svg v-if="editingAvatar" class="profile-avatar-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" /></svg>
+                    <UiIcon v-else name="edit" />
                   </span>
                 </button>
                 <div class="profile-name">
@@ -445,7 +445,7 @@ async function saveProfile() {
 .profile-avatar-reveal.is-expanded { grid-template-rows: 1fr; opacity: 1; }
 .profile-avatar-clip { min-block-size: 0; overflow: hidden; }
 .profile-avatar-panel { padding-block-start: var(--tk-space-3); }
-.profile-avatar-edit svg { inline-size: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.profile-avatar-close { inline-size: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 @media (prefers-reduced-motion: no-preference) {
   .profile-avatar-reveal { transition: grid-template-rows 220ms ease, opacity 180ms ease; }
 }

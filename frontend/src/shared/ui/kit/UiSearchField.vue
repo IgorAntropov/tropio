@@ -3,6 +3,7 @@ import {
   useId,
   useTemplateRef,
 } from 'vue';
+import { UiIcon } from '../icon';
 
 const props = defineProps<{
   label: string;
@@ -52,16 +53,7 @@ defineExpose({ focus: (options?: FocusOptions) => input.value?.focus(options) })
       :title="submitLabel"
       :type="submitLabel ? 'submit' : undefined"
     >
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="19"
-        stroke="currentColor"
-        stroke-linecap="round"
-        stroke-width="1.7"
-        viewBox="0 0 24 24"
-        width="19"
-      ><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
+      <UiIcon height="19" name="search" width="19" />
     </component>
   </div>
 </template>

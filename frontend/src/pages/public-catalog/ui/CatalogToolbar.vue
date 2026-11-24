@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tripTypeIcons } from '@fsd/entities/public-trip';
 import { UiDateRange } from '@fsd/shared/ui/date-range';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiDialog,
   UiSearchField,
@@ -167,7 +168,7 @@ defineExpose({ resetInput });
       type="button"
       @click="openFilters"
     >
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10" /><circle cx="9" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="9" cy="18" r="2" /></svg>
+      <UiIcon name="filters" />
     </button>
   </div>
   <UiDialog

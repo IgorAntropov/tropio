@@ -1,7 +1,7 @@
 export const transportIcons = {
-  car: 'directions_car',
-  bicycle: 'pedal_bike',
-  foot: 'directions_walk',
+  car: 'car',
+  bicycle: 'bicycle',
+  foot: 'walk',
 } as const;
 
 export type SchemeSelection = { type: 'point' | 'track'; id: string };

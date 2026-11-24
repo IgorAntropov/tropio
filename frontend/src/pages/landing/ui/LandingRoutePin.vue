@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 </script>
 
 <template>
   <div aria-hidden="true" class="story-pin">
-    <span class="pin-disc"><MaterialSymbol class="walker" name="directions_walk" /></span>
+    <span class="pin-disc"><UiIcon class="walker" name="walk" /></span>
     <span class="pin-tip" />
   </div>
 </template>

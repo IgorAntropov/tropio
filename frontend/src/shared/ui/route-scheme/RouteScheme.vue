@@ -3,7 +3,7 @@ import {
   computed,
   ref,
 } from 'vue';
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   coordinateLabel,
   distanceLabel,
@@ -102,7 +102,7 @@ defineExpose({ scrollToSelection });
         @dblclick="interactive && editLabel && emit('edit', row.target, $event.currentTarget)"
       >
         <span aria-hidden="true" class="route-scheme-icon" :class="{ 'route-scheme-number': row.number }">
-          <MaterialSymbol v-if="row.icon" :name="row.icon" />
+          <UiIcon v-if="row.icon" :name="row.icon" />
           <template v-else>{{ row.number }}</template>
         </span>
         <span class="route-scheme-entry">
@@ -119,7 +119,7 @@ defineExpose({ scrollToSelection });
         type="button"
         @click="emit('edit', row.target, $event.currentTarget)"
       >
-        <MaterialSymbol name="edit" />
+        <UiIcon name="edit" />
       </button>
     </li>
   </ol>

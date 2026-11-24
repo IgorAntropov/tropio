@@ -442,25 +442,15 @@
   border-bottom: 1px solid var(--tk-line);
 }
 
-.tk-checkmark {
+:is(.tk-select-trigger, .tk-select-icons, .tk-select-option) .tk-icon {
   flex: none;
-  width: 6px;
-  height: 11px;
-  margin-inline: auto 5px;
-  margin-block-end: 3px;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-
-.tk-select .material-symbols-rounded {
-  display: grid;
-  flex: none;
-  inline-size: 1em;
-  block-size: 1em;
-  place-items: center;
   color: var(--tk-accent);
   font-size: 1.2rem;
+}
+
+.tk-select-option .tk-checkmark {
+  margin-inline: auto 2px;
+  font-size: .875rem;
 }
 
 .tk-input[aria-invalid="true"], .tk-select-trigger[aria-invalid="true"] {

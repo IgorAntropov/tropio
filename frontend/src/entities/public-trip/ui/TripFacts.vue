@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PublicTripSummary } from '@fsd/shared/api';
 import { formatCalendarPeriod } from '@fsd/shared/i18n/format-calendar-period';
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { tripTypeIcons } from '../trip-type';
 
 const props = defineProps<{ trip: Pick<PublicTripSummary, 'start_date' | 'end_date' | 'trip_type' | 'difficulty' | 'free_capacity' | 'day_count' | 'confirmed_participants'> }>();
@@ -29,7 +29,7 @@ const dateText = computed(() => {
       <slot name="dateNote" />
     </div>
     <div class="trip-facts-values">
-      <span v-if="trip.trip_type" :title="t('catalog.types.' + trip.trip_type)"><MaterialSymbol :name="tripTypeIcons[trip.trip_type]" /> {{ t('catalog.types.' + trip.trip_type) }}</span>
+      <span v-if="trip.trip_type" :title="t('catalog.types.' + trip.trip_type)"><UiIcon :name="tripTypeIcons[trip.trip_type]" /> {{ t('catalog.types.' + trip.trip_type) }}</span>
       <span v-if="trip.difficulty">{{ trip.difficulty }}</span>
       <span>{{ daysText }}</span>
       <slot name="routeMetrics" />

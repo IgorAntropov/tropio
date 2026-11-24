@@ -8,13 +8,14 @@ import {
   useId,
   watch,
 } from 'vue';
-import MaterialSymbol from '../material-symbol/MaterialSymbol.vue';
+import { UiIcon } from '../icon';
+import type { IconName } from '../icon';
 import UiSearchField from './UiSearchField.vue';
 
 type Option = {
   value: string;
   label: string;
-  icon?: InstanceType<typeof MaterialSymbol>['$props']['name'];
+  icon?: IconName;
   disabled?: boolean;
 };
 
@@ -240,10 +241,10 @@ watch(() => props.disabled || props.pending, (blocked) => {
         @mousedown.left="panelBoundary && $event.preventDefault()"
       >
         <span v-if="showIcons" aria-hidden="true" class="tk-select-icons">
-          <span v-for="option in selected" :key="option.value" :title="option.label"><MaterialSymbol v-if="option.icon" :name="option.icon" /></span>
+          <span v-for="option in selected" :key="option.value" :title="option.label"><UiIcon v-if="option.icon" :name="option.icon" /></span>
         </span>
         <template v-else>
-          <MaterialSymbol v-if="selected.length === 1 && selected[0]?.icon" :name="selected[0].icon" />
+          <UiIcon v-if="selected.length === 1 && selected[0]?.icon" :name="selected[0].icon" />
           <span :id="`${id}-value`" class="tk-select-value">{{ pending ? 'Загружаем…' : summary }}</span>
         </template>
         <span v-if="multiple && selected.length && !iconSummary" aria-hidden="true" class="tk-select-count">{{ selected.length }}</span>
@@ -291,9 +292,9 @@ watch(() => props.disabled || props.pending, (blocked) => {
               @keydown.enter="choose($event, option.value)"
               @keydown.space="choose($event, option.value)"
             >
-            <MaterialSymbol v-if="option.icon" :name="option.icon" />
+            <UiIcon v-if="option.icon" :name="option.icon" />
             <span class="tk-select-option-label">{{ option.label }}</span>
-            <i v-if="!multiple && model.includes(option.value)" aria-hidden="true" class="tk-checkmark" />
+            <UiIcon v-if="!multiple && model.includes(option.value)" class="tk-checkmark" name="check" />
           </label>
         </fieldset>
         <button

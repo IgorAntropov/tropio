@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { landingDays } from '../model/landing-days';
 import { landingPlaces } from '../model/landing-places';
 import brand from './assets/brand-light.svg';
@@ -202,13 +203,14 @@ onBeforeUnmount(() => {
                 stroke="#fff2d3"
                 stroke-width="1.6"
               />
-              <text
-                class="material-symbols-rounded"
-                fill="#18473e"
-                font-size="19"
-                text-anchor="middle"
-                y="-17"
-              >&#xe536;</text>
+              <UiIcon
+                color="#18473e"
+                height="19"
+                name="walk"
+                width="19"
+                x="-9.5"
+                y="-32.5"
+              />
             </g>
             <circle
               fill="#da883d"

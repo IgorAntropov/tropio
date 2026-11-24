@@ -3,6 +3,7 @@ import {
   TripDraftDialog,
   useTripCreation,
 } from '@fsd/features/trip-draft-dialog';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { UiBrandLogo } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
 import WorkspaceAccount from './WorkspaceAccount.vue';
@@ -57,28 +58,28 @@ const entries = [
     path: '/feed',
     label: 'workspace.feed.title',
     compactLabel: 'workspace.feed.title',
-    icon: 'M5 3h11l3 3v15H5z M8 8h7 M8 12h8 M8 16h8',
+    icon: 'news',
   },
   {
     id: 'catalog',
     path: '/catalog',
     label: 'catalog.short',
     compactLabel: 'catalog.short',
-    icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M16 8l-2.5 5.5L8 16l2.5-5.5z',
+    icon: 'compass',
   },
   {
     id: 'trips',
     path: '/trips',
     label: 'workspace.trips',
     compactLabel: 'workspace.tripsCompact',
-    icon: 'M5 7h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M8 11v6 M16 11v6',
+    icon: 'suitcase',
   },
   {
     id: 'chats',
     path: '/chats',
     label: 'workspace.chats',
     compactLabel: 'workspace.chats',
-    icon: 'M21 11a8 8 0 0 1-8 8H8l-5 3 1.5-5A8 8 0 0 1 11 3h2a8 8 0 0 1 8 8z M8 9h8 M8 13h5',
+    icon: 'chat',
   },
 ] as const;
 
@@ -119,18 +120,7 @@ const active = computed(() => {
               :title="sidebarCollapsed ? t(entry.label) : undefined"
               :to="entry.path"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                focusable="false"
-                stroke="currentColor"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="1.7"
-                viewBox="0 0 24 24"
-              >
-                <path :d="entry.icon" />
-              </svg>
+              <UiIcon :name="entry.icon" />
               <span aria-hidden="true" class="workspace-sidebar-label">{{ t(entry.label) }}</span>
               <span aria-hidden="true" class="workspace-nav-label-compact">{{ t(entry.compactLabel) }}</span>
             </NuxtLink>
@@ -175,16 +165,7 @@ const active = computed(() => {
             type="button"
             @click="creating = true"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              stroke-linecap="round"
-              stroke-width="1.9"
-              viewBox="0 0 24 24"
-            >
-              <path d="M12 5v14 M5 12h14" />
-            </svg>
+            <UiIcon name="plus" />
             <span>{{ t('workspace.createTrip') }}</span>
           </button>
           <WorkspaceAccount />

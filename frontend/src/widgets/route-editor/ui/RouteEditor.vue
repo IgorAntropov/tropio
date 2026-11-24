@@ -11,7 +11,7 @@ import {
   UiSelect,
   UiStatus,
 } from '@fsd/shared/ui/kit';
-import { MaterialSymbol } from '@fsd/shared/ui/material-symbol';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import type {
   EditorBuildMode,
   EditorObject,
@@ -93,9 +93,9 @@ watch(() => props.editing, (editing) => {
 const viewOptions = computed(() => [{ value: 'map', label: t('map') }, { value: 'scheme', label: t('scheme') }]);
 
 const tools = [
-  { mode: 'view', label: 'view', icon: 'pan_tool' },
+  { mode: 'view', label: 'view', icon: 'hand' },
   { mode: 'draw', label: 'draw', icon: 'route' },
-  { mode: 'poi', label: 'poi', icon: 'add_location_alt' },
+  { mode: 'poi', label: 'poi', icon: 'addLocation' },
 ] as const;
 const statusTones: Record<EditorStatus, 'success' | 'pending' | 'muted' | 'warning' | 'danger'> = {
   idle: 'muted',
@@ -246,7 +246,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           :title="t('clearRoute')"
           type="button"
           @click="emit('clear-route')"
-        ><MaterialSymbol name="delete_sweep" /></button>
+        ><UiIcon name="trash" /></button>
       </div>
     </header>
 
@@ -301,7 +301,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             type="button"
             @click="emit('mode-change', tool.mode)"
           >
-            <MaterialSymbol :name="tool.icon" />
+            <UiIcon :name="tool.icon" />
           </button>
           <span aria-hidden="true" class="editor-tools-rule" />
           <button
@@ -311,7 +311,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :title="t('undo')"
             type="button"
             @click="emit('undo')"
-          ><MaterialSymbol name="undo" /></button>
+          ><UiIcon name="undo" /></button>
           <button
             :aria-label="t('redo')"
             class="tk-button tk-icon-button editor-tool"
@@ -319,7 +319,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :title="t('redo')"
             type="button"
             @click="emit('redo')"
-          ><MaterialSymbol name="redo" /></button>
+          ><UiIcon name="redo" /></button>
         </div>
       </section>
 
@@ -373,7 +373,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             @select="selectFromTimeline"
           />
           <div v-else class="editor-scheme-empty">
-            <MaterialSymbol name="alt_route" />
+            <span aria-hidden="true" class="editor-scheme-empty-icon"><UiIcon name="routeCombined" /></span>
             <h3>{{ t(readOnly ? 'readonlyEmpty' : 'empty') }}</h3>
             <p v-if="!readOnly">{{ t('emptyHelp') }}</p>
             <button

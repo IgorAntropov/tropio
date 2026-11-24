@@ -18,15 +18,15 @@ const themes = [{ value: 'light', label: 'Светлая' }, { value: 'dark', la
 const views = [{ value: 'map', label: 'Карта' }, { value: 'list', label: 'Список' }];
 const builtBy = [{ value: 'follow', label: 'По дорогам и тропам' }, { value: 'straight', label: 'Прямой отрезок' }];
 const transports = [
-  { value: 'walk', label: 'Пешком', icon: 'directions_walk' },
-  { value: 'bike', label: 'Велосипед', icon: 'pedal_bike' },
-  { value: 'car', label: 'Авто', icon: 'directions_car' },
+  { value: 'walk', label: 'Пешком', icon: 'walk' },
+  { value: 'bike', label: 'Велосипед', icon: 'bicycle' },
+  { value: 'car', label: 'Авто', icon: 'car' },
 ] as const;
 const tripTypes = [
-  { value: 'walk', label: 'Пеший', icon: 'directions_walk' },
-  { value: 'bike', label: 'Велосипедный', icon: 'pedal_bike' },
-  { value: 'car', label: 'Автомобильный', icon: 'directions_car' },
-  { value: 'mixed', label: 'Комбинированный', icon: 'alt_route' },
+  { value: 'walk', label: 'Пеший', icon: 'walk' },
+  { value: 'bike', label: 'Велосипедный', icon: 'bicycle' },
+  { value: 'car', label: 'Автомобильный', icon: 'car' },
+  { value: 'mixed', label: 'Комбинированный', icon: 'routeCombined' },
 ] as const;
 const trips = [
   {
