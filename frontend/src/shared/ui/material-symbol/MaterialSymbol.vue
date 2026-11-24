@@ -15,6 +15,16 @@ const glyphByName = {
   undo: '\uE166',
 } as const;
 
+const centeringTransform: Partial<Record<keyof typeof glyphByName, string>> = {
+  add_location_alt: 'translate(-1.5 1.34)',
+  delete_sweep: 'translate(0.75 0.25)',
+  directions_car: 'translate(0 -1)',
+  directions_walk: 'translate(-0.5 -0.25)',
+  pan_tool: 'translate(0.76 0)',
+  redo: 'translate(0.21 0.29)',
+  undo: 'translate(-0.21 0.29)',
+};
+
 defineProps<{ name: keyof typeof glyphByName }>();
 </script>
 
@@ -30,6 +40,7 @@ defineProps<{ name: keyof typeof glyphByName }>();
       <text
         fill="currentColor"
         font-size="24"
+        :transform="centeringTransform[name]"
         x="0"
         y="24"
       >{{ glyphByName[name] }}</text>
