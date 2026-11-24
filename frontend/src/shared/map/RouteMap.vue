@@ -266,6 +266,16 @@ onBeforeUnmount(() => {
   color: inherit;
 }
 
+.route-map :deep(.maplibregl-ctrl-bottom-right) {
+  max-width: calc(100% - 106px);
+}
+
+.route-map :deep(.maplibregl-ctrl-attrib) {
+  min-block-size: 20px;
+  align-content: center;
+  line-height: 14px;
+}
+
 .route-map :deep(.maplibregl-ctrl-scale) {
   position: relative;
   border: 0;

@@ -1,5 +1,6 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
+  AttributionControl,
   LngLatBounds,
   Map,
   Marker,
@@ -7,6 +8,7 @@ import {
   ScaleControl,
 } from 'maplibre-gl';
 import type {
+  ErrorEvent,
   FilterSpecification,
   GeoJSONSource,
   LineLayerSpecification,
@@ -14,6 +16,12 @@ import type {
   MapSourceDataEvent,
   StyleSpecification,
 } from 'maplibre-gl';
+import {
+  openFreeMapResource,
+  openFreeMapSource,
+  openFreeMapStyleUrl,
+  prepareOpenFreeMapStyle,
+} from './open-free-map';
 import {
   type ClusterLabels,
   PointClusters,
@@ -72,6 +80,7 @@ const selectedLayer = layerPrefix + 'selected';
 const trackLayers = [layerPrefix + 'track-casing', layerPrefix + 'track', layerPrefix + 'dashed', hitLayer, overviewHitLayer];
 const trackHitWidth = 25;
 const domPointLimit = 100;
+const openFreeMapBootstrapTimeout = 15_000;
 
 const ordinal = new Intl.NumberFormat('ru-RU');
 
@@ -197,6 +206,7 @@ function placeTripLabels(container: HTMLElement, items: LabelAnchor[]) {
 export class MapLibreRenderer implements MapRendererAdapter {
   private readonly map: Map;
   private readonly basemap: StyleSpecification;
+  private readonly attribution = new AttributionControl({ compact: false });
   private readonly markers = new globalThis.Map<string, MarkerRecord>();
   private layerPoints = new globalThis.Map<string, MapPoint>();
   private visiblePointIds = new Set<string>();
@@ -217,6 +227,8 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private clusters?: PointClusters;
   private readonly flight: TripFlightCamera;
   private styleUrl?: string;
+  private fallbackActive = false;
+  private bootstrapTimer?: number;
   private hoveredPoint: string | null = null;
   private hoveredTrack: string | null = null;
 
@@ -231,16 +243,15 @@ export class MapLibreRenderer implements MapRendererAdapter {
       container,
       center: coords(options.center ?? tomskCenter),
       zoom: tomskZoom,
-      style: this.styleUrl || this.basemap,
       maxZoom: 20,
       pitchWithRotate: false,
       dragRotate: false,
       renderWorldCopies: false,
-      attributionControl: {
-        compact: false,
-        customAttribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
+      attributionControl: false,
+      transformRequest: (url) => {
+        const resource = this.styleUrl || this.fallbackActive ? localResource(url) : openFreeMapResource(url);
+        return { url: resource ?? 'about:blank', credentials: 'same-origin' };
       },
-      transformRequest: url => ({ url: localResource(url) ?? 'about:blank' }),
       locale: {
         'NavigationControl.ZoomIn': 'Приблизить',
         'NavigationControl.ZoomOut': 'Отдалить',
@@ -266,6 +277,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     this.map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
+    this.map.addControl(this.attribution);
     this.map.on('styledata', this.prepareStyle);
     this.map.on('sourcedata', this.showRouteLayers);
     this.map.on('error', this.fallbackStyle);
@@ -273,6 +285,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.on('mousemove', this.handleMove);
     this.map.on('mouseout', this.handleLeave);
     this.map.getCanvas().addEventListener('keydown', this.handleKeyboard);
+    this.applyStyle();
   }
 
   setStyle(styleUrl?: string): void {
@@ -281,7 +294,8 @@ export class MapLibreRenderer implements MapRendererAdapter {
       return;
     }
     this.styleUrl = style;
-    this.map.setStyle(style || this.basemap, { diff: false });
+    this.fallbackActive = false;
+    this.applyStyle();
   }
 
   approachTrip(flight: MapTripFlight, scene: MapScene): MapFlightPhase {
@@ -292,9 +306,42 @@ export class MapLibreRenderer implements MapRendererAdapter {
     return this.flight.leave();
   }
 
-  private fallbackStyle = (): void => {
-    if (this.styleUrl && !this.map.getLayer(layerPrefix + 'track')) {
-      this.setStyle();
+  private applyStyle(): void {
+    this.cancelBootstrapTimeout();
+    this.map.off('idle', this.events.ready);
+    const overrideStyle = this.fallbackActive ? undefined : this.styleUrl;
+    this.attribution.options.customAttribution = overrideStyle
+      ? '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
+      : undefined;
+    if (this.fallbackActive || overrideStyle) {
+      this.map.setStyle(overrideStyle ?? this.basemap, { diff: false });
+      return;
+    }
+    if (!this.map.getStyle()) {
+      this.map.setStyle(null);
+    }
+    this.bootstrapTimer = window.setTimeout(() => this.usePilotBasemap(), openFreeMapBootstrapTimeout);
+    this.map.setStyle(openFreeMapStyleUrl, { diff: false, transformStyle: prepareOpenFreeMapStyle });
+  }
+
+  private cancelBootstrapTimeout(): void {
+    window.clearTimeout(this.bootstrapTimer);
+    this.bootstrapTimer = undefined;
+  }
+
+  private usePilotBasemap(): void {
+    this.fallbackActive = true;
+    this.applyStyle();
+  }
+
+  private fallbackStyle = (event: ErrorEvent & { sourceId?: string; tile?: unknown }): void => {
+    if (this.fallbackActive || event.tile) {
+      return;
+    }
+    const styleFailed = 'style' in event && !this.map.getStyle();
+    const tileJsonFailed = !this.styleUrl && event.sourceId === openFreeMapSource;
+    if (styleFailed || tileJsonFailed) {
+      this.usePilotBasemap();
     }
   };
 
@@ -507,6 +554,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   private showRouteLayers = (event: MapSourceDataEvent): void => {
+    if (event.sourceId === openFreeMapSource && event.sourceDataType === 'metadata') {
+      this.cancelBootstrapTimeout();
+    }
     const pending = this.pendingRouteLayers.get(event.sourceId);
     if (event.sourceDataType !== 'content' || !pending || !pending.source.loaded()
       || this.map.getSource(event.sourceId) !== pending.source) {
@@ -889,6 +939,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   destroy(): void {
+    this.cancelBootstrapTimeout();
     this.flight.destroy();
     this.map.getCanvas().removeEventListener('keydown', this.handleKeyboard);
     for (const { marker } of this.markers.values()) {
