@@ -28,6 +28,7 @@ import {
   tokenInput,
   uuid,
 } from './identity-input.js';
+import { registrationLifetimeSeconds } from './identity-link.js';
 import { IDENTITY_SETTINGS } from './identity.config.js';
 import type { IdentitySettings } from './identity.config.js';
 import {
@@ -38,10 +39,7 @@ import {
   requireSession,
   sessionCookie,
 } from './identity-session.js';
-import {
-  IdentityService,
-  registrationLifetimeSeconds,
-} from './identity.service.js';
+import { IdentityService } from './identity.service.js';
 
 function source(request: NodeRequest, proxySecret: string | undefined): string {
   const proof = request.headers['x-tropio-proxy-secret'];

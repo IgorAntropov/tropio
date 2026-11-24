@@ -7,6 +7,8 @@ import {
 import { join } from 'node:path';
 import process from 'node:process';
 import { BffProblem } from '../http/bff-problem.js';
+import { identityActionUrl } from './identity-link.js';
+import { mailpitMailer } from './mailpit-mailer.js';
 
 export interface IdentityMail {
   kind: 'verify-email' | 'reset-password';
@@ -39,16 +41,25 @@ function fileMailer(directory: string, browserOrigin: string): IdentityMailer {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
 
-      const url = new URL(`/${message.kind}`, browserOrigin);
-      url.hash = new URLSearchParams({ token: message.token }).toString();
+      const url = identityActionUrl(browserOrigin, message);
       const filename = join(directory, `${Date.now()}-${randomUUID()}.json`);
-      await writeFile(filename, JSON.stringify({ ...message, url: url.href }) + '\n', {
+      await writeFile(filename, JSON.stringify({ ...message, url }) + '\n', {
         encoding: 'utf8',
         flag: 'wx',
         mode: 0o600,
       });
     },
   };
+}
+
+function localMailer(browserOrigin: string) {
+  const outbox = process.env.TROPIO_AUTH_OUTBOX_DIR;
+  if (outbox) {
+    return fileMailer(outbox, browserOrigin);
+  }
+
+  const port = process.env.TROPIO_MAILPIT_PORT;
+  return port ? mailpitMailer(port, browserOrigin) : undefined;
 }
 
 export function identitySettings(options: IdentityOptions) {
@@ -58,13 +69,12 @@ export function identitySettings(options: IdentityOptions) {
     throw new Error('Invalid Identity browser origin configuration');
   }
 
-  const outbox = process.env.TROPIO_AUTH_OUTBOX_DIR;
   return {
     browserOrigin: origin.origin,
     proxySecret: options.proxySecret || process.env.TROPIO_BFF_PROXY_SECRET || undefined,
     databaseUrl: options.databaseUrl ?? process.env.TROPIO_IDENTITY_DATABASE_URL,
     secureCookies: production || options.secureCookies === true,
-    mailer: options.mailer ?? (outbox && !production ? fileMailer(outbox, origin.origin) : undefined),
+    mailer: options.mailer ?? (production ? undefined : localMailer(origin.origin)),
     termsVersion: options.termsVersion?.trim() || process.env.TROPIO_TERMS_VERSION?.trim()
       || (production ? undefined : 'local-development'),
     rateLimit: options.rateLimit ?? { source: 180, email: 8 },

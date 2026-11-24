@@ -16,6 +16,10 @@ import {
 } from './identity-crypto.js';
 import { IdentityDatabase } from './identity-database.js';
 import type { ProfilePatch } from './identity-input.js';
+import {
+  passwordResetLifetimeSeconds,
+  registrationLifetimeSeconds,
+} from './identity-link.js';
 import { IDENTITY_SETTINGS } from './identity.config.js';
 import type {
   IdentityMail,
@@ -23,7 +27,6 @@ import type {
   IdentitySettings,
 } from './identity.config.js';
 
-export const registrationLifetimeSeconds = 3600;
 const sessionLifetimeSeconds = 30 * 24 * 3600;
 
 type AuthFlow = 'register' | 'resend-verification' | 'verify-email' | 'login' | 'request-password-reset' | 'reset-password';
@@ -521,13 +524,13 @@ export class IdentityService {
     const sentTo = await this.database.transaction(async (client) => {
       const { rows: [row] } = await client.query<{ email_normalized: string }>(
         `INSERT INTO identity.auth_challenges (user_id, purpose, token_hash, target_email_normalized, expires_at)
-         SELECT id, 'reset_password', $2, email_normalized, now() + interval '30 minutes'
+         SELECT id, 'reset_password', $2, email_normalized, now() + $3::integer * interval '1 second'
          FROM identity.users
          WHERE email_normalized = $1 AND status = 'active' AND email_verified_at IS NOT NULL
            AND password_hash IS NOT NULL
          FOR UPDATE OF users
          RETURNING target_email_normalized AS email_normalized`,
-        [email, tokenHash(token)],
+        [email, tokenHash(token), passwordResetLifetimeSeconds],
       );
       return row?.email_normalized;
     });

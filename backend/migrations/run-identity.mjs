@@ -1,8 +1,10 @@
-import { spawn } from 'node:child_process';
+import {
+  spawn,
+  spawnSync,
+} from 'node:child_process';
 import { warn } from 'node:console';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
 import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -21,6 +23,18 @@ import { applyMigrations } from './migrate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const services = ['identity', 'travel', 'geo', 'social'];
+
+function startLocalContainers() {
+  const mailpit = process.env.TROPIO_AUTH_OUTBOX_DIR ? [] : ['--profile', 'mailpit'];
+  const result = spawnSync('docker', ['compose', ...mailpit, 'up', '-d', '--wait', '--wait-timeout', '180'], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  return result.status ?? 1;
+}
 
 async function runPnpm(args, env, stopSignal) {
   const child = spawn('pnpm', args, { cwd: root, env: { ...process.env, ...env }, stdio: 'inherit' });
@@ -117,7 +131,7 @@ async function runLocal(command) {
       ...env,
       NITRO_HOST: '127.0.0.1',
       NUXT_LOCAL_DEMO_LOGIN: seeded ? '1' : '0',
-      TROPIO_AUTH_OUTBOX_DIR: process.env.TROPIO_AUTH_OUTBOX_DIR || resolve(root, '.local/identity-mail'),
+      TROPIO_MAILPIT_PORT: process.env.TROPIO_MAILPIT_PORT || '8025',
       TROPIO_BFF_PROXY_SECRET: proxySecret,
       NUXT_BFF_PROXY_SECRET: proxySecret,
     };
@@ -149,6 +163,9 @@ const testCommands = {
 };
 if (['dev', 'start', 'demo-data'].includes(command)) {
   process.exitCode = await runLocal(command);
+}
+else if (command === 'start-containers') {
+  process.exitCode = startLocalContainers();
 }
 else if (command === 'events') {
   const database = composeSql('COPY (SELECT current_database()) TO STDOUT;');

@@ -8,8 +8,8 @@
   },
   "scripts": {
     "dev": "pnpm -r --parallel dev",
-    "dev:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs dev",
-    "start:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start",
+    "dev:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start-containers && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs dev",
+    "start:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start-containers && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start",
     "db:demo": "node --env-file-if-exists=.env backend/migrations/run-identity.mjs demo-data",
     "db:migrate": "node backend/migrations/migrate.mjs && node --env-file-if-exists=.env backend/migrations/clickhouse.mjs",
     "db:test:migrations": "node backend/migrations/verify.mjs",
