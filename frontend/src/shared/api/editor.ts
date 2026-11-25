@@ -2,6 +2,7 @@ import type {
   components,
   operations,
 } from './openapi';
+import { isResourceId } from './resource-id';
 import {
   browserSession,
   reportSessionFailure,
@@ -50,6 +51,8 @@ export type EnsureTripDayRouteRequest = Input<'ensureTripDayRoute'>;
 export type RouteDraft = Schemas['RouteDraft'];
 export type ReadableRouteDraft = Schemas['ReadableRouteDraft'];
 export type ReplaceRouteDraft = Input<'replaceRouteDraft'>;
+export type UpdateRouteObjectText = Input<'updateRouteObjectText'>;
+export type UpdatedRouteObjectText = Output<'updateRouteObjectText'>;
 export type RestoreRouteDraft = Input<'restoreRouteDraft'>;
 export type RouteTrackPreviewRequest = Input<'previewRouteTrack'>;
 export type RouteTrackPreview = Output<'previewRouteTrack'>;
@@ -107,6 +110,15 @@ function queryPath(path: string, query: Record<string, string | number | readonl
   return params.size ? `${path}?${params.toString()}` : path;
 }
 
+async function readConfirmation<T>(response: Response, accepts: (value: unknown) => value is T, signal?: AbortSignal): Promise<T> {
+  const value: unknown = await response.json().catch(() => null);
+  signal?.throwIfAborted();
+  if (response.status !== 200 || !accepts(value)) {
+    throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' }, response.headers.get('x-request-id') ?? undefined);
+  }
+  return value;
+}
+
 async function call<T>(path: string, options: {
   method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: object;
@@ -115,6 +127,7 @@ async function call<T>(path: string, options: {
   signal?: AbortSignal;
   credentials?: RequestCredentials;
   changesOverview?: boolean | ((result: T) => boolean);
+  acceptsConfirmation?: (value: unknown) => value is T;
 } = {}): Promise<T> {
   const { body, csrf, key, method = 'GET', signal } = options;
   const headers = new Headers({ accept: 'application/json, application/problem+json' });
@@ -145,7 +158,9 @@ async function call<T>(path: string, options: {
     reportSessionFailure(error.status, error.code, revision);
     throw error;
   }
-  const result = response.status === 204 ? undefined as T : await response.json() as T;
+  const result = options.acceptsConfirmation
+    ? await readConfirmation(response, options.acceptsConfirmation, signal)
+    : response.status === 204 ? undefined as T : await response.json() as T;
   const changed = options.changesOverview;
   if (accountId === browserSession?.profile.value?.id && (changed === true || (typeof changed === 'function' && changed(result)))) {
     sessionEvents.dispatchEvent(new Event('overview-changed'));
@@ -160,6 +175,25 @@ function published(result: PublicationOperation) {
 function mappedRoute(route: ReadableRouteDraft) {
   return route.tracks.length > 0 && route.points.length === route.tracks.length + 1
     && route.tracks.every(track => track.status === 'ready' && track.distance_m > 0);
+}
+
+function responseObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isTextConfirmation(value: unknown, routeId: string, request: UpdateRouteObjectText): value is UpdatedRouteObjectText {
+  if (!responseObject(value) || value.route_id !== routeId || !isResourceId(value.route_revision_id)
+    || value.route_revision_id.toLowerCase() === request.route_revision_id.toLowerCase()) {
+    return false;
+  }
+  const { target, changes } = value;
+  if (!responseObject(target) || Object.keys(target).length !== 2
+    || target.kind !== request.target.kind || target.id !== request.target.id || !responseObject(changes)) {
+    return false;
+  }
+  const fields = Object.keys(request.changes);
+  return Object.keys(changes).length === fields.length
+    && fields.every(field => Object.hasOwn(changes, field) && (changes[field] === null || typeof changes[field] === 'string'));
 }
 
 export const editorApi = {
@@ -246,6 +280,13 @@ export const editorApi = {
       method: 'PUT',
       body,
       changesOverview: mappedRoute,
+    }),
+  updateRouteObjectText: (routeId: string, body: UpdateRouteObjectText, command: EditorCommand) =>
+    call<UpdatedRouteObjectText>(`/routes/${encodeURIComponent(routeId)}`, {
+      ...command,
+      method: 'PATCH',
+      body,
+      acceptsConfirmation: (value): value is UpdatedRouteObjectText => isTextConfirmation(value, routeId, body),
     }),
   preview: (body: RouteTrackPreviewRequest, options: EditorRequest) =>
     call<RouteTrackPreview>('/routing/calculate', { ...options, method: 'POST', body }),

@@ -32,6 +32,7 @@ const editorRoutes = new Set([
   'POST pois',
 ]);
 
+const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const editorPaths = [
   /^GET me\/visiting\/[^/]+$/,
   /^(GET|PUT) me\/friend-requests\/with\/[^/]+$/,
@@ -51,6 +52,7 @@ const editorPaths = [
   /^GET trips\/[^/]+\/covers\/[^/]+$/,
   /^PUT days\/[^/]+\/route$/,
   /^(GET|PUT) routes\/[^/]+$/,
+  routeTextCommandPath,
   /^POST routes\/[^/]+\/restore$/,
   /^POST tracks\/[^/]+\/split$/,
   /^GET pois\/[^/]+(?:\/media\/[^/]+)?$/,
@@ -64,6 +66,9 @@ const editorCookies = ['tropio_session'];
 function bodyLimit(methodPath: string) {
   if (methodPath === 'POST trips' || methodPath === 'PATCH me' || /^PATCH trips\/[^/]+$/.test(methodPath)) {
     return 3 * 1024 * 1024;
+  }
+  if (routeTextCommandPath.test(methodPath)) {
+    return 64 * 1024;
   }
   return /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024

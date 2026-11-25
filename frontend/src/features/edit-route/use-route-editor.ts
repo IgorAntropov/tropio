@@ -12,6 +12,7 @@ import type {
   ReadableRouteDraft,
   RouteDraft,
   RouteTrackPreview,
+  UpdateRouteObjectText,
 } from '@fsd/shared/api';
 import {
   describeEditorError,
@@ -21,11 +22,13 @@ import {
 import {
   addPoint,
   applyPreview,
+  applySavedText,
   draftType,
   emptyRoute,
   fromServer,
   movePoint,
   removePoint,
+  routeTextChanges,
   samePosition,
   toReplaceCommand,
   updateTrack,
@@ -42,8 +45,8 @@ export type EditSelection = { type: 'point' | 'track'; id: string };
 type Status = 'idle' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error';
 type PreviewPlan = { route: WorkingRoute; remaining: number[] };
 type OfferedPreview = { result: RouteTrackPreview; plan: PreviewPlan; index: number };
-type RouteResult = Promise<ReadableRouteDraft>;
-type RetryAction = () => Promise<void>;
+type TextTarget = UpdateRouteObjectText['target'];
+type RetryAction = { run: () => Promise<void>; blocksEdit: boolean; textTarget?: TextTarget };
 type History = { previous: (string | null)[]; next: (string | null)[] };
 
 export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: (signal: AbortSignal) => Promise<string>) {
@@ -78,7 +81,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     trip_type: changed.value || reviewingLocal.value ? draftType(visible.value) : (saved.value?.trip_type ?? draftType(visible.value)),
   }));
   const readOnly = computed(() => readonlyRoute.value || reviewingLocal.value);
-  const canEdit = computed(() => !readOnly.value && !busy.value && !preview.value && !retryAction.value && status.value !== 'conflict');
+  const canEdit = computed(() => !readOnly.value && !busy.value && !preview.value && !retryAction.value?.blocksEdit && status.value !== 'conflict');
   const canUndo = computed(() => canEdit.value && !changed.value && history.value.previous.length > 0);
   const canRedo = computed(() => canEdit.value && !changed.value && history.value.next.length > 0);
   function availableAlternatives(item: OfferedPreview) {
@@ -147,7 +150,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  function runFailure(error: unknown, retry?: RetryAction) {
+  function runFailure(error: unknown, retry?: RetryAction['run'], textTarget?: TextTarget) {
     const code = editorProblemCode(error);
     signInRequired.value = code === 'SESSION_REQUIRED';
     issue.value = describeEditorError(error);
@@ -167,13 +170,10 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       reviewingLocal.value = false;
       mode.value = 'view';
     }
-    if (status.value === 'offline' || signInRequired.value || code === 'CSRF_REJECTED'
-      || (error instanceof EditorResponseError && error.status >= 500)) {
-      retryAction.value = retry ?? null;
-    }
-    else {
-      retryAction.value = null;
-    }
+    const blocksEdit = status.value === 'offline' || signInRequired.value || code === 'CSRF_REJECTED'
+      || (error instanceof EditorResponseError && error.status >= 500);
+    const retryText = !!textTarget && changed.value && status.value === 'error';
+    retryAction.value = retry && (blocksEdit || retryText) ? { run: retry, blocksEdit, textTarget } : null;
     if (status.value === 'conflict') {
       serverVersion.value = null;
       comparison.value = 'idle';
@@ -215,7 +215,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  async function execute(command: (signal: AbortSignal) => RouteResult, finish: (route: ReadableRouteDraft) => void) {
+  async function execute<T>(command: (signal: AbortSignal) => Promise<T>, finish: (result: T) => void, textTarget?: TextTarget) {
     const { signal } = routeRequest;
     const run = async () => {
       busy.value = true;
@@ -230,7 +230,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       }
       catch (error) {
         if (!signal.aborted) {
-          runFailure(error, run);
+          runFailure(error, run, textTarget);
         }
       }
       finally {
@@ -249,6 +249,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const previous = [...history.value.previous, saved.value?.route_revision_id ?? null];
     await execute(signal => requestWithSession(token => editorApi.replaceRoute(id, value, { csrf: token, key, signal }), signal),
       route => applySaved(route, { previous, next: [] }));
+  }
+
+  async function saveText(confirmed: ReadableRouteDraft, body: UpdateRouteObjectText) {
+    const key = crypto.randomUUID();
+    const previous = [...history.value.previous, body.route_revision_id];
+    await execute(signal => requestWithSession(
+      token => editorApi.updateRouteObjectText(confirmed.route_id, body, { csrf: token, key, signal }), signal,
+    ), result => applySaved(applySavedText(confirmed, result), { previous, next: [] }), body.target);
   }
 
   async function advance(plan: PreviewPlan) {
@@ -320,12 +328,31 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  async function updateDraft(next: WorkingRoute, candidates: number[] = []) {
+  async function updateDraft(next: WorkingRoute, candidates: number[] = [], textTarget?: TextTarget) {
     if (!canEdit.value) {
       return;
     }
+    const confirmed = saved.value;
+    const revision = confirmed?.route_revision_id;
+    const failedText = retryAction.value?.textTarget;
     checkpoint = { route: working.value, changed: changed.value, status: status.value };
-    editing.value = false;
+    closeEditor();
+    if (textTarget && confirmed && revision && confirmed.route_id === routeId()
+      && (!changed.value || (failedText?.kind === textTarget.kind && failedText.id === textTarget.id))) {
+      const changes = routeTextChanges(confirmed, next, textTarget);
+      if (changes) {
+        if (Object.keys(changes).length) {
+          changed.value = true;
+          working.value = next;
+          await saveText(confirmed, { route_revision_id: revision, target: textTarget, changes });
+        }
+        else if (changed.value) {
+          applySaved(confirmed, history.value);
+        }
+        return;
+      }
+    }
+    retryAction.value = null;
     changed.value = true;
     const indices = [...new Set(candidates)].filter(index => index >= 0 && index < next.tracks.length);
     await advance({ route: next, remaining: indices });
@@ -350,7 +377,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     await updateDraft({
       ...next,
       points: next.points.map(point => point.point_id === input.id ? { ...point, name: input.name, description: input.description } : point),
-    }, moved ? [index - 1, index] : []);
+    }, moved ? [index - 1, index] : [], moved ? undefined : { kind: 'point', id: input.id });
   }
 
   async function move(id: string, coordinate: Position) {
@@ -374,7 +401,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
     const changed = track.build_mode !== input.build_mode || track.transport_mode !== input.transport_mode;
     const { id, ...patch } = input;
-    await updateDraft(updateTrack(working.value, id, patch), changed ? [index] : []);
+    await updateDraft(updateTrack(working.value, id, patch), changed ? [index] : [], changed ? undefined : { kind: 'track', id });
   }
 
   async function dropPoint(id: string) {
@@ -498,7 +525,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
     if (retryAction.value) {
-      await retryAction.value();
+      await retryAction.value.run();
     }
     else if (changed.value && status.value === 'error' && !readOnly.value) {
       const pending = working.value.tracks.flatMap((track, index) => track.status ? [] : [index]);

@@ -54,6 +54,12 @@ export class GeoController {
     return this.routes.replace(actorId, id(routeId), key, body);
   }
 
+  @Patch('routes/:routeId')
+  async updateRouteObjectText(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
+    const { actorId, key } = await this.access.mutation(request);
+    return this.routes.updateObjectText(actorId, id(routeId), key, body);
+  }
+
   @Post('routes/:routeId/restore')
   @HttpCode(200)
   async restoreRoute(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {

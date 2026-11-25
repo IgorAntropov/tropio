@@ -24,6 +24,9 @@ export interface TrackInput {
   description?: string;
 }
 
+export type RouteObjectTarget = { kind: 'point' | 'track'; id: string };
+export type RouteObjectText = { name?: string | null; description?: string | null };
+
 function object(input: unknown, keys: string[]): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).some(key => !keys.includes(key))) {
@@ -123,6 +126,30 @@ export function routeEdit(input: unknown) {
   }
 
   return { route_revision_id: nullableRevision(body.route_revision_id), points, tracks };
+}
+
+export function routeObjectText(input: unknown) {
+  const body = object(input, ['route_revision_id', 'target', 'changes']);
+  const target = object(body.target, ['kind', 'id']);
+  const changes = object(body.changes, ['name', 'description']);
+  const { kind } = target;
+  if (kind !== 'point' && kind !== 'track') {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const name = optionalText(changes.name, 120);
+  const description = optionalText(changes.description, 4000);
+  if (name === undefined && description === undefined) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const result: RouteObjectText = {
+    ...(name === undefined ? {} : { name: name || null }),
+    ...(description === undefined ? {} : { description: description || null }),
+  };
+  return {
+    route_revision_id: routeUuid(body.route_revision_id),
+    target: { kind, id: routeUuid(target.id) } satisfies RouteObjectTarget,
+    changes: result,
+  };
 }
 
 export function routeSplit(input: unknown) {

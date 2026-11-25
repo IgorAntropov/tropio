@@ -209,6 +209,19 @@ const upstream = createServer(async (request, response) => {
       }));
     return;
   }
+  if (request.url === `/api/v1/routes/${routeId}` && request.method === 'PATCH') {
+    forwarded = request.headers;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    const { target, changes } = JSON.parse(forwardedBody);
+    response.writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({
+        route_id: routeId,
+        route_revision_id: revision,
+        target,
+        changes,
+      }));
+    return;
+  }
   if (request.url === `/api/v1/days/${dayId}/route`) {
     request.socket.destroy();
     return;
@@ -555,6 +568,50 @@ it('relays the Geo conflict and preserves the write body, CSRF, Origin and comma
     'cookie': 'tropio_session=active',
   });
   expect(forwardedBody).toBe(body);
+});
+
+it('forwards a Unicode route edit with its session and idempotency key', async () => {
+  const target = { kind: 'track', id: dayId };
+  const changes = { description: '🧭'.repeat(4_000) };
+  const body = JSON.stringify({ route_revision_id: dayId, target, changes });
+  const response = await fetch(`/api/v1/routes/${routeId}`, {
+    method: 'PATCH',
+    headers: {
+      'content-type': 'application/json',
+      'x-csrf-token': 'csrf',
+      'idempotency-key': revision,
+      'origin': 'http://127.0.0.1:3000',
+      'cookie': 'tropio_session=active',
+    },
+    body,
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    route_id: routeId,
+    route_revision_id: revision,
+    target,
+    changes,
+  });
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(forwarded).toMatchObject({
+    'x-csrf-token': 'csrf',
+    'idempotency-key': revision,
+    'origin': 'http://127.0.0.1:3000',
+    'cookie': 'tropio_session=active',
+  });
+  expect(forwardedBody).toBe(body);
+});
+
+it('rejects a route text edit above the 64 KiB proxy limit before forwarding', async () => {
+  const previousBody = forwardedBody;
+  const response = await fetch(`/api/v1/routes/${routeId}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ changes: { description: 'а'.repeat(32_768) } }),
+  });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+  expect(forwardedBody).toBe(previousBody);
 });
 
 it('serves POI images without modifying the bytes or enabling caching', async () => {

@@ -58,6 +58,7 @@ const editorOperations = [
   'ensureTripDayRoute',
   'getRouteDraft',
   'replaceRouteDraft',
+  'updateRouteObjectText',
   'previewRouteTrack',
   'splitTrack',
   'restoreRouteDraft',

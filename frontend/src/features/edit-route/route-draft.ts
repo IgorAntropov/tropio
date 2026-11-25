@@ -4,6 +4,8 @@ import type {
   ReplaceRouteDraft,
   RouteTrackInput,
   RouteTrackPreview,
+  UpdatedRouteObjectText,
+  UpdateRouteObjectText,
 } from '@fsd/shared/api';
 
 export type BuildMode = RouteTrackInput['build_mode'];
@@ -34,6 +36,7 @@ export type WorkingRoute = { points: WorkingPoint[]; tracks: WorkingTrack[] };
 export type TrackPatch = Pick<WorkingTrack, 'build_mode' | 'transport_mode' | 'name' | 'description'>;
 
 export const emptyRoute: WorkingRoute = { points: [], tracks: [] };
+const textFields = ['name', 'description'] as const;
 
 export function samePosition(first: Position, second: Position) {
   return Math.abs(first.lon - second.lon) < 1e-10 && Math.abs(first.lat - second.lat) < 1e-10;
@@ -133,6 +136,54 @@ export function fromServer(route: ReadableRouteDraft): WorkingRoute {
   return {
     points: route.points.map(point => ({ ...point })),
     tracks: route.tracks.map(track => ({ ...track, coordinates: track.geometry.coordinates as Coordinates })),
+  };
+}
+
+export function routeTextChanges(
+  confirmed: ReadableRouteDraft, next: WorkingRoute, target: UpdateRouteObjectText['target'],
+): UpdateRouteObjectText['changes'] | null {
+  const objectIn = (route: ReadableRouteDraft | WorkingRoute) => target.kind === 'point'
+    ? route.points.find(point => point.point_id === target.id)
+    : route.tracks.find(track => track.track_id === target.id);
+  const previous = objectIn(confirmed);
+  const edited = objectIn(next);
+  if (!previous || !edited) {
+    return null;
+  }
+  const changes: UpdateRouteObjectText['changes'] = {};
+  for (const field of textFields) {
+    const value = edited[field];
+    if (value !== undefined && value !== (previous[field] ?? '')) {
+      changes[field] = value;
+    }
+  }
+  return changes;
+}
+
+export function applySavedText(route: ReadableRouteDraft, savedText: UpdatedRouteObjectText): ReadableRouteDraft {
+  const { route_revision_id, target, changes } = savedText;
+  function update<T extends { name?: string; description?: string }>(object: T): T {
+    const next = { ...object };
+    if (changes.name === null) {
+      delete next.name;
+    }
+    else if (changes.name !== undefined) {
+      next.name = changes.name;
+    }
+    if (changes.description === null) {
+      delete next.description;
+    }
+    else if (changes.description !== undefined) {
+      next.description = changes.description;
+    }
+    return next;
+  }
+  return {
+    ...route,
+    route_revision_id,
+    ...(target.kind === 'point'
+      ? { points: route.points.map(point => point.point_id === target.id ? update(point) : point) }
+      : { tracks: route.tracks.map(track => track.track_id === target.id ? update(track) : track) }),
   };
 }
 

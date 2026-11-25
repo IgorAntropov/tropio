@@ -23,16 +23,20 @@ import {
 } from './route-geometry.js';
 import {
   routeEdit,
+  routeObjectText,
   routeRestore,
   routeSplit,
   routeUuid,
 } from './route-input.js';
 import type { PointInput } from './route-input.js';
 import {
+  hasRouteObject,
   readHead,
   readReceipt,
+  readRouteDependencies,
   readSnapshot,
   revisionById,
+  saveRouteObjectText,
   saveSnapshot,
   tripModes,
 } from './route-store.js';
@@ -42,10 +46,9 @@ import type {
   Revision,
   RoutePoint,
   RouteTrack,
+  SaveOperation,
   Snapshot,
 } from './route-store.js';
-
-type Kind = 'replace' | 'split' | 'restore';
 
 interface Command {
   routeId: string;
@@ -53,7 +56,7 @@ interface Command {
   actorId: string;
   key: string;
   fingerprint: string;
-  kind: Kind;
+  kind: SaveOperation['kind'];
   base: string | null;
   tripRouteIds: string[];
 }
@@ -197,7 +200,7 @@ export class RouteService {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
 
-    const { dependencies } = await readSnapshot(client, command.routeId, revision.version);
+    const dependencies = await readRouteDependencies(client, command.routeId, revision.version);
     await this.assertReadable(client, command.actorId, command.tripId, dependencies);
     if (receipt.kind !== command.kind || receipt.request_hash !== command.fingerprint) {
       throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
@@ -239,13 +242,13 @@ export class RouteService {
       latestRevision(now, command.base);
       await this.assertReadable(client, command.actorId, command.tripId, plan.snapshot.dependencies);
       await finalizeDistances(client, plan.snapshot.tracks);
-      const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, commandOperation(command, plan));
+      const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, commandOperation(command, plan.details));
       return { revision, details: plan.details };
     });
   }
 
   private async initialize(
-    actorId: string, routeId: string, key: string, kind: Kind, input: { route_revision_id: string | null; [field: string]: unknown },
+    actorId: string, routeId: string, key: string, kind: SaveOperation['kind'], input: { route_revision_id: string | null; [field: string]: unknown },
   ): Promise<Command> {
     const tripId = await this.access.routeTrip(actorId, routeId);
     return {
@@ -325,6 +328,33 @@ export class RouteService {
     return this.renderOperation(command, result);
   }
 
+  async updateObjectText(actorId: string, routeId: string, key: string, body: unknown) {
+    const edit = routeObjectText(body);
+    const command = await this.initialize(actorId, routeId, key, 'text', edit);
+    const result = await this.database.transaction(async (client) => {
+      const head = await readHead(client, routeId, true);
+      if (await this.access.routeTrip(actorId, routeId) !== command.tripId) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const receipt = await readReceipt(client, routeId, actorId, command.key);
+      if (receipt) {
+        return this.readOperation(client, command, receipt);
+      }
+      if (head) {
+        const dependencies = await readRouteDependencies(client, routeId, head.version);
+        await this.assertReadable(client, actorId, command.tripId, dependencies);
+      }
+      latestRevision(head, command.base);
+      if (!head || !await hasRouteObject(client, routeId, head.version, edit.target)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const details = { target: edit.target, changes: edit.changes };
+      const revision = await saveRouteObjectText(client, routeId, head.version, edit.target, edit.changes, commandOperation(command, details));
+      return { revision, details };
+    });
+    return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
+  }
+
   async split(actorId: string, trackId: string, key: string, body: unknown) {
     const input = routeSplit(body);
     const command = await this.initialize(actorId, input.route_id, key, 'split', { ...input, track_id: trackId });
@@ -371,12 +401,12 @@ export class RouteService {
   }
 }
 
-function commandOperation(command: Command, plan: Plan) {
+function commandOperation(command: Command, details?: Record<string, unknown>): SaveOperation {
   return {
     kind: command.kind,
     key: command.key,
     actorId: command.actorId,
     fingerprint: command.fingerprint,
-    details: plan.details,
+    details,
   };
 }

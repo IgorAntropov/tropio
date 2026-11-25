@@ -209,6 +209,27 @@ export interface components {
             points: components["schemas"]["RoutePointInput"][];
             tracks: components["schemas"]["RouteTrackInput"][];
         };
+        RouteObjectTextTarget: {
+            kind: "point" | "track";
+            id: components["schemas"]["Uuid"];
+        };
+        UpdateRouteObjectText: {
+            route_revision_id: components["schemas"]["Uuid"];
+            target: components["schemas"]["RouteObjectTextTarget"];
+            changes: {
+                name?: string;
+                description?: string;
+            };
+        };
+        UpdatedRouteObjectText: {
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            target: components["schemas"]["RouteObjectTextTarget"];
+            changes: {
+                name?: string | null;
+                description?: string | null;
+            };
+        };
         RestoreRouteDraft: {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
@@ -2023,6 +2044,41 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoRouteConflict"];
             422: components["responses"]["GeoRouteRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    updateRouteObjectText: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRouteObjectText"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedRouteObjectText"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

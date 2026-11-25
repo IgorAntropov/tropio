@@ -6,7 +6,11 @@ import type {
   LonLat,
   TransportMode,
 } from '../providers/index.js';
-import type { BuildMode } from './route-input.js';
+import type {
+  BuildMode,
+  RouteObjectTarget,
+  RouteObjectText,
+} from './route-input.js';
 
 export type Elevation = Awaited<ReturnType<GeoProviders['elevation']>>;
 
@@ -85,6 +89,11 @@ export interface Receipt {
 }
 
 const scheduleColumns = 'schedule_start_date, schedule_end_date, schedule_start_time, schedule_end_time, schedule_timezone';
+const pointColumns = `point_id, position, geom, requested_geom, snapped_geom, point_type, poi_id, ${scheduleColumns}`;
+const trackColumns = `track_id, position, start_point_id, end_point_id, geom, build_mode, transport_mode,
+        status, difficulty, distance_m, estimated_duration_s, ascent_m, descent_m,
+        min_elevation_m, max_elevation_m, surface_override, routing_provider, route_source_version,
+        elevation_profile, ${scheduleColumns}`;
 
 function pointSql(expression: string): string {
   return `CASE WHEN ${expression} IS NOT NULL THEN jsonb_build_object(
@@ -120,6 +129,14 @@ export async function revisionById(client: PoolClient, routeId: string, revision
   return revision;
 }
 
+export async function readRouteDependencies(client: PoolClient, routeId: string, version: string) {
+  const { rows } = await client.query<Dependency>(
+    'SELECT poi_id, position_revision_id FROM geo.route_poi_dependencies WHERE route_id = $1 AND route_version = $2 ORDER BY poi_id',
+    [routeId, version],
+  );
+  return rows;
+}
+
 function emptySnapshot(): Snapshot {
   return {
     points: [],
@@ -150,10 +167,7 @@ export async function readSnapshot(client: PoolClient, routeId: string, version:
      FROM geo.tracks WHERE route_id = $1 AND route_version = $2 ORDER BY position`,
     args,
   );
-  const { rows: dependencies } = await client.query<Dependency>(
-    'SELECT poi_id, position_revision_id FROM geo.route_poi_dependencies WHERE route_id = $1 AND route_version = $2 ORDER BY poi_id',
-    args,
-  );
+  const dependencies = await readRouteDependencies(client, routeId, version);
   const { rows: surfaces } = await client.query<Surface>(
     `SELECT track_id, position, from_fraction::float8, to_fraction::float8, surface_type, source
      FROM geo.track_surfaces WHERE route_id = $1 AND route_version = $2 ORDER BY track_id, position`,
@@ -201,11 +215,8 @@ async function insertPoints(client: PoolClient, routeId: string, version: string
     point_type: position === 0 ? 'start' : position === points.length - 1 ? 'finish' : 'waypoint',
   }));
   await client.query(
-    `INSERT INTO geo.route_points
-       (route_id, route_version, point_id, position, geom, requested_geom, snapped_geom,
-        name, description, point_type, poi_id, ${scheduleColumns})
-     SELECT $1, $2, point_id, position, geom, requested_geom, snapped_geom,
-        name, description, point_type, poi_id, ${scheduleColumns}
+    `INSERT INTO geo.route_points (route_id, route_version, ${pointColumns}, name, description)
+     SELECT $1, $2, ${pointColumns}, name, description
      FROM jsonb_populate_recordset(NULL::geo.route_points, $3::jsonb)`,
     [routeId, version, JSON.stringify(rows)],
   );
@@ -213,22 +224,18 @@ async function insertPoints(client: PoolClient, routeId: string, version: string
 
 async function insertTracks(client: PoolClient, routeId: string, version: string, tracks: RouteTrack[]) {
   const rows = tracks.map((track, position) => ({ ...track, position, geom: lineWkt(track.geometry.coordinates) }));
-  const columns = `track_id, position, start_point_id, end_point_id, geom, build_mode, transport_mode,
-        status, name, description, difficulty, distance_m, estimated_duration_s, ascent_m, descent_m,
-        min_elevation_m, max_elevation_m, surface_override, routing_provider, route_source_version,
-        elevation_profile, ${scheduleColumns}`;
   await client.query(
-    `INSERT INTO geo.tracks (route_id, route_version, ${columns})
-     SELECT $1, $2, ${columns} FROM jsonb_populate_recordset(NULL::geo.tracks, $3::jsonb)`,
+    `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)
+     SELECT $1, $2, ${trackColumns}, name, description FROM jsonb_populate_recordset(NULL::geo.tracks, $3::jsonb)`,
     [routeId, version, JSON.stringify(rows)],
   );
 }
 
-interface SaveOperation {
+export interface SaveOperation {
   actorId: string;
   key: string;
   fingerprint: string;
-  kind: 'replace' | 'split' | 'restore';
+  kind: 'replace' | 'split' | 'restore' | 'text';
   details?: Record<string, unknown>;
 }
 
@@ -269,6 +276,67 @@ export async function saveSnapshot(
      FROM jsonb_populate_recordset(NULL::geo.track_surfaces, $3::jsonb)`,
     [routeId, version, JSON.stringify(snapshot.surfaces)],
   );
+  await sealRevision(client, routeId, baseVersion, revision, operation);
+  return revision;
+}
+
+export async function hasRouteObject(client: PoolClient, routeId: string, version: string, target: RouteObjectTarget) {
+  const source = target.kind === 'point' ? 'geo.route_points' : 'geo.tracks';
+  const id = target.kind === 'point' ? 'point_id' : 'track_id';
+  const result = await client.query(`SELECT 1 FROM ${source} WHERE route_id = $1 AND route_version = $2 AND ${id} = $3`,
+    [routeId, version, target.id]);
+  return result.rowCount === 1;
+}
+
+export async function saveRouteObjectText(
+  client: PoolClient, routeId: string, baseVersion: string, target: RouteObjectTarget, changes: RouteObjectText, operation: SaveOperation,
+): Promise<Revision> {
+  const { rows: [revision] } = await client.query<Revision>(
+    `INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status, distance_m, ascent_m, descent_m)
+     SELECT route_id, version + 1, version, status, distance_m, ascent_m, descent_m
+     FROM geo.route_geometry_versions WHERE route_id = $1 AND version = $2 AND sealed
+     RETURNING revision_id, version`,
+    [routeId, baseVersion],
+  );
+  if (!revision) {
+    throw new Error('Route revision insert returned no result');
+  }
+  const revisions = [routeId, baseVersion, revision.version];
+  const fields = [changes.name !== undefined, changes.name ?? null, changes.description !== undefined, changes.description ?? null];
+  await client.query(
+    `INSERT INTO geo.route_points (route_id, route_version, ${pointColumns}, name, description)
+     SELECT route_id, $3, ${pointColumns},
+       CASE WHEN point_id = $4 AND $5::boolean THEN $6::text ELSE name END,
+       CASE WHEN point_id = $4 AND $7::boolean THEN $8::text ELSE description END
+     FROM geo.route_points WHERE route_id = $1 AND route_version = $2`,
+    [...revisions, target.kind === 'point' ? target.id : null, ...fields],
+  );
+  await client.query(
+    `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)
+     SELECT route_id, $3, ${trackColumns},
+       CASE WHEN track_id = $4 AND $5::boolean THEN $6::text ELSE name END,
+       CASE WHEN track_id = $4 AND $7::boolean THEN $8::text ELSE description END
+     FROM geo.tracks WHERE route_id = $1 AND route_version = $2`,
+    [...revisions, target.kind === 'track' ? target.id : null, ...fields],
+  );
+  await client.query(
+    `INSERT INTO geo.route_poi_dependencies (route_id, route_version, poi_id, position_revision_id)
+     SELECT route_id, $3, poi_id, position_revision_id
+     FROM geo.route_poi_dependencies WHERE route_id = $1 AND route_version = $2`,
+    revisions,
+  );
+  await client.query(
+    `INSERT INTO geo.track_surfaces (route_id, route_version, track_id, position, from_fraction, to_fraction, surface_type, source)
+     SELECT route_id, $3, track_id, position, from_fraction, to_fraction, surface_type, source
+     FROM geo.track_surfaces WHERE route_id = $1 AND route_version = $2`,
+    revisions,
+  );
+  await sealRevision(client, routeId, baseVersion, revision, operation);
+  return revision;
+}
+
+async function sealRevision(client: PoolClient, routeId: string, baseVersion: string | null, revision: Revision, operation: SaveOperation) {
+  const version = revision.version;
   await client.query(
     'UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp() WHERE route_id = $1 AND version = $2',
     [routeId, version],
@@ -301,7 +369,6 @@ export async function saveSnapshot(
       [event.event_id, routeId, version, event.event_type, event.occurred_at, operationId, Buffer.from(JSON.stringify(event))],
     );
   }
-  return revision;
 }
 
 export async function tripModes(client: PoolClient, routeIds: string[]) {

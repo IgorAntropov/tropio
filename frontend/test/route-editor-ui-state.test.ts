@@ -54,6 +54,15 @@ function editor() {
   return useRouteEditor(() => routeId, () => 'csrf');
 }
 
+function pointConfirmation(revision: string, name: string, id = routeId) {
+  return {
+    route_id: id,
+    route_revision_id: revision,
+    target: { kind: 'point', id: startId },
+    changes: { name },
+  };
+}
+
 function changeStart(model: ReturnType<typeof editor>) {
   return model.updatePoint({
     id: startId,
@@ -275,18 +284,141 @@ it('lets the timeline focus a selection without opening details', () => {
   expect(model.editing.value).toBe(true);
 });
 
-it('keeps an unsaved edit after a network failure and retries the exact same command', async () => {
+it('saves only edited point fields and uses the confirmed revision for undo', async () => {
+  const before = route(oldRevision, 'Начало');
+  before.points[0]!.description = 'Старое описание';
+  const response = Promise.withResolvers<Response>();
   const fetch = vi.fn<typeof globalThis.fetch>()
-    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    .mockResolvedValueOnce(Response.json(route(newRevision, 'Мои правки')));
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce(Response.json({ ...before, route_revision_id: newerRevision }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+
+  const saving = model.updatePoint({
+    id: startId,
+    position: first,
+    name: 'Начало',
+    description: ' ',
+  });
+  expect(model.status.value).toBe('saving');
+  expect(model.canUndo.value).toBe(false);
+  expect(fetch.mock.calls[0]?.[1]?.method).toBe('PATCH');
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    route_revision_id: oldRevision,
+    target: { kind: 'point', id: startId },
+    changes: { description: ' ' },
+  });
+
+  response.resolve(Response.json({
+    route_id: routeId,
+    route_revision_id: newRevision,
+    target: { kind: 'point', id: startId },
+    changes: { description: null },
+  }));
+  await saving;
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(model.status.value).toBe('saved');
+  expect(model.draft.value.points[0]).toEqual({ point_id: startId, position: first, name: 'Начало' });
+  expect(model.draft.value.tracks[0]?.distance_m).toBe(1256);
+  expect(model.canUndo.value).toBe(true);
+
+  await model.undo();
+  expect(fetch.mock.calls[1]?.[0]).toBe(`/api/v1/routes/${routeId}/restore`);
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+    route_revision_id: newRevision,
+    target_revision_id: oldRevision,
+  });
+  expect(model.draft.value.points[0]?.description).toBe('Старое описание');
+  expect(model.canRedo.value).toBe(true);
+});
+
+it('uses the new revision for a compact track edit and keeps routing metadata', async () => {
+  const before = route(oldRevision, 'Начало');
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Мои правки')))
+    .mockResolvedValueOnce(Response.json({
+      route_id: routeId,
+      route_revision_id: newerRevision,
+      target: { kind: 'track', id: trackId },
+      changes: { description: 'Хвойный лес' },
+    }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+
+  await changeStart(model);
+  await model.changeTrack({
+    id: trackId,
+    transport_mode: 'foot',
+    build_mode: 'straight',
+    description: 'Хвойный лес ',
+  });
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[1]?.[1]?.method).toBe('PATCH');
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+    route_revision_id: newRevision,
+    target: { kind: 'track', id: trackId },
+    changes: { description: 'Хвойный лес ' },
+  });
+  expect(model.draft.value.tracks[0]).toMatchObject({
+    transport_mode: 'foot',
+    build_mode: 'straight',
+    distance_m: 1256,
+    coordinates: [[first.lon, first.lat], [last.lon, last.lat]],
+    description: 'Хвойный лес',
+  });
+  expect(model.draft.value.points[0]?.name).toBe('Мои правки');
+});
+
+it('keeps unsaved geometry in the full update when text is edited afterwards', async () => {
+  const before = route(oldRevision, 'Начало');
+  const after = route(newRevision, 'Перенесённая точка');
+  after.points[0]!.position = next;
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'INVALID_REQUEST' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json(after));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+
+  await model.move(startId, next);
+  await model.updatePoint({
+    id: startId,
+    position: next,
+    name: 'Перенесённая точка',
+    description: '',
+  });
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0]?.[1]?.method).toBe('PUT');
+  expect(fetch.mock.calls[1]?.[1]?.method).toBe('PUT');
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+    route_revision_id: oldRevision,
+    points: [{ point_id: startId, position: next, name: 'Перенесённая точка' }, { point_id: endId, position: last }],
+  });
+  expect(model.status.value).toBe('saved');
+});
+
+it.each([
+  { code: 'network', status: 'offline' },
+  { code: 'DEPENDENCY_UNAVAILABLE', status: 'error', httpStatus: 503 },
+  { code: 'INVALID_REQUEST', status: 'error', httpStatus: 400 },
+])('keeps a text edit after $code and retries the exact compact command', async ({ code, status, httpStatus }) => {
+  const failure = httpStatus
+    ? () => Promise.resolve(Response.json({ code }, { status: httpStatus }))
+    : () => Promise.reject(new TypeError('Failed to fetch'));
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockImplementationOnce(failure)
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Мои правки')));
   vi.stubGlobal('fetch', fetch);
   const model = editor();
   model.resetDraft(route(oldRevision, 'Начало'));
 
   await changeStart(model);
-  expect(model.status.value).toBe('offline');
+  expect(model.status.value).toBe(status);
   expect(model.changed.value).toBe(true);
-  expect(model.issue.value).toContain('подключение к сети');
   expect(model.draft.value.points[0]?.name).toBe('Мои правки');
   expect(model.canUndo.value).toBe(false);
 
@@ -295,10 +427,87 @@ it('keeps an unsaved edit after a network failure and retries the exact same com
   const [, repeated] = fetch.mock.calls[1] ?? [];
   const originalKey = new Headers(original?.headers).get('idempotency-key');
   expect(originalKey).toBeTruthy();
+  expect(original?.method).toBe('PATCH');
+  expect(repeated?.method).toBe('PATCH');
   expect(new Headers(repeated?.headers).get('idempotency-key')).toBe(originalKey);
   expect(repeated?.body).toBe(original?.body);
   expect(model.status.value).toBe('saved');
   expect(model.changed.value).toBe(false);
+});
+
+it.each([
+  { case: 'empty body', responseBody: '' },
+  { case: 'truncated JSON', responseBody: '{"route_id":' },
+  { case: 'missing revision', responseBody: JSON.stringify({ ...pointConfirmation(newRevision, 'Мои правки'), route_revision_id: undefined }) },
+  { case: 'old revision', responseBody: JSON.stringify(pointConfirmation(oldRevision, 'Мои правки')) },
+  { case: 'wrong route', responseBody: JSON.stringify(pointConfirmation(newRevision, 'Мои правки', endId)) },
+  { case: 'wrong target', responseBody: JSON.stringify({ ...pointConfirmation(newRevision, 'Мои правки'), target: { kind: 'point', id: endId } }) },
+  { case: 'missing change', responseBody: JSON.stringify({ ...pointConfirmation(newRevision, 'Мои правки'), changes: {} }) },
+  { case: 'unexpected change', responseBody: JSON.stringify({ ...pointConfirmation(newRevision, 'Мои правки'), changes: { name: 'Мои правки', description: null } }) },
+  { case: 'wrong value type', responseBody: JSON.stringify({ ...pointConfirmation(newRevision, 'Мои правки'), changes: { name: 1 } }) },
+])('keeps a PATCH pending and retries it when confirmation has $case', async ({ responseBody }) => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(responseBody, { status: 200 }))
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Мои правки')));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision, 'Начало'));
+
+  await changeStart(model);
+  expect(model.status.value).toBe('error');
+  expect(model.canEdit.value).toBe(false);
+  expect(model.changed.value).toBe(true);
+  expect(model.canUndo.value).toBe(false);
+  await model.updatePoint({
+    id: startId,
+    position: first,
+    name: 'Начало',
+    description: '',
+  });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(model.draft.value.points[0]?.name).toBe('Мои правки');
+
+  await model.retry();
+  const [, original] = fetch.mock.calls[0] ?? [];
+  const [, repeated] = fetch.mock.calls[1] ?? [];
+  expect(repeated?.method).toBe('PATCH');
+  expect(repeated?.body).toBe(original?.body);
+  expect(new Headers(repeated?.headers).get('idempotency-key')).toBe(new Headers(original?.headers).get('idempotency-key'));
+  expect(model.status.value).toBe('saved');
+  expect(model.changed.value).toBe(false);
+  expect(model.canUndo.value).toBe(true);
+});
+
+it('keeps a corrected text submission compact after a rejected edit', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'INVALID_REQUEST' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Исправлено')));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision, 'Начало'));
+
+  await changeStart(model);
+  expect(model.canEdit.value).toBe(true);
+  const correction = {
+    id: startId,
+    position: first,
+    name: 'Исправлено',
+    description: '',
+  };
+  await model.updatePoint(correction);
+  await model.updatePoint(correction);
+
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const [, original] = fetch.mock.calls[0] ?? [];
+  const [, corrected] = fetch.mock.calls[1] ?? [];
+  expect(corrected?.method).toBe('PATCH');
+  expect(new Headers(corrected?.headers).get('idempotency-key')).not.toBe(new Headers(original?.headers).get('idempotency-key'));
+  expect(JSON.parse(String(corrected?.body))).toEqual({
+    route_revision_id: oldRevision,
+    target: { kind: 'point', id: startId },
+    changes: { name: 'Исправлено' },
+  });
+  expect(model.status.value).toBe('saved');
 });
 
 it('keeps local edits separate when a conflicting server revision is loaded and opened', async () => {
@@ -332,7 +541,7 @@ it('keeps local edits separate when a conflicting server revision is loaded and 
 it('refreshes a rejected CSRF token without changing the command body or idempotency key', async () => {
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json({ code: 'CSRF_REJECTED' }, { status: 403 }))
-    .mockResolvedValueOnce(Response.json(route(newRevision, 'Мои правки')));
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Мои правки')));
   const refreshCsrf = vi.fn(async () => 'rotated-csrf');
   vi.stubGlobal('fetch', fetch);
   const model = useRouteEditor(() => routeId, () => 'old-csrf', refreshCsrf);
@@ -356,7 +565,7 @@ it('clears the previous day and ignores a save response arriving during the new 
   const previousResponse = Promise.withResolvers<Response>();
   const nextResponse = Promise.withResolvers<Response>();
   const fetch = vi.fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(Response.json(route(newRevision, 'Сохранено в первом дне')))
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Сохранено в первом дне')))
     .mockReturnValueOnce(previousResponse.promise)
     .mockReturnValueOnce(nextResponse.promise);
   vi.stubGlobal('fetch', fetch);
@@ -378,13 +587,13 @@ it('clears the previous day and ignores a save response arriving during the new 
   model.resetDraft({ ...route(oldRevision, 'Второй день'), route_id: nextRoute });
 
   const nextSave = changeStart(model);
-  previousResponse.resolve(Response.json(route(newerRevision, 'Ответ первого дня')));
+  previousResponse.resolve(Response.json(pointConfirmation(newerRevision, 'Ответ первого дня')));
   await previousSave;
   expect(model.draft.value.points[0]?.name).toBe('Мои правки');
   expect(model.busy.value).toBe(true);
   expect(model.status.value).toBe('saving');
 
-  nextResponse.resolve(Response.json({ ...route(newRevision, 'Ответ второго дня'), route_id: nextRoute }));
+  nextResponse.resolve(Response.json(pointConfirmation(newRevision, 'Ответ второго дня', nextRoute)));
   await nextSave;
   expect(fetch.mock.calls[2]?.[0]).toBe(`/api/v1/routes/${nextRoute}`);
   expect(model.draft.value.points[0]?.name).toBe('Ответ второго дня');

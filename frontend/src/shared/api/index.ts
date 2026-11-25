@@ -36,6 +36,8 @@ export type {
   RouteTrackPreviewRequest,
   SplitCommand,
   SplitResult,
+  UpdatedRouteObjectText,
+  UpdateRouteObjectText,
   CatalogFilterOptions,
   CatalogQuery,
   PublicTrip,

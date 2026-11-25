@@ -11,6 +11,7 @@ import type {
 import { buildRouteTracks } from '../src/geo/routes/route-geometry.js';
 import {
   routeEdit,
+  routeObjectText,
   routeSplit,
 } from '../src/geo/routes/route-input.js';
 import type { TrackInput } from '../src/geo/routes/route-input.js';
@@ -51,6 +52,25 @@ describe('route write inputs', () => {
   it('accepts bounded split coordinates and canonical route identities', () => {
     expect(routeSplit({ route_id: id.toUpperCase(), route_revision_id: id, split_position: { lat: 56.433, lon: 84.778 } }))
       .toEqual({ route_id: id, route_revision_id: id, split_position: { lat: 56.433, lon: 84.778 } });
+  });
+
+  it('validates compact text patches before canonicalizing the changed fields', () => {
+    const target = { kind: 'point', id };
+    const body = { route_revision_id: id, target };
+    expect(routeObjectText({ ...body, changes: { name: '  ' } })).toEqual({
+      ...body,
+      changes: { name: null },
+    });
+    for (const changes of [
+      {},
+      { name: null },
+      { description: '\u0000' },
+      { description: '\ud800' },
+      { description: '🧭'.repeat(4001) },
+      { geometry: {}, name: 'Название' },
+    ]) {
+      expect(() => routeObjectText({ ...body, changes })).toThrow('INVALID_REQUEST');
+    }
   });
 });
 

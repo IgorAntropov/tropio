@@ -10,6 +10,7 @@ import {
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import {
   approve,
+  browserOrigin,
   categoryId,
   createPoi,
   declaredErrors,
@@ -39,6 +40,13 @@ import type {
   Track,
   Trip,
 } from './geo-http-fixture.js';
+
+type RouteTextResult = {
+  route_id: string;
+  route_revision_id: string;
+  target: { kind: 'point' | 'track'; id: string };
+  changes: { name?: string | null; description?: string | null };
+};
 
 describe('GIS-04 through the BFF', () => {
   it('AT-01 saves an ordered auto → auto → straight foot route', async () => {
@@ -134,6 +142,149 @@ describe('GIS-04 through the BFF', () => {
     }), 200);
     expect(restored.points).toEqual(original.points);
     expect(restored.tracks).toEqual(original.tracks);
+  });
+
+  it('saves text on a large route whose full replacement exceeds the body limit', async () => {
+    const path = routePath(await trip(owner));
+    const seed = draftBody(Array.from({ length: 1001 }, (_, index) => ({
+      lon: 84.94 + index * 0.00001,
+      lat: 56.48,
+    })), Array.from({ length: 1000 }, () => 'foot'));
+    const initial = await json<Route>(await send('PUT', path, owner, {
+      ...seed,
+      points: seed.points.map(point => ({ ...point, name: 'Точка', description: 'x'.repeat(100) })),
+    }), 200);
+    const full = {
+      route_revision_id: initial.route_revision_id,
+      points: initial.points,
+      tracks: initial.tracks.map(({ track_id, build_mode, transport_mode }) => ({ track_id, build_mode, transport_mode })),
+    };
+    expect(Buffer.byteLength(JSON.stringify(full))).toBeGreaterThan(256 * 1024);
+    await problem(await send('PUT', path, owner, full), 'PUT', '/routes/{routeId}', 400, 'INVALID_REQUEST');
+    const description = '🧭'.repeat(4000);
+    const pointTarget = { kind: 'point' as const, id: initial.points[0]!.point_id };
+    const pointText = await json<RouteTextResult>(await send('PATCH', path, owner, {
+      route_revision_id: initial.route_revision_id,
+      target: pointTarget,
+      changes: { description },
+    }), 200);
+    expect(pointText).toEqual({
+      route_id: initial.route_id,
+      route_revision_id: expect.any(String),
+      target: pointTarget,
+      changes: { description },
+    });
+    const trackTarget = { kind: 'track' as const, id: initial.tracks[0]!.track_id };
+    const trackBody = {
+      route_revision_id: pointText.route_revision_id,
+      target: trackTarget,
+      changes: { name: '  К перевалу  ', description: '  Через лес  ' },
+    };
+    const trackText = await json<RouteTextResult>(await send('PATCH', path, owner, trackBody), 200);
+    expect(trackText).toEqual({
+      route_id: initial.route_id,
+      route_revision_id: expect.any(String),
+      target: trackTarget,
+      changes: { name: 'К перевалу', description: 'Через лес' },
+    });
+    expect(new Set([initial.route_revision_id, pointText.route_revision_id, trackText.route_revision_id]).size).toBe(3);
+    expect(await json<Route>(await send('GET', path, owner), 200)).toEqual({
+      ...initial,
+      route_revision_id: trackText.route_revision_id,
+      points: [{ ...initial.points[0], description }, ...initial.points.slice(1)],
+      tracks: [{ ...initial.tracks[0], name: 'К перевалу', description: 'Через лес' }, ...initial.tracks.slice(1)],
+    });
+    const tooLarge = await fetch(`${server.origin}/api/v1${path}`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        'cookie': owner.cookie,
+        'origin': browserOrigin,
+        'x-csrf-token': owner.csrf,
+        'idempotency-key': randomUUID(),
+      },
+      body: JSON.stringify({ ...trackBody, route_revision_id: trackText.route_revision_id }).padEnd(64 * 1024 + 1),
+    });
+    await problem(tooLarge, 'PATCH', '/routes/{routeId}', 400, 'INVALID_REQUEST');
+  }, 30_000);
+
+  it('records one compact result per key and preserves the latest revision after replay', async () => {
+    const path = routePath(await trip(owner));
+    const api = '/routes/{routeId}';
+    const original = await json<Route>(await send('PUT', path, owner, draftBody(positions.slice(0, 2), ['foot'])), 200);
+    const target = { kind: 'track', id: original.tracks[0]!.track_id };
+    const body = { route_revision_id: original.route_revision_id, target, changes: { name: 'Первое название' } };
+    const key = randomUUID();
+    const other = randomUUID();
+    const attempts = await Promise.all([
+      send('PATCH', path, owner, body, { key }),
+      send('PATCH', path, owner, body, { key: other }),
+    ]);
+    const winner = attempts.findIndex(response => response.status === 200);
+    expect(winner).toBeGreaterThanOrEqual(0);
+    const accepted = await json<RouteTextResult>(attempts[winner]!, 200);
+    const conflict = await problem(attempts[1 - winner]!, 'PATCH', api, 409, 'ROUTE_REVISION_CONFLICT');
+    expect(conflict.current_route_revision_id).toBe(accepted.route_revision_id);
+    const winnerKey = winner === 0 ? key : other;
+    const cleared = await json<RouteTextResult>(await send('PATCH', path, owner, {
+      ...body,
+      route_revision_id: accepted.route_revision_id,
+      changes: { name: '   ' },
+    }), 200);
+    expect(cleared.changes).toEqual({ name: null });
+    expect(await json(await send('PATCH', path, owner, body, { key: winnerKey }), 200)).toEqual(accepted);
+    await problem(await send('PATCH', path, owner, { ...body, changes: { name: 'Другое название' } }, { key: winnerKey }),
+      'PATCH', api, 409, 'IDEMPOTENCY_KEY_REUSED');
+    await problem(await send('PATCH', path, visitor, body, { key: winnerKey }),
+      'PATCH', api, 404, 'NOT_FOUND');
+    await problem(await send('PATCH', path, owner, {
+      ...body,
+      route_revision_id: cleared.route_revision_id,
+      target: { kind: 'point', id: target.id },
+    }), 'PATCH', api, 404, 'NOT_FOUND');
+    const foreign = await json<Route>(await send('PUT', routePath(await trip(visitor)), visitor,
+      draftBody(positions.slice(1, 3), ['foot'])), 200);
+    await problem(await send('PATCH', path, owner, {
+      ...body,
+      route_revision_id: cleared.route_revision_id,
+      target: { kind: 'track', id: foreign.tracks[0]!.track_id },
+    }), 'PATCH', api, 404, 'NOT_FOUND');
+    expect(await json<Route>(await send('GET', path, owner), 200)).toEqual({
+      ...original,
+      route_revision_id: cleared.route_revision_id,
+    });
+    const { rows } = await geoPool.query<{ count: number }>(
+      'SELECT count(*)::int FROM geo.route_geometry_versions WHERE route_id = $1',
+      [original.route_id],
+    );
+    expect(rows[0]?.count).toBe(3);
+  });
+
+  it('checks revoked POI access before a conflict or compact replay', async () => {
+    const place = await createPoi(owner, 'global');
+    const approved = await approve(place);
+    const path = routePath(await trip(visitor));
+    const draft = draftBody(positions.slice(0, 2), ['foot']);
+    const original = await json<Route>(await send('PUT', path, visitor, {
+      ...draft,
+      points: [{ position: positions[0], poi_id: place.poi_id }, draft.points[1]],
+    }), 200);
+    const body = {
+      route_revision_id: original.route_revision_id,
+      target: { kind: 'point', id: original.points[0]!.point_id },
+      changes: { description: 'Остановка для фотографий' },
+    };
+    const key = randomUUID();
+    await json<RouteTextResult>(await send('PATCH', path, visitor, body, { key }), 200);
+    await json(await send('PATCH', `/pois/${place.poi_id}/visibility`, owner, {
+      poi_revision_id: approved.poi_revision_id,
+      visibility: 'private',
+    }), 200);
+    for (const retryKey of [key, randomUUID()]) {
+      const problemResponse = await problem(await send('PATCH', path, visitor, body, { key: retryKey }),
+        'PATCH', '/routes/{routeId}', 422, 'ROUTE_GEOMETRY_RESTRICTED');
+      expect(problemResponse.current_route_revision_id).toBeUndefined();
+    }
   });
 
   it('AT-03 preserves an off-network requested point and explicitly offers a manual continuation', async () => {
@@ -366,6 +517,18 @@ describe('GIS-04 through the BFF', () => {
         actor: owner,
         foreignActor: visitor,
         body: valid,
+      },
+      {
+        method: 'PATCH',
+        path: '/routes/{routeId}',
+        endpoint: path,
+        actor: owner,
+        foreignActor: visitor,
+        body: {
+          route_revision_id: routeRevision,
+          target: { kind: 'point', id: route.points[0]!.point_id },
+          changes: { name: 'Новая подпись' },
+        },
       },
       {
         method: 'POST',
@@ -676,8 +839,23 @@ describe('Geo publication holds', () => {
     await expect(geo.verify(manifest)).resolves.toEqual({ start: positions[0], tripType: 'combined' });
     await expect(geo.prepare({ ...manifest, routes: [...routes].reverse() })).rejects.toMatchObject({ code: 'PUBLICATION_PRECONDITION_FAILED' });
     const first = routes[0]!;
-    await json(await send('PUT', `/routes/${first.route_id}`, owner,
-      draftBody([positions[1], positions[2]], ['foot'], first.route_revision_id)), 200);
+    const path = `/routes/${first.route_id}`;
+    const current = await json<Route>(await send('GET', path, owner), 200);
+    const text = await json<RouteTextResult>(await send('PATCH', path, owner, {
+      route_revision_id: first.route_revision_id,
+      target: { kind: 'track', id: current.tracks[0]!.track_id },
+      changes: { name: 'Новое название' },
+    }), 200);
+    expect(await geo.read(manifest)).toEqual(saved);
+    const republished = {
+      ...manifest,
+      operationId: randomUUID(),
+      routes: [{ ...first, route_revision_id: text.route_revision_id }, ...routes.slice(1)],
+    };
+    await geo.prepare(republished);
+    expect((await geo.read(republished))?.days[0]?.legs[0]?.name).toBe('Новое название');
+    await geo.release(republished.operationId, republished.tripId);
+    await json(await send('PUT', path, owner, draftBody([positions[1], positions[2]], ['foot'], text.route_revision_id)), 200);
     await geo.prepare(manifest);
     expect(await geo.read(manifest)).toEqual(saved);
     const legacy = { ...manifest, operationId: randomUUID() };
