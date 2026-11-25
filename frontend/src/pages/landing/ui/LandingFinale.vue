@@ -10,11 +10,17 @@ const destinations = [
   { href: applicationHref('/trips'), label: 'landing.finale.organize', style: 'finale-organize' },
 ];
 const supportEmail = 'help@tru-la-la.ru';
+const copyrightStartYear = 2026;
+const copyrightYear = useState('landing-copyright-year', () => new Date().getFullYear());
+const copyrightYears = computed(() => copyrightYear.value > copyrightStartYear
+  ? `${copyrightStartYear}–${copyrightYear.value}`
+  : String(copyrightStartYear));
 const image = `${baseURL.replace(/\/+$/, '')}/default-trip-cover.webp`;
 const section = useTemplateRef('section');
 const scene = useTemplateRef('scene');
 
 onMounted(() => {
+  copyrightYear.value = new Date().getFullYear();
   const finale = section.value!;
   const frameStyle = scene.value!.style;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -96,12 +102,15 @@ onMounted(() => {
     </div>
   </section>
   <footer class="finale-footer">
-    <span id="finale-support-label">{{ t('landing.finale.support') }}</span>
-    <a
-      aria-describedby="finale-support-label"
-      class="finale-support"
-      :href="`mailto:${supportEmail}`"
-    >{{ supportEmail }}</a>
+    <div class="finale-contact">
+      <span id="finale-support-label">{{ t('landing.finale.support') }}</span>
+      <a
+        aria-describedby="finale-support-label"
+        class="finale-support"
+        :href="`mailto:${supportEmail}`"
+      >{{ supportEmail }}</a>
+    </div>
+    <span class="finale-copyright">{{ t('landing.finale.copyright', { brand: t('productName'), years: copyrightYears }) }}</span>
   </footer>
 </template>
 
