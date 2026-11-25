@@ -1,5 +1,7 @@
 export type MapPosition = { lon: number; lat: number };
 export type MapCoordinate = [longitude: number, latitude: number];
+export type MapBounds = readonly [west: number, south: number, east: number, north: number];
+export type MapViewport = { bounds: MapBounds; zoom: number };
 
 export type MapPoint = {
   id: string;
@@ -28,10 +30,11 @@ export type MapTrack = {
   transportMode?: 'car' | 'bicycle' | 'foot';
   dashed?: boolean;
   routeGroup?: number;
+  interactive?: boolean;
 };
 
 export type MapSelection = { kind: 'point' | 'track' | 'poi'; id: string };
-export type MapFocus = MapSelection & { request?: number };
+export type MapFocus = MapSelection & { request?: number; position?: MapPosition; bounds?: MapBounds };
 export type MapMode = 'view' | 'build' | 'split' | 'move' | 'poi';
 
 export type MapHint = {
@@ -51,6 +54,9 @@ export type MapScene = {
   tripMarkers?: boolean;
   clusterPoints?: boolean;
   interactiveMarkers?: boolean;
+  layeredPoints?: boolean;
+  bounds?: MapBounds;
+  selectedTrack?: MapTrack | null;
 };
 
 export interface MapRendererAdapter {

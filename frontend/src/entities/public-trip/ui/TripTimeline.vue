@@ -3,7 +3,11 @@ import {
   computed,
   useId,
 } from 'vue';
-import type { PublicTrip } from '@fsd/shared/api';
+import type {
+  PublicTripDetail,
+  PublicTripRouteScheme,
+} from '@fsd/shared/api';
+import { UiSkeleton } from '@fsd/shared/ui/kit';
 import {
   RouteScheme,
   routeSchemeWindowLimit,
@@ -11,14 +15,32 @@ import {
 import type { SchemeSelection } from '@fsd/shared/ui/route-scheme';
 import { routeScheme } from '../trip-route';
 
-const props = defineProps<{ trip: PublicTrip }>();
+const props = defineProps<{ trip: PublicTripDetail; scheme?: PublicTripRouteScheme | null }>();
 const day = defineModel<number>('day', { required: true });
 const segment = defineModel<string>('segment', { required: true });
 const { t, locale } = useI18n();
 const id = useId();
 const dates = computed(() => new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'long', timeZone: 'UTC' }));
 const days = computed(() => props.trip.days.map((item) => {
-  const route = routeScheme(item);
+  const scheme = 'route_id' in item && props.scheme?.route_id === item.route_id && props.scheme.route_revision_id === item.route_revision_id
+    ? props.scheme
+    : undefined;
+  const route = 'lines' in item
+    ? routeScheme(item)
+    : {
+        points: scheme?.points.map((point, index, points) => ({
+          id: point.point_id,
+          label: point.name,
+          position: { lon: point.position[0], lat: point.position[1] },
+          stop: index === 0 ? 'start' as const : index === points.length - 1 ? 'finish' as const : 'stop' as const,
+        })) ?? [],
+        tracks: scheme?.tracks.map(track => ({
+          id: track.track_id,
+          name: track.name,
+          transportMode: track.transport_mode,
+          distance: track.distance_m,
+        })) ?? [],
+      };
   const points = route.points.map((point, index) => ({
     ...point,
     label: point.label || t('catalog.routeStops.' + point.stop, { number: index + 1 }),
@@ -33,7 +55,12 @@ const days = computed(() => props.trip.days.map((item) => {
       detail: track.name ? mode : undefined,
     };
   });
-  return { ...item, points, tracks };
+  return {
+    ...item,
+    points,
+    tracks,
+    waitingForScheme: 'route_id' in item && !scheme,
+  };
 }));
 const selection = computed<SchemeSelection | undefined>(() => {
   const route = days.value.find(item => item.position === day.value);
@@ -79,8 +106,12 @@ function toggle(position: number) {
         >
           <div>
             <p v-if="item.description" class="trip-day-description">{{ item.description }}</p>
+            <div v-if="day === item.position && item.waitingForScheme" aria-busy="true" class="trip-scheme-loading">
+              <span class="tk-sr-only" role="status">{{ t('catalog.loadingTrip') }}</span>
+              <UiSkeleton v-for="line in 3" :key="line" />
+            </div>
             <RouteScheme
-              v-if="day === item.position || item.points.length + item.tracks.length <= routeSchemeWindowLimit"
+              v-else-if="!item.waitingForScheme && (day === item.position || item.points.length + item.tracks.length <= routeSchemeWindowLimit)"
               interactive
               :label="t('catalog.routeScheme')"
               :points="item.points"
@@ -119,6 +150,8 @@ function toggle(position: number) {
 .trip-day-scheme.is-open { grid-template-rows: 1fr; }
 .trip-day-scheme > div { min-height: 0; overflow: hidden; }
 .trip-day-description { color: var(--tk-muted); margin: .25rem 0 .45rem; padding-inline-start: var(--trip-day-indent); font-size: .8125rem; }
+.trip-scheme-loading { display: grid; gap: var(--tk-space-2); padding-block: var(--tk-space-2); padding-inline-start: var(--trip-day-indent); }
+.trip-scheme-loading :deep(.tk-skeleton) { inline-size: min(65%, 10rem); block-size: 1.25rem; }
 .trip-places { border-inline-start: 2px solid var(--tk-line); margin: 0 0 .5rem .35rem; padding-inline-start: .4rem; }
 .trip-places button { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 44px; border: 0; border-radius: .4rem; padding: .25rem .4rem; background: transparent; color: var(--tk-ink); text-align: start; font: 500 .8125rem/1.3 Inter, sans-serif; cursor: pointer; }
 .trip-places button:is(:hover, [aria-pressed=true]) { color: var(--tk-accent); background: var(--tk-selected); }

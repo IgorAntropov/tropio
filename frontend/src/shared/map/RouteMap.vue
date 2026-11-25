@@ -4,12 +4,14 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import '@fsd/shared/ui/kit/kit.css';
 import RouteMapState from './RouteMapState.vue';
 import type {
+  MapBounds,
   MapFlightPhase,
   MapFocus,
   MapHint,
@@ -22,6 +24,7 @@ import type {
   MapSelection,
   MapTrack,
   MapTripFlight,
+  MapViewport,
 } from './types';
 
 const props = withDefaults(defineProps<{
@@ -41,6 +44,11 @@ const props = withDefaults(defineProps<{
   unavailableText?: string;
   routeKey?: string;
   tripFlight?: MapTripFlight | null;
+  bounds?: MapBounds;
+  selectedTrack?: MapTrack | null;
+  layeredPoints?: boolean;
+  reportViewport?: boolean;
+  keepCamera?: boolean;
 }>(), {
   points: () => [],
   tracks: () => [],
@@ -55,19 +63,24 @@ const props = withDefaults(defineProps<{
   unavailableText: 'Карта недоступна в этом браузере. Открой схему маршрута.',
   routeKey: undefined,
   tripFlight: null,
+  bounds: undefined,
+  selectedTrack: null,
 });
 
 const emit = defineEmits<{
   coordinate: [position: MapPosition];
   select: [selection: MapSelection, position: MapPosition];
   ready: [];
+  viewport: [viewport: MapViewport, routeKey: string | undefined];
 }>();
+const slots = defineSlots<{ tools?(props: { fitRoute: () => void; ready: boolean }): unknown }>();
 
 const container = ref<HTMLElement>();
 const loading = ref(true);
 const unavailable = ref(false);
 const canZoomIn = ref(false);
 const canZoomOut = ref(false);
+const toolsHost = shallowRef<HTMLElement>();
 const flightPhase = ref<MapFlightPhase>();
 const { app: { baseURL } } = useRuntimeConfig();
 const { t } = useI18n();
@@ -136,6 +149,9 @@ function syncScene(): void {
     hint: props.hint,
     tripMarkers: !flight && props.tripMarkers,
     clusterPoints: !flight && props.clusterPoints,
+    bounds: props.bounds,
+    selectedTrack: props.selectedTrack,
+    layeredPoints: props.layeredPoints,
   };
   if (flight) {
     const wasArrived = flightId === flight.id && publicationId === flight.publicationId && flightPhase.value === 'arrived';
@@ -156,7 +172,7 @@ function syncScene(): void {
     if (!wasArrived) {
       fitted = true;
     }
-    else if (changedRoute) {
+    else if (changedRoute && !props.keepCamera) {
       fitted = false;
     }
   }
@@ -176,7 +192,7 @@ function syncScene(): void {
 
 watch(() => [
   props.points, props.tracks, props.pois, props.mode, props.selection, props.hint, props.focus,
-  props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers,
+  props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers, props.bounds, props.selectedTrack, props.layeredPoints, props.keepCamera,
 ], syncScene, { flush: 'post' });
 watch(() => props.styleUrl, value => renderer?.setStyle(value));
 watch(() => props.center, (value) => {
@@ -195,6 +211,9 @@ onMounted(async () => {
       coordinate: position => emit('coordinate', position),
       select: (selection, position) => emit('select', selection, position),
       flightEnd: () => queueMicrotask(syncScene),
+      viewport: () => props.reportViewport && !loading.value && flightPhase.value === 'arrived' && fitted && lastRouteKey === props.routeKey,
+      viewportChanged: viewport => emit('viewport', viewport, lastRouteKey),
+      tools: slots.tools ? host => toolsHost.value = host : undefined,
       ready: () => {
         loading.value = false;
         emit('ready');
@@ -276,6 +295,9 @@ onBeforeUnmount(() => {
       :loading="loading"
       :view="loadingView"
     />
+    <Teleport v-if="toolsHost" :to="toolsHost">
+      <slot :fit-route="fitRoute" name="tools" :ready="!loading && !unavailable && flightPhase !== 'flying'" />
+    </Teleport>
   </div>
 </template>
 

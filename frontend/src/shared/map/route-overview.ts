@@ -24,6 +24,7 @@ export function trackRuns(tracks: readonly MapTrack[], combine: boolean): TrackR
     const end = previous?.coordinates.at(-1);
     if (combine && run && previous && end && end[0] === start[0] && end[1] === start[1]
       && previous.routeGroup === track.routeGroup && previous.transportMode === track.transportMode
+      && (previous.interactive !== false) === (track.interactive !== false)
       && Boolean(previous.dashed) === Boolean(track.dashed)) {
       if (run.tracks.length === 1) {
         run.coordinates = run.coordinates.slice();

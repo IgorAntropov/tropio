@@ -15,12 +15,27 @@ import type {
   MapTripFlight,
 } from './types';
 import { nearestWorld } from './world-coordinates';
+import { frameMapBounds } from './viewport';
 
 function motionDuration(milliseconds: number) {
   return matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : milliseconds;
 }
 
 function destination(map: LibreMap, start: MapCoordinate, scene: MapScene, bottomInset?: number) {
+  const { width, height } = map.transform;
+  const padding = Math.min(70, Math.floor(Math.min(width, height) / 5));
+  const bottom = bottomInset === undefined ? padding : Math.max(padding, Math.min(bottomInset + 22, height - padding - 1));
+  const options = { padding: {
+    top: padding,
+    bottom,
+    left: padding,
+    right: padding,
+  }, maxZoom: 16 };
+  if (scene.bounds) {
+    const [west, south, east, north] = frameMapBounds(scene.bounds, start[0]);
+    const camera = map.cameraForBounds(new LngLatBounds([west, south], [east, north]), options);
+    return { center: camera?.center ? LngLat.convert(camera.center).toArray() : start, zoom: camera?.zoom ?? map.getZoom() };
+  }
   const bounds = new LngLatBounds(start, start);
   for (const track of scene.tracks) {
     let previous = start[0];
@@ -41,19 +56,11 @@ function destination(map: LibreMap, start: MapCoordinate, scene: MapScene, botto
   if (dx + dy < 1e-10) {
     return { center: start, zoom: 15 };
   }
-  const { width, height } = map.transform;
-  const padding = Math.min(70, Math.floor(Math.min(width, height) / 5));
   const frame = new LngLatBounds(
     new MercatorCoordinate(anchor.x - dx, anchor.y + dy).toLngLat(),
     new MercatorCoordinate(anchor.x + dx, anchor.y - dy).toLngLat(),
   );
-  const bottom = bottomInset === undefined ? padding : Math.max(padding, Math.min(bottomInset + 22, height - padding - 1));
-  const camera = map.cameraForBounds(frame, { padding: {
-    top: padding,
-    bottom,
-    left: padding,
-    right: padding,
-  }, maxZoom: 16 });
+  const camera = map.cameraForBounds(frame, options);
   const center = bottom > padding && camera?.center ? LngLat.convert(camera.center).toArray() : start;
   return { center, zoom: camera?.zoom ?? map.getZoom() };
 }
@@ -133,7 +140,7 @@ export class TripFlightCamera {
     this.target = { center, zoom };
     const duration = animate ? motionDuration(reframing ? 480 : 740) : 0;
     if (!duration) {
-      this.map.jumpTo({ center, zoom });
+      this.map.jumpTo({ center, zoom }, { tripFlight: true });
       return;
     }
     const request = {};

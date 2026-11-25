@@ -7,7 +7,7 @@ import CatalogToolbar from './CatalogToolbar.vue';
 
 defineProps<{ sessionConfirmed: boolean | null }>();
 const catalog = useCatalogData();
-const { expandedId, expandedTrip, filters, near, showNearbyNotice, screens, detail, status, ready } = catalog;
+const { expandedId, expandedTrip, filters, near, showNearbyNotice, screens, detail, detailStatus, status, ready } = catalog;
 const { mode } = screens;
 const { t } = useI18n();
 const route = useRoute();
@@ -22,7 +22,7 @@ function resetFilters() {
 }
 
 const canonical = computed(() => new URL('/catalog' + (expandedId.value ? '/' + encodeURIComponent(expandedId.value) : ''), config.siteUrl).href);
-const title = computed(() => expandedId.value ? expandedTrip.value?.title ?? t(detail.status.value === 404 ? 'catalog.unavailableTrip' : 'catalog.short') : t('catalog.title'));
+const title = computed(() => expandedId.value ? expandedTrip.value?.title ?? t(detailStatus.value === 404 ? 'catalog.unavailableTrip' : 'catalog.short') : t('catalog.title'));
 const description = computed(() => expandedId.value
   ? (expandedTrip.value ? expandedTrip.value.description || t('catalog.tripDescription', { title: expandedTrip.value.title }) : undefined)
   : t('catalog.description'));
@@ -40,7 +40,7 @@ useSeoMeta({
 useHead(() => ({ link: expandedId.value && !expandedTrip.value ? [] : [{ rel: 'canonical', href: canonical.value }] }));
 if (import.meta.server) {
   await Promise.all([ready, detail.ready]);
-  const httpStatus = expandedId.value ? detail.status.value : status.value;
+  const httpStatus = expandedId.value ? detailStatus.value : status.value;
   if (httpStatus !== 200) {
     setResponseStatus(httpStatus ?? 503);
   }

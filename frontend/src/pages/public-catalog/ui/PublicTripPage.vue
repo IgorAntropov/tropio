@@ -8,7 +8,8 @@ import {
 import { TripFavoriteButton } from '@fsd/features/trip-favorite';
 import { TripParticipationAction } from '@fsd/features/trip-participation';
 import type {
-  PublicTrip,
+  PublicTripDetail,
+  PublicTripRouteScheme,
   PublicTripSummary,
 } from '@fsd/shared/api';
 import {
@@ -20,7 +21,12 @@ import CatalogDetailSkeleton from './CatalogDetailSkeleton.vue';
 import CatalogTimelineSkeleton from './CatalogTimelineSkeleton.vue';
 import PublicReadIssue from './PublicReadIssue.vue';
 
-const props = withDefaults(defineProps<{ trip: PublicTrip | null; preview?: PublicTripSummary; status?: number; pending: boolean; mobile: boolean; favorite?: boolean; own: boolean }>(), { preview: undefined, status: undefined, favorite: undefined });
+const props = withDefaults(defineProps<{ trip: PublicTripDetail | null; scheme?: PublicTripRouteScheme | null; preview?: PublicTripSummary; status?: number; pending: boolean; mobile: boolean; favorite?: boolean; own: boolean }>(), {
+  scheme: null,
+  preview: undefined,
+  status: undefined,
+  favorite: undefined,
+});
 const day = defineModel<number>('day', { required: true });
 const segment = defineModel<string>('segment', { required: true });
 const emit = defineEmits<{ close: []; showMap: []; retry: []; favorite: [saved: boolean] }>();
@@ -88,6 +94,7 @@ watch(() => [props.trip?.trip_id, props.pending, props.status], focusDetails, { 
             v-if="trip"
             v-model:day="day"
             v-model:segment="segment"
+            :scheme="scheme"
             :trip="trip"
           />
           <CatalogTimelineSkeleton v-else :days="card.day_count" />

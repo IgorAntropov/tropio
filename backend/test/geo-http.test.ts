@@ -761,6 +761,36 @@ describe('GIS-04 through the BFF', () => {
 });
 
 describe('Geo publication holds', () => {
+  it('clips a held crossing at the antimeridian and preserves its original vertices', async () => {
+    const geo = server.app.get(GeoPublicationService);
+    const draft = await trip(owner);
+    const route = await json<Route>(await send('PUT', routePath(draft), owner, draftBody([
+      { lon: 178, lat: -2 }, { lon: -178, lat: 2 },
+    ], ['foot'])), 200);
+    const manifest = {
+      operationId: randomUUID(),
+      tripId: draft.trip_id,
+      routes: [{ day_id: draft.days[0]!.day_id, route_id: route.route_id, route_revision_id: route.route_revision_id }],
+      poiIds: [],
+    };
+    await geo.prepare(manifest);
+
+    const args = [manifest, route.route_id, route.route_revision_id] as const;
+    const trackId = route.tracks[0]!.track_id;
+    const geometry = await geo.readRouteGeometry(...args, { bbox: [179.8, -1, -179.8, 1], zoom: 16 });
+    expect(geometry?.points).toEqual([]);
+    expect(geometry?.tracks.map(({ track_id, part }) => [track_id, part])).toEqual([[trackId, 0], [trackId, 1]]);
+    expect(geometry?.tracks[0]?.geometry.coordinates.at(-1)).toEqual([180, 0]);
+    expect(geometry?.tracks[1]?.geometry.coordinates[0]).toEqual([-180, 0]);
+    expect(await geo.readRouteGeometry(...args, { bbox: [-0.2, -1, 0.2, 1], zoom: 16 })).toMatchObject({
+      tracks: [],
+      points: [],
+      next_cursor: null,
+    });
+    expect((await geo.readRouteScheme(...args))?.tracks[0]?.bounds).toEqual([178, -2, -178, 2]);
+    expect((await geo.readRouteTrack(...args, trackId))?.geometry).toEqual(route.tracks[0]!.geometry);
+  });
+
   it('requires a connected route and keeps a moved POI from authorizing its former position', async () => {
     const geo = server.app.get(GeoPublicationService);
     const draft = await trip(owner);

@@ -198,7 +198,7 @@ it('frames a mobile route above the bottom controls and refits after rotation', 
     },
     maxZoom: 16,
   });
-  expect(map.jumpTo).toHaveBeenLastCalledWith({ center, zoom: 13 });
+  expect(map.jumpTo).toHaveBeenLastCalledWith({ center, zoom: 13 }, { tripFlight: true });
   camera.update(flight, scene);
   expect(map.cameraForBounds).toHaveBeenCalledTimes(1);
   Object.assign(viewport, { clientWidth: 568, clientHeight: 224 });

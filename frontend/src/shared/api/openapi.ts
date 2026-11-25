@@ -562,7 +562,7 @@ export interface components {
             description: string;
             start: components["schemas"]["LonLat"];
         };
-        PublicTrip: {
+        PublicTripFields: {
             route_count: number;
             total_distance_m: number;
             cover_id?: components["schemas"]["NullableUuid"];
@@ -583,9 +583,77 @@ export interface components {
             lifecycle: "planned" | "in_progress" | "completed" | "cancelled";
             description: string;
             start: components["schemas"]["LonLat"];
-            days: components["schemas"]["PublicDay"][];
             pois: components["schemas"]["PublicPoi"][];
         };
+        PublicTrip: components["schemas"]["PublicTripFields"] & {
+            days: components["schemas"]["PublicDay"][];
+        };
+        PublicTripRouteOverview: components["schemas"]["PublicTripFields"] & {
+            days: components["schemas"]["PublicRouteOverviewDay"][];
+        };
+        PublicTripRouteView: {
+            mode: "complete";
+            trip: components["schemas"]["PublicTrip"];
+        } | {
+            mode: "viewport";
+            trip: components["schemas"]["PublicTripRouteOverview"];
+        };
+        PublicRouteBounds: [
+            number,
+            number,
+            number,
+            number
+        ];
+        PublicRouteOverviewDay: {
+            position: number;
+            local_date: components["schemas"]["TripCalendarDate"];
+            description: components["schemas"]["TripText"];
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            bounds: components["schemas"]["PublicRouteBounds"];
+            start: components["schemas"]["Position"];
+            finish: components["schemas"]["Position"];
+            overview: components["schemas"]["LineString"][];
+        };
+        PublicRouteReadContext: {
+            publication_id: components["schemas"]["Uuid"];
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+        };
+        PublicRoutePoint: {
+            point_id: components["schemas"]["Uuid"];
+            position: components["schemas"]["Position"];
+            name: string | null;
+        };
+        PublicRouteSchemeTrack: {
+            track_id: components["schemas"]["Uuid"];
+            start_point_id: components["schemas"]["Uuid"];
+            end_point_id: components["schemas"]["Uuid"];
+            name: string | null;
+            distance_m: number;
+            transport_mode: components["schemas"]["GeoTransportMode"];
+            bounds: components["schemas"]["PublicRouteBounds"];
+        };
+        PublicRouteTrackGeometry: {
+            track_id: components["schemas"]["Uuid"];
+            geometry: components["schemas"]["LineString"];
+            transport_mode: components["schemas"]["GeoTransportMode"];
+            distance_m: number;
+        };
+        PublicRouteTrackFragment: components["schemas"]["PublicRouteTrackGeometry"] & {
+            part: number;
+        };
+        PublicTripRouteScheme: components["schemas"]["PublicRouteReadContext"] & {
+            points: components["schemas"]["PublicRoutePoint"][];
+            tracks: components["schemas"]["PublicRouteSchemeTrack"][];
+        };
+        PublicTripRouteGeometry: components["schemas"]["PublicRouteReadContext"] & {
+            coverage: components["schemas"]["PublicRouteBounds"];
+            points: components["schemas"]["PublicRoutePoint"][];
+            tracks: components["schemas"]["PublicRouteTrackFragment"][];
+            next_cursor: string | null;
+        };
+        PublicTripRouteTrack: components["schemas"]["PublicRouteReadContext"] & components["schemas"]["PublicRouteTrackGeometry"];
         PublicDay: {
             legs: {
                 name: string | null;
@@ -834,6 +902,17 @@ export interface components {
                 };
             };
         };
+        PublicRouteNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 404;
+                    code?: "NOT_FOUND";
+                };
+            };
+        };
         EquipmentWriteConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1033,6 +1112,9 @@ export interface components {
         TripInvitationId: components["schemas"]["Uuid"];
         TripId: components["schemas"]["Uuid"];
         RouteId: components["schemas"]["Uuid"];
+        CatalogTrackId: components["schemas"]["Uuid"];
+        CatalogPublicationId: components["schemas"]["Uuid"];
+        CatalogRouteRevisionId: components["schemas"]["Uuid"];
         PoiId: components["schemas"]["Uuid"];
         IdempotencyKey: components["schemas"]["Uuid"];
         Bbox: number[];
@@ -1925,6 +2007,118 @@ export interface operations {
             };
             400: components["responses"]["TravelInvalidRequest"];
             404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    getPublicTripRouteView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicTripRouteView"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            404: components["responses"]["PublicRouteNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    getPublicTripRouteScheme: {
+        parameters: {
+            query: {
+                publication_id: components["parameters"]["CatalogPublicationId"];
+                route_revision_id: components["parameters"]["CatalogRouteRevisionId"];
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicTripRouteScheme"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            404: components["responses"]["PublicRouteNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    getPublicTripRouteGeometry: {
+        parameters: {
+            query: {
+                publication_id: components["parameters"]["CatalogPublicationId"];
+                route_revision_id: components["parameters"]["CatalogRouteRevisionId"];
+                bbox: string;
+                zoom: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicTripRouteGeometry"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            404: components["responses"]["PublicRouteNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    getPublicTripRouteTrack: {
+        parameters: {
+            query: {
+                publication_id: components["parameters"]["CatalogPublicationId"];
+                route_revision_id: components["parameters"]["CatalogRouteRevisionId"];
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+                routeId: components["parameters"]["RouteId"];
+                trackId: components["parameters"]["CatalogTrackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicTripRouteTrack"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            404: components["responses"]["PublicRouteNotFound"];
             503: components["responses"]["TravelUnavailable"];
         };
     };

@@ -85,6 +85,16 @@ export {
   readFailureStatus,
 } from './read-failure';
 export { isResourceId } from './resource-id';
+export { publicRouteApi } from './public-route';
+export type {
+  PublicRouteRequest,
+  PublicTripDetail,
+  PublicTripRouteGeometry,
+  PublicTripRouteOverview,
+  PublicTripRouteScheme,
+  PublicTripRouteTrack,
+  PublicTripRouteView,
+} from './public-route';
 export {
   tripListBatch,
   tripListPageSize,

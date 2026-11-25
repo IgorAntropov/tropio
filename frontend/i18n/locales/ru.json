@@ -460,6 +460,7 @@
     "routeLeg": "Участок {number}",
     "routeStops": { "start": "Старт", "stop": "Точка {number}", "finish": "Финиш" },
     "viewOnMap": "Посмотреть на карте",
+    "fitRoute": "Вписать маршрут в экран",
     "closeDetails": "Закрыть путешествие",
     "routeDayTitle": "{title} · День {day}",
     "noRouteGeometry": "Для этого дня пока нет линии маршрута.",

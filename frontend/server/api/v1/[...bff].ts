@@ -59,6 +59,7 @@ const editorPaths = [
 ];
 
 const mediaPath = /^(?:pois\/[^/]+\/media|(?:catalog\/)?trips\/[^/]+\/covers)\/[^/]+$/;
+const catalogPath = /^GET catalog\/trips(?:\/[^/]+(?:\/route-view|\/covers\/[^/]+|\/routes\/[^/]+\/(?:scheme|geometry|tracks\/[^/]+))?)?$/;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const identityCookies = ['tropio_session', 'tropio_registration'];
 const editorCookies = ['tropio_session'];
@@ -149,7 +150,7 @@ export default defineEventHandler(async (event) => {
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
   const publicProfile = /^GET users\/[^/]+(?:\/overview)?$/.test(methodPath);
   const identity = identityRoutes.has(methodPath) || avatarImage || publicProfile;
-  const catalog = methodPath === 'GET catalog/filter-options' || /^GET catalog\/trips(?:\/[^/]+(?:\/covers\/[^/]+)?)?$/.test(methodPath);
+  const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath);
   const publicRead = catalog || avatarImage || publicProfile;
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
     return problem(event, requestId, 404, 'NOT_FOUND', 'Not found');

@@ -1,10 +1,12 @@
 import {
   computed,
   ref,
-  watch,
 } from 'vue';
 import type { Ref } from 'vue';
-import type { PublicTrip } from '@fsd/shared/api';
+import type {
+  PublicTrip,
+  PublicTripDetail,
+} from '@fsd/shared/api';
 import type {
   MapCoordinate,
   MapFocus,
@@ -54,10 +56,10 @@ export function routeScheme(day: Day) {
   return { points, tracks };
 }
 
-export function useTripRoute(trip: Readonly<Ref<PublicTrip | null | undefined>>) {
+export function useTripRoute(trip: Readonly<Ref<PublicTripDetail | null | undefined>>) {
   const day = ref(0);
   const segment = ref('');
-  const visible = computed(() => trip.value?.days.filter(item => !day.value || item.position === day.value).map(routeScheme) ?? []);
+  const visible = computed(() => trip.value?.days.filter(item => !day.value || item.position === day.value).flatMap(item => 'lines' in item ? [routeScheme(item)] : []) ?? []);
   const points = computed(() => visible.value.flatMap(route => route.points));
   const tracks = computed(() => visible.value.flatMap(route => route.tracks));
   const pois = computed(() => trip.value?.pois.map(poi => ({ id: poi.poi_id, label: poi.name, position: poi.position })) ?? []);
@@ -80,10 +82,6 @@ export function useTripRoute(trip: Readonly<Ref<PublicTrip | null | undefined>>)
     }
     segment.value = target.id;
   }
-  watch(() => trip.value?.publication_id, () => {
-    day.value = 0;
-    segment.value = '';
-  });
   return {
     day,
     segment,

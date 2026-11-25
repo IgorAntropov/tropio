@@ -1,5 +1,13 @@
 export { default as RouteMap } from './RouteMap.vue';
+export {
+  frameMapBounds,
+  mapBoundsContain,
+  mapBoundsIntersect,
+  normalizeMapBounds,
+  unwrapMapBounds,
+} from './viewport';
 export type {
+  MapBounds,
   MapCoordinate,
   MapFocus,
   MapHint,
@@ -11,4 +19,5 @@ export type {
   MapSelection,
   MapTrack,
   MapTripFlight,
+  MapViewport,
 } from './types';

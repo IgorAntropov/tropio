@@ -3,6 +3,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
+import type { GeoManifest } from '../geo/publication/geo-publication.service.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
@@ -15,7 +16,11 @@ import type { TravelEditor } from '../travel/travel.service.js';
 import type { RosterAction } from '../travel/trip-applications.js';
 import { TripApplications } from '../travel/trip-applications.js';
 import { TripInvitations } from '../travel/trip-invitations.js';
-import type { catalogInput } from './publication-input.js';
+import type {
+  catalogInput,
+  routeGeometryInput,
+  routeReadInput,
+} from './publication-input.js';
 
 function accountFields({ tripId, publication_id, cover_id, snapshot, confirmed_participants, current_lifecycle }: Candidate, organizer: PublicOrganizer | null) {
   return {
@@ -56,6 +61,28 @@ function matches(candidate: Candidate, row: { publication_id: string; access_gen
 
 type CatalogInput = ReturnType<typeof catalogInput>;
 type Summary = ReturnType<typeof fields> & { route_count: number; total_distance_m: number; distance_m?: number; start: { lon: number; lat: number } };
+type TripGeoDetail = NonNullable<Awaited<ReturnType<GeoPublicationService['read']>>>;
+type RouteContext = ReturnType<typeof routeReadInput> & { route_id: string };
+type GeometryRequest = ReturnType<typeof routeGeometryInput>['request'];
+
+function tripDays<Day, Details extends object>(candidate: Candidate, days: Day[], routeFields: (day: Day) => Details) {
+  if (days.length !== candidate.snapshot.days.length) {
+    throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+  return days.map((day, index) => {
+    const { position, local_date, description } = candidate.snapshot.days[index]!;
+    return {
+      position,
+      local_date,
+      description,
+      ...routeFields(day),
+    };
+  });
+}
+
+function fullRouteFields({ lines, legs }: TripGeoDetail['days'][number]) {
+  return { lines, legs };
+}
 
 @Injectable()
 export class CatalogService {
@@ -245,51 +272,100 @@ export class CatalogService {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
 
-  async detail(id: string) {
+  private async readCurrent<T extends object>(id: string, read: (candidate: Candidate) => Promise<T | null>, context?: RouteContext) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const candidate = await this.travel.candidate(id);
-      if (!candidate) {
+      if (!candidate || (context && (candidate.publication_id !== context.publication_id
+        || !candidate.routes.some(route => route.route_id === context.route_id && route.route_revision_id === context.route_revision_id)))) {
         throw new BffProblem('NOT_FOUND');
       }
-      const geo = await this.geo.read(manifest(candidate));
-      const organizer = geo ? (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null : null;
+      let result: T | null = null;
+      let readIssue: BffProblem | undefined;
+      try {
+        result = await read(candidate);
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'DEPENDENCY_UNAVAILABLE') {
+          throw error;
+        }
+        readIssue = error;
+      }
       const current = (await this.travel.confirm([candidate])).get(id);
-      if (!current) {
+      if (!current || (context && current.publication_id !== context.publication_id)) {
         throw new BffProblem('NOT_FOUND');
       }
       if (!matches(candidate, current)) {
         continue;
       }
-      if (!geo) {
+      if (readIssue) {
+        throw readIssue;
+      }
+      if (!result) {
         throw new BffProblem('NOT_FOUND');
       }
-      const days = geo.days.map((day, index) => {
-        const stored = candidate.snapshot.days[index];
-        if (!stored) {
-          throw new BffProblem('DEPENDENCY_UNAVAILABLE');
-        }
-        return {
-          position: stored.position,
-          local_date: stored.local_date,
-          description: stored.description,
-          lines: day.lines,
-          legs: day.legs,
-        };
-      });
-      if (days.length !== candidate.snapshot.days.length) {
-        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
-      }
-      return {
-        ...fields(candidate, organizer),
-        equipment: candidate.snapshot.equipment ?? [],
-        start: geo.start,
-        route_count: geo.route_count,
-        total_distance_m: geo.total_distance_m,
-        days,
-        pois: geo.pois,
-      };
+      return result;
     }
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+
+  private async detailFields(candidate: Candidate, geo: Pick<TripGeoDetail, 'start' | 'route_count' | 'total_distance_m' | 'pois'>) {
+    const organizer = (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null;
+    return {
+      ...fields(candidate, organizer),
+      equipment: candidate.snapshot.equipment ?? [],
+      start: geo.start,
+      route_count: geo.route_count,
+      total_distance_m: geo.total_distance_m,
+      pois: geo.pois,
+    };
+  }
+
+  detail(id: string) {
+    return this.readCurrent(id, async (candidate) => {
+      const geo = await this.geo.read(manifest(candidate));
+      return geo && { ...await this.detailFields(candidate, geo), days: tripDays(candidate, geo.days, fullRouteFields) };
+    });
+  }
+
+  routeView(id: string) {
+    return this.readCurrent(id, async (candidate) => {
+      const geo = await this.geo.readRouteView(manifest(candidate));
+      if (!geo) {
+        return null;
+      }
+      const trip = await this.detailFields(candidate, geo);
+      if (geo.mode === 'complete') {
+        return { mode: geo.mode, trip: { ...trip, days: tripDays(candidate, geo.days, fullRouteFields) } };
+      }
+      const days = tripDays(candidate, geo.days, ({ route_id, route_revision_id, bounds, start, finish, overview }) => ({
+        route_id,
+        route_revision_id,
+        bounds,
+        start,
+        finish,
+        overview,
+      }));
+      return { mode: geo.mode, trip: { ...trip, days } };
+    });
+  }
+
+  private readPinnedRoute<T extends object>(id: string, context: RouteContext, read: (scope: GeoManifest) => Promise<T | null>) {
+    return this.readCurrent(id, async (candidate) => {
+      const data = await read(manifest(candidate));
+      return data && { ...data, ...context };
+    }, context);
+  }
+
+  routeScheme(id: string, context: RouteContext) {
+    return this.readPinnedRoute(id, context, scope => this.geo.readRouteScheme(scope, context.route_id, context.route_revision_id));
+  }
+
+  routeGeometry(id: string, context: RouteContext, request: GeometryRequest) {
+    return this.readPinnedRoute(id, context, scope => this.geo.readRouteGeometry(scope, context.route_id, context.route_revision_id, request));
+  }
+
+  routeTrack(id: string, context: RouteContext, trackId: string) {
+    return this.readPinnedRoute(id, context, scope => this.geo.readRouteTrack(scope, context.route_id, context.route_revision_id, trackId));
   }
 
   async favorite(userId: string, tripId: string) {

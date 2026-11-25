@@ -45,6 +45,8 @@ import {
   applicationTripIds,
   catalogInput,
   publishInput,
+  routeGeometryInput,
+  routeReadInput,
   unpublishInput,
 } from './publication-input.js';
 
@@ -226,6 +228,30 @@ export class PublicationController {
   async cover(@Param('tripId') tripId: string, @Param('coverId') coverId: string) {
     const image = await this.catalog.cover(travelUuid(tripId), travelUuid(coverId));
     return new StreamableFile(image.bytes, { type: image.content_type });
+  }
+
+  @Get('catalog/trips/:tripId/route-view')
+  routeView(@Param('tripId') tripId: string, @Query() query: unknown) {
+    fields(query, []);
+    return this.catalog.routeView(travelUuid(tripId));
+  }
+
+  @Get('catalog/trips/:tripId/routes/:routeId/scheme')
+  routeScheme(@Param('tripId') tripId: string, @Param('routeId') routeId: string, @Query() query: unknown) {
+    return this.catalog.routeScheme(travelUuid(tripId), { ...routeReadInput(query), route_id: travelUuid(routeId) });
+  }
+
+  @Get('catalog/trips/:tripId/routes/:routeId/geometry')
+  routeGeometry(@Param('tripId') tripId: string, @Param('routeId') routeId: string, @Query() query: unknown) {
+    const { context, request } = routeGeometryInput(query);
+    return this.catalog.routeGeometry(travelUuid(tripId), { ...context, route_id: travelUuid(routeId) }, request);
+  }
+
+  @Get('catalog/trips/:tripId/routes/:routeId/tracks/:trackId')
+  routeTrack(
+    @Param('tripId') tripId: string, @Param('routeId') routeId: string, @Param('trackId') trackId: string, @Query() query: unknown,
+  ) {
+    return this.catalog.routeTrack(travelUuid(tripId), { ...routeReadInput(query), route_id: travelUuid(routeId) }, travelUuid(trackId));
   }
 
   @Get('catalog/trips/:tripId')

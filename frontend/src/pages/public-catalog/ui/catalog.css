@@ -279,6 +279,14 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
 }
 .catalog-stage > .catalog-map .maplibregl-ctrl-top-right { top: 0; }
 .catalog-map .maplibregl-ctrl-top-right > .maplibregl-ctrl-group { margin: var(--catalog-gutter) var(--catalog-gutter) 0 0; }
+.catalog-map .maplibregl-ctrl-top-right > .route-map-tools { margin: var(--tk-space-2) var(--catalog-gutter) 0 0; }
+.catalog-map .route-map-tools:empty { display: none; }
+.catalog-map .catalog-fit-route {
+  inline-size: var(--tk-target);
+  block-size: var(--tk-target);
+  min-inline-size: 0;
+  background: var(--tk-surface);
+}
 .catalog-stage-detail { overflow: clip; }
 .catalog-stage-detail > .catalog-board { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
 .catalog-stage[data-card-motion] > .catalog-board { z-index: 2; visibility: visible; pointer-events: none; }

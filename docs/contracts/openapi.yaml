@@ -1450,6 +1450,117 @@ paths:
           $ref: '#/components/responses/TravelDraftNotFound'
         '503':
           $ref: '#/components/responses/TravelUnavailable'
+  /catalog/trips/{tripId}/route-view:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: getPublicTripRouteView
+      tags: [Travel publications]
+      summary: Получить полный снимок малого путешествия или обзор большого
+      description: Режим viewport содержит рамки и обзорную геометрию всех дней активной публикации.
+      security: []
+      responses:
+        '200':
+          description: Данные активной и доступной публикации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicTripRouteView'
+        '400':
+          $ref: '#/components/responses/TravelInvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicRouteNotFound'
+        '503':
+          $ref: '#/components/responses/TravelUnavailable'
+  /catalog/trips/{tripId}/routes/{routeId}/scheme:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RouteId'
+      - $ref: '#/components/parameters/CatalogPublicationId'
+      - $ref: '#/components/parameters/CatalogRouteRevisionId'
+    get:
+      operationId: getPublicTripRouteScheme
+      tags: [Travel publications]
+      summary: Получить упорядоченную схему опубликованного дня
+      description: Порядок, подписи и метрики привязаны к закреплённой ревизии. Точки и треки имеют исходные UUID.
+      security: []
+      responses:
+        '200':
+          description: Данные активной и доступной публикации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicTripRouteScheme'
+        '400':
+          $ref: '#/components/responses/TravelInvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicRouteNotFound'
+        '503':
+          $ref: '#/components/responses/TravelUnavailable'
+  /catalog/trips/{tripId}/routes/{routeId}/geometry:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RouteId'
+      - $ref: '#/components/parameters/CatalogPublicationId'
+      - $ref: '#/components/parameters/CatalogRouteRevisionId'
+      - name: bbox
+        in: query
+        required: true
+        description: Координаты WGS 84 через запятую в порядке west,south,east,north. West больше east при пересечении антимеридиана. Ширина и высота области положительны.
+        schema: {type: string}
+      - name: zoom
+        in: query
+        required: true
+        schema: {type: number, minimum: 0, maximum: 24}
+      - name: cursor
+        in: query
+        description: Значение next_cursor из предыдущей страницы запроса с теми же параметрами.
+        schema: {type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}
+    get:
+      operationId: getPublicTripRouteGeometry
+      tags: [Travel publications]
+      summary: Получить страницу видимой геометрии опубликованного дня
+      description: Результат содержит фактическое покрытие с запасом. Граница включена в выборку. Пустая область возвращает пустые массивы. Страницы одного покрытия связаны непрозрачным курсором.
+      security: []
+      responses:
+        '200':
+          description: Данные активной и доступной публикации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicTripRouteGeometry'
+        '400':
+          $ref: '#/components/responses/TravelInvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicRouteNotFound'
+        '503':
+          $ref: '#/components/responses/TravelUnavailable'
+  /catalog/trips/{tripId}/routes/{routeId}/tracks/{trackId}:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RouteId'
+      - $ref: '#/components/parameters/CatalogTrackId'
+      - $ref: '#/components/parameters/CatalogPublicationId'
+      - $ref: '#/components/parameters/CatalogRouteRevisionId'
+    get:
+      operationId: getPublicTripRouteTrack
+      tags: [Travel publications]
+      summary: Получить исходную геометрию выбранного опубликованного трека
+      description: Возвращает исходную последовательность вершин закреплённой ревизии по UUID трека.
+      security: []
+      responses:
+        '200':
+          description: Данные активной и доступной публикации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicTripRouteTrack'
+        '400':
+          $ref: '#/components/responses/TravelInvalidRequest'
+        '404':
+          $ref: '#/components/responses/PublicRouteNotFound'
+        '503':
+          $ref: '#/components/responses/TravelUnavailable'
   /catalog/trips/{tripId}/covers/{coverId}:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -2069,6 +2180,23 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Uuid'
+    CatalogTrackId:
+      name: trackId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
+    CatalogPublicationId:
+      name: publication_id
+      in: query
+      required: true
+      description: UUID активной публикации из route-view.
+      schema: {$ref: '#/components/schemas/Uuid'}
+    CatalogRouteRevisionId:
+      name: route_revision_id
+      in: query
+      required: true
+      description: UUID закреплённой ревизии выбранного дня из route-view.
+      schema: {$ref: '#/components/schemas/Uuid'}
     PoiId:
       name: poiId
       in: path
@@ -2379,6 +2507,17 @@ components:
                 properties:
                   status: {const: 404}
                   code: {const: NOT_FOUND}
+    PublicRouteNotFound:
+      description: Публичный маршрут недоступен, идентификатор отсутствует или публикация либо ревизия больше не действуют.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 404}
+                  code: {const: NOT_FOUND}
     EquipmentWriteConflict:
       description: Ключ повторного запроса уже использован с другим содержимым или личная вещь с этим названием имеет другие свойства.
       content:
@@ -2476,7 +2615,7 @@ components:
                   status: {const: 422}
                   code: {const: INVALID_TRIP_DATES}
     TravelUnavailable:
-      description: Обязательная зависимость Travel или Identity недоступна.
+      description: Обязательная зависимость Travel, Geo или Identity недоступна.
       content:
         application/problem+json:
           schema:
@@ -3735,10 +3874,9 @@ components:
         start:
           $ref: '#/components/schemas/LonLat'
           description: Первая точка разрешённой закреплённой Geo-ревизии первого дня.
-    PublicTrip:
+    PublicTripFields:
       type: object
-      additionalProperties: false
-      required: [admission_mode, confirmed_participants, trip_id, publication_id, organizer, title, description, start_date, end_date, difficulty, free_capacity, trip_type, day_count, applications_open, lifecycle, start, days, pois, route_count, total_distance_m]
+      required: [admission_mode, confirmed_participants, trip_id, publication_id, organizer, title, description, start_date, end_date, difficulty, free_capacity, trip_type, day_count, applications_open, lifecycle, start, pois, route_count, total_distance_m]
       properties:
         route_count: {type: integer, minimum: 0}
         total_distance_m: {type: number, minimum: 0, description: Сумма длин маршрутов всех дней по закреплённым ревизиям Geo в метрах.}
@@ -3763,14 +3901,133 @@ components:
         lifecycle: {enum: [planned, in_progress, completed, cancelled]}
         description: {type: string}
         start: {$ref: '#/components/schemas/LonLat'}
-        days:
-          type: array
-          items:
-            $ref: '#/components/schemas/PublicDay'
         pois:
           type: array
           items:
             $ref: '#/components/schemas/PublicPoi'
+    PublicTrip:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicTripFields'
+        - required: [days]
+          properties:
+            days: {type: array, items: {$ref: '#/components/schemas/PublicDay'}}
+    PublicTripRouteOverview:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicTripFields'
+        - required: [days]
+          properties:
+            days: {type: array, items: {$ref: '#/components/schemas/PublicRouteOverviewDay'}}
+    PublicTripRouteView:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [mode, trip]
+          properties:
+            mode: {type: string, const: complete}
+            trip: {$ref: '#/components/schemas/PublicTrip'}
+        - type: object
+          additionalProperties: false
+          required: [mode, trip]
+          properties:
+            mode: {type: string, const: viewport}
+            trip: {$ref: '#/components/schemas/PublicTripRouteOverview'}
+    PublicRouteBounds:
+      type: array
+      description: Рамка WGS 84 в порядке west, south, east, north. West больше east при пересечении антимеридиана.
+      prefixItems:
+        - {type: number, minimum: -180, maximum: 180}
+        - {type: number, minimum: -90, maximum: 90}
+        - {type: number, minimum: -180, maximum: 180}
+        - {type: number, minimum: -90, maximum: 90}
+      minItems: 4
+      items: false
+    PublicRouteOverviewDay:
+      type: object
+      additionalProperties: false
+      required: [position, local_date, description, route_id, route_revision_id, bounds, start, finish, overview]
+      properties:
+        position: {type: integer, minimum: 1}
+        local_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        description: {$ref: '#/components/schemas/TripText'}
+        route_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        bounds: {$ref: '#/components/schemas/PublicRouteBounds'}
+        start: {$ref: '#/components/schemas/Position'}
+        finish: {$ref: '#/components/schemas/Position'}
+        overview: {type: array, minItems: 1, items: {$ref: '#/components/schemas/LineString'}}
+    PublicRouteReadContext:
+      type: object
+      required: [publication_id, route_id, route_revision_id]
+      properties:
+        publication_id: {$ref: '#/components/schemas/Uuid'}
+        route_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+    PublicRoutePoint:
+      type: object
+      additionalProperties: false
+      required: [point_id, position, name]
+      properties:
+        point_id: {$ref: '#/components/schemas/Uuid'}
+        position: {$ref: '#/components/schemas/Position'}
+        name: {type: [string, 'null']}
+    PublicRouteSchemeTrack:
+      type: object
+      additionalProperties: false
+      required: [track_id, start_point_id, end_point_id, name, distance_m, transport_mode, bounds]
+      properties:
+        track_id: {$ref: '#/components/schemas/Uuid'}
+        start_point_id: {$ref: '#/components/schemas/Uuid'}
+        end_point_id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: [string, 'null']}
+        distance_m: {type: number, minimum: 0}
+        transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
+        bounds: {$ref: '#/components/schemas/PublicRouteBounds'}
+    PublicRouteTrackGeometry:
+      type: object
+      required: [track_id, geometry, transport_mode, distance_m]
+      properties:
+        track_id: {$ref: '#/components/schemas/Uuid'}
+        geometry: {$ref: '#/components/schemas/LineString'}
+        transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
+        distance_m: {type: number, minimum: 0}
+    PublicRouteTrackFragment:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicRouteTrackGeometry'
+        - required: [part]
+          properties:
+            part: {type: integer, minimum: 0, description: Номер фрагмента исходного трека в данном покрытии.}
+    PublicTripRouteScheme:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicRouteReadContext'
+        - required: [points, tracks]
+          properties:
+            points: {type: array, items: {$ref: '#/components/schemas/PublicRoutePoint'}}
+            tracks: {type: array, items: {$ref: '#/components/schemas/PublicRouteSchemeTrack'}}
+    PublicTripRouteGeometry:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicRouteReadContext'
+        - required: [coverage, points, tracks, next_cursor]
+          properties:
+            coverage: {$ref: '#/components/schemas/PublicRouteBounds'}
+            points: {type: array, items: {$ref: '#/components/schemas/PublicRoutePoint'}}
+            tracks: {type: array, items: {$ref: '#/components/schemas/PublicRouteTrackFragment'}}
+            next_cursor: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}
+    PublicTripRouteTrack:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicRouteReadContext'
+        - $ref: '#/components/schemas/PublicRouteTrackGeometry'
     PublicDay:
       type: object
       additionalProperties: false

@@ -14,6 +14,7 @@ import {
   SocialDatabase,
 } from '../src/social/profile-social.js';
 import { ProfileTrips } from '../src/travel/profile-trips.js';
+import { PublicCatalog } from '../src/travel/public-catalog.js';
 import { recordLifecycle } from '../src/travel/trip-lifecycle.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
 import { TripApplications } from '../src/travel/trip-applications.js';
@@ -56,6 +57,8 @@ type Page = { items: { trip_id: string; title: string; distance_m?: number; star
 const contractTrip = '/trips/{tripId}';
 const publicPath = '/catalog/trips';
 const publicCoverPath = publicPath + '/{tripId}/covers/{coverId}';
+const routeViewPath = publicPath + '/{tripId}/route-view';
+const publicRoutePath = publicPath + '/{tripId}/routes/{routeId}';
 const optionsPath = '/catalog/filter-options';
 const applicationPath = contractTrip + '/applications';
 const participationPath = '/catalog/participation';
@@ -66,6 +69,16 @@ const invitationPath = '/trip-invitations/{invitationId}';
 const acceptInvitationPath = invitationPath + '/participation';
 
 type OwnerInvitation = { viewer_id: string; invitation_id: string | null; can_create: boolean };
+
+function routeReadPaths(card: string, route: Route, publicationId: string) {
+  const base = `${card}/routes/${route.route_id}`;
+  const context = `publication_id=${publicationId}&route_revision_id=${route.route_revision_id}`;
+  return {
+    scheme: `${base}/scheme?${context}`,
+    geometry: `${base}/geometry?${context}&bbox=84.941,56.479,84.944,56.481&zoom=16.5`,
+    exact: `${base}/tracks/${route.tracks[0]!.track_id}?${context}`,
+  };
+}
 
 function manifest(draft: Trip, route: Route, poiIds: string[] = []) {
   const day = draft.days[0]!;
@@ -466,6 +479,196 @@ describe('GIS-06 through the BFF', () => {
     filters.delete('radius_km');
     filters.set('trip_type', 'car');
     expect((await json<Page>(await send('GET', `${publicPath}?${filters}`), 200)).items).toHaveLength(0);
+  }, 30_000);
+
+  it('serves a complete small route and extracts exact tracks only from the active publication', async () => {
+    const { draft, path, card, route } = await prepareTrip();
+    const first = await publish(path, manifest(draft, route));
+    const original = routeReadPaths(card, route, first.publication_id!);
+    const view = await send('GET', card + '/route-view');
+    expect(view.headers.get('cache-control')).toBe('no-store');
+    expect(await json(view, 200)).toEqual({ mode: 'complete', trip: await json(await send('GET', card), 200) });
+
+    const active = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    const replaced = await json<Route>(await send('PUT', routePath(active), owner, draftBody([positions[0], positions[3]], ['foot'], route.route_revision_id)), 200);
+    const exact = await send('GET', original.exact);
+    expect(exact.headers.get('cache-control')).toBe('no-store');
+    expect(await json(exact, 200)).toEqual({
+      publication_id: first.publication_id,
+      route_revision_id: route.route_revision_id,
+      route_id: route.route_id,
+      track_id: route.tracks[0]!.track_id,
+      geometry: route.tracks[0]!.geometry,
+      distance_m: route.tracks[0]!.distance_m,
+      transport_mode: route.tracks[0]!.transport_mode,
+    });
+    const next = await publish(path, manifest(active, replaced));
+    for (const endpoint of Object.values(original)) {
+      expect(await json(await send('GET', endpoint), 404)).toMatchObject({ code: 'NOT_FOUND' });
+      expect(await json(await send('GET', endpoint.replace(first.publication_id!, next.publication_id!)), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    }
+    const latest = routeReadPaths(card, replaced, next.publication_id!);
+    expect(await json(await send('GET', latest.exact), 200)).toMatchObject({ publication_id: next.publication_id, geometry: replaced.tracks[0]!.geometry });
+    expect(await json(await send('GET', latest.exact.replace(replaced.tracks[0]!.track_id, randomUUID())), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    const travel = server.app.get(PublicCatalog);
+    const confirm = travel.confirm.bind(travel);
+    const racing = vi.spyOn(travel, 'confirm').mockImplementation(async (candidates) => {
+      const result = await confirm(candidates);
+      for (const row of result.values()) {
+        row.access_generation = String(BigInt(row.access_generation) + 1n);
+      }
+      return result;
+    });
+    try {
+      expect(await json(await send('GET', latest.geometry), 503)).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(racing).toHaveBeenCalledTimes(2);
+    }
+    finally {
+      racing.mockRestore();
+    }
+    expect((await send('GET', latest.geometry)).status).toBe(200);
+  }, 20_000);
+
+  it('rechecks Travel when a concurrent publication change releases the hold before Geo reads', async () => {
+    const { draft, path, card, route } = await prepareTrip();
+    await publish(path, manifest(draft, route));
+    const active = await json<Draft>(await send('GET', path + '/draft', owner), 200);
+    const replacement = await json<Route>(await send('PUT', routePath(active), owner, draftBody(
+      [positions[0], positions[3]], ['foot'], route.route_revision_id,
+    )), 200);
+    const geo = server.app.get(GeoPublicationService);
+    const view = geo.readRouteView.bind(geo);
+    let updated: Operation | undefined;
+    const republish = vi.spyOn(geo, 'readRouteView').mockImplementationOnce(async (scope) => {
+      updated = await publish(path, manifest(active, replacement));
+      await geo.release(scope.operationId, draft.trip_id);
+      return view(scope);
+    });
+    try {
+      const response = await json<{ trip: Card }>(await send('GET', card + '/route-view'), 200);
+      expect(updated?.publication_id).toBeTruthy();
+      expect(response.trip.publication_id).toBe(updated?.publication_id);
+      expect(republish).toHaveBeenCalledTimes(2);
+    }
+    finally {
+      republish.mockRestore();
+    }
+
+    const published = await json<Draft>(await send('GET', path + '/draft', owner), 200);
+    const { geometry } = routeReadPaths(card, replacement, updated!.publication_id!);
+    const packet = geo.readRouteGeometry.bind(geo);
+    const withdraw = vi.spyOn(geo, 'readRouteGeometry').mockImplementationOnce(async (scope, ...args) => {
+      await json(await send('POST', path + '/unpublish', owner, {
+        trip_revision_id: published.trip_revision_id,
+        publication_id: updated!.publication_id,
+      }), 200);
+      await geo.release(scope.operationId, draft.trip_id);
+      return packet(scope, ...args);
+    });
+    try {
+      expect(await json(await send('GET', geometry), 404)).toMatchObject({ code: 'NOT_FOUND' });
+      expect(withdraw).toHaveBeenCalledTimes(1);
+    }
+    finally {
+      withdraw.mockRestore();
+    }
+  }, 30_000);
+
+  it('rechecks a restricted second day before serving any geometry from a large publication', async () => {
+    const linked = await createPoi(owner, 'global');
+    const linkedVersion = await approve(linked);
+    const { draft, path, card, route } = await prepareTrip();
+    expect((await send('PUT', `${path}/pois/${linked.poi_id}`, owner)).status).toBe(204);
+    const withSecondDay = await json<Draft>(await send('POST', `${path}/days`, owner, {
+      trip_revision_id: draft.trip_revision_id,
+      local_date: '2026-12-02',
+      description: 'Обратный путь',
+    }), 201);
+    const configured = await json<Draft>(await send('PUT', `/days/${withSecondDay.days[1]!.day_id}/route`, owner, { trip_revision_id: withSecondDay.trip_revision_id }), 200);
+    const secondBody = draftBody([positions[0], positions[2]], ['foot']);
+    const secondRoute = await json<Route>(await send('PUT', `/routes/${configured.days[1]!.route_id}`, owner, {
+      ...secondBody,
+      points: [{ position: positions[0], poi_id: linked.poi_id }, secondBody.points[1]],
+    }), 200);
+    const bigPoints = Array.from({ length: 501 }, (_, index) => ({ lat: 56.48, lon: (8494000 + index) / 100000 }));
+    const firstRoute = await json<Route>(await send('PUT', routePath(draft), owner, {
+      ...draftBody(bigPoints, Array.from({ length: 500 }, () => 'foot'), route.route_revision_id),
+      points: bigPoints.map((position, index) => index === 0 ? { position, name: 'Начало первого дня' } : { position }),
+    }), 200);
+    const published = await publish(path, {
+      ...manifest(configured, firstRoute),
+      routes: [firstRoute, secondRoute].map((dayRoute, index) => ({
+        day_id: configured.days[index]!.day_id,
+        route_id: dayRoute.route_id,
+        route_revision_id: dayRoute.route_revision_id,
+      })),
+    });
+    const view = card + '/route-view';
+    const { scheme, geometry, exact } = routeReadPaths(card, firstRoute, published.publication_id!);
+    expect(await json(await send('GET', view), 200)).toMatchObject({
+      mode: 'viewport',
+      trip: {
+        publication_id: published.publication_id,
+        days: [firstRoute, secondRoute].map((dayRoute, index) => ({
+          route_id: dayRoute.route_id,
+          route_revision_id: dayRoute.route_revision_id,
+          position: index + 1,
+          start: [positions[0].lon, positions[0].lat],
+          overview: expect.arrayContaining([expect.objectContaining({ type: 'LineString' })]),
+        })),
+      },
+    });
+    const pinned = { publication_id: published.publication_id, route_id: firstRoute.route_id, route_revision_id: firstRoute.route_revision_id };
+    expect(await json(await send('GET', scheme), 200)).toMatchObject({
+      ...pinned,
+      points: expect.arrayContaining([{ point_id: firstRoute.points[0]!.point_id, name: 'Начало первого дня', position: [84.94, 56.48] }]),
+      tracks: expect.arrayContaining([expect.objectContaining({ track_id: firstRoute.tracks[0]!.track_id, start_point_id: firstRoute.points[0]!.point_id })]),
+    });
+    const visible = await send('GET', geometry);
+    expect(visible.headers.get('cache-control')).toBe('no-store');
+    type ViewportPage = { tracks: unknown[]; coverage: number[]; next_cursor: string | null };
+    const page = await json<ViewportPage>(visible, 200);
+    const pages = [page];
+    const geometryReads = [geometry];
+    let cursor = page.next_cursor;
+    expect(cursor).not.toBeNull();
+    while (cursor) {
+      expect(pages.length).toBeLessThan(10);
+      const next = geometry + '&cursor=' + cursor;
+      geometryReads.push(next);
+      const packet = await json<ViewportPage>(await send('GET', next), 200);
+      pages.push(packet);
+      cursor = packet.next_cursor;
+    }
+    for (const [index, packet] of pages.entries()) {
+      expect(packet).toMatchObject({ ...pinned, coverage: page.coverage });
+      expect(Buffer.byteLength(JSON.stringify(packet))).toBeLessThanOrEqual(32 * 1024);
+      expect(await json(await send('GET', geometryReads[index]!), 200)).toEqual(packet);
+    }
+    const visibleTracks = pages.flatMap(packet => packet.tracks);
+    expect(visibleTracks.length).toBeGreaterThan(0);
+    expect(visibleTracks.length).toBeLessThan(firstRoute.tracks.length);
+    const inBounds = (bounds: string) => geometry.replace(/bbox=[^&]+/, `bbox=${bounds}`);
+    expect(await json(await send('GET', inBounds('179,56.47,-179,56.49')), 200)).toMatchObject({
+      ...pinned,
+      points: [],
+      tracks: [],
+      next_cursor: null,
+    });
+    const mismatchedCursor = geometryReads[1]!.replace('zoom=16.5', 'zoom=17');
+    for (const invalid of [inBounds('180,56.47,-180,56.49'), inBounds('84,56,85,56'), inBounds('84,56,85,Infinity'), geometry + '&zoom=16', geometry + '&cursor=!', mismatchedCursor]) {
+      expect(await json(await send('GET', invalid), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    }
+    expect((await send('GET', exact)).status).toBe(200);
+    await json(await send('PATCH', `/pois/${linked.poi_id}/visibility`, owner, {
+      poi_revision_id: linkedVersion.poi_revision_id,
+      visibility: 'private',
+    }), 200);
+    for (const endpoint of [view, scheme, exact, ...geometryReads]) {
+      const denied = await send('GET', endpoint, owner);
+      expect(denied.headers.get('cache-control')).toBe('no-store');
+      expect(await json(denied, 404)).toMatchObject({ code: 'NOT_FOUND' });
+    }
   }, 30_000);
 
   it('publishes the cover and packing list together and keeps their draft changes private', async () => {
@@ -1041,6 +1244,13 @@ describe('GIS-06 through the BFF', () => {
     const terminal = await publish(path, request);
     const active = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
     const remove = { trip_revision_id: active.trip_revision_id, publication_id: active.publication_id };
+    const { scheme, geometry, exact } = routeReadPaths(card, route, terminal.publication_id!);
+    const routeReads = [
+      { target: card + '/route-view', spec: routeViewPath, bad: card + '/route-view?route_id=1' },
+      { target: scheme, spec: publicRoutePath + '/scheme', bad: scheme.replace(route.route_revision_id, 'bad') },
+      { target: geometry, spec: publicRoutePath + '/geometry', bad: geometry.replace('zoom=16.5', 'zoom=25') },
+      { target: exact, spec: publicRoutePath + '/tracks/{trackId}', bad: exact.replace(route.tracks[0]!.track_id, 'bad') },
+    ];
     const ops: { method: Method; target: string; spec: string; body?: object; bad: string; guest?: boolean }[] = [
       {
         method: 'GET',
@@ -1083,6 +1293,7 @@ describe('GIS-06 through the BFF', () => {
         bad: publicPath + '/bad',
         guest: true,
       },
+      ...routeReads.map(probe => ({ ...probe, method: 'GET' as const, guest: true })),
       {
         method: 'GET',
         target: `${path}/publication-operations/${terminal.operation_id}`,
@@ -1128,6 +1339,9 @@ describe('GIS-06 through the BFF', () => {
       await problem(await send('POST', path + '/' + action, owner, { ...command, trip_revision_id: randomUUID() }, { key: idem }),
         'POST', contractTrip + '/' + action, 409, 'IDEMPOTENCY_KEY_REUSED');
       current = response;
+    }
+    for (const { target, spec } of routeReads) {
+      await problem(await send('GET', target), 'GET', spec, 404, 'NOT_FOUND');
     }
     const invitations = new Set(declaredErrors('Travel invitations'));
     expect([...seen].filter(error => !invitations.has(error)).sort()).toEqual([

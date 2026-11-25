@@ -21,11 +21,33 @@ import type {
   OwnedRouteSet,
   OwnedRouteSummary,
 } from './publication-store.js';
+import {
+  geometryPage,
+  routeCoverage,
+} from './viewport-geometry.js';
+import type { RouteBounds } from './viewport-geometry.js';
+import {
+  exactRouteTrack,
+  needsViewport,
+  overviewDays,
+  routeScheme,
+  routeViewportRows,
+} from './viewport-store.js';
 
 export type { GeoManifest } from './publication-store.js';
 
+interface GeometryRequest {
+  bbox: RouteBounds;
+  zoom: number;
+  cursor?: string;
+}
+
+const maximumGeometryPages = 64;
+
 @Injectable()
 export class GeoPublicationService {
+  private readonly geometryPages = new Map<string, ReturnType<typeof geometryPage>>();
+
   constructor(@Inject(GeoDatabase) private readonly database: GeoDatabase) {}
 
   countMappedTrips(routes: { route_id: string; trip_id: string }[]) {
@@ -106,6 +128,76 @@ export class GeoPublicationService {
       const pois = await selectedPois(client, manifest, false);
       return { ...summary, days, pois };
     });
+  }
+
+  async readRouteView(manifest: GeoManifest) {
+    return this.snapshot(async (client) => {
+      const [summary] = await heldSummaries(client, [manifest]);
+      if (!summary) {
+        return null;
+      }
+      const pois = await selectedPois(client, manifest, false);
+      if (await needsViewport(client, manifest.operationId)) {
+        return {
+          ...summary,
+          mode: 'viewport' as const,
+          days: await overviewDays(client, manifest),
+          pois,
+        };
+      }
+      return {
+        ...summary,
+        mode: 'complete' as const,
+        days: await publicDays(client, manifest),
+        pois,
+      };
+    });
+  }
+
+  private async readPinnedRoute<T extends object>(
+    manifest: GeoManifest, routeId: string, revisionId: string, read: (client: PoolClient) => Promise<T | null>,
+  ) {
+    if (!manifest.routes.some(route => route.route_id === routeId && route.route_revision_id === revisionId)) {
+      return null;
+    }
+    return this.snapshot(async (client) => {
+      const [summary] = await heldSummaries(client, [manifest]);
+      if (!summary) {
+        return null;
+      }
+      const result = await read(client);
+      return result && { ...result, route_id: routeId, route_revision_id: revisionId };
+    });
+  }
+
+  readRouteScheme(manifest: GeoManifest, routeId: string, revisionId: string) {
+    return this.readPinnedRoute(manifest, routeId, revisionId, client => routeScheme(client, manifest.operationId, routeId));
+  }
+
+  readRouteGeometry(manifest: GeoManifest, routeId: string, revisionId: string, { bbox, zoom, cursor }: GeometryRequest) {
+    return this.readPinnedRoute(manifest, routeId, revisionId, async (client) => {
+      const coverage = routeCoverage(bbox);
+      const context = [manifest.operationId, routeId, revisionId, String(zoom)];
+      const key = JSON.stringify([coverage, context, cursor]);
+      const cached = this.geometryPages.get(key);
+      if (cached) {
+        this.geometryPages.delete(key);
+        this.geometryPages.set(key, cached);
+        return cached;
+      }
+      const { points, tracks } = await routeViewportRows(client, manifest.operationId, routeId, coverage);
+      const page = geometryPage(coverage, points, tracks, context, cursor);
+      this.geometryPages.set(key, page);
+      if (this.geometryPages.size > maximumGeometryPages) {
+        const oldest = this.geometryPages.keys().next().value!;
+        this.geometryPages.delete(oldest);
+      }
+      return page;
+    });
+  }
+
+  readRouteTrack(manifest: GeoManifest, routeId: string, revisionId: string, trackId: string) {
+    return this.readPinnedRoute(manifest, routeId, revisionId, client => exactRouteTrack(client, manifest.operationId, routeId, trackId));
   }
 
   async readOwnedSummaries(userId: string, trips: OwnedRouteSet[]) {

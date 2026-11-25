@@ -2,6 +2,7 @@
 import {
   TripCard,
   useTripRoute,
+  useTripViewport,
 } from '@fsd/entities/public-trip';
 import { TripFavoriteButton } from '@fsd/features/trip-favorite';
 import {
@@ -9,9 +10,13 @@ import {
   TripParticipationAction,
 } from '@fsd/features/trip-participation';
 import { RouteMap } from '@fsd/shared/map';
-import type { MapSelection } from '@fsd/shared/map';
+import type {
+  MapSelection,
+  MapViewport,
+} from '@fsd/shared/map';
 import { workspaceMemberKey } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiScrollPagination,
   UiSegmented,
@@ -30,7 +35,7 @@ const { t } = useI18n();
 const route = useRoute();
 const config = useRuntimeConfig().public;
 const {
-  expandedId, expandedTrip, catalogVisited, filters, screens, showNearbyNotice, filterKey, detail,
+  expandedId, expandedTrip, routeView, detailStatus, routeReadFailed, retryDetail, catalogVisited, filters, screens, showNearbyNotice, filterKey, detail,
   results, listLoading, refresh, pending, status, loadingNext, nextError, more,
 } = props.catalog;
 const { mobile, mode, routeMap, dayNumber, open: openScreen, back } = screens;
@@ -57,17 +62,43 @@ function afterLeave() {
   detailLeaving.value = false;
   void restore();
 }
-const { day, segment, points: routePoints, tracks, pois, selection, focus: routeFocus, select } = useTripRoute(expandedTrip);
+const viewportTrip = computed(() => routeView.value?.mode === 'viewport' ? routeView.value.trip : null);
+const legacy = useTripRoute(expandedTrip);
+const { day, segment, pois } = legacy;
+const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
+const sessionKey = computed(() => member.value?.id);
+const detailUnavailable = computed(() => Boolean(detailStatus.value && detailStatus.value !== 200));
+const routeScreen = computed(() => routeMap.value && !detailUnavailable.value);
+const viewport = useTripViewport({
+  trip: viewportTrip,
+  day,
+  segment,
+  mapVisible: computed(() => !mobile.value || routeScreen.value),
+  schemeVisible: computed(() => !routeScreen.value),
+  fail: routeReadFailed,
+  sessionKey,
+});
+const routePoints = computed(() => viewportTrip.value ? viewport.points.value : legacy.points.value);
+const tracks = computed(() => viewportTrip.value ? viewport.tracks.value : legacy.tracks.value);
+const hasGeometry = computed(() => viewportTrip.value ? viewport.hasGeometry.value : tracks.value.length > 0);
+const selection = computed(() => viewportTrip.value ? viewport.selection.value : legacy.selection.value);
+const routeFocus = computed(() => viewportTrip.value ? viewport.focus.value : legacy.focus.value);
+const schemeSegment = computed({
+  get: () => segment.value,
+  set: id => viewport.selectFromScheme(id),
+});
 const mapRouteFocus = computed(() => {
   const target = routeFocus.value;
   return routeMap.value && target ? { ...target } : target;
 });
-const detailUnavailable = computed(() => Boolean(detail.status.value && detail.status.value !== 200));
-const routeScreen = computed(() => routeMap.value && !detailUnavailable.value);
 const displayedDay = computed(() => {
   const days = expandedTrip.value?.days;
   return days?.find(item => item.position === dayNumber.value) ?? days?.[0];
 });
+watch([() => expandedTrip.value?.publication_id, sessionKey], () => {
+  day.value = routeScreen.value ? displayedDay.value?.position ?? 0 : 0;
+  segment.value = '';
+}, { flush: 'sync' });
 watch([routeMap, displayedDay, () => expandedTrip.value?.publication_id], () => {
   if (routeMap.value && displayedDay.value) {
     if (day.value !== displayedDay.value.position || selection.value?.kind === 'poi') {
@@ -102,10 +133,9 @@ watch([routeTitle, mapReady, mapElement], ([button, ready, element], _previous, 
   measure();
   onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
-const preview = computed(() => detail.pending.value && !detail.status.value
+const preview = computed(() => detail.pending.value && !detailStatus.value
   ? results.value?.items.find(item => item.trip_id === expandedId.value)
   : undefined);
-const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const { viewer, checked, saved, owned, changeFavorite } = provideTripParticipation(
   () => expandedId.value ? (expandedTrip.value ? [expandedTrip.value.trip_id] : []) : results.value?.items.map(item => item.trip_id) ?? [],
   () => {
@@ -127,7 +157,7 @@ watch(expandedId, (id, previous) => {
     selected.value = id;
   }
 });
-watch(() => detail.status.value, (code) => {
+watch(detailStatus, (code) => {
   if (code && [403, 404, 410].includes(code)) {
     if (selected.value === expandedId.value) {
       selected.value = '';
@@ -168,7 +198,8 @@ const mapFlight = computed(() => {
     return null;
   }
   const trip = expandedTrip.value ?? preview.value;
-  const position = routeScreen.value ? routePoints.value[0]?.position ?? trip?.start : trip?.start;
+  const start = displayedDay.value && 'route_id' in displayedDay.value ? displayedDay.value.start : undefined;
+  const position = routeScreen.value ? (start ? { lon: start[0], lat: start[1] } : routePoints.value[0]?.position ?? trip?.start) : trip?.start;
   const marker = trip && position ? { id: trip.trip_id, label: trip.title, position } : undefined;
   const id = routeScreen.value ? expandedId.value + ':day:' + routeDay.value : expandedId.value;
   return {
@@ -181,6 +212,16 @@ const mapFlight = computed(() => {
   };
 });
 const mapSelection = computed<MapSelection | null>(() => expandedId.value ? selection.value : current.value ? { kind: 'point', id: current.value.trip_id } : null);
+const mapRouteKey = computed(() => expandedId.value ? expandedId.value + ':' + (expandedTrip.value?.publication_id ?? '') + ':' + day.value : filterKey.value);
+function observeViewport(frame: MapViewport, key?: string) {
+  if (key === mapRouteKey.value) {
+    viewport.observe(frame);
+  }
+}
+function resetRouteCamera(fitRoute: () => void) {
+  viewport.showOverview();
+  fitRoute();
+}
 function selectMapItem(item: MapSelection) {
   if (!expandedId.value && mobile.value) {
     selected.value = item.id;
@@ -191,7 +232,12 @@ function selectMapItem(item: MapSelection) {
     selectMarker(item.id);
   }
   else if (item.kind !== 'point' || item.id !== expandedId.value) {
-    select(item);
+    if (viewportTrip.value) {
+      viewport.select(item);
+    }
+    else {
+      legacy.select(item);
+    }
   }
 }
 function selectMarker(id: string) {
@@ -316,13 +362,19 @@ async function focusMarker(id: string) {
       :class="{ 'catalog-expanded-map': !!expandedId || detailLeaving }"
     >
       <RouteMap
+        :bounds="viewport.bounds.value"
         cluster-points
         :focus="expandedId ? mapRouteFocus : focus"
+        :keep-camera="viewport.keepCamera.value"
+        :layered-points="!!viewportTrip"
         :loading-view="expandedId ? 'surface' : 'mosaic'"
         :points="expandedId ? routePoints : points"
         :pois="routeScreen ? [] : pois"
-        :route-key="expandedId ? expandedId + ':' + (expandedTrip?.publication_id ?? '') + ':' + day : filterKey"
+        :report-viewport="!!viewportTrip && mapVisible"
+        :route-key="mapRouteKey"
+        :selected-track="viewport.selectedTrack.value"
         :selection="mapSelection"
+        :style="routeBottomInset === undefined ? undefined : { '--route-fit-bottom': routeBottomInset + 22 + 'px' }"
         :style-url="config.routeMapStyle"
         :tracks="tracks"
         :trip-flight="mapFlight"
@@ -330,7 +382,20 @@ async function focusMarker(id: string) {
         :unavailable-text="t(expandedId ? 'catalog.detailMapUnavailable' : 'catalog.mapUnavailable')"
         @ready="mapReady = true"
         @select="selectMapItem"
-      />
+        @viewport="observeViewport"
+      >
+        <template #tools="{ fitRoute, ready }">
+          <button
+            v-if="viewportTrip && ready && viewport.bounds.value"
+            :aria-label="t('catalog.fitRoute')"
+            class="tk-button tk-icon-button catalog-fit-route"
+            data-map-overlay
+            :title="t('catalog.fitRoute')"
+            type="button"
+            @click="resetRouteCamera(fitRoute)"
+          ><UiIcon name="fit" /></button>
+        </template>
+      </RouteMap>
       <p v-if="mobile && !expandedId && mapReady && listLoading" class="catalog-map-results-loading" role="status">{{ t('catalog.loading') }}</p>
     </div>
     <nav
@@ -364,7 +429,7 @@ async function focusMarker(id: string) {
         class="tk-sr-only"
         role="status"
       >{{ t('catalog.loadingTrip') }}</span>
-      <p v-if="expandedTrip && !tracks.length" class="catalog-route-empty" role="status">{{ t('catalog.noRouteGeometry') }}</p>
+      <p v-if="expandedTrip && !hasGeometry" class="catalog-route-empty" role="status">{{ t('catalog.noRouteGeometry') }}</p>
       <button
         ref="routeTitle"
         :aria-describedby="!expandedTrip ? routePendingDescription : undefined"
@@ -389,17 +454,18 @@ async function focusMarker(id: string) {
         v-if="expandedId && !routeScreen"
         :key="expandedId"
         v-model:day="day"
-        v-model:segment="segment"
+        v-model:segment="schemeSegment"
         :favorite="personalActionsReady(expandedId) && !owned.has(expandedId) ? saved.has(expandedId) : undefined"
         :mobile="mobile"
         :own="personalActionsReady(expandedId) && owned.has(expandedId)"
         :pending="detail.pending.value"
         :preview="preview"
-        :status="detail.status.value"
+        :scheme="viewport.scheme.value"
+        :status="detailStatus"
         :trip="expandedTrip"
         @close="closeDetail"
         @favorite="changeFavorite(expandedId, $event)"
-        @retry="detail.refresh"
+        @retry="retryDetail"
         @show-map="showRoute(expandedId)"
       />
     </Transition>

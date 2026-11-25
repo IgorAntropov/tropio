@@ -1,9 +1,7 @@
-import type {
-  PublicTrip,
-  PublicTripPage,
-} from '@fsd/shared/api';
+import type { PublicTripPage } from '@fsd/shared/api';
 import {
   isResourceId,
+  publicRouteApi,
   readFailureStatus,
 } from '@fsd/shared/api';
 import {
@@ -15,15 +13,6 @@ import { useCatalogPages } from './use-catalog-pages';
 import { useCatalogScreens } from './use-catalog-screens';
 import { usePublicResource } from './use-public-resource';
 
-function readTrip(id: string, signal: AbortSignal) {
-  return $fetch<PublicTrip>('/api/v1/catalog/trips/' + encodeURIComponent(id), {
-    signal,
-    cache: 'no-store',
-    credentials: 'omit',
-    retry: 0,
-  });
-}
-
 export function useCatalogData() {
   const route = useRoute();
   const expandedId = computed(() => typeof route.params.tripId === 'string' ? route.params.tripId.toLowerCase() : '');
@@ -34,7 +23,14 @@ export function useCatalogData() {
   const screens = useCatalogScreens(expandedId);
   const { mobile, mode } = screens;
   const withdrawn = reactive(new Map<string, number>());
+  const routeIssue = ref<number>();
   let accessCheck = 0;
+
+  function withdraw(id: string) {
+    const wasVisible = !withdrawn.has(id);
+    withdrawn.set(id, ++accessCheck);
+    return wasVisible;
+  }
 
   const pageQuery = computed(() => {
     const params = { ...filters.value };
@@ -58,7 +54,7 @@ export function useCatalogData() {
         continue;
       }
       try {
-        const published = await readTrip(id, signal);
+        const { trip: published } = await publicRouteApi.view(id, signal);
         if (published.trip_id === id && published.publication_id === listed.publication_id) {
           verified.push([id, check]);
         }
@@ -107,7 +103,7 @@ export function useCatalogData() {
       throw createError({ statusCode: 404 });
     }
     try {
-      const published = await readTrip(id, signal);
+      const published = await publicRouteApi.view(id, signal);
       signal.throwIfAborted();
       if (withdrawn.has(id) && catalogVisited.value && import.meta.client) {
         refresh();
@@ -117,18 +113,39 @@ export function useCatalogData() {
     catch (error) {
       signal.throwIfAborted();
       if (id === expandedId.value && [403, 404, 410].includes(readFailureStatus(error))) {
-        const alreadyWithdrawn = withdrawn.has(id);
-        withdrawn.set(id, ++accessCheck);
-        if (catalogVisited.value && !alreadyWithdrawn && import.meta.client) {
+        if (withdraw(id) && catalogVisited.value && import.meta.client) {
           refresh();
         }
       }
       throw error;
     }
   });
-  const expandedTrip = computed(() => detail.value.value?.trip_id === expandedId.value ? detail.value.value : null);
+  const detailStatus = computed(() => routeIssue.value ?? detail.status.value);
+  const routeView = computed(() => !routeIssue.value && detail.value.value?.trip.trip_id === expandedId.value ? detail.value.value : null);
+  const expandedTrip = computed(() => routeView.value?.trip ?? null);
+
+  watch(detail.status, (status) => {
+    if (status !== undefined) {
+      routeIssue.value = undefined;
+    }
+  }, { flush: 'sync' });
+
+  function routeReadFailed(code: number) {
+    if ([403, 404, 410].includes(code)) {
+      if (expandedId.value) {
+        withdraw(expandedId.value);
+      }
+      detail.clear();
+      detail.refresh();
+    }
+    else {
+      routeIssue.value = code;
+      detail.clear();
+    }
+  }
 
   watch(expandedId, (id) => {
+    routeIssue.value = undefined;
     detail.clear();
     if (id) {
       detail.refresh();
@@ -147,6 +164,10 @@ export function useCatalogData() {
   return {
     expandedId,
     expandedTrip,
+    routeView,
+    detailStatus,
+    routeReadFailed,
+    retryDetail: detail.refresh,
     catalogVisited,
     filters,
     near,

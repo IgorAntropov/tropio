@@ -36,6 +36,10 @@ import {
 } from './route-overview';
 import { TripFlightCamera } from './trip-flight';
 import {
+  frameMapBounds,
+  normalizeMapBounds,
+} from './viewport';
+import {
   continuousTrack,
   nearestWorld,
 } from './world-coordinates';
@@ -45,6 +49,7 @@ import {
   tomskZoom,
 } from './basemap';
 import type {
+  MapBounds,
   MapCoordinate,
   MapFlightPhase,
   MapFocus,
@@ -54,6 +59,7 @@ import type {
   MapScene,
   MapSelection,
   MapTripFlight,
+  MapViewport,
 } from './types';
 
 type MapEvents = {
@@ -61,6 +67,9 @@ type MapEvents = {
   select(selection: MapSelection, position: MapPosition): void;
   ready(): void;
   flightEnd(): void;
+  viewport?(): boolean;
+  viewportChanged?(viewport: MapViewport): void;
+  tools?(host: HTMLElement): void;
   zoomAvailability?(canZoomIn: boolean, canZoomOut: boolean): void;
 };
 
@@ -114,7 +123,7 @@ function point(position: MapPosition, kind: string) {
 }
 
 function usesPointLayer(scene: MapScene) {
-  return !scene.tripMarkers && !scene.clusterPoints && scene.points.length > domPointLimit;
+  return !scene.tripMarkers && !scene.clusterPoints && (scene.layeredPoints || scene.points.length > domPointLimit);
 }
 
 function sameSelection(left: MapSelection | undefined | null, right: MapSelection) {
@@ -213,10 +222,10 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private visiblePointIds = new Set<string>();
   private pointGeneration = 0;
   private readonly overviewTracks = new globalThis.Map<number, BoundedTrack[]>();
-  private readonly exactTracks = new globalThis.Map<string, BoundedTrack>();
+  private readonly exactTracks = new globalThis.Map<string, BoundedTrack[]>();
   private readonly pendingRouteLayers = new globalThis.Map<string, RouteLayers>();
   private trackGeneration = 0;
-  private highlightedTrack?: { id: string; coordinates: MapCoordinate[] };
+  private highlightedTrack?: { id: string; coordinates: MapCoordinate[][] };
   private highlightGeneration = 0;
   private scene: MapScene = {
     points: [],
@@ -266,10 +275,17 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if (options.clusterLabels) {
       this.clusters = new PointClusters(this.map, options.clusterLabels, () => this.syncMarkers());
     }
-    this.map.on('moveend', () => {
+    this.map.on('moveend', (event) => {
       this.positionLabels();
       if (this.map.getPitch()) {
         this.updatePointVisibility();
+      }
+      if (!('tripFlight' in event) && !('tripReturn' in event) && !('fitRoute' in event) && events.viewport?.()) {
+        const bounds = this.map.getBounds();
+        events.viewportChanged?.({
+          bounds: normalizeMapBounds([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]),
+          zoom: this.map.getZoom(),
+        });
       }
     });
     this.map.on('resize', this.positionLabels);
@@ -287,6 +303,12 @@ export class MapLibreRenderer implements MapRendererAdapter {
     }
     else {
       this.map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
+    }
+    if (events.tools) {
+      const host = document.createElement('div');
+      host.className = 'maplibregl-ctrl route-map-tools';
+      this.map.addControl({ onAdd: () => host, onRemove: () => host.remove() }, 'top-right');
+      events.tools(host);
     }
     this.map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
     this.map.addControl(this.attribution);
@@ -496,7 +518,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if (scene.hint !== previous.hint) {
       this.updateHint();
     }
-    if (changedTracks || scene.selection !== previous.selection) {
+    if (changedTracks || scene.selection !== previous.selection || scene.selectedTrack !== previous.selectedTrack) {
       this.updateHighlight();
     }
     this.syncMarkers();
@@ -524,24 +546,34 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const lines = runs.flatMap((run, index) => {
       const display = run.tracks.length === 1;
       const style = { transport: run.tracks[0]?.transportMode ?? '', dashed: run.tracks[0]?.dashed ?? false, generation };
+      const hit = run.tracks[0]?.interactive !== false;
       const exact = run.tracks.map((track) => {
         const coordinates = worldCopies ? continuousTrack(track.coordinates) : track.coordinates;
-        this.exactTracks.set(track.id, boundTrack(coordinates === track.coordinates ? track : { ...track, coordinates }));
+        if (!hit) {
+          return line(coordinates, { ...style, display });
+        }
+        const bounded = boundTrack(coordinates === track.coordinates ? track : { ...track, coordinates });
+        const fragments = this.exactTracks.get(track.id);
+        if (fragments) {
+          fragments.push(bounded);
+        }
+        else {
+          this.exactTracks.set(track.id, [bounded]);
+        }
         return line(coordinates, { ...style, id: track.id, display });
       });
       if (!display) {
         const overview = worldCopies ? continuousTrack(run.coordinates) : run.coordinates;
-        let start = 0;
-        const originals = worldCopies
-          ? run.tracks.map((track) => {
-              const end = start + track.coordinates.length;
-              const coordinates = overview.slice(start, end);
-              start = end - 1;
-              return boundTrack({ ...track, coordinates });
-            })
-          : run.tracks.map(track => this.exactTracks.get(track.id)!);
-        this.overviewTracks.set(index, originals);
-        exact.push(line(overview, { ...style, overview: index, display: true }));
+        if (hit) {
+          let start = 0;
+          this.overviewTracks.set(index, run.tracks.map((track) => {
+            const end = start + track.coordinates.length;
+            const coordinates = worldCopies ? overview.slice(start, end) : track.coordinates;
+            start = end - 1;
+            return boundTrack({ ...track, coordinates });
+          }));
+        }
+        exact.push(line(overview, { ...style, ...(hit ? { overview: index } : {}), display: true }));
       }
       return exact;
     });
@@ -661,16 +693,22 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private updateHighlight(): void {
     const selected = this.scene.selection;
     const id = this.hoveredTrack ?? (selected?.kind === 'track' ? selected.id : '');
-    const coordinates = this.exactTracks.get(id)?.track.coordinates;
+    const complete = this.scene.selectedTrack?.id === id ? this.scene.selectedTrack.coordinates : null;
+    const coordinates = complete
+      ? [this.map.getRenderWorldCopies() ? continuousTrack(complete) : complete]
+      : this.exactTracks.get(id)?.map(({ track }) => track.coordinates);
     const source = this.map.getSource<GeoJSONSource>(highlightSource);
     const previous = this.highlightedTrack;
-    if (!source || (coordinates ? previous?.id === id && previous.coordinates === coordinates : !previous)) {
+    if (!source || (coordinates
+      ? previous?.id === id && coordinates.every((path, index) => path === previous.coordinates[index])
+      && coordinates.length === previous.coordinates.length
+      : !previous)) {
       return;
     }
     this.highlightedTrack = coordinates ? { id, coordinates } : undefined;
     const generation = ++this.highlightGeneration;
     this.map.setFilter(selectedLayer, ['==', ['get', 'generation'], generation]);
-    this.setRouteData(source, [selectedLayer], coordinates ? [line(coordinates, { id, generation })] : []);
+    this.setRouteData(source, [selectedLayer], coordinates?.map(path => line(path, { id, generation })) ?? []);
   }
 
   private trackAt(event: MapMouseEvent): string | undefined {
@@ -699,7 +737,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const { x, y } = event.point;
     const corners = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]] as const;
     const bounds = coordinateBounds(corners.map(([x, y]) => this.map.unproject([x, y]).toArray()));
-    const candidates = Array.from(exactIds, id => this.exactTracks.get(id)!)
+    const candidates = [...exactIds].flatMap(id => this.exactTracks.get(id) ?? [])
       .concat(Array.from(overviewIds).flatMap(id => this.overviewTracks.get(id) ?? []));
     return nearestTrack(candidates, bounds, event.point, radius, coordinate => this.map.project(coordinate)) ?? firstExact;
   }
@@ -907,23 +945,30 @@ export class MapLibreRenderer implements MapRendererAdapter {
     placeTripLabels(this.map.getContainer(), items);
   };
 
-  private fit(positions: MapCoordinate[], useRoutePadding = false): boolean {
+  private fit(positions: MapCoordinate[], useRoutePadding = false, frame?: MapBounds): boolean {
     const parent = this.map.getContainer();
-    if (!positions.length || parent.clientWidth === 0 || parent.clientHeight === 0) {
+    if ((!frame && !positions.length) || parent.clientWidth === 0 || parent.clientHeight === 0) {
       return false;
     }
     const style = useRoutePadding ? getComputedStyle(parent) : undefined;
     const fitTop = Number.parseFloat(style?.getPropertyValue('--route-fit-top') ?? '') || 0;
     const fitBottom = Number.parseFloat(style?.getPropertyValue('--route-fit-bottom') ?? '') || 0;
-    if (positions.length === 1 && !fitTop && !fitBottom) {
+    if (!frame && positions.length === 1 && !fitTop && !fitBottom) {
       this.map.easeTo({ center: positions[0], zoom: Math.max(this.map.getZoom(), 14), duration: duration() });
       return true;
     }
     const bounds = new LngLatBounds();
     const copies = this.map.getRenderWorldCopies();
-    const first = positions[0]![0];
-    for (const position of positions) {
-      bounds.extend(copies ? nearestWorld(position, first) : position);
+    if (frame) {
+      const [west, south, east, north] = frameMapBounds(frame, this.map.getCenter().lng);
+      bounds.extend([west, south]);
+      bounds.extend([east, north]);
+    }
+    else {
+      const first = positions[0]![0];
+      for (const position of positions) {
+        bounds.extend(copies ? nearestWorld(position, first) : position);
+      }
     }
     const padding = Math.min(92, Math.floor(Math.min(parent.clientWidth, parent.clientHeight) / 4));
     const top = Math.max(padding, fitTop);
@@ -939,13 +984,13 @@ export class MapLibreRenderer implements MapRendererAdapter {
       },
       maxZoom: positions.length === 1 ? 14 : 16,
       duration: duration(),
-    });
+    }, useRoutePadding ? { fitRoute: true } : undefined);
     return true;
   }
 
   fitRoute(): boolean {
     const paths = this.scene.tracks.flatMap(track => track.coordinates);
-    return this.fit(paths.concat(this.scene.points.map(feature => coords(feature.position))), true);
+    return this.fit(paths.concat(this.scene.points.map(feature => coords(feature.position))), true, this.scene.bounds);
   }
 
   zoomBy(step: -1 | 1, event: MouseEvent): void {
@@ -954,8 +999,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   focus(target: MapFocus): boolean {
     if (target.kind === 'track') {
+      if (target.bounds) {
+        return this.fit([], false, target.bounds);
+      }
       const track = this.scene.tracks.find(track => track.id === target.id);
       return track ? this.fit(track.coordinates) : false;
+    }
+    if (target.position) {
+      return this.fit([coords(target.position)]);
     }
     const features = target.kind === 'point' ? this.scene.points : this.scene.pois;
     const targetPoint = features.find(feature => feature.id === target.id);

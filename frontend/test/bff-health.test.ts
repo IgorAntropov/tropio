@@ -20,6 +20,7 @@ let upstreamStatus = 200;
 let identityDisconnected = false;
 let forwarded: Record<string, string | string[] | undefined> = {};
 let forwardedBody = '';
+let forwardedRouteView = '';
 let invitationForwards = 0;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
@@ -28,6 +29,14 @@ const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
+const catalogTripPath = `/api/v1/catalog/trips/${routeId}`;
+const routeContext = `publication_id=${revision}&route_revision_id=${dayId}`;
+const routeViewReads = [
+  `${catalogTripPath}/route-view`,
+  `${catalogTripPath}/routes/${routeId}/scheme?${routeContext}`,
+  `${catalogTripPath}/routes/${routeId}/geometry?${routeContext}&bbox=84.9%2C56.4%2C85%2C56.5&zoom=16&cursor=YQ`,
+  `${catalogTripPath}/routes/${routeId}/tracks/${dayId}?${routeContext}`,
+];
 const picture = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const catalogSummary = {
@@ -113,6 +122,21 @@ const upstream = createServer(async (request, response) => {
     forwarded = request.headers;
     response.writeHead(200, { 'content-type': 'application/json' })
       .end(JSON.stringify({ regions: [{ value: 'RU-TOM', label: 'Томская область' }], difficulties: [{ value: 'easy', label: 'Лёгкая' }] }));
+    return;
+  }
+  if (routeViewReads.includes(request.url ?? '') && request.method === 'GET') {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    const detail = request.url === routeViewReads[0];
+    if (catalogStatus !== 200) {
+      response.writeHead(catalogStatus, { 'content-type': 'application/problem+json' })
+        .end(JSON.stringify({ status: catalogStatus, code: catalogStatus === 404 ? 'NOT_FOUND' : 'DEPENDENCY_UNAVAILABLE' }));
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(detail
+        ? { mode: 'complete', trip: { ...catalogDetail, ...catalogDates } }
+        : { publication_id: revision, route_revision_id: dayId }));
+    }
     return;
   }
   if (request.url?.split('?')[0] === '/api/v1/catalog/trips' || request.url === `/api/v1/catalog/trips/${routeId}`) {
@@ -654,6 +678,23 @@ it('rejects undeclared editor operations and encoded route separators', async ()
   expect(await unexpected.json()).toMatchObject({ code: 'NOT_FOUND' });
   expect(invalid.status).toBe(400);
   expect(await invalid.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+});
+
+it.each(routeViewReads)('forwards only public GET requests without credentials at %s', async (path) => {
+  const response = await fetch(path, { headers: {
+    'cookie': 'tropio_session=active',
+    'origin': 'http://127.0.0.1:3000',
+    'x-csrf-token': 'ignored',
+    'x-request-id': requestId,
+  } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(forwardedRouteView).toBe(path);
+  expect(forwarded['x-request-id']).toBe(requestId);
+  expect(forwarded.cookie).toBeUndefined();
+  expect(forwarded.origin).toBeUndefined();
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+  expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
 });
 
 it('maps an editor dependency disconnect to a correlated 503 Problem', async () => {
