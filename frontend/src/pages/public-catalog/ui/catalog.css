@@ -412,6 +412,7 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
   .catalog-route-title { grid-row: 3; min-width: 0; width: 100%; display: flex; gap: var(--tk-space-1); box-shadow: 0 2px 9px #29443a2a; }
   .catalog-route-day { flex: none; white-space: nowrap; }
   .catalog-route-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .catalog-route-name-skeleton { width: min(60%, 13rem); }
   .catalog-route-empty { grid-row: 2; justify-self: center; margin: 0; padding: var(--tk-space-1) var(--tk-space-2); border-radius: var(--tk-radius); background: var(--tk-surface); font-size: var(--tk-text-sm); color: var(--tk-muted); }
   .catalog-expanded { width: 100%; height: 100%; min-height: 0; }
   .catalog-expanded-card { height: 100%; padding-bottom: max(var(--catalog-gutter), env(safe-area-inset-bottom)); }

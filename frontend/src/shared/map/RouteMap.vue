@@ -37,6 +37,7 @@ const props = withDefaults(defineProps<{
   clusterPoints?: boolean;
   tripMarkers?: boolean;
   kitZoom?: boolean;
+  loadingView?: 'label' | 'mosaic' | 'surface';
   unavailableText?: string;
   routeKey?: string;
   tripFlight?: MapTripFlight | null;
@@ -50,6 +51,7 @@ const props = withDefaults(defineProps<{
   mode: 'view',
   center: undefined,
   styleUrl: undefined,
+  loadingView: 'label',
   unavailableText: 'Карта недоступна в этом браузере. Открой схему маршрута.',
   routeKey: undefined,
   tripFlight: null,
@@ -238,7 +240,12 @@ onBeforeUnmount(() => {
     :data-map-ready="!loading && !unavailable ? 'true' : undefined"
     :data-trip-flight="flightPhase"
   >
-    <div ref="container" class="route-map__canvas" :inert="flightPhase === 'flying' || (tripMarkers && loading)" />
+    <div
+      ref="container"
+      :aria-busy="loading"
+      class="route-map__canvas"
+      :inert="flightPhase === 'flying' || (tripMarkers && loading)"
+    />
     <div
       v-if="kitZoom && !unavailable"
       :aria-label="t('mapControls.zoom')"
@@ -264,7 +271,11 @@ onBeforeUnmount(() => {
         @click="renderer?.zoomBy(-1, $event)"
       ><span class="route-map__zoom-glyph"><UiIcon name="minus" /></span></button>
     </div>
-    <RouteMapState v-if="loading || unavailable" :error="unavailable ? unavailableText : undefined" :skeleton="loading && tripMarkers" />
+    <RouteMapState
+      :error="unavailable ? unavailableText : undefined"
+      :loading="loading"
+      :view="loadingView"
+    />
   </div>
 </template>
 

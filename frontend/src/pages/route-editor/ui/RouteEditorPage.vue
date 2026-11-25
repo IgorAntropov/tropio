@@ -545,6 +545,7 @@ onBeforeUnmount(() => {
           :focus="markerFocus"
           :hint="mapHint"
           kit-zoom
+          loading-view="surface"
           :mode="mapMode"
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"

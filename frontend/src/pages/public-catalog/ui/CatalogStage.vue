@@ -15,6 +15,7 @@ import type { WorkspaceMember } from '@fsd/shared/session';
 import {
   UiScrollPagination,
   UiSegmented,
+  UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import type { useCatalogData } from '../model/use-catalog-data';
@@ -76,6 +77,7 @@ watch([routeMap, displayedDay, () => expandedTrip.value?.publication_id], () => 
   }
 }, { immediate: true });
 const routeTitle = ref<HTMLButtonElement>();
+const routePendingDescription = useId();
 const legendInset = ref<number>();
 const routeBottomInset = ref<number>();
 watch([routeTitle, mapReady, mapElement], ([button, ready, element], _previous, onCleanup) => {
@@ -316,6 +318,7 @@ async function focusMarker(id: string) {
       <RouteMap
         cluster-points
         :focus="expandedId ? mapRouteFocus : focus"
+        :loading-view="expandedId ? 'surface' : 'mosaic'"
         :points="expandedId ? routePoints : points"
         :pois="routeScreen ? [] : pois"
         :route-key="expandedId ? expandedId + ':' + (expandedTrip?.publication_id ?? '') + ':' + day : filterKey"
@@ -355,16 +358,24 @@ async function focusMarker(id: string) {
           width="20"
         ><path d="m14 6-6 6 6 6" /></svg>
       </button>
+      <span
+        v-if="!expandedTrip"
+        :id="routePendingDescription"
+        class="tk-sr-only"
+        role="status"
+      >{{ t('catalog.loadingTrip') }}</span>
       <p v-if="expandedTrip && !tracks.length" class="catalog-route-empty" role="status">{{ t('catalog.noRouteGeometry') }}</p>
       <button
         ref="routeTitle"
-        :aria-label="routeName && t('catalog.routeDayTitle', { title: routeName, day: routeDay })"
+        :aria-describedby="!expandedTrip ? routePendingDescription : undefined"
+        :aria-label="routeName ? t('catalog.routeDayTitle', { title: routeName, day: routeDay }) : t('catalog.routeTimeline')"
         class="tk-button catalog-route-title"
         data-map-overlay
         type="button"
         @click="openScreen(expandedId)"
       >
-        <span class="catalog-route-name">{{ routeName ?? t('catalog.loadingTrip') }}</span>
+        <span v-if="routeName" class="catalog-route-name">{{ routeName }}</span>
+        <UiSkeleton v-else class="catalog-route-name-skeleton" />
         <span v-if="routeName" class="catalog-route-day">· {{ t('catalog.day', { day: routeDay }) }}</span>
       </button>
     </nav>
