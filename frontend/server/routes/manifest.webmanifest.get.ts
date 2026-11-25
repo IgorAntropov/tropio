@@ -9,8 +9,8 @@ export default defineEventHandler((event) => {
   setResponseHeader(event, 'content-type', 'application/manifest+json; charset=utf-8');
   return {
     id: scope,
-    name: 'Трулала',
-    short_name: 'Трулала',
+    name: 'Тру-ла-ла',
+    short_name: 'Тру-ла-ла',
     lang: 'ru',
     start_url: scope,
     scope,

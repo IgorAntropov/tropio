@@ -386,7 +386,14 @@ it('renders the Russian document language and product title at the entry route',
 
   expect(response.status).toBe(200);
   expect(html).toMatch(/<html\b[^>]*\blang="ru"/);
-  expect(html).toContain('<title>Трулала</title>');
+  expect(html).toContain('<title>Тру-ла-ла</title>');
+});
+
+it('uses the public product name in the app installation manifest', async () => {
+  const response = await fetch('/manifest.webmanifest');
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ name: 'Тру-ла-ла', short_name: 'Тру-ла-ла' });
 });
 
 it.each(['/', '/login'])('sends an SSR request with a verified session at %s to the feed', async (path) => {
@@ -423,7 +430,7 @@ it.each([
 
   expect(response.status).toBe(200);
   expect(html).toMatch(/>Раздел в разработке, скоро будет<\//);
-  expect(html).toContain(`<title>${label} · Трулала</title>`);
+  expect(html).toContain(`<title>${label} · Тру-ла-ла</title>`);
   const navigation = html.match(/<nav\b[^>]*aria-label="Основная навигация"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
   expect([...navigation.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(link => link[1]))
     .toEqual(['/feed', '/catalog', '/trips', '/chats']);

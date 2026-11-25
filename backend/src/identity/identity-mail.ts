@@ -9,18 +9,18 @@ export const identityLogoContentId = 'logo@trulala.test';
 
 const copy = {
   'verify-email': {
-    subject: 'Подтверди почту в Трулала',
+    subject: 'Подтверди почту в Тру-ла-ла',
     preheader: 'Открой ссылку в том же браузере, где началась регистрация.',
     heading: 'Подтверди почту',
-    instructions: 'Чтобы завершить регистрацию в Трулала, открой ссылку в том же браузере, где началась регистрация.',
+    instructions: 'Чтобы завершить регистрацию в Тру-ла-ла, открой ссылку в том же браузере, где началась регистрация.',
     action: 'Подтвердить почту',
     lifetime: `${registrationLifetimeSeconds / 3600} час`,
   },
   'reset-password': {
-    subject: 'Восстановление пароля в Трулала',
+    subject: 'Восстановление пароля в Тру-ла-ла',
     preheader: `Задай новый пароль по ссылке. Она действует ${passwordResetLifetimeSeconds / 60} минут.`,
     heading: 'Задай новый пароль',
-    instructions: 'Поступил запрос на восстановление пароля в Трулала. Открой ссылку, чтобы задать новый пароль.',
+    instructions: 'Поступил запрос на восстановление пароля в Тру-ла-ла. Открой ссылку, чтобы задать новый пароль.',
     action: 'Задать новый пароль',
     lifetime: `${passwordResetLifetimeSeconds / 60} минут`,
   },
@@ -32,7 +32,7 @@ export function renderIdentityMail(message: IdentityMail, browserOrigin: string)
   const htmlUrl = url.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const expiry = `Ссылка действует ${lifetime}.`;
   const ignore = 'Если это не твой запрос, просто проигнорируй письмо.';
-  const text = ['Трулала', heading, instructions, `${action}\n${url}`, expiry, ignore].join('\n\n');
+  const text = ['Тру-ла-ла', heading, instructions, `${action}\n${url}`, expiry, ignore].join('\n\n');
   const html = `<!doctype html>
 <html lang="ru">
 <head>
@@ -55,7 +55,7 @@ export function renderIdentityMail(message: IdentityMail, browserOrigin: string)
           <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
             <tr>
               <td valign="middle" style="padding-right:10px;"><img src="cid:${identityLogoContentId}" width="34" height="34" alt="" style="display:block;border-radius:8px;"></td>
-              <td valign="middle" style="font-size:20px;line-height:26px;font-weight:700;color:#075B62;">Трулала</td>
+              <td valign="middle" style="font-size:20px;line-height:26px;font-weight:700;color:#075B62;">Тру-ла-ла</td>
             </tr>
           </table>
           <h1 style="margin:0 0 12px;font-size:28px;line-height:34px;color:#162B2B;">${heading}</h1>

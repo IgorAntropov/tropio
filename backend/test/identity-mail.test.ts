@@ -24,8 +24,8 @@ afterEach(() => {
 
 describe('Identity mail', () => {
   it.each([
-    ['verify-email', 'Подтверди почту в Трулала', 'Подтвердить почту', '1 час', 'в том же браузере'],
-    ['reset-password', 'Восстановление пароля в Трулала', 'Задать новый пароль', '30 минут', 'Открой ссылку'],
+    ['verify-email', 'Подтверди почту в Тру-ла-ла', 'Подтвердить почту', '1 час', 'в том же браузере'],
+    ['reset-password', 'Восстановление пароля в Тру-ла-ла', 'Задать новый пароль', '30 минут', 'Открой ссылку'],
   ] as const)('delivers both versions of %s to the local Mailpit', async (kind, subject, action, lifetime, hint) => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('TROPIO_AUTH_OUTBOX_DIR', '');
@@ -62,7 +62,7 @@ describe('Identity mail', () => {
     expect(received).toHaveBeenCalledExactlyOnceWith('POST', '/api/v1/send', expect.any(Object));
     const message = received.mock.calls[0]?.[2];
     expect(message).toMatchObject({
-      From: { Name: 'Трулала', Email: 'no-reply@trulala.test' },
+      From: { Name: 'Тру-ла-ла', Email: 'no-reply@trulala.test' },
       To: [{ Email: email }],
       Subject: subject,
       Attachments: [{ ContentType: 'image/png', Content: logo.toString('base64') }],

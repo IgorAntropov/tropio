@@ -173,7 +173,7 @@ function startReader({ documents, includeLocal }) {
     if (title) {
       article.setAttribute('aria-labelledby', title.id);
     }
-    document.title = title ? `${title.textContent} · Трулала` : 'Технический справочник Трулала';
+    document.title = title ? `${title.textContent} · Тру-ла-ла` : 'Технический справочник Тру-ла-ла';
 
     sourceLink.hidden = !hasDocument;
     if (hasDocument) {

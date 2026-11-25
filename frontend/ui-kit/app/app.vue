@@ -162,7 +162,7 @@ function openForm(mode: 'track' | 'trip') {
     <a class="skip-link" href="#main">К содержанию</a>
     <header class="mast">
       <a class="wordmark" href="#">
-        <UiBrandLogo alt="Трулала" />
+        <UiBrandLogo alt="Тру-ла-ла" />
       </a>
       <UiSegmented
         v-model="theme"
@@ -178,7 +178,7 @@ function openForm(mode: 'track' | 'trip') {
       </nav>
 
       <main id="main" class="showcase-main">
-        <h1>UI-kit Трулала</h1>
+        <h1>UI-kit Тру-ла-ла</h1>
         <section id="controls" aria-labelledby="controls-heading" class="showcase-section">
           <h2 id="controls-heading">Управление</h2>
           <div class="showcase-grid showcase-grid-map">

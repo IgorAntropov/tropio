@@ -23,9 +23,9 @@ async function installPage() {
   const html = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
-<title>Нет соединения · Трулала</title><link rel="icon" href="data:,"><link rel="stylesheet" href="${style}"></head>
+<title>Нет соединения · Тру-ла-ла</title><link rel="icon" href="data:,"><link rel="stylesheet" href="${style}"></head>
 <body><div class="system-page">
-<header class="system-page-bar"><a class="system-page-brand" href="${scope.pathname}" aria-label="Трулала — на главную"><img src="${logo}" width="92" height="52" alt="Трулала"></a></header>
+<header class="system-page-bar"><a class="system-page-brand" href="${scope.pathname}" aria-label="Тру-ла-ла — на главную"><img src="${logo}" width="92" height="52" alt="Тру-ла-ла"></a></header>
 <main class="system-page-panel"><section class="system-state system-state--page" aria-labelledby="offline-title">
 <img class="system-state-art" src="${radio}" alt="" width="600" height="440">
 <div class="system-state-copy"><h1 class="system-state-title" id="offline-title">Нет соединения</h1>

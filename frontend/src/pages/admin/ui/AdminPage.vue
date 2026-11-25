@@ -71,7 +71,7 @@ const stats = computed(() => [
 const reportMetrics = ['Публикации', 'Снятия с публикации', 'Разделения треков'].map((label, index) => ({ label, value: String(index) }));
 
 useSeoMeta({
-  title: () => `${current.value.title} · Администрирование · Трулала`,
+  title: () => `${current.value.title} · Администрирование · Тру-ла-ла`,
   robots: 'noindex, nofollow',
 });
 
@@ -256,7 +256,7 @@ onUnmounted(() => {
       <aside ref="sidebar" aria-label="Боковая панель" class="sidebar">
         <a class="brand" data-route="overview" href="#overview">
           <span class="brand-mark"><img alt="" :src="`${base}/trulala-icon.svg`"></span>
-          <span><strong>Трулала</strong><small>Администрирование</small></span>
+          <span><strong>Тру-ла-ла</strong><small>Администрирование</small></span>
         </a>
         <nav id="navigation" aria-label="Разделы администрирования">
           <div v-for="group in sectionGroups" :key="group[0]" class="nav-group">

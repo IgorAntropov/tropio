@@ -20,7 +20,7 @@ export function mailpitMailer(port: string, browserOrigin: string): IdentityMail
       const { subject, text, html } = renderIdentityMail(message, browserOrigin);
       const logo = await readFile(logoFile, 'base64');
       const body = JSON.stringify({
-        From: { Name: 'Трулала', Email: 'no-reply@trulala.test' },
+        From: { Name: 'Тру-ла-ла', Email: 'no-reply@trulala.test' },
         To: [{ Email: message.email }],
         Subject: subject,
         Text: text,

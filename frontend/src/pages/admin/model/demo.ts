@@ -2,11 +2,11 @@ export type AdminSection = 'overview' | 'moderation' | 'people' | 'content' | 'a
 
 export const sections = {
   overview: { title: 'Обзор', icon: 'overview' },
-  moderation: { title: 'Модерация', icon: 'shield', description: 'Проверь публикации и обращения по материалам Трулала.' },
+  moderation: { title: 'Модерация', icon: 'shield', description: 'Проверь публикации и обращения по материалам Тру-ла-ла.' },
   people: { title: 'Пользователи', icon: 'people', description: 'Аккаунты путешественников и организации платформы.' },
   content: { title: 'Контент', icon: 'content', description: 'Материалы каталога и справочники редактора.' },
   analytics: { title: 'Аналитика', icon: 'chart', description: 'События публикации путешествий и редактирования маршрутов.' },
-  system: { title: 'Система', icon: 'system', description: 'Фоновые задачи и состояние сервисов Трулала.' },
+  system: { title: 'Система', icon: 'system', description: 'Фоновые задачи и состояние сервисов Тру-ла-ла.' },
   audit: { title: 'Журнал действий', icon: 'audit', description: 'Результаты модерации, действия администраторов и операции системы.' },
 } satisfies Record<AdminSection, { title: string; icon: string; description?: string }>;
 

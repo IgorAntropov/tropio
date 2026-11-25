@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Трулала POC-04 events",
+  "title": "Тру-ла-ла POC-04 events",
   "$ref": "#/$defs/domain_event",
   "$defs": {
     "uuid": {
