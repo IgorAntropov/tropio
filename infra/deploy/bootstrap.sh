@@ -1,8 +1,8 @@
 set -euo pipefail
 umask 077
 
-if [[ $(id -u) != 0 || $# != 3 ]]; then
-  printf '%s\n' 'Run as root with SSH and signing public keys and a Caddy password hash file.' >&2
+if [[ $(id -u) != 0 || $# != 2 ]]; then
+  printf '%s\n' 'Run as root with SSH and signing public keys.' >&2
   exit 2
 fi
 
@@ -10,11 +10,9 @@ source_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=/srv/trulala
 read -r key_type key_data _ < "$1"
 read -r signing_type signing_data _ < "$2"
-preview_hash=$(<"$3")
 if [[ $key_type != ssh-ed25519 || ! $key_data =~ ^[A-Za-z0-9+/]+={0,2}$ ||
-  $signing_type != ssh-ed25519 || ! $signing_data =~ ^[A-Za-z0-9+/]+={0,2}$ || $signing_data == "$key_data" ||
-  ! $preview_hash =~ ^\$2[aby]\$[0-9]{2}\$[A-Za-z0-9./]{53}$ ]]; then
-  printf '%s\n' 'Expected separate Ed25519 public keys and a bcrypt password hash.' >&2
+  $signing_type != ssh-ed25519 || ! $signing_data =~ ^[A-Za-z0-9+/]+={0,2}$ || $signing_data == "$key_data" ]]; then
+  printf '%s\n' 'Expected separate Ed25519 public keys.' >&2
   exit 2
 fi
 
@@ -23,7 +21,7 @@ for command in caddy curl docker flock openssl python3 ssh-keygen visudo; do
 done
 docker compose version >/dev/null
 python3 -c 'from tarfile import data_filter'
-TRULALA_PREVIEW_HASH=$preview_hash caddy validate --config "$source_directory/Caddyfile" --adapter caddyfile
+caddy validate --config "$source_directory/Caddyfile" --adapter caddyfile
 
 id trulala >/dev/null 2>&1 || useradd --system --user-group --shell /usr/sbin/nologin trulala
 id trulala-deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/bash trulala-deploy
@@ -58,9 +56,6 @@ if [[ ! -e $root/shared/stack.env ]]; then
   mv -T "$stack_config" "$root/shared/stack.env"
 fi
 
-printf 'TRULALA_PREVIEW_HASH=%s\n' "$preview_hash" > "$root/shared/caddy.env"
-install -d -m 0755 /etc/systemd/system/caddy.service.d
-printf '[Service]\nEnvironmentFile=%s/shared/caddy.env\n' "$root" > /etc/systemd/system/caddy.service.d/trulala.conf
 install -m 0644 "$source_directory/Caddyfile" /etc/caddy/Caddyfile
 install -m 0644 "$source_directory"/systemd/trulala-*.service /etc/systemd/system/
 systemctl daemon-reload

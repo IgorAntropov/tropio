@@ -1,9 +1,3 @@
-(preview_access) {
-	basicauth {
-		preview {$TRULALA_PREVIEW_HASH}
-	}
-}
-
 tru-la-la.ru {
 	@landing path / /welcome /welcome/ /robots.txt /sitemap.xml /_nuxt/* /_i18n/* /landing/* /default-trip-cover.webp /favicon.ico
 	handle @landing {
@@ -21,7 +15,6 @@ app.tru-la-la.ru {
 		reverse_proxy 127.0.0.1:3000
 	}
 	handle {
-		import preview_access
 		reverse_proxy 127.0.0.1:3000 {
 			header_up X-Forwarded-For {remote_host}
 		}
@@ -29,7 +22,6 @@ app.tru-la-la.ru {
 }
 
 api.tru-la-la.ru {
-	import preview_access
 	header X-Robots-Tag "noindex, nofollow"
 	handle /api/v1/* {
 		reverse_proxy 127.0.0.1:3000 {

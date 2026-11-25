@@ -130,7 +130,13 @@ jobs:
           curl --fail --silent --show-error --retry 3 --max-time 15 https://tru-la-la.ru/ > /dev/null
           curl --fail --silent --show-error --retry 3 --max-time 15 https://tru-la-la.ru/_i18n/smoke/ru/messages.json |
             jq -e '.ru.landing.headline | strings | length > 0' > /dev/null
-          for url in https://app.tru-la-la.ru/ https://api.tru-la-la.ru/api/v1/health; do
-            status=$(curl --silent --show-error --retry 3 --max-time 15 --output /dev/null --write-out '%{http_code}' "$url")
-            [[ $status == 401 ]]
+          for page in /login /register; do
+            status=$(curl --silent --show-error --retry 3 --max-time 15 --output /dev/null --write-out '%{http_code}' "https://app.tru-la-la.ru$page")
+            [[ $status == 200 ]]
           done
+          curl --fail --silent --show-error --retry 3 --max-time 15 https://api.tru-la-la.ru/api/v1/health |
+            jq -e '.status == "ok"' > /dev/null
+          curl --silent --show-error --retry 3 --max-time 15 https://app.tru-la-la.ru/api/v1/me |
+            jq -e '.status == 401 and .code == "SESSION_REQUIRED"' > /dev/null
+          status=$(curl --silent --show-error --retry 3 --max-time 15 --output /dev/null --write-out '%{http_code}' https://app.tru-la-la.ru/admin)
+          [[ $status == 404 ]]
