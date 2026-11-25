@@ -1,38 +1,20 @@
 <script setup lang="ts">
-import { LandingPage } from '@fsd/pages/landing';
+import LandingEntry from '../components/LandingEntry.vue';
 
-definePageMeta({ layout: false });
-
-const { t } = useI18n();
-const { app, public: { siteUrl } } = useRuntimeConfig();
-const route = useRoute();
-const canonical = new URL(app.baseURL + 'welcome', siteUrl).href;
-const landscape = app.baseURL + 'landing/mountains.webp';
-const title = computed(() => t('landing.title'));
-const description = computed(() => t('landing.description'));
-
-useSeoMeta({
-  title,
-  description,
-  ogTitle: title,
-  ogDescription: description,
-  ogType: 'website',
-  ogUrl: canonical,
-  ogImage: new URL(landscape, siteUrl).href,
-  robots: () => Object.keys(route.query).length ? 'noindex,follow' : 'index,follow',
-});
-useHead({
-  link: [
-    { rel: 'canonical', href: canonical },
-    {
-      rel: 'preload',
-      as: 'image',
-      type: 'image/webp',
-      href: landscape,
-      fetchpriority: 'high',
-    },
-  ],
+definePageMeta({
+  layout: false,
+  middleware(to) {
+    const { app, public: { landingUrl, siteMode, siteUrl } } = useRuntimeConfig();
+    if (siteMode === 'combined') {
+      return;
+    }
+    const source = new URL(to.fullPath, siteUrl);
+    const destination = new URL(app.baseURL, landingUrl || siteUrl);
+    destination.search = source.search;
+    destination.hash = source.hash;
+    return navigateTo(destination.href, { external: true, redirectCode: 308 });
+  },
 });
 </script>
 
-<template><LandingPage /></template>
+<template><LandingEntry /></template>

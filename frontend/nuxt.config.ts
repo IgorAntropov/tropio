@@ -87,7 +87,14 @@ export default defineNuxtConfig({
   runtimeConfig: {
     bffBaseUrl: 'http://127.0.0.1:3001',
     bffProxySecret: '',
-    public: { routeMapStyle: '', siteUrl: 'http://127.0.0.1:3000' },
+    bffTrustProxy: false,
+    public: {
+      appUrl: '',
+      landingUrl: '',
+      routeMapStyle: '',
+      siteMode: 'combined',
+      siteUrl: 'http://127.0.0.1:3000',
+    },
   },
   app: {
     head: {

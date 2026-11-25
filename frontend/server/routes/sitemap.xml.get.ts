@@ -1,10 +1,7 @@
 import type { PublicTripPage } from '@fsd/shared/api';
 
-export default defineEventHandler(async (event) => {
-  setResponseHeader(event, 'cache-control', 'no-store');
-  const config = useRuntimeConfig(event);
-  const origin = new URL(config.public.siteUrl).origin;
-  const paths = new Set([config.app.baseURL + 'welcome', '/catalog']);
+async function addCatalogPaths(paths: Set<string>) {
+  paths.add('/catalog');
   const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
@@ -29,6 +26,22 @@ export default defineEventHandler(async (event) => {
       cursors.add(cursor);
     }
   } while (cursor);
+}
+
+export default defineEventHandler(async (event) => {
+  const { app, public: { siteMode, siteUrl } } = useRuntimeConfig(event);
+  const origin = new URL(siteUrl).origin;
+  const paths = new Set<string>();
+  setResponseHeader(event, 'cache-control', 'no-store');
+  if (siteMode === 'landing') {
+    paths.add(app.baseURL);
+  }
+  else {
+    if (siteMode === 'combined') {
+      paths.add(app.baseURL + 'welcome');
+    }
+    await addCatalogPaths(paths);
+  }
   setResponseHeader(event, 'content-type', 'application/xml; charset=UTF-8');
   return '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
     + [...paths].map(path => '<url><loc>' + origin + path + '</loc></url>').join('') + '</urlset>';

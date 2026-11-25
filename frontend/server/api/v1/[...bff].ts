@@ -65,6 +65,7 @@ const catalogPath = /^GET catalog\/trips(?:\/[^/]+(?:\/route-view|\/covers\/[^/]
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const identityCookies = ['tropio_session', 'tropio_registration'];
 const editorCookies = ['tropio_session'];
+const localProxyAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 function bodyLimit(methodPath: string) {
   if (methodPath === 'POST trips' || methodPath === 'PATCH me' || /^PATCH trips\/[^/]+$/.test(methodPath)) {
@@ -184,7 +185,11 @@ export default defineEventHandler(async (event) => {
     headers.set('cookie', cookies.join('; '));
   }
 
-  const clientIP = getRequestIP(event);
+  const peerIP = event.node.req.socket.remoteAddress;
+  const forwardedIP = config.bffTrustProxy === true && peerIP && localProxyAddresses.has(peerIP)
+    ? getRequestHeader(event, 'x-forwarded-for')
+    : undefined;
+  const clientIP = forwardedIP && isIP(forwardedIP) ? forwardedIP : getRequestIP(event);
   if (config.bffProxySecret && clientIP && isIP(clientIP)) {
     headers.set('x-tropio-proxy-secret', config.bffProxySecret);
     headers.set('x-tropio-client-ip', clientIP);

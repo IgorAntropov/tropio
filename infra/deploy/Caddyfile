@@ -1,0 +1,42 @@
+(preview_access) {
+	basicauth {
+		preview {$TRULALA_PREVIEW_HASH}
+	}
+}
+
+tru-la-la.ru {
+	@landing path / /welcome /welcome/ /robots.txt /sitemap.xml /_nuxt/* /landing/* /default-trip-cover.webp /favicon.ico
+	handle @landing {
+		reverse_proxy 127.0.0.1:3002
+	}
+	handle {
+		respond 404
+	}
+}
+
+app.tru-la-la.ru {
+	header X-Robots-Tag "noindex, nofollow"
+	@offline_assets path /system-pages/screen.css /trulala-logo.svg /system-pages/radio.webp
+	handle @offline_assets {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		import preview_access
+		reverse_proxy 127.0.0.1:3000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+}
+
+api.tru-la-la.ru {
+	import preview_access
+	header X-Robots-Tag "noindex, nofollow"
+	handle /api/v1/* {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,26 @@
+[Unit]
+Description=Tru-la-la API
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=exec
+User=trulala
+Group=trulala
+WorkingDirectory=/srv/trulala/current
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+EnvironmentFile=/srv/trulala/shared/backend.env
+Environment=BFF_HOST=127.0.0.1
+Environment=BFF_PORT=3001
+Environment=TROPIO_BROWSER_ORIGIN=https://app.tru-la-la.ru
+ExecStart=/srv/trulala/current/bin/node /srv/trulala/current/backend/dist/main.js
+
+[Install]
+WantedBy=multi-user.target

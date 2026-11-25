@@ -1,10 +1,13 @@
 <script setup lang="ts">
 const { t } = useI18n();
-const { baseURL } = useRuntimeConfig().app;
+const { app: { baseURL }, public: { appUrl } } = useRuntimeConfig();
 const router = useRouter();
+function applicationHref(path: string) {
+  return appUrl ? new URL(path, appUrl).href : router.resolve(path).href;
+}
 const destinations = [
-  { href: router.resolve('/catalog').href, label: 'catalog.search', style: 'finale-catalog' },
-  { href: router.resolve('/trips').href, label: 'landing.finale.organize', style: 'finale-organize' },
+  { href: applicationHref('/catalog'), label: 'catalog.search', style: 'finale-catalog' },
+  { href: applicationHref('/trips'), label: 'landing.finale.organize', style: 'finale-organize' },
 ];
 const image = `${baseURL.replace(/\/+$/, '')}/default-trip-cover.webp`;
 const section = useTemplateRef('section');

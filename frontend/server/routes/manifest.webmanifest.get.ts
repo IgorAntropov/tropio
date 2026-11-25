@@ -5,7 +5,11 @@ import {
 } from '#shared/pwa';
 
 export default defineEventHandler((event) => {
-  const scope = pwaScope(useRuntimeConfig(event).app.baseURL);
+  const { app, public: { siteMode } } = useRuntimeConfig(event);
+  if (siteMode === 'landing') {
+    throw createError({ statusCode: 404 });
+  }
+  const scope = pwaScope(app.baseURL);
   setResponseHeader(event, 'content-type', 'application/manifest+json; charset=utf-8');
   return {
     id: scope,

@@ -7,6 +7,9 @@ import {
 import { verifyWorkspaceSession } from '../composables/useWorkspaceSession';
 
 export default defineNuxtRouteMiddleware(async (to) => {
+  if (to.path === '/' && useRuntimeConfig().public.siteMode === 'landing') {
+    return;
+  }
   const loginReady = useState(loginReadyKey, () => false);
   const login = to.path === '/login' || to.path === '/login/';
 

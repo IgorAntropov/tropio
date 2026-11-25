@@ -1,0 +1,27 @@
+[Unit]
+Description=Tru-la-la landing
+
+[Service]
+Type=exec
+User=trulala
+Group=trulala
+WorkingDirectory=/srv/trulala/current
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+Environment=NITRO_HOST=127.0.0.1
+Environment=NITRO_PORT=3002
+Environment=NUXT_BFF_BASE_URL=http://127.0.0.1:3001
+Environment=NUXT_PUBLIC_SITE_MODE=landing
+Environment=NUXT_PUBLIC_SITE_URL=https://tru-la-la.ru
+Environment=NUXT_PUBLIC_APP_URL=https://app.tru-la-la.ru
+Environment=NUXT_PUBLIC_LANDING_URL=https://tru-la-la.ru
+ExecStart=/srv/trulala/current/bin/node /srv/trulala/current/frontend/.output/server/index.mjs
+
+[Install]
+WantedBy=multi-user.target

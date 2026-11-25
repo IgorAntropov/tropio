@@ -23,7 +23,9 @@ import { useLandingDayNavigation } from './use-landing-day-navigation';
 import { useLandingFeedTransition } from './use-landing-feed-transition';
 
 const { t } = useI18n();
-const { baseURL } = useRuntimeConfig().app;
+const { app: { baseURL }, public: { appUrl } } = useRuntimeConfig();
+const loginUrl = appUrl ? new URL('/login', appUrl).href : '/login';
+const catalogUrl = appUrl ? new URL('/catalog', appUrl).href : '/catalog';
 const mountainImage = `${baseURL}landing/mountains.webp`;
 const story = useTemplateRef('story');
 const { view, preparationView, offline, offlineView, scroll, reduced } = provideLandingMapTransition();
@@ -102,7 +104,12 @@ onBeforeUnmount(() => {
               :src="brand"
               width="1462"
             >
-            <NuxtLink class="login" no-prefetch to="/login">
+            <NuxtLink
+              class="login"
+              :external="!!appUrl"
+              no-prefetch
+              :to="loginUrl"
+            >
               {{ t('identity.login.submit') }}
               <span aria-hidden="true" class="arrow arrow-diagonal" />
             </NuxtLink>
@@ -110,7 +117,12 @@ onBeforeUnmount(() => {
           <div class="intro">
             <h1 id="landing-title">{{ t('landing.headline') }}</h1>
             <p>{{ t('landing.description') }}</p>
-            <NuxtLink class="catalog" no-prefetch to="/catalog">
+            <NuxtLink
+              class="catalog"
+              :external="!!appUrl"
+              no-prefetch
+              :to="catalogUrl"
+            >
               {{ t('catalog.search') }}
               <span aria-hidden="true" class="arrow" />
             </NuxtLink>

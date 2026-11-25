@@ -14,12 +14,12 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
       TROPIO_POSTGRES_PASSWORD: ci-local-postgres
@@ -50,3 +50,85 @@ jobs:
 
       - name: Check workspace
         run: pnpm check
+
+      - name: Check deployment runtime
+        run: node --test infra/deploy/prepare-runtime.test.mjs
+
+      - name: Package Linux release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TROPIO_DEPLOY_ENABLED == 'true'
+        run: bash infra/deploy/package-release.sh "$RUNNER_TEMP/trulala-release.tar.gz"
+
+      - name: Upload tested release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TROPIO_DEPLOY_ENABLED == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: trulala-release-${{ github.sha }}
+          path: ${{ runner.temp }}/trulala-release.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.TROPIO_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: trulala-vps
+    steps:
+      - name: Resolve current main revision
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$GITHUB_SHA" == "$main_sha" ]]; then
+            printf '%s\n' 'latest=true' >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'Skipping a superseded release.'
+          fi
+
+      - name: Download tested release
+        if: steps.target.outputs.latest == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: trulala-release-${{ github.sha }}
+          path: ${{ runner.temp }}/trulala-release
+
+      - name: Deploy over SSH
+        if: steps.target.outputs.latest == 'true'
+        env:
+          DEPLOY_HOST: ${{ vars.TROPIO_DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.TROPIO_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.TROPIO_DEPLOY_SSH_KEY }}
+          RELEASE_SIGNING_KEY: ${{ secrets.TROPIO_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEPLOY_HOST" && -n "$DEPLOY_KNOWN_HOSTS" && -n "$DEPLOY_SSH_KEY" && -n "$RELEASE_SIGNING_KEY" ]]
+          umask 077
+          ssh_files=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_files"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_files/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_files/known_hosts"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$ssh_files/signing_key"
+          release="$RUNNER_TEMP/trulala-release/trulala-release.tar.gz"
+          digest=$(sha256sum -- "$release" | cut -d ' ' -f 1)
+          printf '%s %s\n' "$GITHUB_SHA" "$digest" |
+            ssh-keygen -Y sign -f "$ssh_files/signing_key" -n trulala-release > "$ssh_files/signature"
+          signature=$(base64 -w0 "$ssh_files/signature")
+          ssh -T -i "$ssh_files/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$ssh_files/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 \
+            -- "trulala-deploy@$DEPLOY_HOST" "deploy $GITHUB_SHA $digest $signature" < "$release"
+
+      - name: Check public HTTPS routing
+        if: steps.target.outputs.latest == 'true' && vars.TROPIO_DEPLOY_CHECK_HTTPS == 'true'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 3 --max-time 15 https://tru-la-la.ru/ > /dev/null
+          for url in https://app.tru-la-la.ru/ https://api.tru-la-la.ru/api/v1/health; do
+            status=$(curl --silent --show-error --retry 3 --max-time 15 --output /dev/null --write-out '%{http_code}' "$url")
+            [[ $status == 401 ]]
+          done

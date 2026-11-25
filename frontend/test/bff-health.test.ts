@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   fetch,
   setup,
+  startServer,
 } from '@nuxt/test-utils/e2e';
 import {
   afterAll,
@@ -1160,4 +1161,95 @@ it('proxies invitation management and acceptance with session, origin and CSRF w
     expect(await response.json()).toMatchObject({ code: 'NOT_FOUND' });
   }
   expect(invitationForwards).toBe(priorForwards);
+});
+
+const deploymentOrigins = {
+  NUXT_PUBLIC_APP_URL: 'https://app.tru-la-la.ru',
+  NUXT_PUBLIC_LANDING_URL: 'https://tru-la-la.ru',
+};
+
+it('serves the landing root and its site metadata independently of the application', async () => {
+  await startServer({ env: {
+    ...deploymentOrigins,
+    NUXT_BFF_BASE_URL: 'http://127.0.0.1:1',
+    NUXT_PUBLIC_SITE_MODE: 'landing',
+    NUXT_PUBLIC_SITE_URL: 'https://tru-la-la.ru',
+  } });
+
+  const home = await fetch('/', { redirect: 'manual' });
+  expect(home.status).toBe(200);
+  const html = await home.text();
+  expect(html).toMatch(/<h1\b[^>]*>Твой путь\s+начинается\s+здесь<\/h1>/);
+  expect(html).toMatch(/<link\b(?=[^>]*rel="canonical")(?=[^>]*href="https:\/\/tru-la-la\.ru\/")[^>]*>/);
+  expect(html).toContain('href="https://app.tru-la-la.ru/login"');
+  expect(html).toContain('href="https://app.tru-la-la.ru/catalog"');
+  expect(html).toContain('href="https://app.tru-la-la.ru/trips"');
+  expect(html).not.toContain('rel="manifest"');
+
+  const secondDay = await fetch('/?day=2');
+  const secondDayHtml = await secondDay.text();
+  expect(secondDayHtml).toContain('Набережная Томи');
+  expect(secondDayHtml).toMatch(/<meta\b(?=[^>]*name="robots")(?=[^>]*content="noindex,follow")[^>]*>/);
+
+  const sitemap = await fetch('/sitemap.xml');
+  expect(sitemap.status).toBe(200);
+  expect((await sitemap.text()).match(/<loc>[^<]+<\/loc>/g)).toEqual(['<loc>https://tru-la-la.ru/</loc>']);
+  expect(await (await fetch('/robots.txt')).text()).toContain('Sitemap: https://tru-la-la.ru/sitemap.xml');
+  expect((await fetch('/manifest.webmanifest')).status).toBe(404);
+  const legacyLanding = await fetch('/welcome?day=2', { redirect: 'manual' });
+  expect(legacyLanding.status).toBe(308);
+  expect(legacyLanding.headers.get('location')).toBe('https://tru-la-la.ru/?day=2');
+});
+
+it('keeps application navigation, installation and search metadata on the application origin', async () => {
+  await startServer({ env: {
+    ...deploymentOrigins,
+    NUXT_PUBLIC_SITE_MODE: 'app',
+    NUXT_PUBLIC_SITE_URL: 'https://app.tru-la-la.ru',
+  } });
+
+  const home = await fetch('/', { headers: { cookie: 'tropio_session=workspace-active' }, redirect: 'manual' });
+  expect(home.status).toBe(302);
+  expect(home.headers.get('location')).toBe('/feed');
+
+  const catalog = await fetch('/catalog');
+  expect(catalog.status).toBe(200);
+  const html = await catalog.text();
+  expect(html).toMatch(/<link\b(?=[^>]*rel="canonical")(?=[^>]*href="https:\/\/app\.tru-la-la\.ru\/catalog")[^>]*>/);
+  expect(html).toContain('rel="manifest"');
+
+  const manifest = await fetch('/manifest.webmanifest');
+  expect(manifest.status).toBe(200);
+  expect(await manifest.json()).toMatchObject({ scope: '/', start_url: '/' });
+  const sitemap = await fetch('/sitemap.xml');
+  expect(sitemap.status).toBe(200);
+  const urls = await sitemap.text();
+  expect(urls).toContain('<loc>https://app.tru-la-la.ru/catalog</loc>');
+  expect(urls).not.toContain('/welcome');
+  expect(urls).not.toContain('https://tru-la-la.ru/');
+  expect(await (await fetch('/robots.txt')).text()).toContain('Sitemap: https://app.tru-la-la.ru/sitemap.xml');
+  const legacyLanding = await fetch('/welcome?day=3', { redirect: 'manual' });
+  expect(legacyLanding.status).toBe(308);
+  expect(legacyLanding.headers.get('location')).toBe('https://tru-la-la.ru/?day=3');
+});
+
+it('forwards a single valid client address from an explicitly configured trusted ingress', async () => {
+  await startServer({ env: { NUXT_BFF_TRUST_PROXY: 'true' } });
+
+  for (const [address, expected] of [
+    ['203.0.113.12', /^203\.0\.113\.12$/],
+    ['2001:db8::12', /^2001:db8::12$/],
+    ['203.0.113.12, 198.51.100.13', /^(?:::ffff:)?127\.0\.0\.1$/],
+    ['invalid', /^(?:::ffff:)?127\.0\.0\.1$/],
+  ] as const) {
+    const response = await fetch('/api/v1/me', { headers: {
+      'x-forwarded-for': address,
+      'x-tropio-client-ip': '203.0.113.99',
+      'x-tropio-proxy-secret': 'forged',
+    } });
+    expect(response.status).toBe(401);
+    expect(forwarded['x-forwarded-for']).toBeUndefined();
+    expect(forwarded['x-tropio-client-ip']).toMatch(expected);
+    expect(forwarded['x-tropio-proxy-secret']).toBe('identity-proxy-test-only');
+  }
 });

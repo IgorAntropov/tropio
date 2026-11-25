@@ -1,0 +1,11 @@
+services:
+  kafka:
+    restart: unless-stopped
+  postgres:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+  clickhouse:
+    restart: unless-stopped
+  seaweedfs:
+    restart: unless-stopped

@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseEnv } from 'node:util';
+import { test } from 'node:test';
+import { prepareRuntime } from './prepare-runtime.mjs';
+
+async function workspace(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'trulala-runtime-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+const env = {
+  TROPIO_BFF_PROXY_SECRET: 'test-proxy-secret',
+  TROPIO_CLICKHOUSE_HTTP_PORT: '18123',
+  TROPIO_KAFKA_PORT: '19094',
+  TROPIO_POSTGRES_PORT: '15432',
+  TROPIO_S3_ACCESS_KEY_ID: 'test-access',
+  TROPIO_S3_SECRET_ACCESS_KEY: 'test-storage-secret',
+};
+
+async function readEnv(directory, name) {
+  const path = join(directory, name);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  return parseEnv(await readFile(path, 'utf8'));
+}
+
+test('grants only domain runtime privileges and limits the secrets present in each unit', async (t) => {
+  const directory = await workspace(t);
+  const postgresQueries = [];
+  const clickhouseQueries = [];
+  const kafkaDirectories = [];
+  await prepareRuntime({
+    directory,
+    env,
+    postgres: (sql, options) => postgresQueries.push([sql, options]),
+    clickhouse: (database, sql) => clickhouseQueries.push([database, sql]),
+    configureKafka: path => kafkaDirectories.push(path),
+  });
+  const [[sql, options]] = postgresQueries;
+  assert.deepEqual(options, { transaction: true });
+  assert.match(sql, /pg_advisory_xact_lock/);
+  assert.deepEqual([...sql.matchAll(/GRANT (tropio_\w+) TO (trulala_\w+);/g)].map(match => match.slice(1)), [
+    ['tropio_identity_runtime', 'trulala_identity'],
+    ['tropio_travel_runtime', 'trulala_travel'],
+    ['tropio_geo_runtime', 'trulala_geo'],
+    ['tropio_social_runtime', 'trulala_social'],
+    ['tropio_analytics_runtime', 'trulala_analytics'],
+  ]);
+  assert.deepEqual(clickhouseQueries.map(([database, query]) => [database, query.replace(/[0-9a-f]{64}/g, 'hash')]), [
+    ['tropio', 'CREATE USER IF NOT EXISTS trulala_analytics_writer IDENTIFIED WITH sha256_hash BY \'hash\''],
+    ['tropio', 'ALTER USER trulala_analytics_writer IDENTIFIED WITH sha256_hash BY \'hash\''],
+    ['tropio', 'GRANT INSERT ON tropio.events_raw TO trulala_analytics_writer'],
+  ]);
+  assert.deepEqual(kafkaDirectories, [join(directory, 'kafka')]);
+  const backend = await readEnv(directory, 'backend.env');
+  const events = await readEnv(directory, 'events.env');
+  const nuxt = await readEnv(directory, 'nuxt.env');
+  assert.match(backend.TROPIO_IDENTITY_DATABASE_URL, /^postgresql:\/\/trulala_identity:[\da-f]{64}@127\.0\.0\.1:15432\/tropio$/);
+  assert.equal(backend.TROPIO_TRAVEL_DATABASE_URL, events.TROPIO_TRAVEL_DATABASE_URL);
+  assert.equal(backend.TROPIO_GEO_DATABASE_URL, events.TROPIO_GEO_DATABASE_URL);
+  assert.match(events.TROPIO_ANALYTICS_DATABASE_URL, /^postgresql:\/\/trulala_analytics:/);
+  assert.equal(events.TROPIO_KAFKA_BROKERS, '127.0.0.1:19094');
+  assert.equal(events.TROPIO_ANALYTICS_CLICKHOUSE_URL, 'http://127.0.0.1:18123');
+  assert.equal(events.TROPIO_ANALYTICS_CLICKHOUSE_USER, 'trulala_analytics_writer');
+  assert.equal(backend.TROPIO_S3_SECRET_ACCESS_KEY, 'test-storage-secret');
+  assert.equal(backend.TROPIO_BFF_PROXY_SECRET, 'test-proxy-secret');
+  assert.equal(backend.TROPIO_ANALYTICS_DATABASE_URL, undefined);
+  assert.equal(events.TROPIO_IDENTITY_DATABASE_URL, undefined);
+  assert.deepEqual(nuxt, { NUXT_BFF_PROXY_SECRET: 'test-proxy-secret' });
+});
+
+test('reuses credentials after a partial database failure and across repeated applies', async (t) => {
+  const directory = await workspace(t);
+  const postgresQueries = [];
+  const success = {
+    directory,
+    env,
+    postgres: sql => postgresQueries.push(sql),
+    clickhouse: () => {},
+    configureKafka: () => {},
+  };
+  await assert.rejects(prepareRuntime({
+    ...success,
+    clickhouse: () => {
+      throw new Error('Sensitive database error');
+    },
+  }), { message: 'Could not provision ClickHouse analytics login' });
+  await assert.rejects(readFile(join(directory, 'backend.env')), { code: 'ENOENT' });
+  assert.equal((await stat(join(directory, 'database-credentials.json'))).mode & 0o777, 0o600);
+
+  await prepareRuntime(success);
+  const firstBackend = await readEnv(directory, 'backend.env');
+  const firstEvents = await readEnv(directory, 'events.env');
+  await prepareRuntime(success);
+  assert.deepEqual(await readEnv(directory, 'backend.env'), firstBackend);
+  assert.deepEqual(await readEnv(directory, 'events.env'), firstEvents);
+  assert.equal(new Set(postgresQueries).size, 1);
+});
