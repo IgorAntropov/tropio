@@ -18,6 +18,8 @@ import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' }
 import { ensureLocalDemoAccount } from '../local/demo-account.mjs';
 import { createApplication } from '../src/create-application.js';
 import { ServiceDatabase } from '../src/database/service-database.js';
+import { createOwner } from '../src/identity/create-owner.js';
+import type { IdentityOptions } from '../src/identity/identity.config.js';
 
 type Method = 'GET' | 'POST' | 'PATCH';
 type RequestData = {
@@ -80,13 +82,14 @@ const servers: Server[] = [];
 let server: Server;
 let databaseUrl: string;
 
-async function start(database: string, rateLimit?: { source: number; email: number }, proxySecret?: string) {
+async function start(database: string, rateLimit?: { source: number; email: number }, proxySecret?: string, oauthOptions?: Pick<IdentityOptions, 'oauth' | 'oauthFetch'>) {
   const app = await createApplication({ logger: false }, {
     databaseUrl: database,
     browserOrigin: origin,
     secureCookies: false,
     proxySecret,
     rateLimit,
+    ...oauthOptions,
     mailer: { send: async (message: Mail) => {
       mail.push(message);
     } },
@@ -143,8 +146,87 @@ function send(path: string, data: RequestData = {}, target = server) {
     method,
     headers,
     body,
+    redirect: 'manual',
   });
 }
+
+function responseCookie(response: Response, name: string) {
+  const value = response.headers.getSetCookie().find(cookie => cookie.startsWith(`${name}=`));
+  expect(value).toBeDefined();
+  return value!.split(';', 1)[0]!;
+}
+
+describe('Identity OAuth HTTP flow', () => {
+  it('does not start a disabled provider', async () => {
+    expect((await send('/auth/oauth/yandex/start')).status).toBe(404);
+  });
+
+  it('binds the callback to the browser and persists one account after consent', async () => {
+    const subject = String(randomBytes(6).readUIntBE(0, 6) + 1);
+    let exchanges = 0;
+    const oauthServer = await start(databaseUrl, undefined, undefined, {
+      oauth: {
+        choices: ['yandex'],
+        providers: { yandex: { clientId: 'identity-test-client', clientSecret: 'test-only-secret' } },
+        termsVersion: 'public-v1',
+        termsUrl: 'https://tru-la-la.ru/terms',
+        privacyUrl: 'https://tru-la-la.ru/privacy',
+      },
+      oauthFetch: async (url) => {
+        if (String(url) === 'https://oauth.yandex.ru/token') {
+          exchanges += 1;
+          return Response.json({ access_token: 'test-only-access-token' });
+        }
+        expect(String(url)).toBe('https://login.yandex.ru/info?format=json');
+        return Response.json({ id: subject, client_id: 'identity-test-client' });
+      },
+    });
+    async function begin() {
+      const startResponse = await send('/auth/oauth/yandex/start?returnTo=%2Fprofile', {}, oauthServer);
+      expect(startResponse.status).toBe(303);
+      const redirect = new URL(startResponse.headers.get('location')!);
+      expect(redirect.origin).toBe('https://oauth.yandex.ru');
+      expect(redirect.searchParams.get('code_challenge_method')).toBe('S256');
+      const state = redirect.searchParams.get('state');
+      expect(state).toMatch(/^[\w-]{43}$/);
+      const browser = responseCookie(startResponse, 'tropio_oauth');
+      expect(browser).not.toContain(state);
+      return { callback: `/auth/oauth/yandex/callback?code=test-code&state=${state}`, browser };
+    }
+    const first = await begin();
+    const foreignCallback = await send(first.callback, {}, oauthServer);
+    expect(foreignCallback.headers.get('location')).toBe('/login?oauth=failed');
+    expect(exchanges).toBe(0);
+    const validCallback = await send(first.callback, { cookie: first.browser }, oauthServer);
+    expect(validCallback.headers.get('location')).toBe('/register?oauth=confirm');
+    const proof = responseCookie(validCallback, 'tropio_oauth_registration');
+    expect((await send('/me', { cookie: proof }, oauthServer)).status).toBe(401);
+    expect((await send(first.callback, { cookie: first.browser }, oauthServer)).headers.get('location')).toBe('/login?oauth=failed');
+    expect(exchanges).toBe(1);
+
+    const view = await send('/auth/oauth/registration', { cookie: proof }, oauthServer);
+    expect(await view.json()).toEqual({ terms_version: 'public-v1', terms_url: 'https://tru-la-la.ru/terms', privacy_url: 'https://tru-la-la.ru/privacy' });
+    const consent = { method: 'POST' as const, cookie: proof, body: { terms_version: 'public-v1', accepted_terms: true } };
+    expect((await send('/auth/oauth/registration', { ...consent, origin: foreignOrigin }, oauthServer)).status).toBe(403);
+    expect((await send('/auth/oauth/registration', { ...consent, body: { ...consent.body, terms_version: 'old' } }, oauthServer)).status).toBe(400);
+    const complete = await send('/auth/oauth/registration', consent, oauthServer);
+    expect(complete.status).toBe(200);
+    expect(await complete.json()).toEqual({ return_to: '/profile' });
+    const originalSession = responseCookie(complete, 'tropio_session');
+    const me = await send('/me', { cookie: originalSession }, oauthServer);
+    expect(me.status).toBe(200);
+    const original = await me.json() as Me;
+    expect((await send('/auth/oauth/registration', consent, oauthServer)).status).toBe(422);
+
+    const later = await begin();
+    const login = await send(later.callback, { cookie: later.browser }, oauthServer);
+    expect(login.headers.get('location')).toBe('/profile');
+    const newSession = responseCookie(login, 'tropio_session');
+    expect(newSession).not.toBe(originalSession);
+    const signedIn = await send('/me', { cookie: newSession }, oauthServer);
+    expect(await signedIn.json()).toMatchObject({ id: original.id });
+  });
+});
 
 function resolveResponse(response: ErrorResponse) {
   return response.$ref
@@ -261,6 +343,34 @@ async function accountSession() {
   await verify(account);
   return { ...account, ...await login(account.email) };
 }
+
+describe('Owner access', () => {
+  it('supports exactly one separate account and denies ordinary sessions', async () => {
+    expect((await send('/admin/access')).status).toBe(401);
+    const ordinary = await accountSession();
+    expect((await send('/admin/access', { cookie: ordinary.cookie })).status).toBe(404);
+
+    const database = new ServiceDatabase(databaseUrl, 'tropio_identity_runtime');
+    const email = testEmail();
+    try {
+      await expect(createOwner(database, { email: ordinary.email, password })).rejects.toThrow('existing application account');
+      await createOwner(database, { email, password });
+      await expect(createOwner(database, { email: testEmail(), password })).rejects.toThrow('owner account already exists');
+    }
+    finally {
+      await database.onModuleDestroy();
+    }
+
+    const response = await send('/auth/login', { method: 'POST', body: { email, password } });
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie().some(cookie => /^tropio_owner=[\w-]+;.*Path=\/admin;.*HttpOnly/.test(cookie))).toBe(true);
+    const owner = responseCookie(response, 'tropio_session');
+    expect((await send('/admin/access', { cookie: owner })).status).toBe(204);
+    const reset = await send('/auth/request-password-reset', { method: 'POST', body: { email } });
+    expect(reset.status).toBe(202);
+    expect(mail.some(letter => letter.email === email)).toBe(false);
+  });
+});
 
 async function activeAvatars() {
   const response = await send('/avatar-assets');

@@ -42,6 +42,37 @@ CI запускает `pnpm check`, затем на Linux x86_64 упаковы�
 
 Письма используют лимит подписчиков Mailo Post. При его исчерпании запрос отправки завершается ошибкой. Для регистрации также укажи утверждённую версию условий в `TROPIO_TERMS_VERSION`. После выкладки проверь доставку обоих писем и переход по ссылкам на `app.tru-la-la.ru`.
 
+### Вход через внешние аккаунты
+
+Укажи в `stack.env` согласованные публичные документы `TROPIO_OAUTH_TERMS_URL`, `TROPIO_OAUTH_PRIVACY_URL` и версию `TROPIO_TERMS_VERSION`. Для Яндекс ID используй `TROPIO_OAUTH_YANDEX_CLIENT_ID` и `TROPIO_OAUTH_YANDEX_CLIENT_SECRET`, для ВКонтакте и Mail один `TROPIO_OAUTH_VK_CLIENT_ID`. Параметр `TROPIO_OAUTH_ENABLED_PROVIDERS=yandex,mail,vk` включает указанные иконки. При пустом параметре OAuth-методы недоступны. В браузер попадает список способов входа, ключи хранятся в `backend.env`.
+
+Провайдеры должны принимать следующие адреса обратного перехода.
+
+| Провайдер | Адрес |
+| --- | --- |
+| Яндекс ID | `https://app.tru-la-la.ru/api/v1/auth/oauth/yandex/callback` |
+| Mail через VK ID | `https://app.tru-la-la.ru/api/v1/auth/oauth/mail/callback` |
+| ВКонтакте через VK ID | `https://app.tru-la-la.ru/api/v1/auth/oauth/vk/callback` |
+
+Проверь первый и повторный вход каждым способом, отказ у провайдера и отдельное принятие условий. Открывай публичную регистрацию после этих проверок.
+
+### Учётная запись владельца
+
+Владелец сам вводит отдельный email и пароль из менеджера паролей в приватной консоли VPS. Команда читает значения без эха, создаёт одну новую учётную запись и сохраняет хеш пароля. Вход выполняется через обычную форму по почте. Доступ к `/admin` проверяет роль владельца на сервере. Восстановление пароля владельца через публичную форму отключено.
+
+```bash
+(
+  set -e
+  cd /srv/trulala/current
+  IFS= read -rs -p 'Owner email: ' owner_email </dev/tty
+  printf '\n'
+  IFS= read -rs -p 'Owner password: ' owner_password </dev/tty
+  printf '\n'
+  printf '%s\n' "$owner_email" "$owner_password" | \
+    bin/node --env-file=/srv/trulala/shared/backend.env backend/dist/identity/create-owner.js
+)
+```
+
 ## Проверка и восстановление
 
 После первой выкладки проверь активный SHA через `readlink -f /srv/trulala/current`, статус служб `trulala-app`, `trulala-landing`, `trulala-backend`, `trulala-events` и `caddy`. Проверка внутри VPS охватывает здоровье BFF, чтение каталога из БД, ответ лендинга и статус обработчиков событий. Публичная проверка ожидает успешный HTTPS-ответ без авторизации на `tru-la-la.ru` и `401` без Basic Auth на `app.tru-la-la.ru` и `api.tru-la-la.ru/api/v1/health`. С доступом `preview` проверь открытие приложения и ответ `/api/v1/health` на домене API. После настройки писем и версии условий зарегистрируй отдельный тестовый аккаунт и проверь вход, открытие и сохранение тестового маршрута. Следующий пуш должен доставить новый SHA и сохранить ранее записанные данные.

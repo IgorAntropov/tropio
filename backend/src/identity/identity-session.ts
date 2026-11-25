@@ -7,6 +7,7 @@ import {
 
 export const sessionCookie = 'tropio_session';
 export const registrationCookie = 'tropio_registration';
+export const ownerSessionCookie = 'tropio_owner';
 
 export function readToken(request: NodeRequest, name: string): string | undefined {
   const matching = (request.headers.cookie ?? '').split(';')

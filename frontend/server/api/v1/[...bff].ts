@@ -10,10 +10,13 @@ const identityRoutes = new Set([
   'POST auth/logout',
   'POST auth/request-password-reset',
   'POST auth/reset-password',
+  'GET auth/oauth/registration',
+  'POST auth/oauth/registration',
   'GET me',
   'PATCH me',
   'PATCH me/avatar',
   'GET avatar-assets',
+  'GET admin/access',
 ]);
 
 const editorRoutes = new Set([
@@ -64,6 +67,10 @@ const mediaPath = /^(?:pois\/[^/]+\/media|(?:catalog\/)?trips\/[^/]+\/covers)\/[
 const catalogPath = /^GET catalog\/trips(?:\/[^/]+(?:\/route-view|\/covers\/[^/]+|\/routes\/[^/]+\/(?:scheme|geometry|tracks\/[^/]+))?)?$/;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const identityCookies = ['tropio_session', 'tropio_registration'];
+const oauthCookies = ['tropio_session', 'tropio_oauth', 'tropio_oauth_registration'];
+const identityResponseCookies = [...identityCookies, 'tropio_owner'];
+const oauthResponseCookies = [...oauthCookies, 'tropio_owner'];
+const oauthRedirectPath = /^GET auth\/oauth\/(yandex|mail|vk)\/(start|callback)$/;
 const editorCookies = ['tropio_session'];
 const localProxyAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
@@ -129,6 +136,16 @@ function safePath(path: string): string | null {
   }
 }
 
+function safeOAuthLocation(location: string, choice: string, action: string) {
+  if (action === 'callback') {
+    return /^\/(?:login|register|feed|chats|map|profile|trips|catalog|invite)(?:[/?#]|$)/.test(location)
+      && !/[\\\s]/.test(location);
+  }
+  const url = new URL(location);
+  return url.origin === (choice === 'yandex' ? 'https://oauth.yandex.ru' : 'https://id.vk.ru')
+    && !url.username && !url.password && url.pathname === '/authorize';
+}
+
 export default defineEventHandler(async (event) => {
   setResponseHeader(event, 'cache-control', 'no-store');
   const method = getMethod(event);
@@ -137,6 +154,8 @@ export default defineEventHandler(async (event) => {
   const incomingId = getRequestHeader(event, 'x-request-id');
   const requestId = incomingId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(incomingId) ? incomingId : randomUUID();
   const methodPath = `${method} ${path}`;
+  const oauthRedirect = methodPath.match(oauthRedirectPath);
+  const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
@@ -148,12 +167,12 @@ export default defineEventHandler(async (event) => {
   if (participation || account || draftRouteRead) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (invitation) {
+  if (invitation || oauth) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
   const publicProfile = /^GET users\/[^/]+(?:\/overview)?$/.test(methodPath);
-  const identity = identityRoutes.has(methodPath) || avatarImage || publicProfile;
+  const identity = identityRoutes.has(methodPath) || !!oauthRedirect || avatarImage || publicProfile;
   const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath);
   const publicRead = catalog || avatarImage || publicProfile;
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
@@ -176,7 +195,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const cookieNames = publicRead ? [] : identity ? identityCookies : editorCookies;
+  const cookieNames = publicRead ? [] : oauth ? oauthCookies : identity ? identityCookies : editorCookies;
   const cookies = cookieNames.flatMap((name) => {
     const value = getCookie(event, name);
     return value && /^[\w.-]{1,256}$/.test(value) ? [`${name}=${value}`] : [];
@@ -207,19 +226,22 @@ export default defineEventHandler(async (event) => {
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   try {
     const url = new URL(`/api/v1/${upstreamPath}`, config.bffBaseUrl);
-    if (!identity && rawQuery) {
+    if ((!identity || oauthRedirect) && rawQuery) {
       url.search = rawQuery;
     }
     const response = await fetch(url, {
       method,
       headers,
       body,
-      redirect: 'error',
-      signal: AbortSignal.timeout(identity ? 5000 : 20_000),
+      redirect: oauthRedirect ? 'manual' : 'error',
+      signal: AbortSignal.timeout(identity && !oauthRedirect ? 5000 : 20_000),
     });
     const type = response.headers.get('content-type');
     const mime = type?.split(';', 1)[0]?.trim().toLowerCase();
-    if (!response.ok && mime !== 'application/problem+json') {
+    const location = response.headers.get('location');
+    const oauthRedirectResponse = response.status === 303 && oauthRedirect && location
+      && safeOAuthLocation(location, oauthRedirect[1]!, oauthRedirect[2]!);
+    if (!response.ok && !oauthRedirectResponse && mime !== 'application/problem+json') {
       await response.body?.cancel();
       return unavailable();
     }
@@ -229,14 +251,13 @@ export default defineEventHandler(async (event) => {
       await response.body?.cancel();
       return unavailable();
     }
-    const payload = image || response.status === 204 || (identity && response.status === 202) ? null : await response.text();
+    const payload = image || oauthRedirectResponse || response.status === 204 || (identity && response.status === 202) ? null : await response.text();
     setResponseStatus(event, response.status);
     setResponseHeader(event, 'x-request-id', response.headers.get('x-request-id') ?? requestId);
     if (type) {
       setResponseHeader(event, 'content-type', type);
     }
-    const location = response.headers.get('location');
-    if (response.status === 202 && location && /^\/api\/v1\/trips\/[\da-f-]{36}\/publication-operations\/[\da-f-]{36}$/i.test(location)) {
+    if (oauthRedirectResponse || (response.status === 202 && location && /^\/api\/v1\/trips\/[\da-f-]{36}\/publication-operations\/[\da-f-]{36}$/i.test(location))) {
       setResponseHeader(event, 'location', location);
     }
     const retryAfter = response.headers.get('retry-after');
@@ -245,8 +266,9 @@ export default defineEventHandler(async (event) => {
     }
 
     if (identity && !publicRead) {
+      const setCookies = oauth ? oauthResponseCookies : identityResponseCookies;
       for (const cookie of response.headers.getSetCookie()) {
-        if (identityCookies.some(name => cookie.startsWith(`${name}=`))) {
+        if (setCookies.some(name => cookie.startsWith(`${name}=`))) {
           appendResponseHeader(event, 'set-cookie', cookie);
         }
       }

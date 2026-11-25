@@ -1,6 +1,7 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { IdentityDatabase } from './identity-database.js';
+import { IdentityOAuthService } from './identity-oauth.service.js';
 import {
   IDENTITY_SETTINGS,
   identitySettings,
@@ -19,6 +20,7 @@ export class IdentityModule {
       providers: [
         { provide: IDENTITY_SETTINGS, useValue: identitySettings(options) },
         IdentityDatabase,
+        IdentityOAuthService,
         IdentityService,
       ],
     };

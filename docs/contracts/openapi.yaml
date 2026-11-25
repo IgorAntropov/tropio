@@ -245,6 +245,135 @@ paths:
           $ref: '#/components/responses/IdentityRateLimited'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /auth/oauth/{choice}/start:
+    get:
+      operationId: startIdentityOAuth
+      tags: [Identity]
+      summary: Начать вход через внешний аккаунт
+      security: []
+      parameters:
+        - name: choice
+          in: path
+          required: true
+          schema: {type: string, enum: [yandex, mail, vk]}
+        - name: returnTo
+          in: query
+          schema: {type: string, maxLength: 2048}
+      responses:
+        '303':
+          description: Переход к провайдеру. Короткоживущий браузерный cookie связывает запрос с обратным переходом.
+          headers:
+            Location: {schema: {type: string, format: uri}}
+        '404':
+          $ref: '#/components/responses/IdentityNotFound'
+        '429':
+          $ref: '#/components/responses/IdentityRateLimited'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
+  /auth/oauth/{choice}/callback:
+    get:
+      operationId: finishIdentityOAuth
+      tags: [Identity]
+      summary: Обработать обратный переход от провайдера
+      security: []
+      parameters:
+        - name: choice
+          in: path
+          required: true
+          schema: {type: string, enum: [yandex, mail, vk]}
+        - name: code
+          in: query
+          schema: {type: string, maxLength: 4096}
+        - name: state
+          in: query
+          schema: {type: string}
+        - name: device_id
+          in: query
+          schema: {type: string}
+      responses:
+        '303':
+          description: Переход в приложение, к отдельному принятию условий для нового аккаунта или обратно ко входу.
+          headers:
+            Location: {schema: {type: string, format: uri-reference}}
+        '404':
+          $ref: '#/components/responses/IdentityNotFound'
+  /auth/oauth/registration:
+    get:
+      operationId: readIdentityOAuthRegistration
+      tags: [Identity]
+      summary: Получить документы для завершения регистрации
+      security: []
+      responses:
+        '200':
+          description: Действующие документы для текущей попытки.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terms_version, terms_url, privacy_url]
+                properties:
+                  terms_version: {type: string}
+                  terms_url: {type: string, format: uri}
+                  privacy_url: {type: string, format: uri}
+        '404':
+          $ref: '#/components/responses/IdentityNotFound'
+        '422':
+          $ref: '#/components/responses/IdentityInvalidAuthToken'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
+    post:
+      operationId: completeIdentityOAuthRegistration
+      tags: [Identity]
+      summary: Создать аккаунт после принятия действующих условий
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [terms_version, accepted_terms]
+              properties:
+                terms_version: {type: string}
+                accepted_terms: {const: true}
+      responses:
+        '200':
+          description: Сессия создана.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [return_to]
+                properties:
+                  return_to: {type: string}
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '403':
+          $ref: '#/components/responses/IdentityCsrfRejected'
+        '404':
+          $ref: '#/components/responses/IdentityNotFound'
+        '422':
+          $ref: '#/components/responses/IdentityInvalidAuthToken'
+        '429':
+          $ref: '#/components/responses/IdentityRateLimited'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
+  /admin/access:
+    get:
+      operationId: checkOwnerAccess
+      tags: [Identity]
+      summary: Проверить допуск владельца
+      responses:
+        '204':
+          description: Сессия принадлежит владельцу.
+        '401':
+          $ref: '#/components/responses/IdentitySessionRequired'
+        '404':
+          $ref: '#/components/responses/IdentityNotFound'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
   /me:
     get:
       operationId: readMyIdentityProfile

@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   Res,
   StreamableFile,
@@ -16,6 +17,7 @@ import type {
   NodeRequest,
   NodeResponse,
 } from '@nestjs/platform-node';
+import { BffProblem } from '../http/bff-problem.js';
 import { requireJson } from '../http/json-request.js';
 import { equalSecret } from './identity-crypto.js';
 import {
@@ -29,11 +31,18 @@ import {
   uuid,
 } from './identity-input.js';
 import { registrationLifetimeSeconds } from './identity-link.js';
+import {
+  IdentityOAuthService,
+  oauthFlowCookie,
+  oauthLifetimeSeconds,
+  oauthRegistrationCookie,
+} from './identity-oauth.service.js';
 import { IDENTITY_SETTINGS } from './identity.config.js';
 import type { IdentitySettings } from './identity.config.js';
 import {
   checkOrigin,
   mutationSession,
+  ownerSessionCookie,
   readToken,
   registrationCookie,
   requireSession,
@@ -57,6 +66,7 @@ export class IdentityController {
   constructor(
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(IDENTITY_SETTINGS) private readonly settings: IdentitySettings,
+    @Inject(IdentityOAuthService) private readonly oauth: IdentityOAuthService,
   ) {}
 
   private cookieOptions(path: string) {
@@ -68,11 +78,15 @@ export class IdentityController {
     } as const;
   }
 
-  private setSession(response: NodeResponse, token: string, expiresAt: Date): void {
-    response.cookie(sessionCookie, token, {
-      ...this.cookieOptions('/api/v1'),
-      maxAge: Math.max(0, expiresAt.getTime() - Date.now()),
-    });
+  private setSession(response: NodeResponse, token: string, expiresAt: Date, owner = false): void {
+    const maxAge = Math.max(0, expiresAt.getTime() - Date.now());
+    response.cookie(sessionCookie, token, { ...this.cookieOptions('/api/v1'), maxAge });
+    if (owner) {
+      response.cookie(ownerSessionCookie, token, { ...this.cookieOptions('/admin'), maxAge });
+    }
+    else {
+      response.clearCookie(ownerSessionCookie, this.cookieOptions('/admin'));
+    }
   }
 
   private setRegistration(response: NodeResponse, token: string): void {
@@ -80,6 +94,75 @@ export class IdentityController {
       ...this.cookieOptions('/api/v1/auth'),
       maxAge: registrationLifetimeSeconds * 1000,
     });
+  }
+
+  @Get('auth/oauth/:choice/start')
+  @HttpCode(303)
+  async startOAuth(
+    @Param('choice') choice: string,
+    @Query() query: unknown,
+    @Req() request: NodeRequest,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ): Promise<void> {
+    const { url, proof } = await this.oauth.start(choice, query, source(request, this.settings.proxySecret));
+    response.cookie(oauthFlowCookie, proof, {
+      ...this.cookieOptions('/api/v1/auth/oauth'),
+      maxAge: oauthLifetimeSeconds * 1000,
+    });
+    response.clearCookie(oauthRegistrationCookie, this.cookieOptions('/api/v1/auth/oauth'));
+    response.setHeader('location', url.href);
+    response.setHeader('referrer-policy', 'no-referrer');
+  }
+
+  @Get('auth/oauth/:choice/callback')
+  @HttpCode(303)
+  async finishOAuth(
+    @Param('choice') choice: string,
+    @Query() query: unknown,
+    @Req() request: NodeRequest,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ): Promise<void> {
+    const cookie = this.cookieOptions('/api/v1/auth/oauth');
+    let location = '/login?oauth=failed';
+    try {
+      const result = await this.oauth.callback(choice, query, readToken(request, oauthFlowCookie), source(request, this.settings.proxySecret));
+      if ('registrationProof' in result) {
+        response.cookie(oauthRegistrationCookie, result.registrationProof, { ...cookie, maxAge: oauthLifetimeSeconds * 1000 });
+        location = '/register?oauth=confirm';
+      }
+      else {
+        this.setSession(response, result.token, result.expiresAt);
+        location = result.returnTo;
+      }
+    }
+    catch (error) {
+      if (error instanceof BffProblem && error.code === 'NOT_FOUND') {
+        throw error;
+      }
+    }
+    response.clearCookie(oauthFlowCookie, cookie);
+    response.setHeader('location', location);
+    response.setHeader('referrer-policy', 'no-referrer');
+  }
+
+  @Get('auth/oauth/registration')
+  async oauthRegistration(@Req() request: NodeRequest) {
+    return this.oauth.registration(readToken(request, oauthRegistrationCookie));
+  }
+
+  @Post('auth/oauth/registration')
+  @HttpCode(200)
+  async completeOAuth(
+    @Req() request: NodeRequest,
+    @Res({ passthrough: true }) response: NodeResponse,
+    @Body() body: unknown,
+  ) {
+    checkOrigin(request, this.settings.browserOrigin);
+    requireJson(request);
+    const result = await this.oauth.complete(readToken(request, oauthRegistrationCookie), body, source(request, this.settings.proxySecret));
+    this.setSession(response, result.token, result.expiresAt);
+    response.clearCookie(oauthRegistrationCookie, this.cookieOptions('/api/v1/auth/oauth'));
+    return { return_to: result.returnTo };
   }
 
   @Post('auth/register')
@@ -142,7 +225,7 @@ export class IdentityController {
     const { email, password } = loginInput(body);
     await this.identity.limit('login', source(request, this.settings.proxySecret), email);
     const session = await this.identity.login(email, password);
-    this.setSession(response, session.token, session.expiresAt);
+    this.setSession(response, session.token, session.expiresAt, session.owner);
     return session.profile;
   }
 
@@ -150,7 +233,7 @@ export class IdentityController {
   @HttpCode(200)
   async refresh(@Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse) {
     const session = await this.identity.refresh(mutationSession(request, this.settings.browserOrigin));
-    this.setSession(response, session.token, session.expiresAt);
+    this.setSession(response, session.token, session.expiresAt, session.owner);
     return session.profile;
   }
 
@@ -159,6 +242,13 @@ export class IdentityController {
   async logout(@Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse): Promise<void> {
     await this.identity.logout(mutationSession(request, this.settings.browserOrigin));
     response.clearCookie(sessionCookie, this.cookieOptions('/api/v1'));
+    response.clearCookie(ownerSessionCookie, this.cookieOptions('/admin'));
+  }
+
+  @Get('admin/access')
+  @HttpCode(204)
+  async adminAccess(@Req() request: NodeRequest): Promise<void> {
+    await this.identity.requireOwner(requireSession(request));
   }
 
   @Post('auth/request-password-reset')

@@ -19,6 +19,13 @@ import {
   isEmailAddress,
   passwordIssue,
 } from '../validation';
+import AccountOAuthRegistration from './AccountOAuthRegistration.vue';
+// Yandex ID icon: https://yandex.ru/dev/id/doc/ru/codes/buttons-design
+// Mail and VK icons: https://github.com/VKCOM/vkid-web-sdk/blob/master/src/widgets/oauthList/template.ts
+// Copyright © 2023 V Kontakte LLC (MIT); see assets/LICENSE.vkid.
+import mailIcon from './assets/mail.svg';
+import vkIcon from './assets/vk.svg';
+import yandexIcon from './assets/yandex.svg';
 
 type Credentials = { email: string; password: string };
 const props = defineProps<{
@@ -26,13 +33,39 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const route = useRoute();
+const config = useRuntimeConfig();
+const oauthMode = computed(() => props.mode === 'login' || props.mode === 'register');
+const oauthConfirm = computed(() => props.mode === 'register' && route.query.oauth === 'confirm');
+const oauthFailed = computed(() => oauthMode.value && route.query.oauth === 'failed');
+const oauthCaptionId = useId();
+const enabledProviders = new Set(String(config.public.oauthProviders ?? '').split(',').map(provider => provider.trim()));
+const oauthProviders = [
+  {
+    id: 'yandex',
+    icon: yandexIcon,
+    width: 44,
+    height: 44,
+  },
+  {
+    id: 'mail',
+    icon: mailIcon,
+    width: 28,
+    height: 28,
+  },
+  {
+    id: 'vk',
+    icon: vkIcon,
+    width: 29,
+    height: 28,
+  },
+].filter(({ id }) => enabledProviders.has(id));
 const focusInvitation = useState<string | undefined>(invitationFocusKey, () => undefined);
 const resetFlow = props.mode === 'recovery' || props.mode === 'reset';
 const emailLink = props.mode === 'verify' || props.mode === 'reset';
 const emailLifetime = resetFlow ? 1800 : 3600;
 const emailReturn = useCookie<{ path: string; expiresAt: number } | null>(
   resetFlow ? 'tropio_reset_return' : 'tropio_registration_return',
-  { sameSite: 'lax', maxAge: emailLifetime, path: useRuntimeConfig().app.baseURL },
+  { sameSite: 'lax', maxAge: emailLifetime, path: config.app.baseURL },
 );
 const returnTo = computed(() => {
   const explicit = workspaceReturnPath(route.query.returnTo);
@@ -45,6 +78,18 @@ const returnTo = computed(() => {
 
 function authLink(path: string) {
   return returnTo.value ? path + '?' + new URLSearchParams({ returnTo: returnTo.value }).toString() : path;
+}
+
+function oauthLink(provider: string) {
+  const path = `/api/v1/auth/oauth/${provider}/start`;
+  const query = new URLSearchParams();
+  if (props.mode === 'register') {
+    query.set('mode', 'register');
+  }
+  if (returnTo.value) {
+    query.set('returnTo', returnTo.value);
+  }
+  return query.size ? `${path}?${query}` : path;
 }
 
 function rememberReturn() {
@@ -122,6 +167,9 @@ const { valid, errors, touch, reset: resetValidation } = useFormValidation({
 });
 
 const title = computed(() => {
+  if (oauthConfirm.value) {
+    return t('identity.oauth.confirmTitle');
+  }
   if (invalidToken.value) {
     return t('identity.invalidLink');
   }
@@ -235,11 +283,15 @@ function rememberEmail() {
   <AccountPanel
     auth
     :back-to-login="backToLogin"
-    :class="{ 'account-surface-login': mode === 'login' }"
+    :class="{
+      'account-surface-login': mode === 'login',
+      'account-surface-oauth': oauthMode && oauthProviders.length && view === 'form' && !oauthConfirm,
+    }"
     :login-link="authLink('/login')"
     :title="title"
   >
-    <p v-if="findingToken" class="account-notice" role="status">{{ t('identity.loading') }}</p>
+    <AccountOAuthRegistration v-if="oauthConfirm" :registration-link="authLink('/register')" />
+    <p v-else-if="findingToken" class="account-notice" role="status">{{ t('identity.loading') }}</p>
     <p v-else-if="invalidToken" class="account-notice">{{ t(`identity.${mode}.invalidHint`) }}</p>
     <div v-else-if="view === 'sent'" class="account-form">
       <p class="account-notice" role="status">{{ t(`identity.${mode}.sentHint`, { email }) }}</p>
@@ -336,14 +388,35 @@ function rememberEmail() {
         >{{ errors.terms }}</p>
       </div>
       <p v-if="mode === 'verify'" class="account-notice">{{ t('identity.verify.hint') }}</p>
-      <p v-if="message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
+      <p v-if="message || oauthFailed" class="account-notice account-notice-error" role="alert">{{ t(message || 'identity.oauth.failed') }}</p>
       <button class="tk-button tk-button-primary" :disabled="pending || !valid" type="submit">
         {{ t(pending ? 'identity.working' : `identity.${mode}.submit`) }}
       </button>
+      <div v-if="oauthMode && oauthProviders.length" class="account-oauth">
+        <p :id="oauthCaptionId" class="account-oauth-caption">{{ t('identity.oauth.caption') }}</p>
+        <div :aria-labelledby="oauthCaptionId" class="account-oauth-providers" role="group">
+          <a
+            v-for="{ id, icon, width, height } in oauthProviders"
+            :key="id"
+            :aria-label="t('identity.oauth.providerLabel', { provider: t(`identity.oauth.providers.${id}`) })"
+            class="account-oauth-link"
+            :class="{ 'account-oauth-link-yandex': id === 'yandex' }"
+            :href="oauthLink(id)"
+            :title="t('identity.oauth.providerLabel', { provider: t(`identity.oauth.providers.${id}`) })"
+          >
+            <img
+              alt=""
+              :height="height"
+              :src="icon"
+              :width="width"
+            >
+          </a>
+        </div>
+      </div>
     </form>
     <p v-if="view === 'sent' && message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
     <nav
-      v-if="mode !== 'recovery'"
+      v-if="!oauthConfirm && mode !== 'recovery'"
       :aria-label="t('identity.navigation')"
       class="account-links"
       :class="{ 'account-login-prompt': mode === 'register' }"
@@ -361,3 +434,52 @@ function rememberEmail() {
     </nav>
   </AccountPanel>
 </template>
+
+<style scoped>
+.account-surface-oauth :deep(.account-panel) {
+  block-size: auto;
+  min-block-size: min(31rem, 100%);
+  max-block-size: 100%;
+}
+
+.account-oauth {
+  display: grid;
+  justify-items: center;
+  gap: var(--tk-space-1);
+  margin-block-start: calc(-1 * var(--tk-space-2));
+}
+
+.account-oauth-caption {
+  margin: 0;
+  color: var(--tk-muted);
+  font-size: var(--tk-text-xs);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.account-oauth-providers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--tk-space-3);
+}
+
+.account-oauth-link {
+  display: grid;
+  place-items: center;
+  inline-size: var(--tk-target);
+  block-size: var(--tk-target);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: #fff;
+}
+
+.account-oauth-link:hover {
+  box-shadow: 0 0 0 1px var(--tk-accent);
+}
+
+.account-oauth-link-yandex {
+  border: 0;
+  background: transparent;
+}
+</style>

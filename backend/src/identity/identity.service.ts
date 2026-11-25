@@ -29,7 +29,11 @@ import type {
 
 const sessionLifetimeSeconds = 30 * 24 * 3600;
 
-type AuthFlow = 'register' | 'resend-verification' | 'verify-email' | 'login' | 'request-password-reset' | 'reset-password';
+type AuthFlow = 'register' | 'resend-verification' | 'verify-email' | 'login' | 'request-password-reset' | 'reset-password' | 'oauth-start' | 'oauth-callback' | 'oauth-registration';
+
+// Credential-dependent paths for email and privileged roles still require a verified address.
+const activeProfile = `u.status = 'active' AND (u.email_verified_at IS NOT NULL
+  OR EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id))`;
 
 interface AvatarRow {
   id: string;
@@ -105,7 +109,7 @@ async function loadSession(client: PoolClient, token: string): Promise<SessionRo
      LEFT JOIN identity.avatar_assets a ON a.id = u.avatar_asset_id
      LEFT JOIN identity.custom_avatars custom ON custom.user_id = u.id AND custom.id::text = u.custom_avatar_object_key
      WHERE s.refresh_token_hash = $1 AND s.revoked_at IS NULL
-       AND s.expires_at > clock_timestamp() AND u.status = 'active' AND u.email_verified_at IS NOT NULL`,
+       AND s.expires_at > clock_timestamp() AND ${activeProfile}`,
     [tokenHash(token)],
   );
   if (!session) {
@@ -116,6 +120,17 @@ async function loadSession(client: PoolClient, token: string): Promise<SessionRo
 
 async function lockAccount(client: PoolClient, id: string): Promise<void> {
   await client.query('SELECT id FROM identity.users WHERE id = $1 FOR UPDATE', [id]);
+}
+
+async function ownerAccess(client: PoolClient, id: string): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM identity.user_roles r JOIN identity.users u ON u.id = r.user_id
+     WHERE r.user_id = $1 AND r.role_code = 'super_admin' AND u.status = 'active'
+       AND u.password_hash IS NOT NULL AND u.email_verified_at IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id)`,
+    [id],
+  );
+  return rowCount === 1;
 }
 
 @Injectable()
@@ -304,7 +319,12 @@ export class IdentityService {
         throw new BffProblem('INVALID_CREDENTIALS');
       }
       const session = await loadSession(client, token);
-      return { token, expiresAt: session.expires_at, profile: privateProfile(session, token) };
+      return {
+        token,
+        expiresAt: session.expires_at,
+        profile: privateProfile(session, token),
+        owner: await ownerAccess(client, session.id),
+      };
     });
   }
 
@@ -321,8 +341,36 @@ export class IdentityService {
     });
   }
 
+  async issueOAuthSession(client: PoolClient, id: string) {
+    await lockAccount(client, id);
+    const token = randomToken();
+    const { rows: [session] } = await client.query<{ expires_at: Date }>(
+      `INSERT INTO identity.sessions (user_id, refresh_token_hash, expires_at)
+       SELECT u.id, $2, now() + $3::integer * interval '1 second'
+       FROM identity.users u
+       WHERE u.id = $1 AND ${activeProfile}
+         AND NOT EXISTS (SELECT 1 FROM identity.user_roles r WHERE r.user_id = u.id AND r.role_code IN ('admin', 'super_admin'))
+       RETURNING expires_at`,
+      [id, tokenHash(token), sessionLifetimeSeconds],
+    );
+    if (!session) {
+      throw new BffProblem('INVALID_CREDENTIALS');
+    }
+    return { token, expiresAt: session.expires_at };
+  }
+
   async authenticate(token: string): Promise<string> {
     return this.database.transaction(async client => (await loadSession(client, token)).id);
+  }
+
+  async requireOwner(token: string): Promise<void> {
+    const authorized = await this.database.transaction(async (client) => {
+      const session = await loadSession(client, token);
+      return ownerAccess(client, session.id);
+    });
+    if (!authorized) {
+      throw new BffProblem('NOT_FOUND');
+    }
   }
 
   async optionalViewer(token: string | undefined): Promise<string | null> {
@@ -360,7 +408,12 @@ export class IdentityService {
         'UPDATE identity.sessions SET refresh_token_hash = $1 WHERE id = $2',
         [tokenHash(next), session.session_id],
       );
-      return { token: next, expiresAt: session.expires_at, profile: privateProfile(session, next) };
+      return {
+        token: next,
+        expiresAt: session.expires_at,
+        profile: privateProfile(session, next),
+        owner: await ownerAccess(client, session.id),
+      };
     });
   }
 
@@ -434,7 +487,7 @@ export class IdentityService {
       const { rows: [avatar] } = await client.query<{ image_webp: Buffer }>(
         `SELECT a.image_webp FROM identity.custom_avatars a
          JOIN identity.users u ON u.id = a.user_id AND u.custom_avatar_object_key = a.id::text
-         WHERE u.id = $1 AND a.id = $2 AND u.status = 'active' AND u.email_verified_at IS NOT NULL`,
+         WHERE u.id = $1 AND a.id = $2 AND ${activeProfile}`,
         [userId, avatarId],
       );
       if (!avatar) {
@@ -493,7 +546,7 @@ export class IdentityService {
          LEFT JOIN identity.avatar_assets a ON a.id = u.avatar_asset_id
          LEFT JOIN identity.custom_avatars custom ON custom.user_id = u.id AND custom.id::text = u.custom_avatar_object_key
          LEFT JOIN identity.user_preferences p ON p.user_id = u.id
-         WHERE u.id = ANY($1::uuid[]) AND u.status = 'active' AND u.email_verified_at IS NOT NULL`,
+         WHERE u.id = ANY($1::uuid[]) AND ${activeProfile}`,
         [ids, allowed, audience === 'owner'],
       );
       return rows.map(row => ({ profile: profile(row), trips: row.trips, achievements: row.achievements }));
@@ -528,6 +581,7 @@ export class IdentityService {
          FROM identity.users
          WHERE email_normalized = $1 AND status = 'active' AND email_verified_at IS NOT NULL
            AND password_hash IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM identity.user_roles r WHERE r.user_id = users.id AND r.role_code = 'super_admin')
          FOR UPDATE OF users
          RETURNING target_email_normalized AS email_normalized`,
         [email, tokenHash(token), passwordResetLifetimeSeconds],
@@ -562,7 +616,8 @@ export class IdentityService {
          WHERE c.user_id = u.id AND c.user_id = $2 AND c.token_hash = $3
            AND c.purpose = 'reset_password' AND c.consumed_at IS NULL
            AND c.expires_at > clock_timestamp() AND c.target_email_normalized = u.email_normalized
-           AND u.status = 'active' AND u.email_verified_at IS NOT NULL`,
+           AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM identity.user_roles r WHERE r.user_id = u.id AND r.role_code = 'super_admin')`,
         [passwordHash, initial.user_id, hash],
       );
       if (!rowCount) {

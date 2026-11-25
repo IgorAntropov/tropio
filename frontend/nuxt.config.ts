@@ -5,6 +5,15 @@ import { defineNuxtModule } from 'nuxt/kit';
 const defaultLocale = 'ru';
 const localAdmin = defineNuxtModule({
   async setup(_, nuxt) {
+    nuxt.hook('pages:extend', (pages) => {
+      pages.push({
+        name: 'admin',
+        path: '/admin',
+        file: fileURLToPath(new URL(nuxt.options.dev
+          ? './src/pages/admin/ui/AdminPage.vue'
+          : './src/pages/admin/ui/AdminAccessPage.vue', import.meta.url)),
+      });
+    });
     if (!nuxt.options.dev) {
       return;
     }
@@ -12,13 +21,6 @@ const localAdmin = defineNuxtModule({
     const { localHandbookPrefix, serveLocalHandbook } = await import('./server/utils/local-handbook.ts');
     const base = nuxt.options.app.baseURL.replace(/\/+$/, '');
 
-    nuxt.hook('pages:extend', (pages) => {
-      pages.push({
-        name: 'local-admin',
-        path: '/admin',
-        file: fileURLToPath(new URL('./src/pages/admin/ui/AdminPage.vue', import.meta.url)),
-      });
-    });
     nuxt.hook('nitro:config', (config) => {
       config.devHandlers ??= [];
       config.devHandlers.push({
@@ -58,6 +60,7 @@ export default defineNuxtConfig({
     '/verify-email': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/request-password-reset': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/reset-password': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
+    '/admin': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/profile': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/profile/friends': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
     '/trips': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
@@ -90,6 +93,7 @@ export default defineNuxtConfig({
     bffTrustProxy: false,
     public: {
       appUrl: '',
+      oauthProviders: '',
       landingUrl: '',
       routeMapStyle: '',
       siteMode: 'combined',

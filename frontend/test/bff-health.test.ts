@@ -44,6 +44,7 @@ const draftRouteReads = [
   `/api/v1/routes/${routeId}/geometry?route_revision_id=${revision}&bbox=84.9%2C56.4%2C85%2C56.5&zoom=16&cursor=YQ`,
 ];
 const picture = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const ownerProof = 'v'.repeat(43);
 
 const catalogSummary = {
   trip_id: routeId,
@@ -88,6 +89,34 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if (request.url?.startsWith('/api/v1/auth/oauth/yandex/')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    const callback = request.url.includes('/callback?');
+    const location = callback
+      ? '/register?oauth=confirm'
+      : request.url.includes('untrusted')
+        ? 'https://other.example/authorize'
+        : 'https://oauth.yandex.ru/authorize?response_type=code';
+    response.writeHead(303, {
+      location,
+      'set-cookie': [
+        `${callback ? 'tropio_oauth_registration' : 'tropio_oauth'}=test-proof; Path=/api/v1/auth/oauth; HttpOnly`,
+        'unrelated=test; Path=/',
+      ],
+    }).end();
+    return;
+  }
+  if (request.url === '/api/v1/admin/access') {
+    if (request.headers.cookie === `tropio_session=${ownerProof}`) {
+      response.writeHead(204).end();
+    }
+    else {
+      response.writeHead(404, { 'content-type': 'application/problem+json' })
+        .end(JSON.stringify({ code: 'NOT_FOUND', status: 404 }));
+    }
+    return;
+  }
   if (request.url?.startsWith(invitationManagementPath) || request.url?.startsWith(invitationReadPath)) {
     invitationForwards++;
     forwarded = request.headers;
@@ -378,6 +407,39 @@ it('prefills the fixed test account on the locally built login page', async () =
 it('keeps the local prefill endpoint same-origin', async () => {
   const response = await fetch('/api/dev/login-prefill', { headers: { origin: 'https://other.example' } });
   expect(response.status).toBe(404);
+});
+
+it('preserves OAuth browser redirects and scopes the temporary cookies', async () => {
+  const start = await fetch('/api/v1/auth/oauth/yandex/start?returnTo=%2Fprofile', { redirect: 'manual' });
+  expect(start.status).toBe(303);
+  expect(start.headers.get('location')).toBe('https://oauth.yandex.ru/authorize?response_type=code');
+  expect(start.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(start.headers.getSetCookie()).toEqual(['tropio_oauth=test-proof; Path=/api/v1/auth/oauth; HttpOnly']);
+  expect(forwardedRouteView).toBe('/api/v1/auth/oauth/yandex/start?returnTo=%2Fprofile');
+
+  const callback = await fetch('/api/v1/auth/oauth/yandex/callback?code=test-code&state=test-state', {
+    redirect: 'manual',
+    headers: { cookie: 'tropio_oauth=test-proof; unrelated=test' },
+  });
+  expect(callback.status).toBe(303);
+  expect(callback.headers.get('location')).toBe('/register?oauth=confirm');
+  expect(forwarded.cookie).toBe('tropio_oauth=test-proof');
+  expect(forwardedRouteView).toBe('/api/v1/auth/oauth/yandex/callback?code=test-code&state=test-state');
+  const unexpected = await fetch('/api/v1/auth/oauth/yandex/start?returnTo=untrusted', { redirect: 'manual' });
+  expect(unexpected.status).toBe(503);
+  expect(unexpected.headers.get('location')).toBeNull();
+});
+
+it('requires server-side owner access before serving the admin page', async () => {
+  const guest = await fetch('/admin');
+  expect(guest.status).toBe(404);
+  expect(await (await fetch('/admin', { headers: { cookie: `tropio_owner=${'f'.repeat(43)}` } })).text()).not.toContain('Доступ владельца подтверждён');
+  const owner = await fetch('/admin', { headers: { cookie: `tropio_owner=${ownerProof}` } });
+  expect(owner.status).toBe(200);
+  expect(owner.headers.get('x-robots-tag')).toContain('noindex');
+  const html = await owner.text();
+  expect(html).toContain('Доступ владельца подтверждён');
+  expect(html).not.toContain(ownerProof);
 });
 
 it('returns the BFF health response through the Nuxt origin', async () => {
