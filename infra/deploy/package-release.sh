@@ -10,11 +10,12 @@ mkdir -p -- "$(dirname -- "$archive")"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 release=$work/release
-mkdir -p -- "$release"/{bin,frontend,infra}
+mkdir -p -- "$release"/{bin,frontend/public,infra}
 
 pnpm --filter @tropio/backend deploy --prod --legacy "$release/backend"
 cp -R -- backend/{dist,migrations,events,analytics} "$release/backend/"
 cp -R -- frontend/.output "$release/frontend/"
+cp -- frontend/public/trulala-192.png "$release/frontend/public/"
 cp -- "$(command -v node)" "$release/bin/node"
 cp -- compose.yaml "$release/"
 cp -R -- infra/{deploy,kafka} "$release/infra/"

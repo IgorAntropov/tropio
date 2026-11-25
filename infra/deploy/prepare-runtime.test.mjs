@@ -39,7 +39,11 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   const kafkaDirectories = [];
   await prepareRuntime({
     directory,
-    env,
+    env: {
+      ...env,
+      TROPIO_MAILOPOST_API_TOKEN: 'test-mail-token',
+      TROPIO_MAILOPOST_FROM_EMAIL: 'no-reply@tru-la-la.ru',
+    },
     postgres: (sql, options) => postgresQueries.push([sql, options]),
     clickhouse: (database, sql) => clickhouseQueries.push([database, sql]),
     configureKafka: path => kafkaDirectories.push(path),
@@ -72,6 +76,9 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   assert.equal(events.TROPIO_ANALYTICS_CLICKHOUSE_USER, 'trulala_analytics_writer');
   assert.equal(backend.TROPIO_S3_SECRET_ACCESS_KEY, 'test-storage-secret');
   assert.equal(backend.TROPIO_BFF_PROXY_SECRET, 'test-proxy-secret');
+  assert.equal(backend.TROPIO_MAILOPOST_API_TOKEN, 'test-mail-token');
+  assert.equal(backend.TROPIO_MAILOPOST_FROM_EMAIL, 'no-reply@tru-la-la.ru');
+  assert.equal(events.TROPIO_MAILOPOST_API_TOKEN, undefined);
   assert.equal(backend.TROPIO_ANALYTICS_DATABASE_URL, undefined);
   assert.equal(events.TROPIO_IDENTITY_DATABASE_URL, undefined);
   assert.deepEqual(nuxt, { NUXT_BFF_PROXY_SECRET: 'test-proxy-secret' });

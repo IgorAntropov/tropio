@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import {
   identityActionUrl,
   passwordResetLifetimeSeconds,
@@ -6,6 +7,7 @@ import {
 import type { IdentityMail } from './identity.config.js';
 
 export const identityLogoContentId = 'logo@trulala.test';
+export const identityLogoFile = new URL('../../../frontend/public/trulala-192.png', import.meta.url);
 
 const copy = {
   'verify-email': {
@@ -26,7 +28,7 @@ const copy = {
   },
 };
 
-export function renderIdentityMail(message: IdentityMail, browserOrigin: string) {
+export function renderIdentityMail(message: IdentityMail, browserOrigin: string, logoContentId = identityLogoContentId) {
   const { subject, preheader, heading, instructions, action, lifetime } = copy[message.kind];
   const url = identityActionUrl(browserOrigin, message);
   const htmlUrl = url.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -54,7 +56,7 @@ export function renderIdentityMail(message: IdentityMail, browserOrigin: string)
         <tr><td class="mail-content" style="padding:28px 28px 26px;">
           <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
             <tr>
-              <td valign="middle" style="padding-right:10px;"><img src="cid:${identityLogoContentId}" width="34" height="34" alt="" style="display:block;border-radius:8px;"></td>
+              <td valign="middle" style="padding-right:10px;"><img src="cid:${logoContentId}" width="34" height="34" alt="" style="display:block;border-radius:8px;"></td>
               <td valign="middle" style="font-size:20px;line-height:26px;font-weight:700;color:#075B62;">Тру-ла-ла</td>
             </tr>
           </table>

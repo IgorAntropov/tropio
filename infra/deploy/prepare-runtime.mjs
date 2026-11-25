@@ -60,6 +60,7 @@ function runtimeConfig(env, directory) {
       TROPIO_S3_ACCESS_KEY_ID: requiredEnvironment(env, 'TROPIO_S3_ACCESS_KEY_ID'),
       TROPIO_S3_SECRET_ACCESS_KEY: requiredEnvironment(env, 'TROPIO_S3_SECRET_ACCESS_KEY'),
       ...copyEnvironment(env, 'TROPIO_S3_', ['URL', 'PORT', 'BUCKET', 'REGION']),
+      ...copyEnvironment(env, 'TROPIO_MAILOPOST_', ['API_TOKEN', 'FROM_EMAIL']),
       ...copyEnvironment(env, 'TROPIO_', ['DEM_MANIFEST', 'TERMS_VERSION', 'VALHALLA_URL', 'VALHALLA_GRAPH_VERSION', 'VALHALLA_COVERAGE', 'VALHALLA_SNAP_LIMIT_M']),
     },
   };

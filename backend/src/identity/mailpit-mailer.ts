@@ -3,11 +3,10 @@ import { request } from 'node:http';
 import { URL } from 'node:url';
 import {
   identityLogoContentId,
+  identityLogoFile,
   renderIdentityMail,
 } from './identity-mail.js';
 import type { IdentityMailer } from './identity.config.js';
-
-const logoFile = new URL('../../../frontend/public/trulala-192.png', import.meta.url);
 
 export function mailpitMailer(port: string, browserOrigin: string): IdentityMailer {
   if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
@@ -18,7 +17,7 @@ export function mailpitMailer(port: string, browserOrigin: string): IdentityMail
   return {
     async send(message) {
       const { subject, text, html } = renderIdentityMail(message, browserOrigin);
-      const logo = await readFile(logoFile, 'base64');
+      const logo = await readFile(identityLogoFile, 'base64');
       const body = JSON.stringify({
         From: { Name: 'Тру-ла-ла', Email: 'no-reply@trulala.test' },
         To: [{ Email: message.email }],

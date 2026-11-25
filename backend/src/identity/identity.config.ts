@@ -7,7 +7,9 @@ import {
 import { join } from 'node:path';
 import process from 'node:process';
 import { BffProblem } from '../http/bff-problem.js';
+import { emailInput } from './identity-input.js';
 import { identityActionUrl } from './identity-link.js';
+import { mailopostMailer } from './mailopost-mailer.js';
 import { mailpitMailer } from './mailpit-mailer.js';
 
 export interface IdentityMail {
@@ -62,6 +64,18 @@ function localMailer(browserOrigin: string) {
   return port ? mailpitMailer(port, browserOrigin) : undefined;
 }
 
+function productionMailer(origin: URL): IdentityMailer | undefined {
+  const apiToken = process.env.TROPIO_MAILOPOST_API_TOKEN?.trim();
+  const fromEmail = process.env.TROPIO_MAILOPOST_FROM_EMAIL?.trim();
+  if (!apiToken && !fromEmail) {
+    return undefined;
+  }
+  if (!apiToken || !fromEmail || origin.protocol !== 'https:') {
+    throw new Error('Mailo Post requires an API token, sender and HTTPS browser origin');
+  }
+  return mailopostMailer(apiToken, emailInput({ email: fromEmail }), origin.origin);
+}
+
 export function identitySettings(options: IdentityOptions) {
   const production = process.env.NODE_ENV === 'production';
   const origin = new URL(options.browserOrigin ?? process.env.TROPIO_BROWSER_ORIGIN ?? 'http://127.0.0.1:3000');
@@ -74,7 +88,7 @@ export function identitySettings(options: IdentityOptions) {
     proxySecret: options.proxySecret || process.env.TROPIO_BFF_PROXY_SECRET || undefined,
     databaseUrl: options.databaseUrl ?? process.env.TROPIO_IDENTITY_DATABASE_URL,
     secureCookies: production || options.secureCookies === true,
-    mailer: options.mailer ?? (production ? undefined : localMailer(origin.origin)),
+    mailer: options.mailer ?? (production ? productionMailer(origin) : localMailer(origin.origin)),
     termsVersion: options.termsVersion?.trim() || process.env.TROPIO_TERMS_VERSION?.trim()
       || (production ? undefined : 'local-development'),
     rateLimit: options.rateLimit ?? { source: 180, email: 8 },
