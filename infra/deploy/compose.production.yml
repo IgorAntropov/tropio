@@ -6,6 +6,7 @@ services:
   redis:
     restart: unless-stopped
   clickhouse:
+    image: clickhouse/clickhouse-server:26.3.71.3
     restart: unless-stopped
   seaweedfs:
     restart: unless-stopped

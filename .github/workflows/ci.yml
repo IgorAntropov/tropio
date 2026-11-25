@@ -46,7 +46,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Start PostgreSQL and ClickHouse
-        run: docker compose up -d --wait --wait-timeout 180 postgres clickhouse
+        run: docker compose -f compose.yaml -f infra/deploy/compose.production.yml up -d --wait --wait-timeout 180 postgres clickhouse
 
       - name: Check workspace
         run: pnpm check
