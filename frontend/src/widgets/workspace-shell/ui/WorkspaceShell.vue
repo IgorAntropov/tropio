@@ -3,16 +3,21 @@ import {
   TripDraftDialog,
   useTripCreation,
 } from '@fsd/features/trip-draft-dialog';
+import {
+  browserSession,
+  identityApi,
+} from '@fsd/shared/api';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import { UiBrandLogo } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
 import WorkspaceAccount from './WorkspaceAccount.vue';
 import './workspace-shell.css';
 
-defineProps<{ guest?: boolean; immersive?: boolean }>();
+const props = defineProps<{ guest?: boolean; immersive?: boolean }>();
 const route = useRoute();
 const { t } = useI18n();
 const creating = useTripCreation();
+const canAccessAdmin = ref(false);
 const sidebarStorageKey = 'tropio:sidebar-collapsed';
 const sidebarPreference = ref<boolean>();
 const compactSidebar = ref(false);
@@ -52,7 +57,23 @@ onMounted(() => {
 
 onBeforeUnmount(() => compactMedia?.removeEventListener('change', syncSidebar));
 
-const entries = [
+onMounted(() => {
+  watch(() => props.guest ? undefined : browserSession?.profile.value?.id, (viewerId, _previous, onCleanup) => {
+    canAccessAdmin.value = false;
+    if (!viewerId) {
+      return;
+    }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    void identityApi.checkAdminAccess(controller.signal).then(() => {
+      if (!controller.signal.aborted) {
+        canAccessAdmin.value = true;
+      }
+    }).catch(() => undefined);
+  }, { immediate: true, flush: 'sync' });
+});
+
+const mainEntries = [
   {
     id: 'feed',
     path: '/feed',
@@ -83,11 +104,21 @@ const entries = [
   },
 ] as const;
 
+const adminEntry = {
+  id: 'admin',
+  path: '/admin',
+  label: 'workspace.admin',
+  compactLabel: 'workspace.admin',
+  icon: 'shieldCheck',
+} as const;
+
+const entries = computed(() => canAccessAdmin.value ? [...mainEntries, adminEntry] : mainEntries);
+
 const active = computed(() => {
   if (route.path.replace(/\/$/, '') === '/map') {
     return 'trips';
   }
-  return entries.find(entry => route.path === entry.path || route.path.startsWith(entry.path + '/'))?.id;
+  return entries.value.find(entry => route.path === entry.path || route.path.startsWith(entry.path + '/'))?.id;
 });
 </script>
 

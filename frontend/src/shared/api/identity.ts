@@ -127,6 +127,7 @@ export const identityApi = {
   me: (signal: AbortSignal) => browserSession
     ? browserSession.read(readMe, signal, () => new IdentityResponseError(401, 'SESSION_REQUIRED'))
     : readMe(signal),
+  checkAdminAccess: (signal: AbortSignal) => call<undefined>('/admin/access', { signal }),
   overview: (signal: AbortSignal) => call<AccountOverview>('/me/overview', { signal }),
   visitingProfile: (id: string, signal: AbortSignal) => call<VisitingProfile>('/me/visiting/' + encodeURIComponent(id), { signal }),
   updateProfile: (body: Schemas['UpdateIdentityProfileRequest'], csrf: string, signal: AbortSignal) =>
