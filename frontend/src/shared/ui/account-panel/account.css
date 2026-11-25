@@ -31,12 +31,17 @@ body:has(.account-surface) {
 }
 
 .account-surface-auth {
+  --account-panel-height: 33rem;
   position: relative;
   isolation: isolate;
   grid-template-rows: minmax(0, 1fr);
   align-items: center;
   block-size: 100dvh;
   padding: var(--tk-space-5) var(--tk-space-4);
+}
+
+.account-surface-oauth {
+  --account-panel-height: 41rem;
 }
 
 .account-surface-auth .account-map {
@@ -49,7 +54,7 @@ body:has(.account-surface) {
   position: relative;
   z-index: 1;
   inline-size: min(100%, 29rem);
-  block-size: min(31rem, 100%);
+  block-size: min(var(--account-panel-height), 100%);
   overflow-y: auto;
   padding: clamp(18px, 3vw, 28px);
   box-shadow: 0 16px 54px rgb(28 67 61 / 13%);
@@ -226,6 +231,35 @@ body:has(.account-surface) {
 @media (max-width: 430px) {
   .account-surface-auth h1 {
     margin-block: 13px 17px;
+  }
+}
+
+@media (max-height: 700px) {
+  .account-surface-auth {
+    padding-block: var(--tk-space-3);
+  }
+
+  .account-surface-auth .account-panel {
+    padding-block: var(--tk-space-4);
+  }
+
+  .account-surface-auth .account-brand img {
+    inline-size: auto;
+    block-size: 52px;
+  }
+
+  .account-surface-auth h1 {
+    margin-block: var(--tk-space-2) var(--tk-space-3);
+    font-size: 1.5rem;
+  }
+
+  .account-surface-auth .account-form {
+    --tk-text-input-height: var(--tk-target);
+    gap: var(--tk-space-2);
+  }
+
+  .account-surface-auth .tk-text-control .tk-text-input {
+    padding-block: var(--tk-space-2);
   }
 }
 

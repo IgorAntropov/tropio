@@ -14,7 +14,10 @@ import {
 import { AccountPanel } from '@fsd/shared/ui/account-panel';
 import { useFormValidation } from '@fsd/shared/ui/form';
 import { UiIcon } from '@fsd/shared/ui/icon';
-import { UiTextField } from '@fsd/shared/ui/kit';
+import {
+  UiSkeleton,
+  UiTextField,
+} from '@fsd/shared/ui/kit';
 import {
   isEmailAddress,
   passwordIssue,
@@ -85,6 +88,8 @@ const token = ref('');
 const findingToken = ref(props.mode === 'verify' || props.mode === 'reset');
 const resent = ref(false);
 const { pending, message, problem, reset, run } = useIdentityAction();
+const redirecting = ref(false);
+const working = computed(() => pending.value || redirecting.value);
 const needsEmail = computed(() => ['login', 'register', 'recovery'].includes(props.mode));
 const needsPassword = computed(() => ['login', 'register', 'reset'].includes(props.mode));
 const backToLogin = computed(() => props.mode === 'register' || props.mode === 'recovery');
@@ -192,7 +197,7 @@ onMounted(() => {
 });
 
 async function submit() {
-  if (pending.value || invalidToken.value || !valid.value || documentsMissing.value) {
+  if (working.value || invalidToken.value || !valid.value || documentsMissing.value) {
     return;
   }
   reset();
@@ -202,11 +207,19 @@ async function submit() {
   switch (props.mode) {
     case 'login':
       if (await run(signal => identityApi.login(credentials, signal), () => {
+        redirecting.value = true;
+        resetValidation();
         password.value = '';
+        showPassword.value = false;
       })) {
         const target = returnTo.value ?? workspaceHome;
         focusInvitation.value = invitationReturnPath(target);
-        await navigateTo(target, { replace: true });
+        try {
+          await navigateTo(target, { replace: true });
+        }
+        finally {
+          redirecting.value = false;
+        }
       }
       break;
     case 'register':
@@ -276,7 +289,7 @@ function rememberEmail() {
     :back-to-login="backToLogin"
     :class="{
       'account-surface-login': mode === 'login',
-      'account-surface-oauth': oauthMode && yandexEnabled && view === 'form' && !oauthConfirm,
+      'account-surface-oauth': yandexEnabled,
     }"
     :login-link="authLink('/login')"
     :title="title"
@@ -310,7 +323,7 @@ function rememberEmail() {
     <form
       v-else
       ref="loginForm"
-      :aria-busy="pending"
+      :aria-busy="working"
       class="account-form"
       novalidate
       @input="trackLoginInput"
@@ -320,7 +333,7 @@ function rememberEmail() {
         v-if="needsEmail"
         v-model="email"
         :autocomplete="mode === 'login' ? 'username' : 'email'"
-        :disabled="pending"
+        :disabled="working"
         :error="errors.email"
         :label="t('identity.email')"
         :maxlength="254"
@@ -334,7 +347,7 @@ function rememberEmail() {
         v-if="needsPassword"
         v-model="password"
         :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-        :disabled="pending"
+        :disabled="working"
         :error="errors.password"
         :hint="mode === 'login' ? undefined : t('identity.passwordHint')"
         :label="t(mode === 'reset' ? 'identity.reset.newPassword' : 'identity.password')"
@@ -371,11 +384,15 @@ function rememberEmail() {
           >
           <span>{{ t('identity.register.terms') }} <span aria-hidden="true" class="tk-required">*</span></span>
         </label>
-        <nav v-if="termsDocuments" :aria-label="t('identity.oauth.documents')" class="account-links">
+        <nav v-if="termsDocuments" :aria-label="t('identity.oauth.documents')" class="account-links account-terms-documents">
           <a :href="termsDocuments.terms_url" rel="noopener noreferrer" target="_blank">{{ t('identity.oauth.termsDocument') }}</a>
           <a :href="termsDocuments.privacy_url" rel="noopener noreferrer" target="_blank">{{ t('identity.oauth.privacyDocument') }}</a>
         </nav>
-        <p v-if="termsLoadFailed" class="account-notice" role="alert">{{ t('identity.oauth.documentsUnavailable') }}</p>
+        <p v-else-if="termsLoadFailed" class="account-notice" role="alert">{{ t('identity.oauth.documentsUnavailable') }}</p>
+        <div v-else-if="documentsMissing" class="account-terms-placeholder">
+          <UiSkeleton />
+          <UiSkeleton />
+        </div>
         <p
           v-if="errors.terms"
           id="terms-error"
@@ -385,8 +402,8 @@ function rememberEmail() {
       </div>
       <p v-if="mode === 'verify'" class="account-notice">{{ t('identity.verify.hint') }}</p>
       <p v-if="message || oauthFailed" class="account-notice account-notice-error" role="alert">{{ t(message || 'identity.oauth.failed') }}</p>
-      <button class="tk-button tk-button-primary" :disabled="pending || !valid || documentsMissing" type="submit">
-        {{ t(pending ? 'identity.working' : `identity.${mode}.submit`) }}
+      <button class="tk-button tk-button-primary" :disabled="working || !valid || documentsMissing" type="submit">
+        {{ t(working ? 'identity.working' : `identity.${mode}.submit`) }}
       </button>
       <div v-if="oauthMode && yandexEnabled" class="account-oauth">
         <p class="account-oauth-caption">{{ t('identity.oauth.alternative') }}</p>
@@ -422,10 +439,42 @@ function rememberEmail() {
 </template>
 
 <style scoped>
-.account-surface-oauth :deep(.account-panel) {
-  block-size: auto;
-  min-block-size: min(31rem, 100%);
-  max-block-size: 100%;
+.account-terms .account-terms-documents {
+  flex-wrap: nowrap;
+  justify-content: start;
+  column-gap: var(--tk-space-4);
+  margin-block-start: 0;
+}
+
+.account-terms-documents a {
+  font-size: var(--tk-text-sm);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 360px) {
+  .account-terms .account-terms-documents {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    column-gap: var(--tk-space-2);
+  }
+
+  .account-terms .account-terms-documents a {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+}
+
+.account-terms-placeholder {
+  display: flex;
+  align-items: center;
+  gap: var(--tk-space-4);
+  min-block-size: var(--tk-target);
+}
+
+.account-terms-placeholder > * {
+  inline-size: 40%;
+  block-size: var(--tk-text-sm);
 }
 
 .account-oauth {
