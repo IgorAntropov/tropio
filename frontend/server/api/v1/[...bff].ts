@@ -12,6 +12,7 @@ const identityRoutes = new Set([
   'POST auth/reset-password',
   'GET auth/oauth/registration',
   'POST auth/oauth/registration',
+  'GET auth/registration-documents',
   'GET me',
   'PATCH me',
   'PATCH me/avatar',
@@ -174,7 +175,7 @@ export default defineEventHandler(async (event) => {
   const publicProfile = /^GET users\/[^/]+(?:\/overview)?$/.test(methodPath);
   const identity = identityRoutes.has(methodPath) || !!oauthRedirect || avatarImage || publicProfile;
   const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath);
-  const publicRead = catalog || avatarImage || publicProfile;
+  const publicRead = catalog || avatarImage || publicProfile || methodPath === 'GET auth/registration-documents';
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
     return problem(event, requestId, 404, 'NOT_FOUND', 'Not found');
   }

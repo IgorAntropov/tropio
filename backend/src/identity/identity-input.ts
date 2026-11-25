@@ -52,11 +52,15 @@ export function emailInput(value: unknown): string {
 }
 
 export function registerInput(value: unknown) {
-  const input = fields(value, ['email', 'password', 'accepted_terms']);
+  const input = fields(value, ['email', 'password', 'accepted_terms', 'terms_version']);
   if (input.accepted_terms !== true) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  return { email: email(input.email), password: string(input.password, 12, 128) };
+  return {
+    email: email(input.email),
+    password: string(input.password, 12, 128),
+    termsVersion: Object.hasOwn(input, 'terms_version') ? string(input.terms_version, 1, 128) : undefined,
+  };
 }
 
 export function loginInput(value: unknown) {

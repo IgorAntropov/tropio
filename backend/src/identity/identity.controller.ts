@@ -126,7 +126,11 @@ export class IdentityController {
     let location = '/login?oauth=failed';
     try {
       const result = await this.oauth.callback(choice, query, readToken(request, oauthFlowCookie), source(request, this.settings.proxySecret));
-      if ('registrationProof' in result) {
+      response.clearCookie(oauthFlowCookie, cookie);
+      if ('retry' in result) {
+        location = result.retry;
+      }
+      else if ('registrationProof' in result) {
         response.cookie(oauthRegistrationCookie, result.registrationProof, { ...cookie, maxAge: oauthLifetimeSeconds * 1000 });
         location = '/register?oauth=confirm';
       }
@@ -140,7 +144,6 @@ export class IdentityController {
         throw error;
       }
     }
-    response.clearCookie(oauthFlowCookie, cookie);
     response.setHeader('location', location);
     response.setHeader('referrer-policy', 'no-referrer');
   }
@@ -148,6 +151,11 @@ export class IdentityController {
   @Get('auth/oauth/registration')
   async oauthRegistration(@Req() request: NodeRequest) {
     return this.oauth.registration(readToken(request, oauthRegistrationCookie));
+  }
+
+  @Get('auth/registration-documents')
+  registrationDocuments() {
+    return this.oauth.registrationDocuments();
   }
 
   @Post('auth/oauth/registration')
@@ -174,7 +182,10 @@ export class IdentityController {
   ): Promise<void> {
     checkOrigin(request, this.settings.browserOrigin);
     requireJson(request);
-    const { email, password } = registerInput(body);
+    const { email, password, termsVersion } = registerInput(body);
+    if (this.settings.oauth && termsVersion !== this.settings.oauth.termsVersion) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
     await this.identity.limit('register', source(request, this.settings.proxySecret), email);
     const proof = await this.identity.register(email, password, readToken(request, registrationCookie));
     this.setRegistration(response, proof);

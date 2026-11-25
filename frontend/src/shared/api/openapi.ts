@@ -25,6 +25,7 @@ export interface components {
             email: string;
             password: string;
             accepted_terms: true;
+            terms_version?: string;
         };
         LoginIdentityRequest: {
             email: string;

@@ -4,6 +4,7 @@ CREATE TABLE oauth_flows (
     choice text NOT NULL CHECK (choice IN ('yandex', 'mail', 'vk')),
     verifier text NOT NULL,
     return_path text NOT NULL,
+    from_register boolean NOT NULL,
     expires_at timestamptz NOT NULL
 );
 

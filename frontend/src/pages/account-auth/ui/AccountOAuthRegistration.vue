@@ -30,8 +30,13 @@ function isDocumentLink(value: unknown): value is string {
   if (value.startsWith('/') && !value.startsWith('//')) {
     return true;
   }
-  const url = URL.parse(value);
-  return url?.protocol === 'https:' && !url.username && !url.password;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  }
+  catch {
+    return false;
+  }
 }
 
 onMounted(() => run(async (signal) => {

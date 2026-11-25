@@ -82,7 +82,7 @@ const servers: Server[] = [];
 let server: Server;
 let databaseUrl: string;
 
-async function start(database: string, rateLimit?: { source: number; email: number }, proxySecret?: string, oauthOptions?: Pick<IdentityOptions, 'oauth' | 'oauthFetch'>) {
+async function start(database: string, rateLimit?: { source: number; email: number }, proxySecret?: string, oauthOptions?: Pick<IdentityOptions, 'oauth' | 'oauthFetch' | 'termsVersion'>) {
   const app = await createApplication({ logger: false }, {
     databaseUrl: database,
     browserOrigin: origin,
@@ -165,6 +165,7 @@ describe('Identity OAuth HTTP flow', () => {
     const subject = String(randomBytes(6).readUIntBE(0, 6) + 1);
     let exchanges = 0;
     const oauthServer = await start(databaseUrl, undefined, undefined, {
+      termsVersion: 'public-v1',
       oauth: {
         choices: ['yandex'],
         providers: { yandex: { clientId: 'identity-test-client', clientSecret: 'test-only-secret' } },
@@ -181,8 +182,18 @@ describe('Identity OAuth HTTP flow', () => {
         return Response.json({ id: subject, client_id: 'identity-test-client' });
       },
     });
-    async function begin() {
-      const startResponse = await send('/auth/oauth/yandex/start?returnTo=%2Fprofile', {}, oauthServer);
+    const documents = await send('/auth/registration-documents', {}, oauthServer);
+    expect(await documents.json()).toMatchObject({ terms_version: 'public-v1' });
+    const emailForm = {
+      email: testEmail(),
+      password,
+      accepted_terms: true,
+      terms_version: 'superseded',
+    };
+    expect((await send('/auth/register', { method: 'POST', body: emailForm }, oauthServer)).status).toBe(400);
+
+    async function begin(mode = 'login') {
+      const startResponse = await send(`/auth/oauth/yandex/start?returnTo=%2Fprofile&mode=${mode}`, {}, oauthServer);
       expect(startResponse.status).toBe(303);
       const redirect = new URL(startResponse.headers.get('location')!);
       expect(redirect.origin).toBe('https://oauth.yandex.ru');
@@ -193,9 +204,13 @@ describe('Identity OAuth HTTP flow', () => {
       expect(browser).not.toContain(state);
       return { callback: `/auth/oauth/yandex/callback?code=test-code&state=${state}`, browser };
     }
+    const cancelled = await begin('register');
+    const denied = await send(cancelled.callback.replace('code=test-code', 'error=access_denied'), { cookie: cancelled.browser }, oauthServer);
+    expect(denied.headers.get('location')).toBe('/register?oauth=failed&returnTo=%2Fprofile');
     const first = await begin();
     const foreignCallback = await send(first.callback, {}, oauthServer);
     expect(foreignCallback.headers.get('location')).toBe('/login?oauth=failed');
+    expect(foreignCallback.headers.getSetCookie()).toEqual([]);
     expect(exchanges).toBe(0);
     const validCallback = await send(first.callback, { cookie: first.browser }, oauthServer);
     expect(validCallback.headers.get('location')).toBe('/register?oauth=confirm');

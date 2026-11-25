@@ -27,7 +27,7 @@ export const oauthRegistrationCookie = 'tropio_oauth_registration';
 
 type OAuthIdentity = { issuer: 'yandex' | 'vk'; subject: string };
 type Registration = OAuthIdentity & { return_path: string };
-type FlowResult = { returnTo: string; token: string; expiresAt: Date } | { registrationProof: string };
+type FlowResult = { returnTo: string; token: string; expiresAt: Date } | { registrationProof: string } | { retry: string };
 
 function queryValue(query: unknown, key: string): string | undefined {
   if (query && typeof query === 'object') {
@@ -71,14 +71,15 @@ export class IdentityOAuthService {
     const state = randomToken();
     const verifier = randomToken();
     const returnTo = oauthReturnPath(queryValue(query, 'returnTo'));
+    const fromRegister = queryValue(query, 'mode') === 'register';
     const url = oauthAuthorizationUrl(choice, providers, this.settings.browserOrigin, { state, verifier });
     await this.database.transaction(async (client) => {
       await client.query('DELETE FROM identity.oauth_flows WHERE expires_at <= clock_timestamp()');
       await client.query('DELETE FROM identity.oauth_registrations WHERE expires_at <= clock_timestamp()');
       await client.query(
-        `INSERT INTO identity.oauth_flows (proof_hash, state_hash, choice, verifier, return_path, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + $6::integer * interval '1 second')`,
-        [tokenHash(proof), tokenHash(state), choice, verifier, returnTo, oauthLifetimeSeconds],
+        `INSERT INTO identity.oauth_flows (proof_hash, state_hash, choice, verifier, return_path, from_register, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + $7::integer * interval '1 second')`,
+        [tokenHash(proof), tokenHash(state), choice, verifier, returnTo, fromRegister, oauthLifetimeSeconds],
       );
     });
     return { url, proof };
@@ -91,15 +92,15 @@ export class IdentityOAuthService {
     }
     const state = queryValue(query, 'state');
     const code = queryValue(query, 'code');
-    if (!browserProof || !state || !/^[\w-]{43}$/.test(state) || !code || queryValue(query, 'error')) {
+    if (!browserProof || !state || !/^[\w-]{43}$/.test(state)) {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
     await this.identity.limit('oauth-callback', source);
     const flow = await this.database.transaction(async (client) => {
-      const { rows: [flow] } = await client.query<{ verifier: string; return_path: string }>(
+      const { rows: [flow] } = await client.query<{ verifier: string; return_path: string; from_register: boolean }>(
         `DELETE FROM identity.oauth_flows
          WHERE proof_hash = $1 AND state_hash = $2 AND choice = $3 AND expires_at > clock_timestamp()
-         RETURNING verifier, return_path`,
+         RETURNING verifier, return_path, from_register`,
         [tokenHash(browserProof), tokenHash(state), choice],
       );
       return flow;
@@ -108,12 +109,20 @@ export class IdentityOAuthService {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
 
+    const retry = `${flow.from_register ? '/register' : '/login'}?${new URLSearchParams({ oauth: 'failed', returnTo: flow.return_path })}`;
+    if (!code || queryValue(query, 'error')) {
+      return { retry };
+    }
+
     const account = await oauthExchangeIdentity(choice, providers, this.settings.browserOrigin, {
       code,
       state,
       verifier: flow.verifier,
       deviceId: queryValue(query, 'device_id'),
-    }, this.settings.oauthFetch);
+    }, this.settings.oauthFetch).catch(() => undefined);
+    if (!account) {
+      return { retry };
+    }
     return this.database.transaction(async (client) => {
       const existing = await linkedUser(client, account);
       if (existing) {
@@ -130,7 +139,7 @@ export class IdentityOAuthService {
   }
 
   async registration(proof: string | undefined) {
-    const { termsVersion, termsUrl, privacyUrl } = this.launch;
+    const documents = this.registrationDocuments();
     if (!proof) {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
@@ -138,13 +147,18 @@ export class IdentityOAuthService {
       const { rowCount } = await client.query(
         `SELECT 1 FROM identity.oauth_registrations WHERE proof_hash = $1 AND terms_version = $2
          AND expires_at > clock_timestamp()`,
-        [tokenHash(proof), termsVersion],
+        [tokenHash(proof), documents.terms_version],
       );
       return rowCount === 1;
     });
     if (!exists) {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
+    return documents;
+  }
+
+  registrationDocuments() {
+    const { termsVersion, termsUrl, privacyUrl } = this.launch;
     return { terms_version: termsVersion, terms_url: termsUrl, privacy_url: privacyUrl };
   }
 

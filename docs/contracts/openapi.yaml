@@ -259,6 +259,9 @@ paths:
         - name: returnTo
           in: query
           schema: {type: string, maxLength: 2048}
+        - name: mode
+          in: query
+          schema: {type: string, enum: [register]}
       responses:
         '303':
           description: Переход к провайдеру. Короткоживущий браузерный cookie связывает запрос с обратным переходом.
@@ -374,6 +377,26 @@ paths:
           $ref: '#/components/responses/IdentityNotFound'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /auth/registration-documents:
+    get:
+      operationId: readIdentityRegistrationDocuments
+      tags: [Identity]
+      summary: Получить документы для публичной регистрации по почте
+      security: []
+      responses:
+        '200':
+          description: Действующие условия и политика.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [terms_version, terms_url, privacy_url]
+                properties:
+                  terms_version: {type: string}
+                  terms_url: {type: string, format: uri}
+                  privacy_url: {type: string, format: uri}
+        '404':
+          $ref: '#/components/responses/IdentityNotFound'
   /me:
     get:
       operationId: readMyIdentityProfile
@@ -3102,6 +3125,11 @@ components:
         email: {type: string, format: email, maxLength: 254}
         password: {type: string, minLength: 12, maxLength: 128, writeOnly: true}
         accepted_terms: {const: true}
+        terms_version:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Версия документа, обязательная в режиме публичной регистрации.
     LoginIdentityRequest:
       type: object
       additionalProperties: false

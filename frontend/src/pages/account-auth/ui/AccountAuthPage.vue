@@ -102,6 +102,9 @@ const email = ref(props.mode === 'recovery' ? prefilledEmail.value : '');
 const password = ref('');
 const showPassword = ref(false);
 const acceptedTerms = ref(false);
+const termsDocuments = shallowRef<{ terms_version: string; terms_url: string; privacy_url: string }>();
+const termsLoadFailed = ref(false);
+const documentsMissing = computed(() => props.mode === 'register' && oauthProviders.length > 0 && !termsDocuments.value);
 const view = ref<'form' | 'sent' | 'done'>('form');
 const token = ref('');
 const findingToken = ref(props.mode === 'verify' || props.mode === 'reset');
@@ -188,6 +191,15 @@ useHead(() => ({
 }));
 
 onMounted(() => {
+  if (documentsMissing.value && !oauthConfirm.value) {
+    void $fetch<typeof termsDocuments.value>('/api/v1/auth/registration-documents', { retry: 0 })
+      .then((value) => {
+        termsDocuments.value = value;
+      })
+      .catch(() => {
+        termsLoadFailed.value = true;
+      });
+  }
   if (props.mode === 'recovery') {
     prefilledEmail.value = '';
   }
@@ -205,7 +217,7 @@ onMounted(() => {
 });
 
 async function submit() {
-  if (pending.value || invalidToken.value || !valid.value) {
+  if (pending.value || invalidToken.value || !valid.value || documentsMissing.value) {
     return;
   }
   reset();
@@ -223,7 +235,11 @@ async function submit() {
       }
       break;
     case 'register':
-      await run(signal => identityApi.register({ ...credentials, accepted_terms: true }, signal), () => {
+      await run(signal => identityApi.register({
+        ...credentials,
+        accepted_terms: true,
+        ...(termsDocuments.value ? { terms_version: termsDocuments.value.terms_version } : {}),
+      }, signal), () => {
         rememberReturn();
         email.value = normalizedEmail;
         password.value = '';
@@ -372,7 +388,7 @@ function rememberEmail() {
             v-model="acceptedTerms"
             :aria-describedby="errors.terms ? 'terms-error' : undefined"
             :aria-invalid="errors.terms ? true : undefined"
-            :disabled="pending"
+            :disabled="pending || documentsMissing"
             name="terms"
             required
             type="checkbox"
@@ -380,6 +396,11 @@ function rememberEmail() {
           >
           <span>{{ t('identity.register.terms') }} <span aria-hidden="true" class="tk-required">*</span></span>
         </label>
+        <nav v-if="termsDocuments" :aria-label="t('identity.oauth.documents')" class="account-links">
+          <a :href="termsDocuments.terms_url" rel="noopener noreferrer" target="_blank">{{ t('identity.oauth.termsDocument') }}</a>
+          <a :href="termsDocuments.privacy_url" rel="noopener noreferrer" target="_blank">{{ t('identity.oauth.privacyDocument') }}</a>
+        </nav>
+        <p v-if="termsLoadFailed" class="account-notice" role="alert">{{ t('identity.oauth.documentsUnavailable') }}</p>
         <p
           v-if="errors.terms"
           id="terms-error"
@@ -389,7 +410,7 @@ function rememberEmail() {
       </div>
       <p v-if="mode === 'verify'" class="account-notice">{{ t('identity.verify.hint') }}</p>
       <p v-if="message || oauthFailed" class="account-notice account-notice-error" role="alert">{{ t(message || 'identity.oauth.failed') }}</p>
-      <button class="tk-button tk-button-primary" :disabled="pending || !valid" type="submit">
+      <button class="tk-button tk-button-primary" :disabled="pending || !valid || documentsMissing" type="submit">
         {{ t(pending ? 'identity.working' : `identity.${mode}.submit`) }}
       </button>
       <div v-if="oauthMode && oauthProviders.length" class="account-oauth">
