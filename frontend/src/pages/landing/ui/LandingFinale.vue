@@ -9,6 +9,7 @@ const destinations = [
   { href: applicationHref('/catalog'), label: 'catalog.search', style: 'finale-catalog' },
   { href: applicationHref('/trips'), label: 'landing.finale.organize', style: 'finale-organize' },
 ];
+const supportEmail = 'help@tru-la-la.ru';
 const image = `${baseURL.replace(/\/+$/, '')}/default-trip-cover.webp`;
 const section = useTemplateRef('section');
 const scene = useTemplateRef('scene');
@@ -94,6 +95,14 @@ onMounted(() => {
       </div>
     </div>
   </section>
+  <footer class="finale-footer">
+    <span id="finale-support-label">{{ t('landing.finale.support') }}</span>
+    <a
+      aria-describedby="finale-support-label"
+      class="finale-support"
+      :href="`mailto:${supportEmail}`"
+    >{{ supportEmail }}</a>
+  </footer>
 </template>
 
 <style scoped src="./landing-finale.css"></style>

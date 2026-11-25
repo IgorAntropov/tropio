@@ -3,13 +3,16 @@
   scroll-margin-top: 74svh;
 }
 
-#finale {
+:is(#finale, .finale-footer) {
   --finale-edge: max(var(--gutter), calc((100% - 1640px) / 2));
+  color: #fffdf4;
+}
+
+#finale {
   position: relative;
   isolation: isolate;
   overflow-anchor: none;
   background: #f2eee2;
-  color: #fffdf4;
 }
 
 .finale-scene {
@@ -125,9 +128,28 @@
   transform-origin: right;
   transform: rotate(-45deg);
 }
-.finale-action:focus-visible {
+:is(.finale-action, .finale-support):focus-visible {
   outline: 3px solid #ffc675;
   outline-offset: 4px;
+}
+.finale-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: .65em;
+  padding: 4px var(--finale-edge) max(4px, env(safe-area-inset-bottom));
+  border-top: 1px solid #fffdf433;
+  background: #173b30;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.finale-support {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: .2em;
 }
 @media (hover: hover) {
   .finale-catalog:hover { background: #f1e5c9; }
