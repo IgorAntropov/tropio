@@ -4,6 +4,10 @@ import type {
   LonLat,
   TransportMode,
 } from '../providers/index.js';
+import {
+  viewportQuery,
+  viewportQueryKeys,
+} from '../route-view-input.js';
 
 export type BuildMode = 'automatic' | 'straight';
 
@@ -38,6 +42,17 @@ function object(input: unknown, keys: string[]): Record<string, unknown> {
 export function routeUuid(value: unknown): string {
   return uuid(value).toLowerCase();
 }
+
+export function routeDraftRevisionInput(value: unknown) {
+  return routeUuid(object(value, ['route_revision_id']).route_revision_id);
+}
+
+export function routeDraftGeometryInput(value: unknown) {
+  const input = object(value, ['route_revision_id', 'track_id', ...viewportQueryKeys]);
+  return { revision: routeUuid(input.route_revision_id), viewport: { ...viewportQuery(input), trackId: optionalId(input.track_id) } };
+}
+
+export type DraftViewportQuery = ReturnType<typeof routeDraftGeometryInput>['viewport'];
 
 function optionalId(value: unknown): string | undefined {
   return value === undefined ? undefined : routeUuid(value);

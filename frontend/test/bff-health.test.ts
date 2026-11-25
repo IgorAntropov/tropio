@@ -37,6 +37,11 @@ const routeViewReads = [
   `${catalogTripPath}/routes/${routeId}/geometry?${routeContext}&bbox=84.9%2C56.4%2C85%2C56.5&zoom=16&cursor=YQ`,
   `${catalogTripPath}/routes/${routeId}/tracks/${dayId}?${routeContext}`,
 ];
+const draftRouteReads = [
+  `/api/v1/routes/${routeId}/route-view`,
+  `/api/v1/routes/${routeId}/scheme?route_revision_id=${revision}`,
+  `/api/v1/routes/${routeId}/geometry?route_revision_id=${revision}&bbox=84.9%2C56.4%2C85%2C56.5&zoom=16&cursor=YQ`,
+];
 const picture = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const catalogSummary = {
@@ -136,6 +141,21 @@ const upstream = createServer(async (request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(detail
         ? { mode: 'complete', trip: { ...catalogDetail, ...catalogDates } }
         : { publication_id: revision, route_revision_id: dayId }));
+    }
+    return;
+  }
+  if (draftRouteReads.includes(request.url ?? '') && request.method === 'GET') {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    if (request.headers.cookie !== 'tropio_session=active') {
+      response.writeHead(401, { 'content-type': 'application/problem+json' })
+        .end(JSON.stringify({ status: 401, code: 'SESSION_REQUIRED' }));
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        route_id: routeId,
+        route_revision_id: revision,
+      }));
     }
     return;
   }
@@ -701,6 +721,22 @@ it.each(routeViewReads)('forwards only public GET requests without credentials a
   expect(forwarded.cookie).toBeUndefined();
   expect(forwarded.origin).toBeUndefined();
   expect(forwarded['x-csrf-token']).toBeUndefined();
+  expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
+});
+
+it.each(draftRouteReads)('proxies private route reads with the session cookie and no caching at %s', async (path) => {
+  const guest = await fetch(path);
+  expect(guest.status).toBe(401);
+  expect(await guest.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
+  const owner = await fetch(path, { headers: {
+    'cookie': 'tropio_session=active; irrelevant=ignored',
+    'x-request-id': requestId,
+  } });
+  expect(owner.status).toBe(200);
+  expect(owner.headers.get('cache-control')).toBe('private, no-store');
+  expect(forwardedRouteView).toBe(path);
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect(forwarded['x-request-id']).toBe(requestId);
   expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
 });
 

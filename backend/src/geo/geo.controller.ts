@@ -27,7 +27,11 @@ import {
 } from './pois/poi-input.js';
 import { PoiService } from './pois/poi.service.js';
 import { GeoProviders } from './providers/index.js';
-import { routePosition } from './routes/route-input.js';
+import {
+  routeDraftGeometryInput,
+  routeDraftRevisionInput,
+  routePosition,
+} from './routes/route-input.js';
 import { RouteService } from './routes/route.service.js';
 
 function id(value: unknown): string {
@@ -46,6 +50,23 @@ export class GeoController {
   @Get('routes/:routeId')
   async readRoute(@Req() request: NodeRequest, @Param('routeId') routeId: string) {
     return this.routes.read(await this.access.viewer(request), id(routeId));
+  }
+
+  @Get('routes/:routeId/route-view')
+  async readRouteDraftView(@Req() request: NodeRequest, @Param('routeId') routeId: string) {
+    return this.routes.readDraftView(await this.access.viewer(request), id(routeId));
+  }
+
+  @Get('routes/:routeId/scheme')
+  async readRouteDraftScheme(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Query() query: unknown) {
+    return this.routes.readDraftScheme(await this.access.viewer(request), id(routeId), routeDraftRevisionInput(query));
+  }
+
+  @Get('routes/:routeId/geometry')
+  async readRouteDraftGeometry(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Query() query: unknown) {
+    const actor = await this.access.viewer(request);
+    const { revision, viewport } = routeDraftGeometryInput(query);
+    return this.routes.readDraftViewport(actor, id(routeId), revision, viewport);
   }
 
   @Put('routes/:routeId')

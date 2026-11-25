@@ -74,6 +74,103 @@ describe('GIS-04 through the BFF', () => {
     expect(hidden.current_route_revision_id).toBeUndefined();
   });
 
+  it('opens a large draft by overview and reads a scheme and crossing track for the current revision', async () => {
+    const path = routePath(await trip(owner));
+    const view = path + '/route-view';
+    const empty = await json<Route>(await send('GET', path, owner), 200);
+    expect(await json(await send('GET', view, owner), 200)).toEqual({ mode: 'complete', draft: empty });
+
+    const waypoints = [
+      { lon: 84.92, lat: 56.48 },
+      ...Array.from({ length: 500 }, (_, index) => ({ lon: 84.96 + index / 10_000, lat: 56.48 })),
+    ];
+    const initial = await json<Route>(await send('PUT', path, owner, draftBody(waypoints, Array.from({ length: 500 }, () => 'foot'))), 200);
+    const revision = initial.route_revision_id;
+    const overview = await json(await send('GET', view, owner), 200);
+    expect(overview).toMatchObject({
+      mode: 'viewport',
+      route_id: initial.route_id,
+      route_revision_id: revision,
+      bounds: [waypoints[0]!.lon, 56.48, waypoints.at(-1)!.lon, 56.48],
+      start: { point_id: initial.points[0]!.point_id, position: [84.92, 56.48], name: null },
+      finish: { point_id: initial.points.at(-1)!.point_id, position: [waypoints.at(-1)!.lon, 56.48], name: null },
+      transport_mode: 'foot',
+      overview: [{ type: 'LineString', coordinates: [[84.92, 56.48], [waypoints.at(-1)!.lon, 56.48]] }],
+    });
+    expect(overview).not.toHaveProperty('draft');
+
+    const scheme = (id: string) => `${path}/scheme?route_revision_id=${id}`;
+    const geometry = (id: string) => `${path}/geometry?route_revision_id=${id}&bbox=84.94,56.47,84.945,56.49&zoom=16`;
+    const projection = await json<{ points: Route['points']; tracks: unknown[]; route_revision_id: string }>(await send('GET', scheme(revision), owner), 200);
+    expect(projection.route_revision_id).toBe(revision);
+    expect(projection.points).toEqual(initial.points);
+    expect(projection.tracks).toHaveLength(initial.tracks.length);
+    expect(projection.tracks[0]).toEqual({
+      track_id: initial.tracks[0]!.track_id,
+      start_point_id: initial.points[0]!.point_id,
+      end_point_id: initial.points[1]!.point_id,
+      distance_m: initial.tracks[0]!.distance_m,
+      bounds: [84.92, 56.48, 84.96, 56.48],
+      build_mode: 'straight',
+      transport_mode: 'foot',
+      status: 'ready',
+    });
+    const packet = await json<{ tracks: { geometry: { coordinates: number[][] } }[] }>(await send('GET', geometry(revision), owner), 200);
+    expect(packet).toMatchObject({
+      route_id: initial.route_id,
+      route_revision_id: revision,
+      points: [],
+      tracks: [{ track_id: initial.tracks[0]!.track_id, dashed: true, part: 0 }],
+      next_cursor: null,
+    });
+    expect(packet.tracks[0]!.geometry.coordinates[0]![0]).toBeCloseTo(84.9395, 8);
+    expect(packet.tracks[0]!.geometry.coordinates[1]![0]).toBeCloseTo(84.9455, 8);
+    const world = `${path}/geometry?route_revision_id=${revision}&bbox=-180,-90,180,90&zoom=0`;
+    const selectedTrack = world + '&track_id=' + initial.tracks[0]!.track_id;
+    expect(await json(await send('GET', selectedTrack, owner), 200)).toMatchObject({
+      route_id: initial.route_id,
+      route_revision_id: revision,
+      coverage: [-180, -90, 180, 90],
+      points: [],
+      tracks: [{
+        track_id: initial.tracks[0]!.track_id,
+        geometry: initial.tracks[0]!.geometry,
+      }],
+      next_cursor: null,
+    });
+    expect(await json(await send('GET', world + '&track_id=' + randomUUID(), owner), 200)).toMatchObject({
+      points: [],
+      tracks: [],
+      next_cursor: null,
+    });
+    const widePacket = await json<{ next_cursor: string | null }>(await send('GET', world, owner), 200);
+    expect(widePacket.next_cursor).toBeTruthy();
+    await problem(await send('GET', selectedTrack + '&cursor=' + widePacket.next_cursor, owner),
+      'GET', '/routes/{routeId}/geometry', 400, 'INVALID_REQUEST');
+    await problem(await send('GET', world + '&track_id=bad', owner),
+      'GET', '/routes/{routeId}/geometry', 400, 'INVALID_REQUEST');
+    const saved = await json<RouteTextResult>(await send('PATCH', path, owner, {
+      route_revision_id: revision,
+      target: { kind: 'point', id: initial.points.at(-1)!.point_id },
+      changes: { name: 'Финиш' },
+    }), 200);
+    for (const [suffix, request] of [['scheme', scheme], ['geometry', geometry]] as const) {
+      const conflict = await problem(await send('GET', request(revision), owner),
+        'GET', `/routes/{routeId}/${suffix}`, 409, 'ROUTE_REVISION_CONFLICT');
+      expect(conflict.current_route_revision_id).toBe(saved.route_revision_id);
+      await problem(await send('GET', request(revision), visitor), 'GET', `/routes/{routeId}/${suffix}`, 404, 'NOT_FOUND');
+    }
+    expect(await json(await send('GET', view, owner), 200)).toMatchObject({
+      mode: 'viewport',
+      route_revision_id: saved.route_revision_id,
+      finish: { name: 'Финиш' },
+    });
+    const full = await json<Route>(await send('GET', path, owner), 200);
+    expect(full.route_revision_id).toBe(saved.route_revision_id);
+    expect(full.points).toHaveLength(waypoints.length);
+    expect(full.tracks).toEqual(initial.tracks);
+  }, 20_000);
+
   it('AT-02 splits twice, replays the original result, preserves the previous revision and writes one event per split', async () => {
     const draft = await trip(owner);
     const path = routePath(draft);
@@ -439,6 +536,19 @@ describe('GIS-04 through the BFF', () => {
       route_id: draft.route_id,
       route_revision_id: draft.route_revision_id,
     });
+    expect(await json(await send('GET', `${path}/route-view`, visitor), 200)).toEqual({
+      mode: 'complete',
+      draft: {
+        availability: 'geometry_restricted',
+        route_id: draft.route_id,
+        route_revision_id: draft.route_revision_id,
+      },
+    });
+    const pinned = `route_revision_id=${draft.route_revision_id}`;
+    await problem(await send('GET', `${path}/scheme?${pinned}`, visitor),
+      'GET', '/routes/{routeId}/scheme', 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('GET', `${path}/geometry?${pinned}&bbox=84,56,85,57&zoom=16`, visitor),
+      'GET', '/routes/{routeId}/geometry', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('PUT', path, visitor, route, { key }),
       'PUT', '/routes/{routeId}', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('POST', `/tracks/${draft.tracks[0]!.track_id}/split`, visitor, {
@@ -510,6 +620,18 @@ describe('GIS-04 through the BFF', () => {
         foreignActor: visitor,
         badEndpoint: '/routes/bad',
       },
+      ...([
+        ['route-view', '', '/routes/bad/route-view'],
+        ['scheme', `?route_revision_id=${routeRevision}`, `${path}/scheme?route_revision_id=bad`],
+        ['geometry', `?route_revision_id=${routeRevision}&bbox=84,56,85,57&zoom=16`, `${path}/geometry?route_revision_id=${routeRevision}&bbox=85,56,85,57&zoom=16`],
+      ].map(([suffix, query, badEndpoint]) => ({
+        method: 'GET' as const,
+        path: `/routes/{routeId}/${suffix}`,
+        endpoint: `${path}/${suffix}${query}`,
+        actor: owner,
+        foreignActor: visitor,
+        badEndpoint,
+      }))),
       {
         method: 'PUT',
         path: '/routes/{routeId}',
@@ -635,7 +757,7 @@ describe('GIS-04 through the BFF', () => {
       if (badEndpoint) {
         await check(send(method, badEndpoint, actor), 400, 'INVALID_REQUEST');
       }
-      if (actor && (method !== 'GET' || path === '/routes/{routeId}' || path === '/pois')) {
+      if (actor && (method !== 'GET' || path.startsWith('/routes/{routeId}') || path === '/pois')) {
         await check(send(method, endpoint, undefined, body), 401, 'SESSION_REQUIRED');
       }
       if (method !== 'GET') {

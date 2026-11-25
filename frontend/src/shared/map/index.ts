@@ -18,6 +18,7 @@ export type {
   MapRendererAdapter,
   MapSelection,
   MapTrack,
+  MapTrackHighlight,
   MapTripFlight,
   MapViewport,
 } from './types';

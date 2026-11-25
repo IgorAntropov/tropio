@@ -98,6 +98,9 @@ export type EditorProps = {
   issue?: string | null;
   signInRequired?: boolean;
   loading?: boolean;
+  loadingScheme?: boolean;
+  preparingEdit?: boolean;
+  pendingObject?: EditorSelection['type'];
   readOnly?: boolean;
   busy?: boolean;
   canUndo?: boolean;

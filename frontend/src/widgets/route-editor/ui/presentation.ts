@@ -40,6 +40,8 @@ const messages = {
     readonlyEmpty: 'Геометрия маршрута недоступна',
     openMap: 'Открыть карту',
     loading: 'Загружаем маршрут…',
+    loadingScheme: 'Загружаем схему маршрута…',
+    preparingEdit: 'Открываем маршрут для правки…',
     calculating: 'Рассчитываем трек…',
     idle: 'Черновик',
     saving: 'Сохраняем…',

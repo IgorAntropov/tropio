@@ -305,6 +305,50 @@ export interface components {
             visibility: "global" | "private" | "trip";
             scope_trip_id?: components["schemas"]["Uuid"];
         };
+        RouteDraftView: {
+            mode: "complete";
+            draft: components["schemas"]["RouteDraft"];
+        } | components["schemas"]["RouteDraftOverview"];
+        RouteDraftReadContext: {
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+        };
+        RouteDraftOverview: components["schemas"]["RouteDraftReadContext"] & {
+            mode: "viewport";
+            bounds: components["schemas"]["PublicRouteBounds"];
+            overview: components["schemas"]["LineString"][];
+            start: components["schemas"]["PublicRoutePoint"];
+            finish: components["schemas"]["PublicRoutePoint"];
+            transport_mode: components["schemas"]["GeoTransportMode"] | null;
+        };
+        RouteDraftScheme: components["schemas"]["RouteDraftReadContext"] & {
+            points: {
+                point_id: components["schemas"]["Uuid"];
+                position: components["schemas"]["LonLat"];
+                name?: string;
+            }[];
+            tracks: {
+                track_id: components["schemas"]["Uuid"];
+                start_point_id: components["schemas"]["Uuid"];
+                end_point_id: components["schemas"]["Uuid"];
+                name?: string;
+                transport_mode: components["schemas"]["GeoTransportMode"];
+                build_mode: components["schemas"]["GeoBuildMode"];
+                status: "ready" | "needs_rebuild";
+                distance_m: number;
+                bounds: components["schemas"]["PublicRouteBounds"];
+            }[];
+        };
+        RouteDraftGeometryFragment: components["schemas"]["PublicRouteTrackGeometry"] & {
+            part: number;
+            dashed: boolean;
+        };
+        RouteDraftGeometry: components["schemas"]["RouteDraftReadContext"] & {
+            coverage: components["schemas"]["PublicRouteBounds"];
+            points: components["schemas"]["PublicRoutePoint"][];
+            tracks: components["schemas"]["RouteDraftGeometryFragment"][];
+            next_cursor: string | null;
+        };
         RouteDraft: components["schemas"]["ReadableRouteDraft"] | components["schemas"]["RestrictedRouteDraft"];
         ReadableRouteDraft: {
             availability: "available";
@@ -774,6 +818,17 @@ export interface components {
                 });
             };
         };
+        GeoRouteReadConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "ROUTE_REVISION_CONFLICT";
+                };
+            };
+        };
         GeoKeyReused: {
             headers: {
                 [name: string]: unknown;
@@ -1112,6 +1167,7 @@ export interface components {
         TripInvitationId: components["schemas"]["Uuid"];
         TripId: components["schemas"]["Uuid"];
         RouteId: components["schemas"]["Uuid"];
+        RouteDraftReadRevision: components["schemas"]["Uuid"];
         CatalogTrackId: components["schemas"]["Uuid"];
         CatalogPublicationId: components["schemas"]["Uuid"];
         CatalogRouteRevisionId: components["schemas"]["Uuid"];
@@ -2203,6 +2259,93 @@ export interface operations {
             400: components["responses"]["GeoInvalidRequest"];
             401: components["responses"]["GeoSessionRequired"];
             404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getRouteDraftView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteDraftView"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getRouteDraftScheme: {
+        parameters: {
+            query: {
+                route_revision_id: components["parameters"]["RouteDraftReadRevision"];
+            };
+            header?: never;
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteDraftScheme"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteReadConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getRouteDraftGeometry: {
+        parameters: {
+            query: {
+                route_revision_id: components["parameters"]["RouteDraftReadRevision"];
+                bbox: string;
+                zoom: number;
+                cursor?: string;
+                track_id?: components["schemas"]["Uuid"];
+            };
+            header?: never;
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteDraftGeometry"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteReadConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

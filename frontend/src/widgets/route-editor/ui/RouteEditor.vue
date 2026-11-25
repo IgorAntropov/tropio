@@ -2,7 +2,10 @@
 import {
   computed,
   nextTick,
+  onBeforeUnmount,
+  onMounted,
   ref,
+  useTemplateRef,
   watch,
 } from 'vue';
 import {
@@ -27,6 +30,7 @@ import type {
 import EditorConflict from './EditorConflict.vue';
 import EditorIssue from './EditorIssue.vue';
 import EditorObjectForm from './EditorObjectForm.vue';
+import EditorObjectLoading from './EditorObjectLoading.vue';
 import EditorPoiDetails from './EditorPoiDetails.vue';
 import EditorPoiForm from './EditorPoiForm.vue';
 import EditorRoutePreview from './EditorRoutePreview.vue';
@@ -45,7 +49,9 @@ const emit = defineEmits<{
   'transport-change': [mode: EditorTransportMode];
   'build-change': [mode: EditorBuildMode];
   'select': [selection: EditorSelection, openDetails: boolean];
+  'scheme-visible': [shown: boolean];
   'close-editor': [];
+  'cancel-opening': [];
   'update-point': [change: EditorPointChange];
   'update-track': [change: EditorTrackChange];
   'move-point': [id: string];
@@ -70,7 +76,24 @@ const emit = defineEmits<{
 const { t } = useEditorCopy();
 const view = ref('map');
 const comparison = ref(false);
+const schemePanel = useTemplateRef<HTMLElement>('schemePanel');
+const schemeVisible = ref(false);
+const waitingScheme = computed(() => props.loading || props.loadingScheme);
 let objectInvoker: HTMLElement | undefined;
+let schemeObserver: ResizeObserver | undefined;
+
+onMounted(() => {
+  const panel = schemePanel.value;
+  if (!panel) {
+    return;
+  }
+  schemeObserver = new ResizeObserver(() => {
+    schemeVisible.value = panel.clientWidth > 0 && panel.clientHeight > 0;
+    emit('scheme-visible', schemeVisible.value);
+  });
+  schemeObserver.observe(panel);
+});
+onBeforeUnmount(() => schemeObserver?.disconnect());
 
 function selectFromTimeline(item: EditorSelection, openDetails: boolean, invoker: EventTarget | null) {
   if (openDetails && invoker instanceof HTMLElement) {
@@ -81,7 +104,13 @@ function selectFromTimeline(item: EditorSelection, openDetails: boolean, invoker
 
 async function closeObjectForm() {
   const invoker = objectInvoker;
-  emit('close-editor');
+  objectInvoker = undefined;
+  if (props.pendingObject) {
+    emit('cancel-opening');
+  }
+  else {
+    emit('close-editor');
+  }
   await nextTick();
   invoker?.focus({ preventScroll: true });
 }
@@ -200,7 +229,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 
 <template>
   <main class="workspace-frame route-editor" data-scroll-region="route-editor" :data-view="view">
-    <span class="tk-sr-only" role="status">{{ loading ? t('loading') : '' }}</span>
+    <span class="tk-sr-only" role="status">{{ loading ? t('loading') : loadingScheme && schemeVisible && !preparingEdit ? t('loadingScheme') : '' }}</span>
     <header class="editor-header">
       <div class="editor-page-title">
         <UiBackLink
@@ -230,6 +259,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       </div>
       <div class="editor-status-group">
         <UiSkeleton v-if="loading" class="editor-status-skeleton" />
+        <UiStatus v-else-if="preparingEdit" tone="pending">{{ t('preparingEdit') }}</UiStatus>
         <UiStatus v-else-if="!$slots.unavailable" :tone="viewingLocal ? 'warning' : statusTones[status]">{{ t(viewingLocal ? 'local' : status) }}</UiStatus>
         <button
           v-if="viewingLocal"
@@ -344,12 +374,17 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         </div>
       </section>
 
-      <aside :aria-busy="loading" :aria-label="t('scheme')" class="editor-scheme">
+      <aside
+        ref="schemePanel"
+        :aria-busy="waitingScheme"
+        :aria-label="t('scheme')"
+        class="editor-scheme"
+      >
         <header class="editor-scheme-heading">
           <div>
             <h2>{{ t('route') }}</h2>
-            <p v-if="loading || !$slots.unavailable">
-              <UiSkeleton v-if="loading" class="editor-summary-skeleton" />
+            <p v-if="waitingScheme || !$slots.unavailable">
+              <UiSkeleton v-if="waitingScheme" class="editor-summary-skeleton" />
               <template v-else>
                 <b>{{ distanceLabel(routeDistance(draft.tracks)) }}</b>
                 <template v-if="draft.trip_type"> · {{ t(draft.trip_type) }}</template>
@@ -385,8 +420,8 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             >›</button>
           </nav>
         </header>
-        <div class="editor-scheme-body" :data-scroll-pending="loading" data-scroll-region="route-scheme">
-          <div v-if="loading" aria-hidden="true" class="editor-scheme-skeleton">
+        <div class="editor-scheme-body" :data-scroll-pending="waitingScheme" data-scroll-region="route-scheme">
+          <div v-if="waitingScheme" aria-hidden="true" class="editor-scheme-skeleton">
             <div v-for="row in 12" :key="row" class="editor-scheme-skeleton-row">
               <UiSkeleton class="editor-scheme-skeleton-icon" />
               <div class="editor-scheme-skeleton-copy">
@@ -399,7 +434,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             v-else-if="!$slots.unavailable && draft.points.length"
             :draft="draft"
             interactive
-            :read-only="readOnly"
+            :read-only="readOnly || preparingEdit"
             :selection="selection"
             :view="view"
             @select="selectFromTimeline"
@@ -448,6 +483,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       @save="emit('create-poi', $event)"
     />
     <EditorPoiDetails v-else-if="activePoi" :poi="activePoi" @close="emit('close-poi')" />
+    <EditorObjectLoading v-else-if="pendingObject" :kind="pendingObject" @close="closeObjectForm" />
     <EditorObjectForm
       v-else-if="editing && object"
       :key="selection?.id"

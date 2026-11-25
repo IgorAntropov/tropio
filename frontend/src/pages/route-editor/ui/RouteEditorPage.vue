@@ -13,10 +13,13 @@ import { RouteMap } from '@fsd/shared/map';
 import type {
   MapFocus,
   MapSelection,
+  MapTrack,
+  MapViewport,
 } from '@fsd/shared/map';
 import {
   canRetryRead,
   editorApi,
+  EditorResponseError,
   identityApi,
   readFailureStatus,
 } from '@fsd/shared/api';
@@ -25,6 +28,8 @@ import type {
   Poi,
   PoiCategories,
   Position,
+  ReadableRouteDraft,
+  Track,
   TravelDraft,
 } from '@fsd/shared/api';
 import {
@@ -32,7 +37,10 @@ import {
   editorProblemCode,
   useRouteEditor,
 } from '@fsd/features/edit-route';
-import type { EditSelection } from '@fsd/features/edit-route';
+import type {
+  EditMode,
+  EditSelection,
+} from '@fsd/features/edit-route';
 import { useCreatedTripDay } from '@fsd/features/trip-draft-dialog';
 import {
   UiBackLink,
@@ -40,6 +48,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import '@fsd/shared/ui/kit/kit.css';
+import { useRouteDraftViewport } from '../model/use-route-draft-viewport';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
@@ -62,6 +71,10 @@ const pendingPoi = shallowRef<{ position: Position; categories: PoiCategories['i
 const poiIssue = ref('');
 const poiBusy = ref(false);
 const ready = ref(false);
+const schemeVisible = ref(false);
+const viewSelection = shallowRef<EditSelection | null>(null);
+const viewIssue = ref('');
+const pendingObject = ref<EditSelection['type']>();
 const createdDay = useCreatedTripDay();
 const confirmingClear = ref(false);
 const center: Position = { lon: 84.9565, lat: 56.4805 };
@@ -82,8 +95,44 @@ const {
   draft, mode, selection, editing, status, issue, busy, changed, readOnly, buildMode, transportMode,
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
 } = editor;
+const viewport = useRouteDraftViewport({
+  schemeVisible,
+  selection: viewSelection,
+  apply: (data) => {
+    editor.resetDraft(data);
+    if (viewSelection.value) {
+      editor.select(viewSelection.value, false);
+    }
+    viewSelection.value = null;
+    viewIssue.value = '';
+  },
+  restricted: (data) => {
+    hidePoiData();
+    viewSelection.value = null;
+    editor.resetDraft(data);
+  },
+  changed: reloadChangedRoute,
+  fail: showViewportError,
+});
+const { overview, preparing, scheme } = viewport;
+watch(preparing, (pending) => {
+  if (!pending) {
+    pendingObject.value = undefined;
+  }
+}, { flush: 'sync' });
 const routeAvailable = computed(() => ready.value && !loading.value);
-const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value && draft.value.points.length > 0);
+const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
+const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value
+  && (overview.value || draft.value.points.length > 0));
+const shownDraft = computed(() => overview.value
+  ? {
+      points: scheme.value?.points ?? [],
+      tracks: scheme.value?.tracks ?? [],
+      trip_type: overview.value.transport_mode,
+    }
+  : draft.value);
+const shownSelection = computed(() => overview.value ? viewSelection.value : selection.value);
+const mapRouteKey = computed(() => routeAvailable.value ? day.value?.route_id ?? undefined : undefined);
 
 const activeDay = computed(() => loaded.value?.days.find(item => item.day_id === props.dayId));
 const systemError = computed(() => readStatus.value && (!activeDay.value || !canRetryRead(readStatus.value))
@@ -99,19 +148,23 @@ const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
   to: `${tripPath.value}/days/${item.day_id}/route${fromMap.value ? '?from=map' : ''}`,
 })));
 const mapMode = computed(() => mode.value === 'draw' ? 'build' as const : mode.value);
-const mapSelection = computed(() => selection.value ? { kind: selection.value.type, id: selection.value.id } : null);
-const mapPoints = computed(() => draft.value.points.map((point, index) => ({
-  id: point.point_id,
-  position: point.position,
-  label: point.name || `Точка ${index + 1}`,
-  number: index + 1,
-})));
-const mapTracks = computed(() => draft.value.tracks.map(track => ({
-  id: track.track_id,
-  coordinates: track.coordinates,
-  transportMode: track.transport_mode,
-  dashed: track.status !== 'ready' || track.build_mode === 'straight',
-})));
+const mapSelection = computed(() => shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
+const mapPoints = computed(() => overview.value
+  ? viewport.points.value
+  : draft.value.points.map((point, index) => ({
+      id: point.point_id,
+      position: point.position,
+      label: point.name || `Точка ${index + 1}`,
+      number: index + 1,
+    })));
+const mapTracks = computed(() => overview.value
+  ? viewport.tracks.value
+  : draft.value.tracks.map(track => ({
+      id: track.track_id,
+      coordinates: track.coordinates,
+      transportMode: track.transport_mode,
+      dashed: track.status !== 'ready' || track.build_mode === 'straight',
+    })));
 const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
   && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
 const mapPois = computed(() => pois.value.map(poi => ({ id: poi.poi_id, position: poi.position, label: poi.name })));
@@ -142,6 +195,32 @@ const help = computed(() => {
 function showLoadError(error: unknown) {
   loadIssue.value = describeEditorError(error);
   signIn.value = editorProblemCode(error) === 'SESSION_REQUIRED';
+}
+
+function hidePoiData() {
+  poiListRequest++;
+  pois.value = [];
+  closePoi();
+}
+
+function reloadChangedRoute() {
+  reload();
+  viewIssue.value = t('routeEditor.revisionChanged');
+}
+
+function showViewportError(error: unknown) {
+  const code = editorProblemCode(error);
+  if (code === 'ROUTE_REVISION_CONFLICT') {
+    reloadChangedRoute();
+    return;
+  }
+  hidePoiData();
+  viewSelection.value = null;
+  markerFocus.value = null;
+  ready.value = false;
+  showLoadError(error);
+  const errorStatus = readFailureStatus(error);
+  readStatus.value = signIn.value || code === 'ROUTE_GEOMETRY_RESTRICTED' ? undefined : errorStatus;
 }
 
 async function loadPois(signal: AbortSignal) {
@@ -176,9 +255,18 @@ async function sync(next: TravelDraft, signal: AbortSignal) {
     void loadPois(signal);
     return;
   }
-  const data = await editorApi.getRoute(day.value.route_id, signal);
+  const id = day.value.route_id;
+  const data = await editorApi.getRouteView(id, signal);
   signal.throwIfAborted();
-  editor.resetDraft(data);
+  if ((data.mode === 'complete' ? data.draft.route_id : data.route_id) !== id) {
+    throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
+  }
+  if (data.mode === 'complete') {
+    editor.resetDraft(data.draft);
+  }
+  else {
+    viewport.show(data);
+  }
   ready.value = true;
   loading.value = false;
   void loadPois(signal);
@@ -187,6 +275,7 @@ async function sync(next: TravelDraft, signal: AbortSignal) {
 function resetDay() {
   request.abort();
   request = new AbortController();
+  viewport.clear();
   editor.resetRoute();
   closePoi();
   ready.value = false;
@@ -198,6 +287,8 @@ function resetDay() {
   poiIssue.value = '';
   poiBusy.value = false;
   confirmingClear.value = false;
+  viewSelection.value = null;
+  viewIssue.value = '';
 }
 
 async function load() {
@@ -293,10 +384,58 @@ async function startRoute() {
   }
 }
 
-function focus(item: EditSelection, openDetails: boolean) {
-  if (!routeAvailable.value) {
+function editRoute(action: (data?: ReadableRouteDraft) => void | Promise<void>, object?: EditSelection['type']) {
+  if (!routeAvailable.value || preparing.value || !canEdit.value || poiBusy.value) {
     return;
   }
+  if (overview.value) {
+    pendingObject.value = object;
+    return viewport.prepareEdit(action);
+  }
+  viewIssue.value = '';
+  return action();
+}
+
+function editWorking(action: () => void | Promise<void>) {
+  if (workingReady.value) {
+    return action();
+  }
+}
+
+function setMode(value: EditMode) {
+  if (value === 'view') {
+    editor.setMode(value);
+  }
+  else {
+    void editRoute(() => editor.setMode(value));
+  }
+}
+
+function focus(item: EditSelection, openDetails: boolean) {
+  if (!routeAvailable.value || preparing.value) {
+    return;
+  }
+  if (overview.value) {
+    if (openDetails) {
+      void editRoute(() => focus(item, true), item.type);
+      return;
+    }
+    const data = scheme.value;
+    const point = item.type === 'point' && data?.points.find(point => point.point_id === item.id);
+    const track = item.type === 'track' && data?.tracks.find(track => track.track_id === item.id);
+    if (point || track) {
+      viewSelection.value = item;
+      markerFocus.value = {
+        kind: item.type,
+        id: item.id,
+        request: ++focusRequest,
+        position: point ? point.position : undefined,
+        bounds: track ? track.bounds : undefined,
+      };
+    }
+    return;
+  }
+  viewIssue.value = '';
   editor.select(item, openDetails);
   markerFocus.value = { kind: item.type, id: item.id, request: ++focusRequest };
 }
@@ -310,11 +449,11 @@ function requestClear() {
 async function clearRoute() {
   confirmingClear.value = false;
   markerFocus.value = null;
-  await editor.clearRoute();
+  await editRoute(editor.clearRoute);
 }
 
 function beginPositionEdit(type: 'point' | 'track', id: string) {
-  if (!routeAvailable.value || busy.value || readOnly.value) {
+  if (!workingReady.value || busy.value) {
     return;
   }
   selection.value = { type, id };
@@ -348,7 +487,7 @@ async function pickPoi(position: Position) {
 }
 
 async function pickCoordinate(position: Position) {
-  if (!routeAvailable.value || busy.value || readOnly.value) {
+  if (!workingReady.value || busy.value) {
     return;
   }
   const item = selection.value;
@@ -371,13 +510,50 @@ function closePoi() {
   activePoi.value = null;
 }
 
-async function pickMapItem(item: MapSelection) {
-  if (!routeAvailable.value) {
+function editableTrack(track: Track): MapTrack {
+  return {
+    id: track.track_id,
+    coordinates: track.geometry.coordinates,
+  };
+}
+
+function viewMapItem(item: EditSelection, position: Position) {
+  const aggregate = item.type === 'track' && viewport.overviewTracks.value.some(track => track.id === item.id);
+  return editRoute((data) => {
+    const id = aggregate && data ? map.value?.resolveTrack(position, data.tracks.map(editableTrack)) : item.id;
+    if (id) {
+      editor.select({ type: item.type, id });
+    }
+    else {
+      viewIssue.value = t('routeEditor.selectTrackAgain');
+    }
+  }, item.type);
+}
+
+function observeMap(frame: MapViewport, routeKey: string | undefined) {
+  if (routeKey && routeKey === mapRouteKey.value) {
+    viewport.observe(frame);
+  }
+}
+
+function fitRoute() {
+  viewport.resetViewport();
+  map.value?.fitRoute();
+}
+
+async function pickMapItem(item: MapSelection, position: Position) {
+  if (!routeAvailable.value || preparing.value) {
     return;
   }
   closePoi();
   if (item.kind !== 'poi') {
-    editor.select({ type: item.kind, id: item.id });
+    if (overview.value) {
+      await viewMapItem({ type: item.kind, id: item.id }, position);
+    }
+    else {
+      viewIssue.value = '';
+      editor.select({ type: item.kind, id: item.id });
+    }
     return;
   }
   poiIssue.value = '';
@@ -401,7 +577,7 @@ async function pickMapItem(item: MapSelection) {
 }
 
 async function createPoi(input: { name: string; description: string; category_id: string }) {
-  if (!pendingPoi.value || poiBusy.value) {
+  if (!workingReady.value || !pendingPoi.value || poiBusy.value) {
     return;
   }
   const body = {
@@ -485,76 +661,86 @@ onBeforeUnmount(() => {
     :back-label="fromMap ? t('workspace.backToMap') : undefined"
     :back-to="backTo"
     :build-mode="buildMode"
-    :busy="busy || poiBusy"
-    :can-clear="canClear"
+    :busy="busy || poiBusy || preparing"
+    :can-clear="Boolean(canClear)"
     :can-fit-route="canFitRoute"
     :can-redo="canRedo"
     :can-undo="canUndo"
     :conflict="conflict"
     :day-id="dayId"
     :day-label="dayLabel"
-    :draft="draft"
+    :draft="shownDraft"
     :editing="editing"
     :has-local-version="Boolean(localVersion)"
-    :issue="issue || poiIssue"
+    :issue="issue || poiIssue || viewIssue"
     :loading="loading"
+    :loading-scheme="Boolean(overview && !scheme)"
     :mode="mode"
     :mode-help="help"
     :other-days="otherDays"
+    :pending-object="pendingObject"
     :pending-poi="pendingPoi"
+    :preparing-edit="preparing"
     :preview="preview"
     :read-only="!routeAvailable || readOnly"
-    :selection="selection"
+    :selection="shownSelection"
     :sign-in-required="signInRequired"
-    :status="status"
+    :status="overview ? 'saved' : status"
     :title="loaded?.title ?? t('routeEditor.title')"
     :title-pending="loading && !loaded"
     :transport-mode="transportMode"
     :viewing-local="reviewingLocal"
-    @accept-preview="editor.acceptPreview"
+    @accept-preview="editWorking(editor.acceptPreview)"
     @build-change="buildMode = $event"
+    @cancel-opening="viewport.cancelEdit"
     @cancel-poi="stopPoi"
     @cancel-preview="editor.cancelPreview"
     @cancel-server="editor.cancelServer"
-    @choose-alternative="editor.chooseAlternative"
+    @choose-alternative="editWorking(() => editor.chooseAlternative($event))"
     @clear-route="requestClear"
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
     @create-poi="createPoi"
-    @fit-route="map?.fitRoute()"
+    @fit-route="fitRoute"
     @keep-local="editor.keepLocal"
     @load-server="editor.loadServer"
-    @mode-change="editor.setMode"
+    @mode-change="setMode"
     @move-point="beginPositionEdit('point', $event)"
-    @redo="editor.redo"
-    @remove-point="editor.dropPoint"
+    @redo="editWorking(editor.redo)"
+    @remove-point="editWorking(() => editor.dropPoint($event))"
     @retry="editor.retry"
+    @scheme-visible="schemeVisible = $event"
     @select="focus"
     @split-track="beginPositionEdit('track', $event)"
     @transport-change="transportMode = $event"
-    @undo="editor.undo"
-    @update-point="editor.updatePoint"
-    @update-track="editor.changeTrack"
+    @undo="editWorking(editor.undo)"
+    @update-point="editWorking(() => editor.updatePoint($event))"
+    @update-track="editWorking(() => editor.changeTrack($event))"
     @use-server="editor.useServer"
   >
     <template #map>
       <ClientOnly>
         <RouteMap
           ref="routeMap"
+          :bounds="overview?.bounds"
           :center="center"
           :focus="markerFocus"
           :hint="mapHint"
           kit-zoom
+          :layered-points="Boolean(overview)"
           loading-view="surface"
           :mode="mapMode"
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"
-          :route-key="routeAvailable ? day?.route_id || undefined : undefined"
+          :report-viewport="Boolean(overview)"
+          :route-key="mapRouteKey"
+          :selected-track="viewport.selectedTrack.value"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
           :tracks="mapTracks"
           @coordinate="pickCoordinate"
           @select="pickMapItem"
+          @viewport="observeMap"
         />
       </ClientOnly>
     </template>

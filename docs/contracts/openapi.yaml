@@ -1580,6 +1580,108 @@ paths:
           $ref: '#/components/responses/TravelDraftNotFound'
         '503':
           $ref: '#/components/responses/TravelUnavailable'
+  /routes/{routeId}/route-view:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    get:
+      operationId: getRouteDraftView
+      tags: [Geo]
+      summary: Получить черновик малого маршрута или обзор большого
+      description: Большой связный черновик с готовыми треками возвращает обзор. Для малых, пустых, разорванных или требующих перестроения черновиков возвращается полный снимок. Недоступная геометрия возвращается в виде ограниченного черновика без точек и треков.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Данные разрешённого черновика.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteDraftView'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/scheme:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+      - $ref: '#/components/parameters/RouteDraftReadRevision'
+    get:
+      operationId: getRouteDraftScheme
+      tags: [Geo]
+      summary: Получить упорядоченную схему текущей ревизии черновика
+      description: Точки и треки содержат исходные UUID и данные строк схемы.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Данные разрешённого черновика.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteDraftScheme'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteReadConflict'
+        '422':
+          $ref: '#/components/responses/GeoGeometryRestricted'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/geometry:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+      - $ref: '#/components/parameters/RouteDraftReadRevision'
+      - name: bbox
+        in: query
+        required: true
+        description: Координаты WGS 84 через запятую в порядке west,south,east,north. West больше east при пересечении антимеридиана.
+        schema: {type: string}
+      - name: zoom
+        in: query
+        required: true
+        schema: {type: number, minimum: 0, maximum: 24}
+      - name: cursor
+        in: query
+        description: Значение next_cursor из предыдущей страницы запроса с теми же параметрами.
+        schema: {type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}
+      - name: track_id
+        in: query
+        description: UUID трека. При указании возвращаются только фрагменты этого трека, массив точек пуст.
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: getRouteDraftGeometry
+      tags: [Geo]
+      summary: Получить страницу видимой геометрии текущей ревизии черновика
+      description: Пакеты используют видимую область с запасом. Исходные UUID треков сохраняются. Пустая область возвращает пустые массивы.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Данные разрешённого черновика.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteDraftGeometry'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteReadConflict'
+        '422':
+          $ref: '#/components/responses/GeoGeometryRestricted'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /routes/{routeId}:
     parameters:
       - $ref: '#/components/parameters/RouteId'
@@ -2180,6 +2282,12 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Uuid'
+    RouteDraftReadRevision:
+      name: route_revision_id
+      in: query
+      required: true
+      description: UUID рабочей ревизии, полученный с обзором черновика.
+      schema: {$ref: '#/components/schemas/Uuid'}
     CatalogTrackId:
       name: trackId
       in: path
@@ -2318,6 +2426,17 @@ components:
                     properties:
                       status: {const: 409}
                       code: {const: ROUTE_REVISION_CONFLICT}
+    GeoRouteReadConflict:
+      description: Активная ревизия черновика изменилась.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: ROUTE_REVISION_CONFLICT}
     GeoPoiConflict:
       description: Ключ повтора занят либо ревизия POI изменилась.
       content:
@@ -3414,6 +3533,90 @@ components:
         poi_revision_id: {$ref: '#/components/schemas/Uuid'}
         decision: {type: string, enum: [approved, rejected]}
         reason: {type: string, minLength: 1, maxLength: 1000}
+    RouteDraftView:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [mode, draft]
+          properties:
+            mode: {type: string, const: complete}
+            draft: {$ref: '#/components/schemas/RouteDraft'}
+        - $ref: '#/components/schemas/RouteDraftOverview'
+    RouteDraftReadContext:
+      type: object
+      required: [route_id, route_revision_id]
+      properties:
+        route_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+    RouteDraftOverview:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/RouteDraftReadContext'
+        - required: [mode, bounds, overview, start, finish, transport_mode]
+          properties:
+            mode: {type: string, const: viewport}
+            bounds: {$ref: '#/components/schemas/PublicRouteBounds'}
+            overview: {type: array, minItems: 1, items: {$ref: '#/components/schemas/LineString'}}
+            start: {$ref: '#/components/schemas/PublicRoutePoint'}
+            finish: {$ref: '#/components/schemas/PublicRoutePoint'}
+            transport_mode:
+              anyOf:
+                - $ref: '#/components/schemas/GeoTransportMode'
+                - type: 'null'
+    RouteDraftScheme:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/RouteDraftReadContext'
+        - required: [points, tracks]
+          properties:
+            points:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [point_id, position]
+                properties:
+                  point_id: {$ref: '#/components/schemas/Uuid'}
+                  position: {$ref: '#/components/schemas/LonLat'}
+                  name: {type: string}
+            tracks:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [track_id, start_point_id, end_point_id, transport_mode, build_mode, status, distance_m, bounds]
+                properties:
+                  track_id: {$ref: '#/components/schemas/Uuid'}
+                  start_point_id: {$ref: '#/components/schemas/Uuid'}
+                  end_point_id: {$ref: '#/components/schemas/Uuid'}
+                  name: {type: string}
+                  transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
+                  build_mode: {$ref: '#/components/schemas/GeoBuildMode'}
+                  status: {type: string, enum: [ready, needs_rebuild]}
+                  distance_m: {type: number, minimum: 0}
+                  bounds: {$ref: '#/components/schemas/PublicRouteBounds'}
+    RouteDraftGeometryFragment:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/PublicRouteTrackGeometry'
+        - required: [part, dashed]
+          properties:
+            part: {type: integer, minimum: 0}
+            dashed: {type: boolean}
+    RouteDraftGeometry:
+      type: object
+      unevaluatedProperties: false
+      allOf:
+        - $ref: '#/components/schemas/RouteDraftReadContext'
+        - required: [coverage, points, tracks, next_cursor]
+          properties:
+            coverage: {$ref: '#/components/schemas/PublicRouteBounds'}
+            points: {type: array, items: {$ref: '#/components/schemas/PublicRoutePoint'}}
+            tracks: {type: array, items: {$ref: '#/components/schemas/RouteDraftGeometryFragment'}}
+            next_cursor: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}
     RouteDraft:
       oneOf:
         - $ref: '#/components/schemas/ReadableRouteDraft'

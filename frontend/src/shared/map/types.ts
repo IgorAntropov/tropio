@@ -33,6 +33,8 @@ export type MapTrack = {
   interactive?: boolean;
 };
 
+export type MapTrackHighlight = { id: string } & ({ coordinates: MapCoordinate[] } | { fragments: MapCoordinate[][] });
+
 export type MapSelection = { kind: 'point' | 'track' | 'poi'; id: string };
 export type MapFocus = MapSelection & { request?: number; position?: MapPosition; bounds?: MapBounds };
 export type MapMode = 'view' | 'build' | 'split' | 'move' | 'poi';
@@ -56,7 +58,7 @@ export type MapScene = {
   interactiveMarkers?: boolean;
   layeredPoints?: boolean;
   bounds?: MapBounds;
-  selectedTrack?: MapTrack | null;
+  selectedTrack?: MapTrackHighlight | null;
 };
 
 export interface MapRendererAdapter {
@@ -65,6 +67,7 @@ export interface MapRendererAdapter {
   approachTrip(flight: MapTripFlight, scene: MapScene): MapFlightPhase;
   leaveTrip(): boolean;
   focus(target: MapFocus): boolean;
+  resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): string | undefined;
   fitRoute(): boolean;
   zoomBy(step: -1 | 1, event: MouseEvent): void;
   center(position: MapPosition): void;

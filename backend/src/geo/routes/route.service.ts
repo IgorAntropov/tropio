@@ -14,6 +14,16 @@ import { PoiAccess } from '../pois/poi-access.js';
 import { GeoProviders } from '../providers/index.js';
 import type { TransportMode } from '../providers/index.js';
 import {
+  geometryPage,
+  routeCoverage,
+} from '../publication/viewport-geometry.js';
+import {
+  draftOverview,
+  draftOverviewMode,
+  draftRouteScheme,
+  draftViewportRows,
+} from './draft-viewport-store.js';
+import {
   buildRouteTracks,
   cutTrack,
   finalizeDistances,
@@ -28,7 +38,10 @@ import {
   routeSplit,
   routeUuid,
 } from './route-input.js';
-import type { PointInput } from './route-input.js';
+import type {
+  DraftViewportQuery,
+  PointInput,
+} from './route-input.js';
 import {
   hasRouteObject,
   readHead,
@@ -81,6 +94,10 @@ function latestRevision(current: Revision | null, expected: string | null): void
   if ((current?.revision_id ?? null) !== expected) {
     throw new BffProblem('ROUTE_REVISION_CONFLICT', { currentRouteRevisionId: current?.revision_id });
   }
+}
+
+function restrictedGeometry(routeId: string, revision: Revision) {
+  return { availability: 'geometry_restricted' as const, route_id: routeId, route_revision_id: revision.revision_id };
 }
 
 function uniqueDependencies(dependencies: Dependency[]): Dependency[] {
@@ -171,7 +188,7 @@ export class RouteService {
   ) {
     const snapshot = await readSnapshot(client, routeId, current?.version ?? null);
     if (current && !await this.isReadable(client, actorId, tripId, snapshot.dependencies)) {
-      return { availability: 'geometry_restricted' as const, route_id: routeId, route_revision_id: current.revision_id };
+      return restrictedGeometry(routeId, current);
     }
 
     return {
@@ -189,6 +206,72 @@ export class RouteService {
     const routeIds = await this.access.tripRouteIds(actorId, tripId);
     return this.database.transaction(async client =>
       this.response(client, actorId, tripId, routeId, routeIds, await readHead(client, routeId)));
+  }
+
+  private async readDraftProjection<T>(
+    actorId: string, routeId: string, project: (client: PoolClient, tripId: string, head: Revision | null) => Promise<T>,
+  ) {
+    const tripId = await this.access.routeTrip(actorId, routeId);
+    return this.database.transaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const value = await project(client, tripId, await readHead(client, routeId));
+      if (await this.access.routeTrip(actorId, routeId) !== tripId) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return value;
+    });
+  }
+
+  readDraftView(actorId: string, routeId: string) {
+    return this.readDraftProjection(actorId, routeId, async (client, tripId, current) => {
+      if (current) {
+        const summary = await draftOverviewMode(client, routeId, current.version);
+        if (summary.viewport) {
+          const dependencies = await readRouteDependencies(client, routeId, current.version);
+          if (!await this.isReadable(client, actorId, tripId, dependencies)) {
+            return { mode: 'complete' as const, draft: restrictedGeometry(routeId, current) };
+          }
+          return {
+            mode: 'viewport' as const,
+            route_id: routeId,
+            route_revision_id: current.revision_id,
+            transport_mode: summary.transport_mode,
+            ...await draftOverview(client, routeId, current.version),
+          };
+        }
+      }
+      const routeIds = await this.access.tripRouteIds(actorId, tripId);
+      return { mode: 'complete' as const, draft: await this.response(client, actorId, tripId, routeId, routeIds, current) };
+    });
+  }
+
+  private readPinnedDraft<T extends object>(
+    actorId: string, routeId: string, revisionId: string, project: (client: PoolClient, version: string) => Promise<T>,
+  ) {
+    return this.readDraftProjection(actorId, routeId, async (client, tripId, current) => {
+      if (current?.revision_id !== revisionId) {
+        throw new BffProblem('ROUTE_REVISION_CONFLICT', { currentRouteRevisionId: current?.revision_id });
+      }
+      const dependencies = await readRouteDependencies(client, routeId, current.version);
+      await this.assertReadable(client, actorId, tripId, dependencies);
+      return { route_id: routeId, route_revision_id: revisionId, ...await project(client, current.version) };
+    });
+  }
+
+  readDraftScheme(actorId: string, routeId: string, revisionId: string) {
+    return this.readPinnedDraft(actorId, routeId, revisionId, (client, version) => draftRouteScheme(client, routeId, version));
+  }
+
+  readDraftViewport(actorId: string, routeId: string, revisionId: string, { bbox, zoom, cursor, trackId }: DraftViewportQuery) {
+    return this.readPinnedDraft(actorId, routeId, revisionId, async (client, version) => {
+      const coverage = routeCoverage(bbox);
+      const { points, tracks } = await draftViewportRows(client, routeId, version, coverage, trackId);
+      const context = ['draft', actorId, routeId, revisionId, String(zoom)];
+      if (trackId) {
+        context.push(trackId);
+      }
+      return geometryPage(coverage, points, tracks, context, cursor);
+    });
   }
 
   private async readOperation(client: PoolClient, command: Command, receipt: Receipt): Promise<OperationResult> {

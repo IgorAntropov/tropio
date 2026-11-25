@@ -179,9 +179,8 @@ export function* clipRouteLine(line: GeoLine, coverage: RouteBounds): Generator<
   }
 }
 
-export interface ViewportGeometry extends PublicTrack {
-  part: number;
-}
+type ViewportGeometry<Track extends PublicTrack> = Omit<Track, 'geometry' | 'distance_m'>
+  & Pick<PublicTrack, 'geometry' | 'distance_m'> & { part: number };
 
 function cursorOffset(cursor: string | undefined, signature: string): number {
   if (cursor === undefined) {
@@ -197,7 +196,7 @@ function cursorOffset(cursor: string | undefined, signature: string): number {
   return offset;
 }
 
-function* visibleGeometry(points: PublicPoint[], tracks: PublicTrack[], coverage: RouteBounds) {
+function* visibleGeometry<Track extends PublicTrack>(points: PublicPoint[], tracks: Track[], coverage: RouteBounds) {
   for (const { geometry, distance_m, ...track } of tracks) {
     let part = 0;
     const distance = Number(distance_m.toFixed(2));
@@ -218,10 +217,10 @@ function* visibleGeometry(points: PublicPoint[], tracks: PublicTrack[], coverage
   }
 }
 
-export function geometryPage(
+export function geometryPage<Track extends PublicTrack>(
   coverage: RouteBounds,
   points: PublicPoint[],
-  tracks: PublicTrack[],
+  tracks: Track[],
   context: readonly string[],
   cursor?: string,
 ) {
@@ -230,7 +229,7 @@ export function geometryPage(
   const response = {
     coverage,
     points: [] as PublicPoint[],
-    tracks: [] as ViewportGeometry[],
+    tracks: [] as ViewportGeometry<Track>[],
     next_cursor: null as string | null,
   };
   let bytes = 0;

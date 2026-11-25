@@ -23,6 +23,7 @@ import type {
   MapScene,
   MapSelection,
   MapTrack,
+  MapTrackHighlight,
   MapTripFlight,
   MapViewport,
 } from './types';
@@ -45,7 +46,7 @@ const props = withDefaults(defineProps<{
   routeKey?: string;
   tripFlight?: MapTripFlight | null;
   bounds?: MapBounds;
-  selectedTrack?: MapTrack | null;
+  selectedTrack?: MapTrackHighlight | null;
   layeredPoints?: boolean;
   reportViewport?: boolean;
   keepCamera?: boolean;
@@ -112,7 +113,15 @@ function fitRoute(): void {
   }
 }
 
-defineExpose({ fitRoute, ready: computed(() => !loading.value && !unavailable.value) });
+function resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): string | undefined {
+  return renderer?.resolveTrack(position, tracks);
+}
+
+defineExpose({
+  fitRoute,
+  resolveTrack,
+  ready: computed(() => !loading.value && !unavailable.value),
+});
 
 function updateCamera(): void {
   if (!renderer || !container.value?.clientWidth || !container.value.clientHeight) {
@@ -211,7 +220,8 @@ onMounted(async () => {
       coordinate: position => emit('coordinate', position),
       select: (selection, position) => emit('select', selection, position),
       flightEnd: () => queueMicrotask(syncScene),
-      viewport: () => props.reportViewport && !loading.value && flightPhase.value === 'arrived' && fitted && lastRouteKey === props.routeKey,
+      viewport: () => props.reportViewport && !loading.value && (!props.tripFlight || flightPhase.value === 'arrived')
+        && fitted && lastRouteKey === props.routeKey,
       viewportChanged: viewport => emit('viewport', viewport, lastRouteKey),
       tools: slots.tools ? host => toolsHost.value = host : undefined,
       ready: () => {

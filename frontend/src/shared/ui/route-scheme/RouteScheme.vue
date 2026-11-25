@@ -2,6 +2,7 @@
 import {
   computed,
   ref,
+  useTemplateRef,
   watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
@@ -29,7 +30,7 @@ const emit = defineEmits<{
   select: [selection: SchemeSelection, invoker: EventTarget | null];
   edit: [selection: SchemeSelection, invoker: EventTarget | null];
 }>();
-const list = ref<HTMLOListElement | null>(null);
+const list = useTemplateRef<HTMLOListElement>('list');
 const focused = ref<string>();
 type Row = {
   target: SchemeSelection;

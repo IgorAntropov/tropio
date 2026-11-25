@@ -58,6 +58,7 @@ import type {
   MapRendererAdapter,
   MapScene,
   MapSelection,
+  MapTrack,
   MapTripFlight,
   MapViewport,
 } from './types';
@@ -693,9 +694,10 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private updateHighlight(): void {
     const selected = this.scene.selection;
     const id = this.hoveredTrack ?? (selected?.kind === 'track' ? selected.id : '');
-    const complete = this.scene.selectedTrack?.id === id ? this.scene.selectedTrack.coordinates : null;
+    const complete = this.scene.selectedTrack?.id === id ? this.scene.selectedTrack : null;
     const coordinates = complete
-      ? [this.map.getRenderWorldCopies() ? continuousTrack(complete) : complete]
+      ? ('fragments' in complete ? complete.fragments : [complete.coordinates])
+          .map(path => this.map.getRenderWorldCopies() ? continuousTrack(path) : path)
       : this.exactTracks.get(id)?.map(({ track }) => track.coordinates);
     const source = this.map.getSource<GeoJSONSource>(highlightSource);
     const previous = this.highlightedTrack;
@@ -733,13 +735,36 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if (!overviewIds.size) {
       return firstExact;
     }
-    const radius = trackHitWidth / 2;
-    const { x, y } = event.point;
-    const corners = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]] as const;
-    const bounds = coordinateBounds(corners.map(([x, y]) => this.map.unproject([x, y]).toArray()));
     const candidates = [...exactIds].flatMap(id => this.exactTracks.get(id) ?? [])
       .concat(Array.from(overviewIds).flatMap(id => this.overviewTracks.get(id) ?? []));
-    return nearestTrack(candidates, bounds, event.point, radius, coordinate => this.map.project(coordinate)) ?? firstExact;
+    return this.nearestTrack(event.point, candidates) ?? firstExact;
+  }
+
+  private nearestTrack(screen: { x: number; y: number }, candidates: readonly BoundedTrack[]) {
+    const radius = trackHitWidth / 2;
+    const { x, y } = screen;
+    const corners = [[x - radius, y - radius], [x + radius, y - radius], [x - radius, y + radius], [x + radius, y + radius]] as const;
+    const bounds = coordinateBounds(corners.map(([x, y]) => this.map.unproject([x, y]).toArray()));
+    return nearestTrack(candidates, bounds, screen, radius, coordinate => this.map.project(coordinate));
+  }
+
+  resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): string | undefined {
+    const world = this.map.getRenderWorldCopies();
+    const target = world ? nearestWorld(coords(position), this.map.getCenter().lng) : coords(position);
+    const candidates = tracks.filter(track => track.coordinates.length >= 2).map((track) => {
+      if (!world) {
+        return boundTrack(track);
+      }
+      const coordinates = continuousTrack(track.coordinates);
+      const { west, east } = coordinateBounds(coordinates);
+      const center = (west + east) / 2;
+      const offset = nearestWorld([center, 0], target[0])[0] - center;
+      return boundTrack({
+        ...track,
+        coordinates: offset ? coordinates.map(([lon, lat]) => [lon + offset, lat]) : coordinates,
+      });
+    });
+    return this.nearestTrack(this.map.project(target), candidates);
   }
 
   private pointAt(event: MapMouseEvent): MapPoint | undefined {

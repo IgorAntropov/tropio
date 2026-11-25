@@ -33,6 +33,7 @@ const editorRoutes = new Set([
 ]);
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
+const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const editorPaths = [
   /^GET me\/visiting\/[^/]+$/,
   /^(GET|PUT) me\/friend-requests\/with\/[^/]+$/,
@@ -52,6 +53,7 @@ const editorPaths = [
   /^GET trips\/[^/]+\/covers\/[^/]+$/,
   /^PUT days\/[^/]+\/route$/,
   /^(GET|PUT) routes\/[^/]+$/,
+  draftRouteReadPath,
   routeTextCommandPath,
   /^POST routes\/[^/]+\/restore$/,
   /^POST tracks\/[^/]+\/split$/,
@@ -134,14 +136,15 @@ export default defineEventHandler(async (event) => {
   const incomingId = getRequestHeader(event, 'x-request-id');
   const requestId = incomingId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(incomingId) ? incomingId : randomUUID();
   const methodPath = `${method} ${path}`;
+  const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
   const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  if (account) {
+  if (account || draftRouteRead) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
-  if (participation || account) {
+  if (participation || account || draftRouteRead) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
   if (invitation) {

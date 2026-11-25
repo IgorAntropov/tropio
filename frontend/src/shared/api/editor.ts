@@ -49,6 +49,10 @@ export type CatalogQuery = NonNullable<operations['listPublicTrips']['parameters
 export type EnsureTripDayRouteRequest = Input<'ensureTripDayRoute'>;
 
 export type RouteDraft = Schemas['RouteDraft'];
+export type RouteDraftView = Schemas['RouteDraftView'];
+export type RouteDraftOverview = Schemas['RouteDraftOverview'];
+export type RouteDraftScheme = Schemas['RouteDraftScheme'];
+export type RouteDraftGeometry = Schemas['RouteDraftGeometry'];
 export type ReadableRouteDraft = Schemas['ReadableRouteDraft'];
 export type ReplaceRouteDraft = Input<'replaceRouteDraft'>;
 export type UpdateRouteObjectText = Input<'updateRouteObjectText'>;
@@ -274,6 +278,18 @@ export const editorApi = {
     call<TravelDraft>(`/days/${encodeURIComponent(dayId)}/route`, { ...command, method: 'PUT', body }),
   getRoute: (routeId: string, signal?: AbortSignal) =>
     call<RouteDraft>(`/routes/${encodeURIComponent(routeId)}`, { signal }),
+  getRouteView: (routeId: string, signal?: AbortSignal) =>
+    call<RouteDraftView>(`/routes/${encodeURIComponent(routeId)}/route-view`, { signal }),
+  getRouteScheme: (routeId: string, revisionId: string, signal?: AbortSignal) =>
+    call<RouteDraftScheme>(queryPath(`/routes/${encodeURIComponent(routeId)}/scheme`, { route_revision_id: revisionId }), { signal }),
+  getRouteGeometry: (routeId: string, revisionId: string, viewport: { bounds: readonly number[]; zoom: number }, cursor?: string, signal?: AbortSignal, trackId?: string) =>
+    call<RouteDraftGeometry>(queryPath(`/routes/${encodeURIComponent(routeId)}/geometry`, {
+      route_revision_id: revisionId,
+      bbox: viewport.bounds,
+      zoom: viewport.zoom,
+      cursor,
+      track_id: trackId,
+    }), { signal }),
   replaceRoute: (routeId: string, body: ReplaceRouteDraft, command: EditorCommand) =>
     call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}`, {
       ...command,
