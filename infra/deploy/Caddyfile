@@ -5,7 +5,7 @@
 }
 
 tru-la-la.ru {
-	@landing path / /welcome /welcome/ /robots.txt /sitemap.xml /_nuxt/* /landing/* /default-trip-cover.webp /favicon.ico
+	@landing path / /welcome /welcome/ /robots.txt /sitemap.xml /_nuxt/* /_i18n/* /landing/* /default-trip-cover.webp /favicon.ico
 	handle @landing {
 		reverse_proxy 127.0.0.1:3002
 	}

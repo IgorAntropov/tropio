@@ -128,6 +128,8 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --retry 3 --max-time 15 https://tru-la-la.ru/ > /dev/null
+          curl --fail --silent --show-error --retry 3 --max-time 15 https://tru-la-la.ru/_i18n/smoke/ru/messages.json |
+            jq -e '.ru.landing.headline | strings | length > 0' > /dev/null
           for url in https://app.tru-la-la.ru/ https://api.tru-la-la.ru/api/v1/health; do
             status=$(curl --silent --show-error --retry 3 --max-time 15 --output /dev/null --write-out '%{http_code}' "$url")
             [[ $status == 401 ]]
