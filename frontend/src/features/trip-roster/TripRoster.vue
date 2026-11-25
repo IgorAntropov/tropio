@@ -12,6 +12,7 @@ import {
   workspaceReloadNoticeKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiAvatar,
   UiButton,
@@ -322,7 +323,13 @@ onBeforeUnmount(() => {
           </div>
         </li>
       </ul>
-      <p v-else class="trip-roster-empty">{{ t(selected === 'pending' ? 'tripRoster.noRequests' : 'tripRoster.noMembers') }}</p>
+      <UiEmptyState
+        v-else
+        :description="t(selected === 'pending' ? 'tripRoster.noRequests' : 'tripRoster.noMembers')"
+        illustration="people"
+        role="status"
+        size="compact"
+      />
     </template>
     <p v-if="message" class="trip-roster-feedback" role="status">{{ message }}</p>
     <UiDialog v-model="dialogOpen" layout="confirmation" :title="t(confirmation?.action === 'decline' ? 'tripRoster.confirmDecline' : 'tripRoster.confirmRemove')">
@@ -342,7 +349,7 @@ onBeforeUnmount(() => {
 .trip-roster-heading, .trip-roster-list li, .trip-roster-person { display: flex; align-items: center; gap: var(--tk-space-2); }
 .trip-roster-heading, .trip-roster-list li { justify-content: space-between; flex-wrap: wrap; }
 .trip-roster-heading h2, .trip-roster p { margin: 0; }
-.trip-roster-capacity, .trip-roster-note, .trip-roster-empty, .trip-roster-feedback { color: var(--tk-muted); font-size: var(--tk-text-sm); }
+.trip-roster-capacity, .trip-roster-note, .trip-roster-feedback { color: var(--tk-muted); font-size: var(--tk-text-sm); }
 .trip-roster :deep(.tk-segmented) { justify-self: start; max-inline-size: 100%; }
 .trip-roster-list { list-style: none; margin: 0; padding: 0; }
 .trip-roster-list li { border-block-start: 1px solid var(--tk-line); padding-block: var(--tk-space-2); }
@@ -357,7 +364,6 @@ onBeforeUnmount(() => {
 .trip-roster-rating { color: var(--tk-muted); font-size: var(--tk-text-sm); font-weight: 400; line-height: 1.25; }
 .trip-roster-rating :deep(.tk-skeleton) { inline-size: 8rem; block-size: 1em; }
 .trip-roster-actions { display: grid; grid-auto-columns: max-content; grid-auto-flow: column; justify-content: end; gap: var(--tk-space-2); }
-.trip-roster-empty { padding-block: var(--tk-space-2); }
 .trip-roster-loading { display: grid; gap: var(--tk-space-2); }
 .trip-roster-loading > span { block-size: var(--tk-target); }
 @media (max-width: 35rem) {

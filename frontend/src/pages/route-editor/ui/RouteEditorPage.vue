@@ -42,6 +42,7 @@ import type {
   EditSelection,
 } from '@fsd/features/edit-route';
 import { useCreatedTripDay } from '@fsd/features/trip-draft-dialog';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
   UiDialog,
@@ -135,6 +136,7 @@ const shownSelection = computed(() => overview.value ? viewSelection.value : sel
 const mapRouteKey = computed(() => routeAvailable.value ? day.value?.route_id ?? undefined : undefined);
 
 const activeDay = computed(() => loaded.value?.days.find(item => item.day_id === props.dayId));
+const unboundDay = computed(() => Boolean(day.value && !day.value.route_id));
 const systemError = computed(() => readStatus.value && (!activeDay.value || !canRetryRead(readStatus.value))
   ? readStatus.value
   : undefined);
@@ -747,17 +749,21 @@ onBeforeUnmount(() => {
     <template v-if="!loading && !ready && !systemError" #unavailable>
       <p v-if="loadIssue" role="alert">{{ loadIssue }}</p>
       <NuxtLink v-if="signIn" class="tk-button tk-button-primary" :to="{ path: '/login', query: { returnTo: route.fullPath } }">{{ t('identity.login.submit') }}</NuxtLink>
-      <button
-        v-else-if="day && !day.route_id"
-        class="tk-button tk-button-primary"
-        type="button"
-        @click="startRoute"
-      >Начать маршрут · {{ dayLabel }}</button>
+      <UiEmptyState
+        v-else-if="unboundDay && !loadIssue"
+        :description="t('routeEditor.noRoute')"
+        illustration="route"
+        size="compact"
+      >
+        <button class="tk-button tk-button-primary" type="button" @click="startRoute">
+          {{ t('routeEditor.startRoute', { day: dayLabel }) }}
+        </button>
+      </UiEmptyState>
       <button
         v-else-if="loadIssue"
         class="tk-button"
         type="button"
-        @click="reload"
+        @click="unboundDay ? startRoute() : reload()"
       >{{ t('catalog.retry') }}</button>
     </template>
   </RouteEditor>

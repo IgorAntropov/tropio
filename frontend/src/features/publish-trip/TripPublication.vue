@@ -4,6 +4,7 @@ import {
   ref,
 } from 'vue';
 import type { TravelDraft } from '@fsd/shared/api';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiDialog,
   UiSegmented,
@@ -90,7 +91,14 @@ const publishLabel = computed(() => {
     <p v-else-if="busy || (notice && notice !== 'admissionSaved')" role="status">{{ t(busy ? 'publication.processing' : 'publication.' + notice) }}</p>
     <fieldset v-if="prepared && !issue" class="publication-pois" :disabled="locked">
       <legend>{{ t('publication.pois') }}</legend>
-      <p>{{ t(pois.length ? 'publication.poiHint' : 'publication.noPois') }}</p>
+      <p v-if="pois.length">{{ t('publication.poiHint') }}</p>
+      <UiEmptyState
+        v-else-if="!nextPois"
+        :description="t('publication.noPois')"
+        illustration="route"
+        role="status"
+        size="inline"
+      />
       <p v-if="missingPois" role="status">{{ t('publication.missingPois') }}</p>
       <label v-for="poi in pois" :key="poi.id"><input
         v-model="selected"

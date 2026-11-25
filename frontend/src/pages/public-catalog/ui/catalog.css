@@ -150,9 +150,7 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
   pointer-events: none;
 }
 .catalog-view { display: none; }
-.catalog-empty { grid-column: 1/-1; align-self: center; justify-self: center; max-width: 36rem; padding: clamp(4rem, 8vh, 7rem) 1.25rem; margin-inline: auto; text-align: center; }
-.catalog-empty h2 { margin: 0; font-size: clamp(1.25rem, 2.6vw, 1.8rem); letter-spacing: -.03em; }
-.catalog-empty p { color: var(--tk-muted); line-height: 1.6; }
+.catalog-empty { grid-column: 1/-1; align-self: center; justify-self: center; max-width: 36rem; margin-inline: auto; text-align: center; }
 .catalog-read-issue { grid-column: 1/-1; margin: auto; }
 .tk-dialog.catalog-drawer {
   --drawer-gutter: clamp(1rem, 3vw, 1.75rem);
@@ -378,7 +376,8 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
   .catalog-results { display: var(--catalog-static-results, none); flex: none; height: auto; overflow: visible; padding: var(--catalog-gutter) var(--catalog-gutter) max(var(--catalog-gutter), env(safe-area-inset-bottom)); }
   .catalog-list-mode .catalog-results { display: block; padding-block-start: 0; }
   .catalog-rows { max-inline-size: none; }
-  .catalog-empty { margin: auto; }
+  .catalog-empty { margin: auto; padding-block: 3.5rem var(--catalog-gutter); }
+  .catalog-list-mode .catalog-empty { padding-block-start: var(--catalog-gutter); }
   .catalog-stage > .catalog-map { display: var(--catalog-static-map, block); z-index: 1; inset: 0; height: 100%; border: 0; border-radius: 0; }
   .catalog-stage-route {
     --route-control-background: var(--tk-glass);

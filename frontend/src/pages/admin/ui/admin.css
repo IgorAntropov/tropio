@@ -878,19 +878,6 @@
     flex: none;
   }
 
-  .empty {
-    padding: 36px 20px;
-    text-align: center;
-    color: var(--muted);
-  }
-
-  .empty strong {
-    display: block;
-    color: var(--ink);
-    font-size: 15px;
-    margin-bottom: 6px;
-  }
-
   .content-grid {
     display: grid;
     grid-template-columns: repeat(3,minmax(0,1fr));

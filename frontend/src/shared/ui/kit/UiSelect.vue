@@ -8,6 +8,7 @@ import {
   useId,
   watch,
 } from 'vue';
+import { UiEmptyState } from '../empty-state/index';
 import { UiIcon } from '../icon';
 import type { IconName } from '../icon';
 import UiSearchField from './UiSearchField.vue';
@@ -33,6 +34,8 @@ const props = withDefaults(defineProps<{
 }>(), { placeholder: 'Выбрать', error: undefined });
 
 const model = defineModel<readonly string[]>({ default: () => [] });
+const { $i18n } = useNuxtApp();
+const noResults = computed(() => $i18n?.t('select.empty') ?? 'Ничего не найдено');
 const id = useId();
 const root = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
@@ -291,7 +294,13 @@ watch(() => props.disabled || props.pending, (blocked) => {
           @pointerdown="navigatingRadios = false"
         >
           <legend class="tk-sr-only">{{ label }}</legend>
-          <p v-if="!visible.length" class="tk-muted" role="status">Ничего не найдено</p>
+          <UiEmptyState
+            v-if="open && !visible.length"
+            :description="noResults"
+            illustration="search"
+            role="status"
+            size="inline"
+          />
           <label
             v-for="option in visible"
             :key="option.value"

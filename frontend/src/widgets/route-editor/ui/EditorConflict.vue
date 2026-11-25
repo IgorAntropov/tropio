@@ -3,6 +3,7 @@ import {
   computed,
   ref,
 } from 'vue';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiDialog,
   UiSegmented,
@@ -19,11 +20,12 @@ import {
   useEditorCopy,
 } from './presentation';
 
-defineProps<{ conflict?: EditorConflict | null; draft: EditorDraft }>();
+const props = defineProps<{ conflict?: EditorConflict | null; draft: EditorDraft }>();
 const emit = defineEmits<{ close: []; reload: []; server: [] }>();
 const { t } = useEditorCopy();
 const view = ref('local');
 const options = computed(() => [{ value: 'local', label: t('local') }, { value: 'server', label: t('server') }]);
+const local = computed(() => props.conflict?.local ?? props.draft);
 </script>
 
 <template>
@@ -51,16 +53,26 @@ const options = computed(() => [{ value: 'local', label: t('local') }, { value: 
       <div class="editor-compare-columns">
         <section class="editor-compare-version" :class="{ 'editor-compare-inactive': view !== 'local' }">
           <h3>{{ t('local') }}</h3>
-          <p>{{ distanceLabel(routeDistance((conflict.local ?? draft).tracks)) }}</p>
-          <EditorTimeline v-if="(conflict.local ?? draft).points.length" :draft="conflict.local ?? draft" />
-          <p v-else>{{ t('empty') }}</p>
+          <p>{{ distanceLabel(routeDistance(local.tracks)) }}</p>
+          <EditorTimeline v-if="local.points.length" :draft="local" />
+          <UiEmptyState
+            v-else
+            :description="t('empty')"
+            illustration="route"
+            size="compact"
+          />
         </section>
         <section class="editor-compare-version" :class="{ 'editor-compare-inactive': view !== 'server' }">
           <h3>{{ t('server') }}</h3>
           <template v-if="conflict.server">
             <p>{{ distanceLabel(routeDistance(conflict.server.tracks)) }}</p>
             <EditorTimeline v-if="conflict.server.points.length" :draft="conflict.server" />
-            <p v-else>{{ t('empty') }}</p>
+            <UiEmptyState
+              v-else
+              :description="t('empty')"
+              illustration="route"
+              size="compact"
+            />
           </template>
           <p v-else>{{ t('readonlyEmpty') }}</p>
         </section>

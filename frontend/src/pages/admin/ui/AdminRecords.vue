@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiSearchField,
   UiSegmented,
@@ -22,6 +23,7 @@ const query = defineModel<string>('query', { required: true });
 const filter = defineModel<string>('filter', { required: true });
 const dictionary = defineModel<string>('dictionary', { required: true });
 const emit = defineEmits<{ inspect: [row: AdminRecord, button: HTMLElement] }>();
+const { t } = useI18n();
 
 type ListView = {
   rows: AdminRecord[];
@@ -87,6 +89,13 @@ const views = computed<Partial<Record<AdminSection, ListView>>>(() => ({
   },
 }));
 const current = computed(() => views.value[props.section]);
+const filtered = computed(() => Boolean(query.value.trim() || filter.value));
+const emptyTitle = computed(() => {
+  if (filtered.value) {
+    return t(bannerCards.value ? 'admin.empty.materials' : 'admin.empty.records');
+  }
+  return t(bannerCards.value ? 'admin.empty.noMaterials' : 'admin.empty.noRecords');
+});
 const matching = computed(() => {
   const text = query.value.trim().toLocaleLowerCase('ru');
   return current.value?.rows.filter((row) => {
@@ -153,10 +162,15 @@ function changeDictionary(value: string) {
       <output id="match-count" aria-live="polite" class="match-count">Найдено {{ matching.length }}</output>
     </div>
     <div id="records">
-      <div v-if="!matching.length" class="panel empty">
-        <strong>{{ bannerCards ? 'Материалы не найдены' : 'Записи не найдены' }}</strong>
-        Измени запрос или фильтр.
-      </div>
+      <UiEmptyState
+        v-if="!matching.length"
+        class="panel"
+        :description="filtered ? t('admin.empty.refine') : undefined"
+        heading="h3"
+        :illustration="filtered ? 'search' : 'records'"
+        size="compact"
+        :title="emptyTitle"
+      />
       <div v-else-if="bannerCards" class="content-grid">
         <article v-for="row in matching" :key="row.id" class="panel asset-card">
           <img v-if="row.image" alt="" :src="adminImage(base, row.image)">

@@ -7,6 +7,7 @@ import type {
   PublicTripDetail,
   PublicTripRouteScheme,
 } from '@fsd/shared/api';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiSkeleton } from '@fsd/shared/ui/kit';
 import {
   RouteScheme,
@@ -80,7 +81,13 @@ function toggle(position: number) {
 
 <template>
   <section :aria-label="t('catalog.routeTimeline')" class="trip-timeline">
-    <ol class="trip-days" :style="{ '--trip-day-count': Math.max(1, days.length) }">
+    <UiEmptyState
+      v-if="!days.length"
+      :description="t('tripDrafts.noDays')"
+      illustration="route"
+      size="compact"
+    />
+    <ol v-else class="trip-days" :style="{ '--trip-day-count': days.length }">
       <li
         v-for="(item, index) in days"
         :key="item.position"
@@ -110,8 +117,14 @@ function toggle(position: number) {
               <span class="tk-sr-only" role="status">{{ t('catalog.loadingTrip') }}</span>
               <UiSkeleton v-for="line in 3" :key="line" />
             </div>
+            <UiEmptyState
+              v-else-if="day === item.position && !item.points.length && !item.tracks.length"
+              :description="t('catalog.noRouteGeometry')"
+              illustration="route"
+              size="compact"
+            />
             <RouteScheme
-              v-else-if="!item.waitingForScheme && (day === item.position || item.points.length + item.tracks.length <= routeSchemeWindowLimit)"
+              v-else-if="!item.waitingForScheme && item.points.length && (day === item.position || item.points.length + item.tracks.length <= routeSchemeWindowLimit)"
               interactive
               :label="t('catalog.routeScheme')"
               :points="item.points"

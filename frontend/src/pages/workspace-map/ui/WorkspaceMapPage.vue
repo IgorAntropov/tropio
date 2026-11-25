@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouteMap } from '@fsd/shared/map';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiSelect,
   UiStatus,
@@ -125,10 +126,14 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
         >
           {{ listLoading ? t('loadingTrips') : t('loadMore') }}
         </button>
-        <template v-else-if="!trips.length">
-          <p>{{ t('noTrips') }}</p>
+        <UiEmptyState
+          v-else-if="!trips.length"
+          :description="t('noTrips')"
+          illustration="trips"
+          size="compact"
+        >
           <NuxtLink class="tk-button tk-button-primary" to="/trips?new=1">{{ t('createTrip') }}</NuxtLink>
-        </template>
+        </UiEmptyState>
 
         <div v-if="previewLoading || previewError || preview" class="workspace-map__route">
           <UiStatus v-if="previewLoading" tone="pending">{{ t('loadingRoute') }}</UiStatus>
@@ -138,18 +143,22 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
           </template>
           <template v-else-if="preview">
             <p v-if="preview.kind === 'restricted'" role="status">{{ t('routeRestricted') }}</p>
-            <p v-else-if="!day">{{ t('noDays') }}</p>
-            <p v-else-if="preview.kind !== 'ready'">{{ t('noRoute') }}</p>
-            <dl v-else-if="distance !== null" class="workspace-map__distance">
-              <dt>{{ t('distance') }}</dt>
-              <dd>{{ distance }}</dd>
-            </dl>
-            <NuxtLink v-if="editorPath" class="tk-button tk-button-primary" :to="editorPath">
-              {{ t(preview.kind === 'ready' ? 'openEditor' : 'buildRoute') }}
-            </NuxtLink>
-            <NuxtLink v-else-if="!day && tripPath" class="tk-button" :to="tripPath">
-              {{ t('openTrip') }}
-            </NuxtLink>
+            <UiEmptyState
+              v-else-if="!day || preview.kind !== 'ready'"
+              :description="t(day ? 'noRoute' : 'noDays')"
+              illustration="route"
+              size="compact"
+            >
+              <NuxtLink v-if="editorPath" class="tk-button tk-button-primary" :to="editorPath">{{ t('buildRoute') }}</NuxtLink>
+              <NuxtLink v-else-if="tripPath" class="tk-button" :to="tripPath">{{ t('openTrip') }}</NuxtLink>
+            </UiEmptyState>
+            <template v-else>
+              <dl v-if="distance !== null" class="workspace-map__distance">
+                <dt>{{ t('distance') }}</dt>
+                <dd>{{ distance }}</dd>
+              </dl>
+              <NuxtLink v-if="editorPath" class="tk-button tk-button-primary" :to="editorPath">{{ t('openEditor') }}</NuxtLink>
+            </template>
           </template>
         </div>
       </template>

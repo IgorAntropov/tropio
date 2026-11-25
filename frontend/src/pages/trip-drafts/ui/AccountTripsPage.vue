@@ -30,6 +30,7 @@ import {
   workspaceReloadNoticeKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiScrollPagination,
   UiSearchField,
@@ -116,7 +117,8 @@ const errorDescription = computed(() => {
   }
   return t('accountTrips.unavailableHint');
 });
-const filtered = computed(() => !!applied.value.query || applied.value.status !== 'all' || applied.value.collection !== 'all');
+const narrowed = computed(() => !!applied.value.query || applied.value.status !== 'all');
+const filtered = computed(() => narrowed.value || applied.value.collection !== 'all');
 
 function resetSearch() {
   search.value = '';
@@ -337,15 +339,17 @@ onBeforeUnmount(() => {
               />
             </li>
           </TransitionGroup>
-          <div v-if="!result?.items.length && !issue" class="account-trips-empty">
-            <p role="status">{{ t(applied.query || applied.status !== 'all' ? 'accountTrips.noMatches' : 'accountTrips.empty.' + applied.collection) }}</p>
-            <button
-              v-if="filtered"
-              class="tk-button"
-              type="button"
-              @click="resetSearch"
-            >{{ t('accountTrips.reset') }}</button>
-          </div>
+          <UiEmptyState
+            v-if="result && !result.items.length && !result.next_cursor && !issue"
+            class="account-trips-empty"
+            :description="t(narrowed ? 'accountTrips.noMatches' : 'accountTrips.empty.' + applied.collection)"
+            :illustration="narrowed ? 'search' : 'trips'"
+            role="status"
+          >
+            <template v-if="filtered" #default>
+              <button class="tk-button" type="button" @click="resetSearch">{{ t('accountTrips.reset') }}</button>
+            </template>
+          </UiEmptyState>
           <SystemErrorState
             v-if="issue"
             :class="result?.items.length ? 'account-trips-more-issue' : 'account-trips-read-issue'"
@@ -389,9 +393,7 @@ onBeforeUnmount(() => {
 .account-trips-results { display: flex; flex: 1; flex-direction: column; padding: var(--tk-space-4); }
 .account-trips-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18.5rem), 1fr)); gap: var(--tk-space-4); margin: 0; padding: 0; list-style: none; }
 .account-trips-grid > li { display: grid; min-inline-size: 0; }
-.account-trips-empty { display: flex; align-items: center; justify-content: center; gap: var(--tk-space-3); text-align: center; }
-.account-trips-empty { flex: 1; flex-direction: column; min-block-size: 10rem; color: var(--tk-muted); }
-.account-trips-empty p { margin: 0; }
+.account-trips-empty { flex: 1; }
 .account-trips-results .account-trips-more-issue { margin-block-start: var(--tk-space-4); }
 .account-card-skeleton { overflow: hidden; border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .account-skeleton-cover { height: auto; aspect-ratio: var(--account-cover-ratio); border-radius: 0; }

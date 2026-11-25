@@ -11,5 +11,5 @@ useHead(() => ({
 </script>
 
 <template>
-  <WorkspacePlaceholder :label="t('workspace.chats')" />
+  <WorkspacePlaceholder illustration="chats" :label="t('workspace.chats')" />
 </template>

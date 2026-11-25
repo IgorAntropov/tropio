@@ -15,6 +15,7 @@ import type {
   EquipmentLibraryItem,
   TravelDraft,
 } from '@fsd/shared/api';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiImage,
   UiSearchField,
@@ -47,7 +48,8 @@ const categories = shallowRef<Awaited<ReturnType<typeof editorApi.listEquipment>
 const category = ref<EquipmentLibraryItem['category']>();
 const group = ref<EquipmentFolder>();
 const subgroup = ref<EquipmentFolder>();
-const showCategories = computed(() => scope.value === 'all' && !query.value.trim() && !category.value);
+const term = computed(() => equipmentNameKey(query.value));
+const showCategories = computed(() => scope.value === 'all' && !term.value && !category.value && categories.value.length > 0);
 const categoryLabel = computed(() => categories.value.find(group => group.id === category.value)?.label);
 const groupLabels: Record<string, string> = { Общие: 'tripDrafts.gear.basic', Специальные: 'tripDrafts.gear.specialized' };
 const categoryGroups = computed(() => [...new Set(categories.value.map(entry => entry.group))].map(group => ({
@@ -84,20 +86,29 @@ const packedIcons = computed(() => {
 const folders = computed(() => scope.value === 'personal' && !query.value.trim() && !subgroup.value
   ? equipmentFolders(library.value, group.value?.id)
   : []);
-const available = computed(() => {
-  const term = equipmentNameKey(query.value);
-  return library.value.filter((item) => {
-    const key = equipmentNameKey(item.label);
-    if (selectedNames.value.has(key) || (scope.value === 'personal' && item.scope !== 'personal')) {
-      return false;
-    }
-    if (term) {
-      return key.includes(term);
-    }
-    return scope.value === 'personal'
-      ? item.group?.id === group.value?.id && item.subgroup?.id === subgroup.value?.id
-      : item.category === category.value;
-  });
+const candidates = computed(() => library.value.filter((item) => {
+  if (scope.value === 'personal' && item.scope !== 'personal') {
+    return false;
+  }
+  if (term.value) {
+    return equipmentNameKey(item.label).includes(term.value);
+  }
+  return scope.value === 'personal'
+    ? item.group?.id === group.value?.id && item.subgroup?.id === subgroup.value?.id
+    : !category.value || item.category === category.value;
+}));
+const available = computed(() => candidates.value.filter(item => !selectedNames.value.has(equipmentNameKey(item.label))));
+const emptyLibraryText = computed(() => {
+  if (candidates.value.length) {
+    return t('tripDrafts.gear.allSelected');
+  }
+  if (term.value) {
+    return t('tripDrafts.gear.noneFound');
+  }
+  if (scope.value === 'personal' && !library.value.some(item => item.scope === 'personal')) {
+    return t('tripDrafts.gear.nonePersonal');
+  }
+  return t('tripDrafts.gear.noneAvailable');
 });
 const options = computed(() => [
   { value: 'all', label: t('tripDrafts.gear.all') },
@@ -461,7 +472,13 @@ onBeforeUnmount(() => request.abort());
           </button>
           <span>{{ subgroup ? group.label + ' / ' + subgroup.label : group.label }}</span>
         </div>
-        <p v-if="!available.length && !folders.length" class="tk-field-hint" role="status">{{ t(query ? 'tripDrafts.gear.noneFound' : scope === 'personal' && !library.some(item => item.scope === 'personal') ? 'tripDrafts.gear.nonePersonal' : 'tripDrafts.gear.allSelected') }}</p>
+        <UiEmptyState
+          v-if="!available.length && !folders.length"
+          :description="emptyLibraryText"
+          :illustration="term ? 'search' : 'gear'"
+          role="status"
+          size="compact"
+        />
         <ul v-else :aria-label="t('tripDrafts.gear.available')" class="gear-catalog">
           <li v-for="folder in folders" :key="folder.id">
             <button

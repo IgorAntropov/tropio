@@ -15,6 +15,7 @@ import {
   readFailureStatus,
 } from '@fsd/shared/api';
 import { accountTripsReturnPath } from '@fsd/shared/session';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiBackLink } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page/index';
@@ -131,7 +132,7 @@ onBeforeUnmount(() => request.abort());
       <p v-if="loading" role="status">Загружаем…</p>
       <section v-if="draft" aria-label="Программа по дням">
         <h2>Программа по дням</h2>
-        <ul class="trip-workspace__list">
+        <ul v-if="draft.days.length" class="trip-workspace__list">
           <li v-for="day in draft.days" :key="day.day_id">
             <div>
               <strong>День {{ day.position }}</strong>
@@ -142,6 +143,12 @@ onBeforeUnmount(() => request.abort());
             </NuxtLink>
           </li>
         </ul>
+        <UiEmptyState
+          v-else
+          :description="t('tripDrafts.noDays')"
+          illustration="route"
+          size="compact"
+        />
       </section>
       <TripRoster
         v-if="draft"

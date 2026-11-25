@@ -16,6 +16,7 @@ import type {
 } from '@fsd/shared/map';
 import { workspaceMemberKey } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiScrollPagination,
@@ -38,6 +39,7 @@ const {
   expandedId, expandedTrip, routeView, detailStatus, routeReadFailed, retryDetail, catalogVisited, filters, screens, showNearbyNotice, filterKey, detail,
   results, listLoading, refresh, pending, status, loadingNext, nextError, more,
 } = props.catalog;
+const filtered = computed(() => showNearbyNotice.value || Object.keys(filters.value).length > 0);
 const { mobile, mode, routeMap, dayNumber, open: openScreen, back } = screens;
 const viewOptions = [{ value: 'map', label: t('catalog.map') }, { value: 'list', label: t('catalog.list') }];
 const selected = ref('');
@@ -338,15 +340,17 @@ async function focusMarker(id: string) {
           />
         </aside>
       </template>
-      <section v-else-if="results" class="catalog-empty">
-        <h2>{{ t('catalog.empty') }}</h2><p>{{ t(Object.keys(filters).length ? 'catalog.emptyFilters' : 'catalog.emptyHint') }}</p>
-        <button
-          v-if="Object.keys(filters).length"
-          class="tk-button"
-          type="button"
-          @click="emit('reset')"
-        >{{ t('catalog.reset') }}</button>
-      </section>
+      <UiEmptyState
+        v-else-if="results && status === 200"
+        class="catalog-empty"
+        :description="t(filtered ? 'catalog.emptyFilters' : 'catalog.emptyHint')"
+        :illustration="filtered ? 'search' : 'catalog'"
+        :title="t(filtered ? 'catalog.noMatches' : 'catalog.empty')"
+      >
+        <template v-if="filtered" #default>
+          <button class="tk-button" type="button" @click="emit('reset')">{{ t('catalog.reset') }}</button>
+        </template>
+      </UiEmptyState>
       <PublicReadIssue
         v-else
         :pending="pending"
@@ -429,7 +433,14 @@ async function focusMarker(id: string) {
         class="tk-sr-only"
         role="status"
       >{{ t('catalog.loadingTrip') }}</span>
-      <p v-if="expandedTrip && !hasGeometry" class="catalog-route-empty" role="status">{{ t('catalog.noRouteGeometry') }}</p>
+      <UiEmptyState
+        v-if="expandedTrip && !hasGeometry"
+        class="catalog-route-empty"
+        :description="t('catalog.noRouteGeometry')"
+        illustration="route"
+        role="status"
+        size="inline"
+      />
       <button
         ref="routeTitle"
         :aria-describedby="!expandedTrip ? routePendingDescription : undefined"

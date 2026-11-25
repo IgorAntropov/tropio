@@ -15,6 +15,7 @@ import {
   UiSkeleton,
   UiStatus,
 } from '@fsd/shared/ui/kit';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import type {
   EditorBuildMode,
@@ -439,17 +440,24 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :view="view"
             @select="selectFromTimeline"
           />
-          <div v-else-if="!$slots.unavailable" class="editor-scheme-empty">
+          <div v-else-if="!$slots.unavailable && readOnly" class="editor-scheme-empty">
             <span aria-hidden="true" class="editor-scheme-empty-icon"><UiIcon name="routeCombined" /></span>
-            <h3>{{ t(readOnly ? 'readonlyEmpty' : 'empty') }}</h3>
-            <p v-if="!readOnly">{{ t('emptyHelp') }}</p>
+            <h3>{{ t('readonlyEmpty') }}</h3>
+          </div>
+          <UiEmptyState
+            v-else-if="!$slots.unavailable"
+            :description="t('emptyHelp')"
+            heading="h3"
+            illustration="route"
+            size="compact"
+            :title="t('empty')"
+          >
             <button
-              v-if="!readOnly"
               class="tk-button editor-open-map"
               type="button"
               @click="view = 'map'; emit('mode-change', 'draw')"
             >{{ t('openMap') }}</button>
-          </div>
+          </UiEmptyState>
         </div>
       </aside>
       <section v-if="!loading && $slots.unavailable" class="editor-unavailable">

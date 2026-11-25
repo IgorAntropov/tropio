@@ -5,6 +5,7 @@ import type {
 } from '@fsd/shared/api';
 import { workspaceMemberKey } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiAvatar,
   UiBackLink,
@@ -132,7 +133,12 @@ async function respond(event: MouseEvent, id: string, action: FriendRequestActio
             </div>
           </div>
         </div>
-        <p v-else-if="!listError" class="friends-empty">{{ t('friendships.empty.' + tab) }}</p>
+        <UiEmptyState
+          v-else-if="page && !page.next_cursor && !listError"
+          :description="t('friendships.empty.' + tab)"
+          illustration="people"
+          role="status"
+        />
         <div v-if="listError" class="friends-error">
           <p role="status">{{ t(page ? 'friendships.errors.more' : 'friendships.errors.list') }}</p>
           <UiButton @click="state.load(!!page)">{{ t('identity.retry') }}</UiButton>
@@ -171,8 +177,8 @@ async function respond(event: MouseEvent, id: string, action: FriendRequestActio
 .friends-actions > :deep(.tk-ui-button) { flex: 0 1 max-content; }
 .friends-name-skeleton { inline-size: min(9rem, 90%); }
 .friends-action-skeleton { inline-size: 5.5rem; block-size: var(--tk-target); }
-.friends-empty, .friends-error p { margin: 0; color: var(--tk-muted); }
-.friends-empty, .friends-error, .friends-feedback { padding-block: var(--tk-space-3); }
+.friends-error p { margin: 0; color: var(--tk-muted); }
+.friends-error, .friends-feedback { padding-block: var(--tk-space-3); }
 .friends-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); }
 @media (max-width: 520px) {
   .friends-row { grid-template-columns: auto minmax(0, 1fr); }

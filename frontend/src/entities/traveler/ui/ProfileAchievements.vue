@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import type { PublicProfileOverview } from '@fsd/shared/api';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
-  UiImage,
   UiSegmented,
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 
 const props = defineProps<{ overview?: Pick<PublicProfileOverview, 'achievements' | 'level'>; visitor?: boolean }>();
 const { t, n, locale } = useI18n();
-const { baseURL } = useRuntimeConfig().app;
 const groups = ['travel', 'friends', 'cartography', 'organizing'] as const;
 const selected = ref<string>('travel');
 const options = computed(() => (props.overview?.achievements?.map(item => item.group) ?? groups)
@@ -90,15 +89,14 @@ const symbols = {
           </div>
         </li>
       </ul>
-      <div v-else class="profile-empty-awards">
-        <UiImage
-          alt=""
-          class="profile-album"
-          fit="contain"
-          :src="baseURL + 'achievement-album.webp'"
-        />
-        <p>{{ t(emptyLabel) }}</p>
-      </div>
+      <UiEmptyState
+        v-else
+        class="profile-empty-awards"
+        :description="t(emptyLabel)"
+        illustration="achievements"
+        role="status"
+        size="compact"
+      />
       <div v-if="group.next" class="profile-next-grade">
         <small>{{ t('profileOverview.nextGrade') }}</small>
         <div class="profile-grade-heading">
@@ -136,9 +134,7 @@ const symbols = {
 .profile-achievement-count, .profile-count-skeleton { flex: none; min-inline-size: 1.4rem; block-size: 1.4rem; border-radius: 100vmax; }
 .profile-achievement-count { display: inline-grid; place-items: center; padding-inline: .25rem; background: color-mix(in srgb, currentColor 12%, transparent); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .profile-awards { display: flex; flex-direction: column; gap: var(--tk-space-4); flex-grow: 1; }
-.profile-empty-awards { display: grid; flex-grow: 1; place-content: center; justify-items: center; gap: var(--tk-space-2); padding: var(--tk-space-3); border: 1px dashed var(--tk-line); border-radius: var(--tk-radius); }
-.profile-empty-awards p { margin: 0; text-align: center; color: var(--tk-muted); font-size: var(--tk-text-base); }
-.profile-album { inline-size: clamp(7.5rem, 34cqi, 12rem); aspect-ratio: 1.5; }
+.profile-empty-awards { flex-grow: 1; border: 1px dashed var(--tk-line); border-radius: var(--tk-radius); }
 .profile-earned-list { display: grid; gap: var(--tk-space-2); margin: 0; padding: 0; list-style: none; }
 .profile-earned-list li { gap: var(--tk-space-4); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); }
 .profile-earned-list li > div { display: grid; gap: .2rem; }
