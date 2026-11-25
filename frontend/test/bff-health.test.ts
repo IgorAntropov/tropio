@@ -1315,3 +1315,19 @@ it('forwards a single valid client address from an explicitly configured trusted
     expect(forwarded['x-tropio-proxy-secret']).toBe('identity-proxy-test-only');
   }
 });
+
+it('shows the full Yandex sign-in button as the only OAuth alternative on both forms', async () => {
+  await startServer({ env: { NUXT_PUBLIC_OAUTH_PROVIDERS: 'yandex,mail,vk' } });
+
+  for (const path of ['/login', '/register']) {
+    const response = await fetch(`${path}?returnTo=%2Fprofile`, { headers: { cookie: 'tropio_session=workspace-expired' } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toMatch(/<img\b(?=[^>]*alt="Войти с Яндекс ID")(?=[^>]*width="260")(?=[^>]*height="56")[^>]*>/);
+    expect(html).toContain('/api/v1/auth/oauth/yandex/start');
+    expect(html).not.toContain('/api/v1/auth/oauth/mail/start');
+    expect(html).not.toContain('/api/v1/auth/oauth/vk/start');
+    expect(html).toContain('name="email"');
+    expect(html).toContain('name="password"');
+  }
+});

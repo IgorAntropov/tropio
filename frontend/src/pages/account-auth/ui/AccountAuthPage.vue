@@ -20,12 +20,8 @@ import {
   passwordIssue,
 } from '../validation';
 import AccountOAuthRegistration from './AccountOAuthRegistration.vue';
-// Yandex ID icon: https://yandex.ru/dev/id/doc/ru/codes/buttons-design
-// Mail and VK icons: https://github.com/VKCOM/vkid-web-sdk/blob/master/src/widgets/oauthList/template.ts
-// Copyright © 2023 V Kontakte LLC (MIT); see assets/LICENSE.vkid.
-import mailIcon from './assets/mail.svg';
-import vkIcon from './assets/vk.svg';
-import yandexIcon from './assets/yandex.svg';
+// Alternative Yandex ID button: https://yandex.ru/dev/id/doc/ru/codes/buttons-design
+import yandexSignIn from './assets/yandex-sign-in.svg';
 
 type Credentials = { email: string; password: string };
 const props = defineProps<{
@@ -37,28 +33,7 @@ const config = useRuntimeConfig();
 const oauthMode = computed(() => props.mode === 'login' || props.mode === 'register');
 const oauthConfirm = computed(() => props.mode === 'register' && route.query.oauth === 'confirm');
 const oauthFailed = computed(() => oauthMode.value && route.query.oauth === 'failed');
-const oauthCaptionId = useId();
-const enabledProviders = new Set(String(config.public.oauthProviders ?? '').split(',').map(provider => provider.trim()));
-const oauthProviders = [
-  {
-    id: 'yandex',
-    icon: yandexIcon,
-    width: 44,
-    height: 44,
-  },
-  {
-    id: 'mail',
-    icon: mailIcon,
-    width: 28,
-    height: 28,
-  },
-  {
-    id: 'vk',
-    icon: vkIcon,
-    width: 29,
-    height: 28,
-  },
-].filter(({ id }) => enabledProviders.has(id));
+const yandexEnabled = config.public.oauthProviders.split(',').some(provider => provider.trim() === 'yandex');
 const focusInvitation = useState<string | undefined>(invitationFocusKey, () => undefined);
 const resetFlow = props.mode === 'recovery' || props.mode === 'reset';
 const emailLink = props.mode === 'verify' || props.mode === 'reset';
@@ -80,8 +55,8 @@ function authLink(path: string) {
   return returnTo.value ? path + '?' + new URLSearchParams({ returnTo: returnTo.value }).toString() : path;
 }
 
-function oauthLink(provider: string) {
-  const path = `/api/v1/auth/oauth/${provider}/start`;
+function yandexLink() {
+  const path = '/api/v1/auth/oauth/yandex/start';
   const query = new URLSearchParams();
   if (props.mode === 'register') {
     query.set('mode', 'register');
@@ -104,7 +79,7 @@ const showPassword = ref(false);
 const acceptedTerms = ref(false);
 const termsDocuments = shallowRef<{ terms_version: string; terms_url: string; privacy_url: string }>();
 const termsLoadFailed = ref(false);
-const documentsMissing = computed(() => props.mode === 'register' && oauthProviders.length > 0 && !termsDocuments.value);
+const documentsMissing = computed(() => props.mode === 'register' && yandexEnabled && !termsDocuments.value);
 const view = ref<'form' | 'sent' | 'done'>('form');
 const token = ref('');
 const findingToken = ref(props.mode === 'verify' || props.mode === 'reset');
@@ -301,7 +276,7 @@ function rememberEmail() {
     :back-to-login="backToLogin"
     :class="{
       'account-surface-login': mode === 'login',
-      'account-surface-oauth': oauthMode && oauthProviders.length && view === 'form' && !oauthConfirm,
+      'account-surface-oauth': oauthMode && yandexEnabled && view === 'form' && !oauthConfirm,
     }"
     :login-link="authLink('/login')"
     :title="title"
@@ -413,26 +388,16 @@ function rememberEmail() {
       <button class="tk-button tk-button-primary" :disabled="pending || !valid || documentsMissing" type="submit">
         {{ t(pending ? 'identity.working' : `identity.${mode}.submit`) }}
       </button>
-      <div v-if="oauthMode && oauthProviders.length" class="account-oauth">
-        <p :id="oauthCaptionId" class="account-oauth-caption">{{ t('identity.oauth.caption') }}</p>
-        <div :aria-labelledby="oauthCaptionId" class="account-oauth-providers" role="group">
-          <a
-            v-for="{ id, icon, width, height } in oauthProviders"
-            :key="id"
-            :aria-label="t('identity.oauth.providerLabel', { provider: t(`identity.oauth.providers.${id}`) })"
-            class="account-oauth-link"
-            :class="{ 'account-oauth-link-yandex': id === 'yandex' }"
-            :href="oauthLink(id)"
-            :title="t('identity.oauth.providerLabel', { provider: t(`identity.oauth.providers.${id}`) })"
+      <div v-if="oauthMode && yandexEnabled" class="account-oauth">
+        <p class="account-oauth-caption">{{ t('identity.oauth.alternative') }}</p>
+        <a class="account-oauth-link" :href="yandexLink()">
+          <img
+            :alt="t('identity.oauth.yandexLabel')"
+            height="56"
+            :src="yandexSignIn"
+            width="260"
           >
-            <img
-              alt=""
-              :height="height"
-              :src="icon"
-              :width="width"
-            >
-          </a>
-        </div>
+        </a>
       </div>
     </form>
     <p v-if="view === 'sent' && message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
@@ -478,29 +443,22 @@ function rememberEmail() {
   text-align: center;
 }
 
-.account-oauth-providers {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--tk-space-3);
-}
-
 .account-oauth-link {
   display: grid;
   place-items: center;
-  inline-size: var(--tk-target);
-  block-size: var(--tk-target);
-  border: 1px solid var(--tk-line);
+  inline-size: min(260px, 100%);
+  min-block-size: var(--tk-target);
   border-radius: var(--tk-radius);
   background: #fff;
 }
 
-.account-oauth-link:hover {
-  box-shadow: 0 0 0 1px var(--tk-accent);
+.account-oauth-link img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
 }
 
-.account-oauth-link-yandex {
-  border: 0;
-  background: transparent;
+.account-oauth-link:hover {
+  box-shadow: 0 0 0 1px var(--tk-accent);
 }
 </style>

@@ -42,19 +42,13 @@ CI запускает `pnpm check`, затем на Linux x86_64 упаковы�
 
 Письма используют лимит подписчиков Mailo Post. При его исчерпании запрос отправки завершается ошибкой. Для регистрации также укажи утверждённую версию условий в `TROPIO_TERMS_VERSION`. После выкладки проверь доставку обоих писем и переход по ссылкам на `app.tru-la-la.ru`.
 
-### Вход через внешние аккаунты
+### Вход через Яндекс ID
 
-Укажи в `stack.env` согласованные публичные документы `TROPIO_OAUTH_TERMS_URL`, `TROPIO_OAUTH_PRIVACY_URL` и версию `TROPIO_TERMS_VERSION`. Для Яндекс ID используй `TROPIO_OAUTH_YANDEX_CLIENT_ID` и `TROPIO_OAUTH_YANDEX_CLIENT_SECRET`, для ВКонтакте и Mail один `TROPIO_OAUTH_VK_CLIENT_ID`. Параметр `TROPIO_OAUTH_ENABLED_PROVIDERS=yandex,mail,vk` включает указанные иконки. При пустом параметре OAuth-методы недоступны. В браузер попадает список способов входа, ключи хранятся в `backend.env`.
+Укажи в `stack.env` согласованные публичные документы `TROPIO_OAUTH_TERMS_URL`, `TROPIO_OAUTH_PRIVACY_URL` и версию `TROPIO_TERMS_VERSION`. Для Яндекс ID используй `TROPIO_OAUTH_YANDEX_CLIENT_ID` и `TROPIO_OAUTH_YANDEX_CLIENT_SECRET`. Параметр `TROPIO_OAUTH_ENABLED_PROVIDERS=yandex` включает альтернативную кнопку Яндекс ID в формах входа и регистрации. При пустом параметре OAuth-методы недоступны. В браузер попадает список способов входа, ключи хранятся в `backend.env`.
 
-Провайдеры должны принимать следующие адреса обратного перехода.
+Настрой в кабинете Яндекс ID адрес обратного перехода `https://app.tru-la-la.ru/api/v1/auth/oauth/yandex/callback` и разрешение `login:info`.
 
-| Провайдер | Адрес |
-| --- | --- |
-| Яндекс ID | `https://app.tru-la-la.ru/api/v1/auth/oauth/yandex/callback` |
-| Mail через VK ID | `https://app.tru-la-la.ru/api/v1/auth/oauth/mail/callback` |
-| ВКонтакте через VK ID | `https://app.tru-la-la.ru/api/v1/auth/oauth/vk/callback` |
-
-Проверь первый и повторный вход каждым способом, отказ у провайдера и отдельное принятие условий. Открывай публичную регистрацию после этих проверок.
+Проверь первый и повторный вход, отказ у провайдера и отдельное принятие условий. Открывай публичную регистрацию после этих проверок.
 
 ### Учётная запись владельца
 
