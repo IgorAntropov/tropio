@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import type { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module.js';
+import { poiCreateInput } from '../src/geo/pois/poi-input.js';
+import { PoiService } from '../src/geo/pois/poi.service.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityService } from '../src/identity/identity.service.js';
@@ -30,6 +32,7 @@ interface DemoStop {
   name: string;
   lon: number;
   lat: number;
+  incomingTrack?: { name: string; description: string };
 }
 
 interface DemoTrip {
@@ -40,6 +43,7 @@ interface DemoTrip {
   title: string;
   summary: string;
   startDate: string | null;
+  endDate?: string;
   timezone: string;
   transportMode: string;
   difficulty: string;
@@ -47,6 +51,7 @@ interface DemoTrip {
   admissionMode: string;
   equipment?: { label: string; required: boolean }[];
   days: { description: string; stops: DemoStop[] }[];
+  pois?: (Omit<DemoStop, 'incomingTrack'> & { category: string; description: string })[];
 }
 
 interface TravelVersion {
@@ -205,8 +210,29 @@ async function unlessTripChanged<T>(operation: Promise<T>, skip: BffProblem['cod
   }
 }
 
+async function seedTripPois(pois: PoiService, actorId: string, tripId: string, version: number, places: NonNullable<DemoTrip['pois']>) {
+  const { items } = await pois.categories();
+  const categories = new Map(items.map(({ code, category_id }) => [code, category_id]));
+  for (const [index, { name, lon, lat, category, description }] of places.entries()) {
+    const categoryId = categories.get(category);
+    if (!categoryId) {
+      throw new Error(`Неизвестная категория POI ${category} в демопоездке ${tripId}`);
+    }
+    const input = poiCreateInput({
+      category_id: categoryId,
+      name,
+      description,
+      position: { lon, lat },
+      visibility: 'trip',
+      scope_trip_id: tripId,
+    });
+    await unlessTripChanged(pois.create(actorId, commandKey(tripId, version, `poi/${index}`), input), ['NOT_FOUND']);
+  }
+}
+
 async function prepareTripSeeder(application: INestApplicationContext, version: number) {
   const geo = application.get(RouteService);
+  const pois = application.get(PoiService);
   const travel = application.get(TravelService);
   const publications = application.get(PublicationService);
   const worker = application.get(PublicationWorker);
@@ -216,13 +242,16 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
     if (!difficulty || !trip.days.length || !['published', 'draft'].includes(trip.status)) {
       throw new Error(`Некорректные поля демопоездки ${trip.id}`);
     }
+    if (trip.pois?.length && trip.status !== 'draft') {
+      throw new Error(`POI демопоездки ${trip.id} требуют личного черновика`);
+    }
     const key = (action: string) => commandKey(trip.id, version, action);
     const dateForDay = (index: number) => trip.startDate && localDate(trip.startDate, index);
     const fields = createTripInput({
       title: trip.title,
       description: trip.summary,
       start_date: trip.startDate,
-      end_date: dateForDay(trip.days.length - 1),
+      end_date: trip.endDate ?? dateForDay(trip.days.length - 1),
       timezone: trip.timezone,
       difficulty: difficulty.label,
       free_capacity: trip.freeCapacity,
@@ -249,9 +278,16 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       const geometry = await geo.replace(editor.userId, routeId, key(`geometry/${index}`), {
         route_revision_id: null,
         points: day.stops.map(({ name, lon, lat }) => ({ name, position: { lon, lat } })),
-        tracks: day.stops.slice(1).map(() => ({ build_mode: 'straight', transport_mode: trip.transportMode })),
+        tracks: day.stops.slice(1).map(({ incomingTrack }) => ({
+          build_mode: 'straight',
+          transport_mode: trip.transportMode,
+          ...incomingTrack,
+        })),
       });
       routes.push({ day_id: dayId, route_id: routeId, route_revision_id: geometry.route_revision_id! });
+    }
+    if (trip.pois?.length) {
+      await seedTripPois(pois, editor.userId, trip.id, version, trip.pois);
     }
     if (trip.status === 'published') {
       draft = await travel.updateTrip(editor, trip.id, key('public'), updateTripInput({
