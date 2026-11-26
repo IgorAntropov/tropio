@@ -1248,6 +1248,17 @@ it('serves the landing root and its site metadata independently of the applicati
   expect(html).toContain('href="https://app.tru-la-la.ru/trips"');
   expect(html).not.toContain('rel="manifest"');
 
+  const resourceHints = html.matchAll(/<link\b(?=[^>]*\brel="(?:prefetch|modulepreload)")(?=[^>]*\bhref="([^"]+)")[^>]*>/g);
+  const entryScripts = html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g);
+  const initialAssets = [...new Set([...resourceHints, ...entryScripts].map(match => match[1]!))];
+  const initialScripts = await Promise.all(initialAssets.filter(path => path.endsWith('.js')).map(async (path) => {
+    const response = await fetch(path);
+    expect(response.status).toBe(200);
+    return response.text();
+  }));
+  expect(initialScripts.some(source => source.includes('maplibregl-ctrl-logo'))).toBe(false);
+  expect(initialAssets.some(path => /\/maplibre-adapter\..+\.css$/.test(path))).toBe(false);
+
   const secondDay = await fetch('/?day=2');
   const secondDayHtml = await secondDay.text();
   expect(secondDayHtml).toContain('Набережная Томи');

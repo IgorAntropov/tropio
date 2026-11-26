@@ -74,6 +74,20 @@ export default defineNuxtConfig({
     ssr: { noExternal: ['@phosphor-icons/vue'] },
   },
   hooks: {
+    'build:manifest'(manifest) {
+      const mapLibreAdapter = Object.values(manifest).find(resource => resource.name === 'maplibre-adapter');
+      if (!mapLibreAdapter) {
+        return;
+      }
+
+      mapLibreAdapter.prefetch = false;
+      for (const file of mapLibreAdapter.css ?? []) {
+        const stylesheet = manifest[file];
+        if (stylesheet) {
+          stylesheet.prefetch = false;
+        }
+      }
+    },
     async 'nitro:config'(config) {
       if (!config.dev) {
         return;
