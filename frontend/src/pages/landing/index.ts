@@ -1,1 +1,9 @@
-export { default as LandingPage } from './ui/LandingPage.vue';
+import { defineAsyncComponent } from 'vue';
+
+export {
+  compactLandingViewport,
+  isLandingPhone,
+} from './model/landing-viewport';
+
+export const LandingPage = defineAsyncComponent(() => import('./ui/LandingPage.vue'));
+export const LandingMobilePage = defineAsyncComponent(() => import('./ui/LandingMobilePage.vue'));
