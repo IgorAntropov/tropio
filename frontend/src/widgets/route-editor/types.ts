@@ -113,4 +113,7 @@ export type EditorProps = {
   conflict?: EditorConflict | null;
   pendingPoi?: EditorPoiInput | null;
   activePoi?: EditorPoi | null;
+  photoSource?: { routeId: string; revisionId: string };
+  canAddPhoto?: boolean;
+  canRetryPhoto?: boolean;
 };

@@ -53,6 +53,7 @@ export type {
   UpdateTripDraftRequest,
   Track,
   TravelDraft,
+  TripCompletion,
   TripDraft,
   TripDraftSummary,
   TripInvitation,
@@ -60,6 +61,20 @@ export type {
   TripListQuery,
 } from './editor';
 export { friendshipApi } from './friendship';
+export { feedApi } from './feed';
+export type {
+  FeedAudience,
+  FeedComment,
+  FeedEntryKind,
+  FeedMetrics,
+  FeedPage,
+  FeedPeoplePage,
+  FeedPost,
+  FeedPostInput,
+  FeedPublication,
+  FeedStoryFrame,
+  FeedStoryGroup,
+} from './feed';
 export type {
   FriendRequestAction,
   FriendsKind,
@@ -105,3 +120,5 @@ export {
   tripListBatch,
   tripListPageSize,
 } from './trip-list-batch';
+export { routeMediaApi } from './route-media';
+export type { RouteMediaItem } from './route-media';

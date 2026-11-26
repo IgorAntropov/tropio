@@ -1,0 +1,14 @@
+{
+  "version": 15,
+  "journeys": [],
+  "completions": [
+    {
+      "tripId": "b61b6f0b-0c4d-5151-9c86-5bb027504252",
+      "participantId": "9bd97585-f99b-4a95-a93f-b28d6ffac261"
+    },
+    {
+      "tripId": "ad134321-8415-48d6-9b03-2a9329d73b27",
+      "participantId": "9bd97585-f99b-4a95-a93f-b28d6ffac261"
+    }
+  ]
+}

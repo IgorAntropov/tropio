@@ -6,6 +6,7 @@ import {
 import {
   editorApi,
   EditorResponseError,
+  routeMediaApi,
 } from '@fsd/shared/api';
 import type {
   Position,
@@ -14,6 +15,7 @@ import type {
   RouteTrackPreview,
   UpdateRouteObjectText,
 } from '@fsd/shared/api';
+import type { ImageUpload } from '@fsd/shared/image-file';
 import {
   describeEditorError,
   editorProblemCode,
@@ -46,7 +48,7 @@ type Status = 'idle' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error';
 type PreviewPlan = { route: WorkingRoute; remaining: number[] };
 type OfferedPreview = { result: RouteTrackPreview; plan: PreviewPlan; index: number };
 type TextTarget = UpdateRouteObjectText['target'];
-type RetryAction = { run: () => Promise<void>; blocksEdit: boolean; textTarget?: TextTarget };
+type RetryAction = { run: () => Promise<void>; blocksEdit: boolean; textTarget?: TextTarget; photoTarget?: EditSelection };
 type History = { previous: (string | null)[]; next: (string | null)[] };
 
 export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: (signal: AbortSignal) => Promise<string>) {
@@ -84,6 +86,24 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   const canEdit = computed(() => !readOnly.value && !busy.value && !preview.value && !retryAction.value?.blocksEdit && status.value !== 'conflict');
   const canUndo = computed(() => canEdit.value && !changed.value && history.value.previous.length > 0);
   const canRedo = computed(() => canEdit.value && !changed.value && history.value.next.length > 0);
+  const photoSource = computed(() => {
+    const route = saved.value;
+    const selected = selection.value;
+    if (!route?.route_revision_id || route.route_id !== routeId() || !selected || readOnly.value) {
+      return;
+    }
+    const exists = selected.type === 'point'
+      ? route.points.some(point => point.point_id === selected.id)
+      : route.tracks.some(track => track.track_id === selected.id);
+    if (exists) {
+      return { routeId: route.route_id, revisionId: route.route_revision_id };
+    }
+  });
+  const canAddPhoto = computed(() => Boolean(photoSource.value && canEdit.value && !changed.value));
+  const canRetryPhoto = computed(() => {
+    const target = retryAction.value?.photoTarget;
+    return Boolean(target && target.id === selection.value?.id && target.type === selection.value.type);
+  });
   function availableAlternatives(item: OfferedPreview) {
     const last = item.index === item.plan.route.tracks.length - 1;
     const finish = item.plan.route.points[item.index + 1];
@@ -150,10 +170,12 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  function runFailure(error: unknown, retry?: RetryAction['run'], textTarget?: TextTarget) {
+  function runFailure(error: unknown, retry?: RetryAction['run'], textTarget?: TextTarget, photoTarget?: EditSelection) {
     const code = editorProblemCode(error);
     signInRequired.value = code === 'SESSION_REQUIRED';
-    issue.value = describeEditorError(error);
+    issue.value = photoTarget && code === 'INVALID_REQUEST'
+      ? 'Фото не сохранилось. Проверь файл и количество фото у объекта.'
+      : describeEditorError(error);
     status.value = routeErrorState(error);
     if (code === 'ROUTE_GEOMETRY_RESTRICTED') {
       readonlyRoute.value = true;
@@ -173,7 +195,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const blocksEdit = status.value === 'offline' || signInRequired.value || code === 'CSRF_REJECTED'
       || (error instanceof EditorResponseError && error.status >= 500);
     const retryText = !!textTarget && changed.value && status.value === 'error';
-    retryAction.value = retry && (blocksEdit || retryText) ? { run: retry, blocksEdit, textTarget } : null;
+    retryAction.value = retry && (blocksEdit || retryText)
+      ? {
+          run: retry,
+          blocksEdit,
+          textTarget,
+          photoTarget,
+        }
+      : null;
     if (status.value === 'conflict') {
       serverVersion.value = null;
       comparison.value = 'idle';
@@ -215,7 +244,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  async function execute<T>(command: (signal: AbortSignal) => Promise<T>, finish: (result: T) => void, textTarget?: TextTarget) {
+  async function execute<T>(
+    command: (signal: AbortSignal) => Promise<T>, finish: (result: T) => void, textTarget?: TextTarget, photoTarget?: EditSelection,
+  ) {
     const { signal } = routeRequest;
     const run = async () => {
       busy.value = true;
@@ -230,7 +261,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       }
       catch (error) {
         if (!signal.aborted) {
-          runFailure(error, run, textTarget);
+          runFailure(error, run, textTarget, photoTarget);
         }
       }
       finally {
@@ -257,6 +288,22 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     await execute(signal => requestWithSession(
       token => editorApi.updateRouteObjectText(confirmed.route_id, body, { csrf: token, key, signal }), signal,
     ), result => applySaved(applySavedText(confirmed, result), { previous, next: [] }), body.target);
+  }
+
+  async function addPhoto(upload: ImageUpload) {
+    const confirmed = saved.value;
+    const selected = selection.value;
+    const source = photoSource.value;
+    if (!confirmed || !selected || !source || !canAddPhoto.value) {
+      return;
+    }
+    const target = selected.type === 'point' ? { point_id: selected.id } : { track_id: selected.id };
+    const key = crypto.randomUUID();
+    const previous = [...history.value.previous, source.revisionId];
+    await execute(signal => requestWithSession(
+      token => routeMediaApi.add(source.routeId, { ...upload, ...target, route_revision_id: source.revisionId }, { csrf: token, key, signal }),
+      signal,
+    ), result => applySaved({ ...confirmed, route_revision_id: result.route_revision_id }, { previous, next: [] }), undefined, selected);
   }
 
   async function advance(plan: PreviewPlan) {
@@ -629,6 +676,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     canEdit,
     canUndo,
     canRedo,
+    photoSource,
+    canAddPhoto,
+    canRetryPhoto,
     localVersion,
     reviewingLocal,
     signInRequired,
@@ -642,6 +692,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     closeEditor,
     updatePoint,
     changeTrack,
+    addPhoto,
     move,
     dropPoint,
     clearRoute,

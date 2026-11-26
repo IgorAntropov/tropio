@@ -3,6 +3,10 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { BffProblem } from '../http/bff-problem.js';
+import type {
+  FeedPosition,
+  TravelFeedQuery,
+} from './public-catalog.js';
 import { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
 
@@ -10,6 +14,12 @@ export interface Completion {
   trip_id: string;
   participant_id: string;
   organizer_id: string;
+}
+
+export interface CompletionMilestone extends FeedPosition {
+  participant_id: string;
+  completed: number;
+  source_ids: string[];
 }
 
 interface TripStatistics {
@@ -57,9 +67,75 @@ export class ProfileTrips {
     });
   }
 
+  completionState(userId: string, tripId: string): Promise<'ready' | 'confirmed' | 'unavailable'> {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ status: 'ready' | 'confirmed' | 'unavailable' }>(
+        `SELECT CASE
+          WHEN EXISTS (SELECT FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'confirmed'
+          WHEN EXISTS (
+            SELECT FROM travel.trips t WHERE t.id = $1 AND t.lifecycle = 'completed' AND t.archived_at IS NULL
+              AND (t.owner_user_id = $2 OR EXISTS (SELECT FROM travel.trip_participants p
+                WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'))
+          ) THEN 'ready'
+          ELSE 'unavailable' END AS status`, [tripId, userId],
+      );
+      return rows[0]!.status;
+    });
+  }
+
+  milestones(counts: number[], { owners, after, asOf, includeIds, excludeIds, limit }: TravelFeedQuery) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<CompletionMilestone>(
+        `WITH ordered AS (
+           SELECT id, participant_id, confirmed_at,
+                  row_number() OVER (PARTITION BY participant_id ORDER BY confirmed_at, id)::int AS completed
+           FROM travel.trip_completions
+           WHERE ($2::uuid[] IS NULL OR participant_id = ANY($2))
+             AND ($3::timestamptz IS NULL OR confirmed_at <= $3)
+             AND ($6::uuid[] IS NULL OR participant_id IN (
+               SELECT participant_id FROM travel.trip_completions WHERE id = ANY($6)
+             ))
+         ), selected AS (
+           SELECT id, participant_id, confirmed_at, completed FROM ordered WHERE completed = ANY($1::int[])
+             AND ($4::timestamptz IS NULL OR (confirmed_at, id) < ($4, $5::uuid))
+             AND ($6::uuid[] IS NULL OR id = ANY($6))
+             AND ($7::uuid[] IS NULL OR NOT id = ANY($7))
+           ORDER BY confirmed_at DESC, id DESC LIMIT $8
+         )
+         SELECT m.id, m.participant_id, m.completed,
+                to_char(m.confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at,
+                ARRAY(SELECT source.trip_id FROM travel.trip_completions source WHERE source.participant_id = m.participant_id
+                  AND (source.confirmed_at, source.id) <= (m.confirmed_at, m.id)) AS source_ids
+         FROM selected m ORDER BY m.confirmed_at DESC, m.id DESC`,
+        [counts, owners, asOf ?? null, after?.published_at ?? null, after?.id ?? null, includeIds ?? null, excludeIds ?? null, limit],
+      );
+      return rows;
+    });
+  }
+
+  milestonePositions(ids: string[], asOf: string) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<FeedPosition>(
+        `SELECT id, to_char(confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
+         FROM travel.trip_completions WHERE id = ANY($1::uuid[]) AND confirmed_at <= $2`, [ids, asOf],
+      );
+      return rows;
+    });
+  }
+
+  completionTripIds(userId: string) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ trip_id: string }>(
+        'SELECT trip_id FROM travel.trip_completions WHERE participant_id = $1', [userId],
+      );
+      return rows.map(row => row.trip_id);
+    });
+  }
+
   confirmCompletion(editor: TravelEditor, tripId: string) {
     return this.database.transaction(async (client) => {
       const userId = editor.userId;
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended(\'travel.trip_completions:\' || $1, 0))', [userId]);
       const { rows: [trip] } = await client.query<{ owner_user_id: string; eligible: boolean }>(
         `SELECT owner_user_id, (lifecycle = 'completed' AND archived_at IS NULL) AS eligible FROM travel.trips WHERE id = $1 FOR UPDATE`,
         [tripId],
@@ -82,8 +158,11 @@ export class ProfileTrips {
         );
       }
       const { rows: [fact] } = await client.query<Completion>(
-        `INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id)
-         SELECT trip_id, user_id, id, $3 FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $2 AND status = 'confirmed'
+        `INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id, confirmed_at)
+         SELECT trip_id, user_id, id, $3, greatest(clock_timestamp(), (
+           SELECT max(confirmed_at) + interval '1 microsecond' FROM travel.trip_completions WHERE participant_id = $2
+         )) FROM travel.trip_participants
+         WHERE trip_id = $1 AND user_id = $2 AND status = 'confirmed'
          RETURNING trip_id, participant_id, organizer_id`,
         [tripId, userId, trip.owner_user_id],
       );

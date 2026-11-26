@@ -196,6 +196,7 @@ export interface components {
             publication_id: components["schemas"]["NullableUuid"];
             admission_mode: components["schemas"]["TripAdmissionMode"];
             visibility: "public" | "private";
+            lifecycle?: "planned" | "in_progress" | "completed" | "cancelled";
             title: components["schemas"]["TripTitle"];
             description: components["schemas"]["TripText"];
             start_date: components["schemas"]["TripCalendarDate"];
@@ -469,6 +470,7 @@ export interface components {
         PublicOrganizer: {
             id: components["schemas"]["Uuid"];
             display_name: string;
+            presence?: "online" | "offline";
             avatar: components["schemas"]["ProfileAvatar"] | null;
         };
         FriendsKind: "friends" | "incoming" | "sent";
@@ -567,6 +569,148 @@ export interface components {
         AccountAchievementGrade: {
             code: "first_trip" | "on_the_road_1" | "on_the_road_2" | "on_the_road_3" | "on_the_road_4" | "first_friend" | "sociable" | "life_of_the_party" | "cartographer_1" | "cartographer_2" | "cartographer_3" | "cartographer_4" | "guide_1" | "guide_2" | "guide_3" | "guide_4";
             threshold: number;
+        };
+        TripCompletion: {
+            viewer_id: components["schemas"]["Uuid"];
+            state: "unavailable" | "ready" | "confirmed";
+        };
+        FeedAudience: "friends" | "world";
+        FeedEntryKind: "post" | "trip" | "progress";
+        FeedPage: {
+            viewer_id: components["schemas"]["Uuid"];
+            items: components["schemas"]["FeedPublication"][];
+            next_cursor: string | null;
+        };
+        FeedPublication: components["schemas"]["FeedTripPublication"] | components["schemas"]["FeedPost"] | components["schemas"]["FeedProgress"];
+        FeedTripPublication: components["schemas"]["FeedEntry"] & {
+            kind: "trip";
+            audience?: "world";
+            trip: components["schemas"]["FeedTrip"];
+        };
+        FeedPost: components["schemas"]["FeedEntry"] & {
+            kind: "post";
+            audience?: components["schemas"]["FeedAudience"];
+        };
+        FeedProgress: components["schemas"]["FeedEntry"] & {
+            kind: "progress";
+            progress: {
+                achievement: "first_trip" | "on_the_road_1" | "on_the_road_2" | "on_the_road_3" | "on_the_road_4" | null;
+                level: "seeker" | "traveler" | "seasoned" | "pro" | "expert" | null;
+                completed: number;
+            };
+        };
+        FeedEntry: {
+            id: components["schemas"]["Uuid"];
+            published_at: string;
+            organizer: components["schemas"]["PublicOrganizer"];
+            audience: "friends" | "world" | "private";
+            text: string;
+            photos: components["schemas"]["FeedPhoto"][];
+            metrics: components["schemas"]["FeedMetrics"];
+        };
+        FeedTrip: {
+            trip_id: components["schemas"]["Uuid"];
+            publication_id: components["schemas"]["Uuid"];
+            title: string;
+            start_date: components["schemas"]["TripCalendarDate"];
+            end_date: components["schemas"]["TripCalendarDate"];
+            difficulty: components["schemas"]["TripDifficulty"];
+            trip_type: "foot" | "bicycle" | "car" | "combined" | null;
+            confirmed_participants: number;
+            cover_id: components["schemas"]["NullableUuid"];
+            completed: boolean;
+        };
+        FeedMetrics: {
+            views: number;
+            likes: number;
+            comments: number;
+            liked: boolean;
+        };
+        FeedPhoto: {
+            id: components["schemas"]["Uuid"];
+            url: string;
+            focus_x: number;
+            focus_y: number;
+        };
+        FeedPhotoInput: {
+            media_id: components["schemas"]["Uuid"];
+            focus_x?: number;
+            focus_y?: number;
+        };
+        FeedPostInput: {
+            text: string;
+            audience: components["schemas"]["FeedAudience"];
+            photos: components["schemas"]["FeedPhotoInput"][];
+        };
+        FeedMediaInput: {
+            content_type: "image/jpeg" | "image/png" | "image/webp";
+            data_base64: string;
+        };
+        FeedMediaReceipt: {
+            id: components["schemas"]["Uuid"];
+            url: string;
+        };
+        FeedStoryInput: {
+            audience: components["schemas"]["FeedAudience"];
+            caption: string;
+            media_ids: components["schemas"]["Uuid"][];
+        };
+        FeedStoryFrame: {
+            id: components["schemas"]["Uuid"];
+            media: components["schemas"]["FeedMediaReceipt"];
+            caption: string;
+            published_at: string;
+            expires_at: string;
+            seen: boolean;
+        };
+        FeedStoryBatch: {
+            items: components["schemas"]["FeedStoryFrame"][];
+        };
+        FeedStoriesPage: {
+            viewer_id: components["schemas"]["Uuid"];
+            items: {
+                organizer: components["schemas"]["PublicOrganizer"];
+                frames: components["schemas"]["FeedStoryFrame"][];
+            }[];
+        };
+        FeedCommentInput: {
+            text: string;
+            parent_id?: components["schemas"]["Uuid"];
+        };
+        FeedCommentEdit: {
+            text: string;
+        };
+        FeedComment: {
+            id: components["schemas"]["Uuid"];
+            parent_id: components["schemas"]["NullableUuid"];
+            reply_to_id: components["schemas"]["NullableUuid"];
+            reply_to_author?: components["schemas"]["PublicOrganizer"];
+            text: string;
+            created_at: string;
+            author: components["schemas"]["PublicOrganizer"];
+            likes: number;
+            liked: boolean;
+        };
+        FeedCommentPage: {
+            items: components["schemas"]["FeedComment"][];
+            next_cursor: string | null;
+        };
+        FeedCommentReaction: {
+            likes: number;
+            liked: boolean;
+        };
+        FeedReportInput: {
+            reason?: string;
+        };
+        FeedPeoplePage: {
+            viewer_id: components["schemas"]["Uuid"];
+            next_cursor: components["schemas"]["NullableUuid"];
+            items: {
+                user: components["schemas"]["PublicOrganizer"];
+                rating: components["schemas"]["OrganizerRating"];
+                state: "none" | "friends" | "incoming" | "sent";
+                presence?: "online" | "offline";
+            }[];
         };
         AccountTripPage: {
             viewer_id: components["schemas"]["Uuid"];
@@ -1171,6 +1315,62 @@ export interface components {
                 };
             };
         };
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        Unauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        ForbiddenRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        Unprocessable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        Unavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
     };
     parameters: {
         IdentityOrigin: string;
@@ -1365,6 +1565,736 @@ export interface operations {
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             404: components["responses"]["IdentityNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    completeTrip: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["schemas"]["Uuid"];
+            };
+            path: {
+                tripId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    trip_revision_id: components["schemas"]["Uuid"];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripDraft"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getTripCompletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripCompletion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    confirmTripCompletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripCompletion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listRouteMedia: {
+        parameters: {
+            query: {
+                route_revision_id: components["schemas"]["Uuid"];
+            };
+            header?: never;
+            path: {
+                routeId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            id: components["schemas"]["Uuid"];
+                            object_id: components["schemas"]["Uuid"];
+                            source: "point" | "track";
+                            href: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GeoRouteReadConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    addRouteMedia: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["schemas"]["Uuid"];
+            };
+            path: {
+                routeId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    route_revision_id: components["schemas"]["Uuid"];
+                    point_id?: components["schemas"]["Uuid"];
+                    track_id?: components["schemas"]["Uuid"];
+                    content_type: "image/jpeg" | "image/png" | "image/webp";
+                    data_base64: string;
+                } & (unknown | unknown);
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        route_id: components["schemas"]["Uuid"];
+                        route_revision_id: components["schemas"]["Uuid"];
+                        media_id: components["schemas"]["Uuid"];
+                    };
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listFeed: {
+        parameters: {
+            query: {
+                audience: "friends" | "world";
+                author?: components["schemas"]["Uuid"];
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listFeedPeople: {
+        parameters: {
+            query?: {
+                q?: string;
+                kind?: "all" | "friends";
+                cursor?: components["schemas"]["Uuid"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPeoplePage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    createFeedPost: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["schemas"]["Uuid"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedPostInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPost"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    updateFeedPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedPostInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPost"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    deleteFeedPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    uploadFeedMedia: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["schemas"]["Uuid"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedMediaInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedMediaReceipt"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listFeedStories: {
+        parameters: {
+            query: {
+                audience: components["schemas"]["FeedAudience"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedStoriesPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    createFeedStories: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["schemas"]["Uuid"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedStoryInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedStoryBatch"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    deleteFeedStory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    seeFeedStory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    recordFeedView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedMetrics"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    likeFeedEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedMetrics"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    unlikeFeedEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedMetrics"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listFeedComments: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedCommentPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    createFeedComment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["schemas"]["Uuid"];
+            };
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedCommentInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedComment"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    updateFeedComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+                comment_id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedCommentEdit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedComment"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    deleteFeedComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+                comment_id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    likeFeedComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+                comment_id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedCommentReaction"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    unlikeFeedComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+                comment_id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedCommentReaction"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    reportFeedEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedReportInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["IdentityUnavailable"];
         };
     };

@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
+import { readImageUpload } from '../../http/image-upload.js';
 import { GeoAccess } from '../geo-access.js';
 import { GeoDatabase } from '../geo-database.js';
 import { PoiAccess } from '../pois/poi-access.js';
@@ -33,6 +34,7 @@ import {
 } from './route-geometry.js';
 import {
   routeEdit,
+  routeObjectMedia,
   routeObjectText,
   routeRestore,
   routeSplit,
@@ -43,12 +45,18 @@ import type {
   PointInput,
 } from './route-input.js';
 import {
+  readRouteImage,
+  readRouteMedia,
+} from './route-media-store.js';
+import type { TrackMediaTransfer } from './route-media-store.js';
+import {
   hasRouteObject,
   readHead,
   readReceipt,
   readRouteDependencies,
   readSnapshot,
   revisionById,
+  saveRouteObjectMedia,
   saveRouteObjectText,
   saveSnapshot,
   tripModes,
@@ -82,6 +90,7 @@ interface OperationResult {
 interface Plan {
   snapshot: Snapshot;
   details?: Record<string, unknown>;
+  media?: { version?: string; track?: TrackMediaTransfer };
 }
 
 type Prepare = (client: PoolClient, current: Revision | null) => Promise<() => Promise<Plan>>;
@@ -262,6 +271,26 @@ export class RouteService {
     return this.readPinnedDraft(actorId, routeId, revisionId, (client, version) => draftRouteScheme(client, routeId, version));
   }
 
+  async readDraftMedia(actorId: string, routeId: string, revisionId: string) {
+    const { links } = await this.readPinnedDraft(actorId, routeId, revisionId, async (client, version) => ({
+      links: await readRouteMedia(client, routeId, version),
+    }));
+    return { items: links.map(link => ({
+      ...link,
+      href: `/api/v1/routes/${routeId}/media/${link.id}?route_revision_id=${revisionId}`,
+    })) };
+  }
+
+  async readDraftImage(actorId: string, routeId: string, revisionId: string, mediaId: string) {
+    const { file } = await this.readPinnedDraft(actorId, routeId, revisionId, async (client, version) => ({
+      file: await readRouteImage(client, routeId, version, mediaId),
+    }));
+    if (!file) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return file;
+  }
+
   readDraftViewport(actorId: string, routeId: string, revisionId: string, { bbox, zoom, cursor, trackId }: DraftViewportQuery) {
     return this.readPinnedDraft(actorId, routeId, revisionId, async (client, version) => {
       const coverage = routeCoverage(bbox);
@@ -325,7 +354,7 @@ export class RouteService {
       latestRevision(now, command.base);
       await this.assertReadable(client, command.actorId, command.tripId, plan.snapshot.dependencies);
       await finalizeDistances(client, plan.snapshot.tracks);
-      const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, commandOperation(command, plan.details));
+      const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, commandOperation(command, plan.details), plan.media);
       return { revision, details: plan.details };
     });
   }
@@ -438,6 +467,40 @@ export class RouteService {
     return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
   }
 
+  async addObjectMedia(actorId: string, routeId: string, key: string, body: unknown) {
+    const { target, route_revision_id, ...upload } = routeObjectMedia(body);
+    const command = await this.initialize(actorId, routeId, key, 'media', {
+      target,
+      route_revision_id,
+      content_type: upload.content_type,
+      imageHash: fingerprint(upload),
+    });
+    const { bytes, image } = await readImageUpload(upload);
+    try {
+      await image.stats();
+    }
+    catch {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const result = await this.database.transaction(async (client) => {
+      const head = await readHead(client, routeId, true);
+      if (await this.access.routeTrip(actorId, routeId) !== command.tripId) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const receipt = await readReceipt(client, routeId, actorId, command.key);
+      if (receipt) {
+        return this.readOperation(client, command, receipt);
+      }
+      latestRevision(head, command.base);
+      if (!head || !await hasRouteObject(client, routeId, head.version, target)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      await this.assertReadable(client, actorId, command.tripId, await readRouteDependencies(client, routeId, head.version));
+      return saveRouteObjectMedia(client, routeId, head.version, target, { bytes, contentType: upload.content_type }, commandOperation(command));
+    });
+    return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
+  }
+
   async split(actorId: string, trackId: string, key: string, body: unknown) {
     const input = routeSplit(body);
     const command = await this.initialize(actorId, input.route_id, key, 'split', { ...input, track_id: trackId });
@@ -451,7 +514,10 @@ export class RouteService {
         throw new BffProblem('NOT_FOUND');
       }
       const cut = await cutTrack(client, command.routeId, head.version, trackId, input.split_position);
-      return async () => ({ snapshot, details: await splitSnapshot(this.providers, snapshot, trackId, cut) });
+      return async () => {
+        const details = await splitSnapshot(this.providers, snapshot, trackId, cut);
+        return { snapshot, details, media: { track: { from: trackId, to: details.track_ids[0]! } } };
+      };
     });
     return { route_id: command.routeId, route_revision_id: result.revision.revision_id, ...result.details };
   }
@@ -466,7 +532,7 @@ export class RouteService {
       }
       const snapshot = await readSnapshot(client, routeId, revision.version);
       await this.assertReadable(client, actorId, command.tripId, snapshot.dependencies);
-      return async () => ({ snapshot });
+      return async () => ({ snapshot, media: { version: revision.version } });
     });
     return this.renderOperation(command, result);
   }

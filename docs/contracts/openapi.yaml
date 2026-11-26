@@ -679,6 +679,616 @@ paths:
               schema: {$ref: '#/components/schemas/AccountOverview'}
         '401': {$ref: '#/components/responses/TravelSessionRequired'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trips/{tripId}/completion:
+    parameters:
+      - {in: path, name: tripId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getTripCompletion
+      tags: [TripCompletion]
+      summary: Проверить личное подтверждение завершения поездки
+      responses:
+        '200':
+          description: Состояние для текущего зрителя.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripCompletion'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    put:
+      operationId: confirmTripCompletion
+      tags: [TripCompletion]
+      summary: Подтвердить личное завершение поездки
+      description: Доступно владельцу завершённой поездки и её подтверждённому участнику. Повтор сохраняет первоначальный факт и время подтверждения.
+      responses:
+        '200':
+          description: Личное завершение подтверждено.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripCompletion'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /trips/{tripId}/complete:
+    post:
+      operationId: completeTrip
+      tags: [TravelLifecycle]
+      summary: Завершить опубликованное путешествие от имени владельца
+      description: Проверяет актуальную ревизию. Для открытой поездки появляется отдельная запись в ленте. Источником даты и UUID служит факт завершения Travel.
+      parameters:
+        - {in: path, name: tripId, required: true, schema: { $ref: '#/components/schemas/Uuid' }}
+        - {in: header, name: Idempotency-Key, required: true, schema: { $ref: '#/components/schemas/Uuid' }}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [trip_revision_id]
+              properties:
+                trip_revision_id: {$ref: '#/components/schemas/Uuid'}
+      responses:
+        '200':
+          description: Текущая поездка владельца после завершения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripDraft'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /routes/{routeId}/media:
+    parameters:
+      - {in: path, name: routeId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: listRouteMedia
+      tags: [RouteMedia]
+      summary: Прочитать вложения объектов указанной ревизии маршрута
+      parameters:
+        - {in: query, name: route_revision_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Доступные владельцу вложения.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, object_id, source, href]
+                      properties:
+                        id: {$ref: '#/components/schemas/Uuid'}
+                        object_id: {$ref: '#/components/schemas/Uuid'}
+                        source: {type: string, enum: [point, track]}
+                        href: {type: string}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/GeoRouteReadConflict'}
+        '422': {$ref: '#/components/responses/GeoGeometryRestricted'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    post:
+      operationId: addRouteMedia
+      tags: [RouteMedia]
+      summary: Добавить фото трека или точки и создать ревизию маршрута
+      description: JPEG, PNG или WebP до 2 МБ, до 20 фотографий на объект в одной ревизии.
+      parameters:
+        - {in: header, name: Idempotency-Key, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [route_revision_id, content_type, data_base64]
+              oneOf:
+                - required: [point_id]
+                - required: [track_id]
+              properties:
+                route_revision_id: {$ref: '#/components/schemas/Uuid'}
+                point_id: {$ref: '#/components/schemas/Uuid'}
+                track_id: {$ref: '#/components/schemas/Uuid'}
+                content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}
+                data_base64: {type: string, contentEncoding: base64, maxLength: 2796204}
+      responses:
+        '201':
+          description: Идентификаторы новой ревизии и вложения.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [route_id, route_revision_id, media_id]
+                properties:
+                  route_id: {$ref: '#/components/schemas/Uuid'}
+                  route_revision_id: {$ref: '#/components/schemas/Uuid'}
+                  media_id: {$ref: '#/components/schemas/Uuid'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/GeoRouteConflict'}
+        '422': {$ref: '#/components/responses/GeoGeometryRestricted'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /routes/{routeId}/media/{mediaId}:
+    get:
+      operationId: getRouteMedia
+      tags: [RouteMedia]
+      summary: Прочитать оригинал вложения владельцем
+      parameters:
+        - {in: path, name: routeId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: mediaId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: query, name: route_revision_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Оригинал изображения.
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/GeoRouteReadConflict'}
+        '422': {$ref: '#/components/responses/GeoGeometryRestricted'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /feed:
+    get:
+      operationId: listFeed
+      tags: [Social]
+      summary: Открыть ленту или публикации автора
+      description: Требует действующую сессию. В режиме friends видны свои публикации и публикации подтверждённых друзей. В режиме world видны общедоступные публикации. В режиме friends порядок по дате, в world по просмотрам, лайкам и комментариям с весами 1, 5 и 10. При равном балле выше свежая запись. Подтверждённые завершения формируют события достижений и уровней с учётом доступа к профилю и исходным поездкам. Курсор сохраняет порядок на время чтения. Если указан author, возвращается доступный этому зрителю блог автора по дате.
+      parameters:
+        - {in: query, name: audience, required: true, schema: {type: string, enum: [friends, world]}}
+        - {in: query, name: author, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: query, name: cursor, schema: {type: string, pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}, description: Курсор предыдущей страницы для этого пользователя и аудитории.}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 24}}
+      responses:
+        '200':
+          description: Страница доступных публикаций.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/people:
+    get:
+      operationId: listFeedPeople
+      tags: [Social]
+      summary: Найти путешественников
+      parameters:
+        - {in: query, name: q, schema: {type: string, maxLength: 100}}
+        - {in: query, name: kind, schema: {type: string, enum: [all, friends]}}
+        - {in: query, name: cursor, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 24}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedPeoplePage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/posts:
+    post:
+      operationId: createFeedPost
+      tags: [Social]
+      summary: Опубликовать запись
+      parameters:
+        - {in: header, name: Idempotency-Key, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedPostInput'}
+      responses:
+        '201':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedPost'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/posts/{id}:
+    patch:
+      operationId: updateFeedPost
+      tags: [Social]
+      summary: Изменить свою запись
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedPostInput'}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedPost'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    delete:
+      operationId: deleteFeedPost
+      tags: [Social]
+      summary: Удалить свою запись
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/media:
+    post:
+      operationId: uploadFeedMedia
+      tags: [Social]
+      summary: Загрузить оригинал фотографии
+      parameters:
+        - {in: header, name: Idempotency-Key, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedMediaInput'}
+      responses:
+        '201':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedMediaReceipt'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/media/{id}:
+    get:
+      operationId: getFeedMedia
+      tags: [Social]
+      summary: Прочитать оригинал фотографии записи или истории
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/travel-media/{id}/{media_id}:
+    get:
+      operationId: getFeedTravelMedia
+      tags: [Social]
+      summary: Прочитать фото завершённой поездки
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: media_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/stories:
+    get:
+      operationId: listFeedStories
+      tags: [Social]
+      summary: Открыть активные истории по авторам
+      parameters:
+        - {in: query, name: audience, required: true, schema: {$ref: '#/components/schemas/FeedAudience'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedStoriesPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    post:
+      operationId: createFeedStories
+      tags: [Social]
+      summary: Опубликовать пакет историй
+      parameters:
+        - {in: header, name: Idempotency-Key, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedStoryInput'}
+      responses:
+        '201':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedStoryBatch'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/stories/{id}:
+    delete:
+      operationId: deleteFeedStory
+      tags: [Social]
+      summary: Удалить свой кадр истории
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/stories/{id}/seen:
+    put:
+      operationId: seeFeedStory
+      tags: [Social]
+      summary: Отметить кадр истории просмотренным
+      parameters:
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/views:
+    post:
+      operationId: recordFeedView
+      tags: [Social]
+      summary: Учесть один просмотр записи от аккаунта
+      description: Повторный просмотр тем же аккаунтом не изменяет счётчик независимо от времени и вкладки ленты.
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedMetrics'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/like:
+    put:
+      operationId: likeFeedEntry
+      tags: [Social]
+      summary: Поставить лайк записи
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedMetrics'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    delete:
+      operationId: unlikeFeedEntry
+      tags: [Social]
+      summary: Снять лайк записи
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedMetrics'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/comments:
+    get:
+      operationId: listFeedComments
+      tags: [Social]
+      summary: Прочитать обсуждение доступной записи
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 24}}
+        - {in: query, name: cursor, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedCommentPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    post:
+      operationId: createFeedComment
+      tags: [Social]
+      summary: Оставить комментарий или ответ
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: header, name: Idempotency-Key, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedCommentInput'}
+      responses:
+        '201':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedComment'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/comments/{comment_id}:
+    patch:
+      operationId: updateFeedComment
+      tags: [Social]
+      summary: Изменить свой комментарий
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: comment_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedCommentEdit'}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedComment'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    delete:
+      operationId: deleteFeedComment
+      tags: [Social]
+      summary: Удалить свой комментарий
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: comment_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/comments/{comment_id}/like:
+    put:
+      operationId: likeFeedComment
+      tags: [Social]
+      summary: Поставить лайк комментарию
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: comment_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedCommentReaction'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    delete:
+      operationId: unlikeFeedComment
+      tags: [Social]
+      summary: Снять лайк с комментария
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: comment_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FeedCommentReaction'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/reports:
+    post:
+      operationId: reportFeedEntry
+      tags: [Social]
+      summary: Пожаловаться на запись
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedReportInput'}
+      responses:
+        '204':
+          description: Действие выполнено.
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /me/friends:
     get:
       operationId: listFriends
@@ -3514,6 +4124,7 @@ components:
         publication_id: {$ref: '#/components/schemas/NullableUuid'}
         admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
         visibility: {type: string, enum: [public, private]}
+        lifecycle: {type: string, enum: [planned, in_progress, completed, cancelled]}
         title: {$ref: '#/components/schemas/TripTitle'}
         description: {$ref: '#/components/schemas/TripText'}
         start_date: {$ref: '#/components/schemas/TripCalendarDate'}
@@ -4039,6 +4650,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         display_name: {type: string}
+        presence: {type: string, enum: [online, offline]}
         avatar:
           anyOf:
             - $ref: '#/components/schemas/ProfileAvatar'
@@ -4223,6 +4835,236 @@ components:
       properties:
         code: {type: string, enum: [first_trip, on_the_road_1, on_the_road_2, on_the_road_3, on_the_road_4, first_friend, sociable, life_of_the_party, cartographer_1, cartographer_2, cartographer_3, cartographer_4, guide_1, guide_2, guide_3, guide_4]}
         threshold: {type: integer, minimum: 1}
+    TripCompletion:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, state]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        state: {type: string, enum: [unavailable, ready, confirmed]}
+    FeedAudience:
+      type: string
+      enum: [friends, world]
+    FeedEntryKind:
+      type: string
+      enum: [post, trip, progress]
+    FeedPage:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, items, next_cursor]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/FeedPublication'}
+        next_cursor: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}
+    FeedPublication:
+      oneOf:
+        - {$ref: '#/components/schemas/FeedTripPublication'}
+        - {$ref: '#/components/schemas/FeedPost'}
+        - {$ref: '#/components/schemas/FeedProgress'}
+    FeedTripPublication:
+      allOf:
+        - {$ref: '#/components/schemas/FeedEntry'}
+        - type: object
+          required: [kind, trip]
+          properties:
+            kind: {type: string, const: trip}
+            audience: {type: string, const: world}
+            trip: {$ref: '#/components/schemas/FeedTrip'}
+    FeedPost:
+      allOf:
+        - {$ref: '#/components/schemas/FeedEntry'}
+        - type: object
+          required: [kind]
+          properties:
+            kind: {type: string, const: post}
+            audience: {$ref: '#/components/schemas/FeedAudience'}
+    FeedProgress:
+      allOf:
+        - {$ref: '#/components/schemas/FeedEntry'}
+        - type: object
+          required: [kind, progress]
+          properties:
+            kind: {type: string, const: progress}
+            progress:
+              type: object
+              additionalProperties: false
+              required: [achievement, level, completed]
+              properties:
+                achievement: {enum: [first_trip, on_the_road_1, on_the_road_2, on_the_road_3, on_the_road_4, null]}
+                level: {enum: [seeker, traveler, seasoned, pro, expert, null]}
+                completed: {type: integer, minimum: 1}
+    FeedEntry:
+      type: object
+      required: [id, published_at, organizer, audience, text, photos, metrics]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        published_at: {type: string, format: date-time}
+        organizer: {$ref: '#/components/schemas/PublicOrganizer'}
+        audience: {type: string, enum: [friends, world, private]}
+        text: {type: string}
+        photos: {type: array, items: {$ref: '#/components/schemas/FeedPhoto'}}
+        metrics: {$ref: '#/components/schemas/FeedMetrics'}
+    FeedTrip:
+      type: object
+      additionalProperties: false
+      required: [trip_id, publication_id, title, start_date, end_date, difficulty, trip_type, confirmed_participants, cover_id, completed]
+      properties:
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        publication_id: {$ref: '#/components/schemas/Uuid'}
+        title: {type: string}
+        start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        difficulty: {$ref: '#/components/schemas/TripDifficulty'}
+        trip_type: {enum: [foot, bicycle, car, combined, null]}
+        confirmed_participants: {type: integer, minimum: 0}
+        cover_id: {$ref: '#/components/schemas/NullableUuid'}
+        completed: {type: boolean}
+    FeedMetrics:
+      type: object
+      additionalProperties: false
+      required: [views, likes, comments, liked]
+      properties:
+        views: {type: integer, minimum: 0}
+        likes: {type: integer, minimum: 0}
+        comments: {type: integer, minimum: 0}
+        liked: {type: boolean}
+    FeedPhoto:
+      type: object
+      additionalProperties: false
+      required: [id, url, focus_x, focus_y]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        url: {type: string}
+        focus_x: {type: integer, minimum: 0, maximum: 100}
+        focus_y: {type: integer, minimum: 0, maximum: 100}
+    FeedPhotoInput:
+      type: object
+      additionalProperties: false
+      required: [media_id]
+      properties:
+        media_id: {$ref: '#/components/schemas/Uuid'}
+        focus_x: {type: integer, minimum: 0, maximum: 100}
+        focus_y: {type: integer, minimum: 0, maximum: 100}
+    FeedPostInput:
+      type: object
+      additionalProperties: false
+      required: [text, audience, photos]
+      properties:
+        text: {type: string, maxLength: 2000}
+        audience: {$ref: '#/components/schemas/FeedAudience'}
+        photos: {type: array, maxItems: 10, items: {$ref: '#/components/schemas/FeedPhotoInput'}}
+    FeedMediaInput:
+      type: object
+      additionalProperties: false
+      required: [content_type, data_base64]
+      properties:
+        content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}
+        data_base64: {type: string, contentEncoding: base64, maxLength: 11184812}
+    FeedMediaReceipt:
+      type: object
+      additionalProperties: false
+      required: [id, url]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        url: {type: string}
+    FeedStoryInput:
+      type: object
+      additionalProperties: false
+      required: [audience, caption, media_ids]
+      properties:
+        audience: {$ref: '#/components/schemas/FeedAudience'}
+        caption: {type: string, maxLength: 180}
+        media_ids: {type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: {$ref: '#/components/schemas/Uuid'}}
+    FeedStoryFrame:
+      type: object
+      additionalProperties: false
+      required: [id, media, caption, published_at, expires_at, seen]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        media: {$ref: '#/components/schemas/FeedMediaReceipt'}
+        caption: {type: string}
+        published_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        seen: {type: boolean}
+    FeedStoryBatch:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/FeedStoryFrame'}}
+    FeedStoriesPage:
+      type: object
+      required: [viewer_id, items]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        items:
+          type: array
+          items:
+            type: object
+            required: [organizer, frames]
+            properties:
+              organizer: {$ref: '#/components/schemas/PublicOrganizer'}
+              frames: {type: array, items: {$ref: '#/components/schemas/FeedStoryFrame'}}
+    FeedCommentInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 500}
+        parent_id: {$ref: '#/components/schemas/Uuid'}
+    FeedCommentEdit:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 500}
+    FeedComment:
+      type: object
+      required: [id, parent_id, reply_to_id, text, created_at, author, likes, liked]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        parent_id: {$ref: '#/components/schemas/NullableUuid'}
+        reply_to_id: {$ref: '#/components/schemas/NullableUuid'}
+        reply_to_author: {$ref: '#/components/schemas/PublicOrganizer'}
+        text: {type: string}
+        created_at: {type: string, format: date-time}
+        author: {$ref: '#/components/schemas/PublicOrganizer'}
+        likes: {type: integer, minimum: 0}
+        liked: {type: boolean}
+    FeedCommentPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/FeedComment'}}
+        next_cursor: {type: [string, 'null']}
+    FeedCommentReaction:
+      type: object
+      required: [likes, liked]
+      properties:
+        likes: {type: integer, minimum: 0}
+        liked: {type: boolean}
+    FeedReportInput:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: {type: string, maxLength: 500}
+    FeedPeoplePage:
+      type: object
+      required: [viewer_id, items, next_cursor]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        next_cursor: {$ref: '#/components/schemas/NullableUuid'}
+        items:
+          type: array
+          items:
+            type: object
+            required: [user, rating, state]
+            properties:
+              user: {$ref: '#/components/schemas/PublicOrganizer'}
+              rating: {$ref: '#/components/schemas/OrganizerRating'}
+              state: {type: string, enum: [none, friends, incoming, sent]}
+              presence: {type: string, enum: [online, offline]}
     AccountTripPage:
       type: object
       additionalProperties: false

@@ -6,6 +6,7 @@ import {
   shallowRef,
   useTemplateRef,
 } from 'vue';
+import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
 import { TripPublication } from '@fsd/features/publish-trip';
 import { TripDraftDialog } from '@fsd/features/trip-draft-dialog';
 import { TripRoster } from '@fsd/features/trip-roster';
@@ -156,6 +157,7 @@ onBeforeUnmount(() => request.abort());
         :revision="draft.trip_revision_id"
         :trip-id="draft.trip_id"
       />
+      <TripCompletionAction v-if="draft?.lifecycle === 'completed'" :trip-id="draft.trip_id" />
       <TripPublication
         v-if="draft"
         :key="settingsRevision || draft.trip_id"

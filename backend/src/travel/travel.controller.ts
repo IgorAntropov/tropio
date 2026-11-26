@@ -74,6 +74,13 @@ export class TravelController {
     return this.travel.updateTrip(editor, travelUuid(tripId), key, updateTripInput(body));
   }
 
+  @Post('trips/:tripId/complete')
+  @HttpCode(200)
+  async completeTrip(@Req() request: NodeRequest, @Param('tripId') id: string, @Body() body: unknown) {
+    const { editor, key } = await this.commandContext(request);
+    return this.travel.completeTrip(editor, travelUuid(id), key, routeInput(body).trip_revision_id);
+  }
+
   @Post('trips/:tripId/days')
   @HttpCode(201)
   async createDay(@Req() request: NodeRequest, @Param('tripId') tripId: string, @Body() body: unknown) {

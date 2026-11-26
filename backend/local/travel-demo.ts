@@ -27,6 +27,13 @@ import { TravelService } from '../src/travel/travel.service.js';
 import type { TravelEditor } from '../src/travel/travel.service.js';
 import { recordLifecycle } from '../src/travel/trip-lifecycle.js';
 import type { TripLifecycle } from '../src/travel/trip-lifecycle.js';
+import {
+  demoPhoto,
+  seedFeedDemo,
+} from './feed-demo.js';
+import type { FeedDemo } from './feed-demo.js';
+
+type DemoRoutePhoto = ({ point: number } | { track: number }) & { asset: string };
 
 interface DemoStop {
   name: string;
@@ -49,6 +56,8 @@ interface DemoTrip {
   difficulty: string;
   freeCapacity: number;
   admissionMode: string;
+  cover?: string;
+  routePhotos?: DemoRoutePhoto[];
   equipment?: { label: string; required: boolean }[];
   days: { description: string; stops: DemoStop[] }[];
   pois?: (Omit<DemoStop, 'incomingTrack'> & { category: string; description: string })[];
@@ -110,6 +119,8 @@ interface Journey {
   confirmed?: string[];
   pending?: string[];
   favorite?: boolean;
+  cover?: string;
+  routePhotos?: DemoRoutePhoto[];
 }
 
 interface JourneysVersion {
@@ -118,7 +129,11 @@ interface JourneysVersion {
   completions?: { tripId: string; participantId: string; stars?: number }[];
 }
 
-export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion;
+interface FeedVersion extends JourneysVersion {
+  feed: FeedDemo;
+}
+
+export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion | FeedVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -127,6 +142,7 @@ interface DemoContext {
   socialUrl: string;
   travelerId: string;
   startedAt: Date;
+  assetsDirectory?: string;
 }
 
 function commandKey(tripId: string, version: number, action: string) {
@@ -230,7 +246,7 @@ async function seedTripPois(pois: PoiService, actorId: string, tripId: string, v
   }
 }
 
-async function prepareTripSeeder(application: INestApplicationContext, version: number) {
+async function prepareTripSeeder(application: INestApplicationContext, version: number, assetsDirectory?: string) {
   const geo = application.get(RouteService);
   const pois = application.get(PoiService);
   const travel = application.get(TravelService);
@@ -247,6 +263,7 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
     }
     const key = (action: string) => commandKey(trip.id, version, action);
     const dateForDay = (index: number) => trip.startDate && localDate(trip.startDate, index);
+    const cover = trip.cover ? await demoPhoto(assetsDirectory, trip.cover) : undefined;
     const fields = createTripInput({
       title: trip.title,
       description: trip.summary,
@@ -257,6 +274,7 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       free_capacity: trip.freeCapacity,
       admission_mode: trip.admissionMode,
       ...(trip.equipment && { equipment: trip.equipment }),
+      ...(cover && { cover: { content_type: cover.contentType, data_base64: cover.bytes.toString('base64') } }),
     });
     let draft = await travel.createTrip(editor, key('create'), fields, trip.id);
     const routes: ReturnType<typeof publishInput>['routes'] = [];
@@ -284,7 +302,21 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
           ...incomingTrack,
         })),
       });
-      routes.push({ day_id: dayId, route_id: routeId, route_revision_id: geometry.route_revision_id! });
+      let routeRevision = geometry.route_revision_id!;
+      for (const [position, photo] of (index === 0 ? trip.routePhotos ?? [] : []).entries()) {
+        const image = await demoPhoto(assetsDirectory, photo.asset);
+        const target = 'point' in photo
+          ? { point_id: geometry.points[photo.point]?.point_id }
+          : { track_id: geometry.tracks[photo.track]?.track_id };
+        const media = await geo.addObjectMedia(editor.userId, routeId, key(`route-photo/${position}`), {
+          route_revision_id: routeRevision,
+          ...target,
+          content_type: image.contentType,
+          data_base64: image.bytes.toString('base64'),
+        });
+        routeRevision = media.route_revision_id;
+      }
+      routes.push({ day_id: dayId, route_id: routeId, route_revision_id: routeRevision });
     }
     if (trip.pois?.length) {
       await seedTripPois(pois, editor.userId, trip.id, version, trip.pois);
@@ -368,6 +400,8 @@ async function seedJourney(
       transportMode: journey.transportMode,
       freeCapacity: journey.freeCapacity,
       admissionMode: journey.admissionMode,
+      cover: journey.cover,
+      routePhotos: journey.routePhotos,
       days: [{ description: journey.description, stops: journey.stops }],
       status: 'published',
     });
@@ -481,7 +515,7 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
       }
       return;
     }
-    const seedTrip = await prepareTripSeeder(application, version.version);
+    const seedTrip = await prepareTripSeeder(application, version.version, context.assetsDirectory);
     if ('journeys' in version) {
       for (const journey of version.journeys) {
         await seedJourney(application, seedTrip, journey, context, version.version, owner);
@@ -491,6 +525,10 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
         if (fact && stars !== undefined) {
           await application.get(ProfileSocial).rateOrganizer(fact, stars);
         }
+      }
+      if ('feed' in version) {
+        await seedFeedDemo(application, version.feed, context.assetsDirectory,
+          (ownerId, operation) => commandKey(ownerId, version.version, operation));
       }
       return;
     }

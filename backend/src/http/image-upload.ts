@@ -9,8 +9,6 @@ export interface ImageUpload {
   data_base64: string;
 }
 
-const maxBytes = 2 * 1024 * 1024;
-
 function completeImage(bytes: Buffer, type: ImageType) {
   if (!isImage(bytes, type)) {
     return false;
@@ -37,7 +35,7 @@ function completeImage(bytes: Buffer, type: ImageType) {
   return false;
 }
 
-export async function readImageUpload(input: ImageUpload) {
+export async function readImageUpload(input: ImageUpload, maxBytes = 2 * 1024 * 1024) {
   if (!input.data_base64.length || input.data_base64.length > Math.ceil(maxBytes / 3) * 4) {
     throw new BffProblem('INVALID_REQUEST');
   }

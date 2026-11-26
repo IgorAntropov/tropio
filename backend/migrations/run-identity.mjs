@@ -65,6 +65,9 @@ async function testService(service) {
     if (service === 'travel') {
       args.push('test/equipment-library-http.test.ts');
     }
+    if (service === 'publication') {
+      args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');
+    }
     const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
     return await withDatabaseRoles(database, required, true,
       env => runPnpm(args, env));

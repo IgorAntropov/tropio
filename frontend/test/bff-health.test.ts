@@ -258,6 +258,12 @@ const upstream = createServer(async (request, response) => {
       .end(JSON.stringify({ viewer_id: dayId }));
     return;
   }
+  if (request.url === '/api/v1/feed?audience=world&limit=12&cursor=next-page' && request.method === 'GET') {
+    forwarded = request.headers;
+    response.writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ viewer_id: dayId, items: [], next_cursor: null }));
+    return;
+  }
   if (request.url === '/api/v1/me/trips?collection=favorites&query=river' || request.url === `/api/v1/me/favorites/${routeId}`) {
     forwarded = request.headers;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
@@ -363,6 +369,22 @@ const upstream = createServer(async (request, response) => {
   }
   if (request.url?.startsWith('/api/v1/users/') || request.url === '/api/v1/me') {
     forwarded = request.headers;
+    if (request.url === `/api/v1/users/${routeId}` || request.url === `/api/v1/users/${routeId}/overview`) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(request.url.endsWith('/overview')
+        ? {
+            rating: { average: null, count: 0 },
+            trips: null,
+            level: null,
+            achievements: [],
+          }
+        : {
+            id: routeId,
+            display_name: 'Организатор ленты',
+            bio: null,
+            avatar: null,
+          }));
+      return;
+    }
     const publicProfile = request.url.startsWith('/api/v1/users/');
     const status = publicProfile ? 400 : 401;
     const id = request.headers['x-request-id'] ?? requestId;
@@ -558,14 +580,14 @@ it('preserves the participation destination on the sign-in link below registrati
 });
 
 it.each([
-  ['/feed', 'Лента'],
-  ['/chats', 'Беседы'],
-])('renders the private placeholder and its navigation at %s with an active session', async (path, label) => {
+  ['/feed', 'Лента', 'Загружаем ленту…'],
+  ['/chats', 'Беседы', 'Раздел в разработке, скоро будет'],
+])('renders the private start state and navigation at %s with an active session', async (path, label, content) => {
   const response = await fetch(path, { headers: { cookie: 'tropio_session=workspace-active' } });
   const html = await response.text();
 
   expect(response.status).toBe(200);
-  expect(html).toMatch(/>Раздел в разработке, скоро будет<\//);
+  expect(html).toContain('>' + content + '</');
   expect(html).toContain(`<title>${label} · Тру-ла-ла</title>`);
   const navigation = html.match(/<nav\b[^>]*aria-label="Основная навигация"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
   expect([...navigation.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(link => link[1]))
@@ -1044,6 +1066,18 @@ it.each(['/organizers/not-an-id', '/trips/not-an-id', `/trips/${routeId}/days/no
 );
 
 it.each([
+  ['/feed?audience=world', 'tropio_session=workspace-active', '/feed?audience=world'],
+  ['https://outside.example/feed?audience=world', 'tropio_session=workspace-active', '/catalog'],
+  ['/feed?audience=world', 'tropio_session=workspace-expired', '/catalog'],
+])('uses a local verified feed return path from an organizer profile for %s with %s', async (returnTo, cookie, destination) => {
+  const response = await fetch(`/organizers/${routeId}?` + new URLSearchParams({ returnTo }), { headers: { cookie } });
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const footer = html.match(/<footer\b[^>]*class="public-profile-footer"[^>]*>([\s\S]*?)<\/footer>/)?.[1];
+  expect(footer).toContain(`href="${destination}"`);
+});
+
+it.each([
   ['2026-03-01', null, '1 мар. 2026 г.'],
   ['2026-12-26', '2026-12-28', '26–28 дек. 2026 г.'],
   ['2026-03-01', '2026-03-03', '1–3 мар. 2026 г.'],
@@ -1150,6 +1184,17 @@ it.each(['/api/v1/me/overview', `/api/v1/me/visiting/${routeId}`])('forwards onl
   });
   expect(response.status).toBe(200);
   expect((await response.json()).viewer_id).toBe(dayId);
+  expect(response.headers.get('cache-control')).toContain('private, no-store');
+  expect(response.headers.get('vary')?.toLowerCase()).toContain('cookie');
+  expect(forwarded.cookie).toBe('tropio_session=current');
+});
+
+it('forwards the session and cursor of a feed read without shared caching', async () => {
+  const response = await fetch('/api/v1/feed?audience=world&limit=12&cursor=next-page', {
+    headers: { cookie: 'tropio_session=current; tropio_registration=ignored; unrelated=ignored' },
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ viewer_id: dayId, items: [], next_cursor: null });
   expect(response.headers.get('cache-control')).toContain('private, no-store');
   expect(response.headers.get('vary')?.toLowerCase()).toContain('cookie');
   expect(forwarded.cookie).toBe('tropio_session=current');

@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { ProfileAchievements } from '@fsd/entities/achievement';
 import {
-  ProfileAchievements,
   ProfileTripStats,
   TravelerProfileLayout,
   TravelerRating,
@@ -382,6 +382,7 @@ async function saveProfile() {
             >{{ t('identity.retry') }}</button>
           </SystemErrorState>
           <NuxtLink v-if="member" class="profile-friends-link tk-button" to="/profile/friends">{{ t('friendships.title') }}</NuxtLink>
+          <NuxtLink v-if="member" class="profile-friends-link tk-button" :to="{ path: '/feed', query: { author: member.id, returnTo: '/profile' } }">{{ t('feedPeople.ownBlog') }}</NuxtLink>
           <ProfileTripStats v-if="!overviewError" :trips="overview?.trips" />
         </template>
         <SystemErrorState

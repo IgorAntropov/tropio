@@ -5,6 +5,7 @@ import {
   UiSegmented,
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
+import AchievementArtwork from './AchievementArtwork.vue';
 
 const props = defineProps<{ overview?: Pick<PublicProfileOverview, 'achievements' | 'level'>; visitor?: boolean }>();
 const { t, n, locale } = useI18n();
@@ -34,21 +35,14 @@ const emptyLabel = computed(() => {
   }
   return props.visitor ? 'profileOverview.noPublicAwards' : 'profileOverview.noAwards';
 });
-const symbols = {
-  travel: 'M2 20l7-14 4.5 9 2.5-5 6 10ZM6.5 11l2.7 1.5 2.3-1.5',
-  friends: 'M15.5 19v-2a5.5 5.5 0 0 0-11 0v2m12-7.6a4.5 4.5 0 0 1 3.5 4.4V18M13 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm3-2.3a2.7 2.7 0 0 1 0 5.1',
-  cartography: 'm2 6 6-3 8 3 6-3v15l-6 3-8-3-6 3ZM8 3v15m8-12v15',
-  organizing: 'M6 21V3m0 1c4-2 7 2 12 0v10c-5 2-8-2-12 0',
-};
 </script>
 
 <template>
   <section :aria-label="t('profileOverview.achievements')" class="profile-achievements">
     <div v-if="!overview || level" class="profile-level">
       <div class="profile-level-heading">
-        <span aria-hidden="true" class="profile-level-symbol">
-          <svg viewBox="0 0 32 32"><path d="m3 26 10-19 4.5 8.5 3-5.5L29 26Zm6.8-13 3.2 1.8 3-1.8" /></svg>
-        </span>
+        <AchievementArtwork v-if="level" class="profile-award-art" :code="level.code" />
+        <UiSkeleton v-else class="profile-award-art" />
         <div>
           <p>{{ t('profileOverview.level') }}</p>
           <strong v-if="level">{{ t('profileOverview.levels.' + level.code) }}</strong>
@@ -81,7 +75,7 @@ const symbols = {
     <div v-if="group" class="profile-awards">
       <ul v-if="group.earned.length" class="profile-earned-list">
         <li v-for="grade in group.earned" :key="grade.code">
-          <span aria-hidden="true" class="profile-award-symbol"><svg viewBox="0 0 24 24"><path :d="symbols[group.group]" /></svg></span>
+          <AchievementArtwork class="profile-award-art" :code="grade.code" />
           <div>
             <small class="profile-earned-caption">{{ t('profileOverview.earned') }}</small>
             <strong>{{ t('profileOverview.grades.' + grade.code) }}</strong>
@@ -100,7 +94,10 @@ const symbols = {
       <div v-if="group.next" class="profile-next-grade">
         <small>{{ t('profileOverview.nextGrade') }}</small>
         <div class="profile-grade-heading">
-          <strong>{{ t('profileOverview.grades.' + group.next.code) }}</strong>
+          <div class="profile-grade-name">
+            <AchievementArtwork class="profile-award-art profile-award-art-next" :code="group.next.code" />
+            <strong>{{ t('profileOverview.grades.' + group.next.code) }}</strong>
+          </div>
           <span>{{ n(group.progress) }} / {{ n(group.next.threshold) }}</span>
         </div>
         <progress :aria-label="t('profileOverview.grades.' + group.next.code)" :max="group.next.threshold" :value="group.progress" />
@@ -122,8 +119,8 @@ const symbols = {
 .profile-level-heading, .profile-earned-list li { display: flex; align-items: center; gap: var(--tk-space-3); }
 .profile-level-heading p { margin: 0 0 .15rem; font-size: var(--tk-text-sm); }
 .profile-level-heading strong { font-size: var(--tk-text-lg); }
-.profile-level-symbol, .profile-award-symbol { display: grid; flex: none; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border: 1px solid color-mix(in srgb, var(--tk-accent) 28%, transparent); border-radius: 50%; }
-.profile-level-symbol svg, .profile-award-symbol svg { inline-size: 1.65rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.profile-award-art { flex: none; inline-size: 3.75rem; aspect-ratio: 1; }
+.profile-award-art-next { inline-size: 2.5rem; }
 .profile-achievements progress { display: block; inline-size: 100%; block-size: .38rem; overflow: hidden; border: 0; border-radius: 1rem; background: var(--tk-line); appearance: none; }
 .profile-achievements progress::-webkit-progress-bar { background: var(--tk-line); }
 .profile-achievements progress::-webkit-progress-value { border-radius: inherit; background: var(--tk-accent); }
@@ -139,13 +136,12 @@ const symbols = {
 .profile-earned-list li { gap: var(--tk-space-4); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); }
 .profile-earned-list li > div { display: grid; gap: .2rem; }
 .profile-earned-caption { color: var(--tk-accent); font-size: var(--tk-text-sm); }
-.profile-award-symbol { position: relative; inline-size: 3.7rem; block-size: auto; aspect-ratio: 1; margin-block-end: .45rem; border: 2px solid var(--tk-accent); outline: 1px dashed color-mix(in srgb, var(--tk-accent) 55%, transparent); outline-offset: -5px; background: var(--tk-selected); color: var(--tk-accent); }
-.profile-award-symbol::after { position: absolute; inset: 100% 20% auto; block-size: .55rem; background: var(--tk-accent); clip-path: polygon(0 0, 100% 0, 100% 100%, 61% 65%, 48% 99%, 34% 60%, 0 100%); content: ''; }
-.profile-award-symbol svg { inline-size: 1.85rem; }
 .profile-earned-list p, .profile-next-grade p { margin: 0; color: var(--tk-muted); }
 .profile-next-grade { display: grid; gap: .4rem; }
 .profile-next-grade small { color: var(--tk-muted); }
-.profile-grade-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--tk-space-3); }
+.profile-grade-heading, .profile-grade-name { display: flex; align-items: center; gap: var(--tk-space-3); }
+.profile-grade-heading { justify-content: space-between; }
+.profile-grade-name { min-inline-size: 0; overflow-wrap: anywhere; }
 .profile-grade-heading span { flex: none; font-variant-numeric: tabular-nums; color: var(--tk-muted); }
 .profile-word-skeleton { margin-block: .35rem; inline-size: 6rem; }
 .profile-awards-loading { display: grid; gap: var(--tk-space-3); }

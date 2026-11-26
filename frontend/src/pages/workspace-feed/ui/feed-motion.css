@@ -1,0 +1,19 @@
+.feed-workspace > .workspace-page-panel {
+  scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .feed-appear {
+    animation: feed-appear 180ms ease-out;
+  }
+
+  @keyframes feed-appear {
+    from {
+      opacity: .87;
+    }
+
+    to {
+      opacity: 1;
+    }
+  }
+}

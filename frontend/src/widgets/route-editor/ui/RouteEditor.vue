@@ -8,6 +8,7 @@ import {
   useTemplateRef,
   watch,
 } from 'vue';
+import type { ImageUpload } from '@fsd/shared/image-file';
 import {
   UiBackLink,
   UiSegmented,
@@ -72,6 +73,8 @@ const emit = defineEmits<{
   'create-poi': [change: EditorPoiChange];
   'cancel-poi': [];
   'close-poi': [];
+  'add-photo': [ImageUpload];
+  'retry-photo': [];
 }>();
 
 const { t } = useEditorCopy();
@@ -495,19 +498,24 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     <EditorObjectForm
       v-else-if="editing && object"
       :key="selection?.id"
+      :can-add-photo="canAddPhoto"
       :can-edit="!readOnly"
       :can-remove="draft.points.length > 1"
+      :can-retry-photo="canRetryPhoto"
       :disabled="blocked"
       :issue="issue"
       :object="object"
+      :photo-source="photoSource"
       :sign-in-required="signInRequired"
       :subtitle="objectSubtitle"
       @close="closeObjectForm"
       @move="view = 'map'; emit('move-point', $event)"
       @point="emit('update-point', $event)"
       @remove="emit('remove-point', $event)"
+      @retry-photo="emit('retry-photo')"
       @split="view = 'map'; emit('split-track', $event)"
       @track="emit('update-track', $event)"
+      @upload="emit('add-photo', $event)"
     />
   </main>
 </template>

@@ -1,4 +1,5 @@
 import { BffProblem } from '../../http/bff-problem.js';
+import { imageType } from '../../http/image-format.js';
 import { uuid } from '../../identity/identity-input.js';
 import type {
   LonLat,
@@ -164,6 +165,26 @@ export function routeObjectText(input: unknown) {
     route_revision_id: routeUuid(body.route_revision_id),
     target: { kind, id: routeUuid(target.id) } satisfies RouteObjectTarget,
     changes: result,
+  };
+}
+
+export function routeObjectMedia(input: unknown) {
+  const body = object(input, ['route_revision_id', 'point_id', 'track_id', 'content_type', 'data_base64']);
+  if ((body.point_id === undefined) === (body.track_id === undefined)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const type = imageType(body.content_type);
+  if (!type || typeof body.data_base64 !== 'string') {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const target: RouteObjectTarget = body.point_id === undefined
+    ? { kind: 'track', id: routeUuid(body.track_id) }
+    : { kind: 'point', id: routeUuid(body.point_id) };
+  return {
+    route_revision_id: routeUuid(body.route_revision_id),
+    target,
+    content_type: type,
+    data_base64: body.data_base64,
   };
 }
 

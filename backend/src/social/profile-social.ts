@@ -86,6 +86,19 @@ export class ProfileSocial {
     });
   }
 
+  publicRatings(trips: { ownerId: string; tripId: string }[]) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ organizer_id: string; average: number; count: number }>(
+        `SELECT r.organizer_id, avg(r.stars)::float8 AS average, count(*)::int AS count
+         FROM unnest($1::uuid[], $2::uuid[]) AS visible(owner_id, trip_id)
+         JOIN social.organizer_ratings r ON (r.organizer_id, r.trip_id) = (visible.owner_id, visible.trip_id)
+         GROUP BY r.organizer_id`,
+        [trips.map(item => item.ownerId), trips.map(item => item.tripId)],
+      );
+      return new Map(rows.map(({ organizer_id, average, count }) => [organizer_id, { average, count }]));
+    });
+  }
+
   publicOverview(userId: string, visibleIds: string[], progress: Omit<Progress, 'friends'>) {
     return this.database.transaction(async (client) => {
       const { rows: [rating] } = await client.query<{ average: number | null; count: number }>(

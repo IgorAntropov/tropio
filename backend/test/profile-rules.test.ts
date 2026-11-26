@@ -5,6 +5,8 @@ import {
 import {
   achievementGroups,
   travelerLevel,
+  travelMilestone,
+  travelMilestoneCounts,
 } from '../src/social/profile-rules.js';
 
 it('uses confirmed personal finishes for every level threshold', () => {
@@ -12,6 +14,17 @@ it('uses confirmed personal finishes for every level threshold', () => {
     'novice', 'novice', 'seeker', 'seeker', 'traveler', 'traveler', 'seasoned', 'seasoned', 'pro', 'pro', 'expert', 'expert',
   ]);
   expect(travelerLevel(100)).toEqual({ code: 'expert', completed: 100, next_at: null });
+});
+
+it('combines a level and an achievement into one milestone when they share a threshold', () => {
+  expect(travelMilestoneCounts.map(travelMilestone)).toEqual([
+    { completed: 1, achievement: 'first_trip', level: null },
+    { completed: 3, achievement: null, level: 'seeker' },
+    { completed: 10, achievement: 'on_the_road_1', level: 'traveler' },
+    { completed: 25, achievement: 'on_the_road_2', level: 'seasoned' },
+    { completed: 50, achievement: 'on_the_road_3', level: 'pro' },
+    { completed: 100, achievement: 'on_the_road_4', level: 'expert' },
+  ]);
 });
 
 it('awards every crossed grade once and retains earned grades below a later threshold', () => {

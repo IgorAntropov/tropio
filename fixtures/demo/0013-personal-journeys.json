@@ -1,0 +1,56 @@
+{
+  "version": 13,
+  "journeys": [
+    {
+      "id": "9fb65e01-14c7-4787-ab9c-fa3d563e17e4",
+      "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+      "title": "Вдоль Ушайки до Каменного моста",
+      "description": "Встретимся у устья Ушайки и пройдём вдоль реки к Каменному мосту.",
+      "startsInDays": 12,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 8,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "stops": [
+        {
+          "name": "Устье Ушайки",
+          "lon": 84.9438,
+          "lat": 56.4889
+        },
+        {
+          "name": "Каменный мост",
+          "lon": 84.9531,
+          "lat": 56.4849
+        }
+      ],
+      "confirmed": [
+        "408ebed2-9c44-557a-a019-e227cb9f0d47"
+      ]
+    },
+    {
+      "id": "0a29de6d-3ed1-4263-a250-9eb64081ddea",
+      "ownerId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+      "title": "Лесная прогулка у Академгородка",
+      "description": "Прогуляемся по сосновому лесу и сделаем привал на опушке.",
+      "startsInDays": 19,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "stops": [
+        {
+          "name": "Начало лесной тропы",
+          "lon": 85.0336,
+          "lat": 56.4828
+        },
+        {
+          "name": "Опушка",
+          "lon": 85.0485,
+          "lat": 56.4862
+        }
+      ]
+    }
+  ]
+}

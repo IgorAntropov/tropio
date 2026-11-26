@@ -284,6 +284,53 @@ it('lets the timeline focus a selection without opening details', () => {
   expect(model.editing.value).toBe(true);
 });
 
+it('keeps the form open and uses the new revision after a photo upload is retried', async () => {
+  const receipt = { route_id: routeId, route_revision_id: newRevision, media_id: endId };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newerRevision, 'Мои правки')));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision, 'Начало'));
+  model.select({ type: 'point', id: startId });
+  expect(model.photoSource.value).toEqual({ routeId, revisionId: oldRevision });
+
+  const photo = { content_type: 'image/png', data_base64: 'AQ==' } as const;
+  await model.addPhoto(photo);
+  expect(model.canRetryPhoto.value).toBe(true);
+  expect(model.editing.value).toBe(true);
+
+  await model.retry();
+  const [path, first] = fetch.mock.calls[0]!;
+  const [, second] = fetch.mock.calls[1]!;
+  expect(path).toBe(`/api/v1/routes/${routeId}/media`);
+  expect(second?.method).toBe('POST');
+  expect(second?.body).toBe(JSON.stringify({ ...photo, point_id: startId, route_revision_id: oldRevision }));
+  const key = new Headers(first?.headers).get('idempotency-key');
+  expect(key).toBeTruthy();
+  expect(new Headers(second?.headers).get('idempotency-key')).toBe(key);
+  expect(model.photoSource.value).toEqual({ routeId, revisionId: newRevision });
+  expect(model.editing.value).toBe(true);
+  expect(model.canRetryPhoto.value).toBe(false);
+  expect(model.canUndo.value).toBe(true);
+
+  await changeStart(model);
+  expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))).toMatchObject({ route_revision_id: newRevision });
+});
+
+it('keeps photo uploads unavailable while a route object has only a local id', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  await model.add(first);
+  model.select({ type: 'point', id: model.draft.value.points[0]!.point_id });
+  expect(model.photoSource.value).toBeUndefined();
+  expect(model.canAddPhoto.value).toBe(false);
+  await model.addPhoto({ content_type: 'image/webp', data_base64: 'AQ==' });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('saves only edited point fields and uses the confirmed revision for undo', async () => {
   const before = route(oldRevision, 'Начало');
   before.points[0]!.description = 'Старое описание';

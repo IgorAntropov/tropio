@@ -32,6 +32,10 @@ import {
   visitor,
   visitorTrip,
 } from './geo-http-fixture.js';
+import {
+  largeTripCover,
+  tripCover,
+} from './trip-cover-fixture.js';
 import type {
   ErrorProbe,
   Poi,
@@ -883,6 +887,139 @@ describe('GIS-04 through the BFF', () => {
 });
 
 describe('Geo publication holds', () => {
+  it('serves point and track photos from the held revision and keeps them through later edits', async () => {
+    const geo = server.app.get(GeoPublicationService);
+    const draft = await trip(owner);
+    const path = routePath(draft);
+    const route = await json<Route>(await send('PUT', path, owner, draftBody([positions[0], positions[3]], ['foot'])), 200);
+    const manifest = {
+      operationId: randomUUID(),
+      tripId: draft.trip_id,
+      routes: [{ day_id: draft.days[0]!.day_id, route_id: route.route_id, route_revision_id: route.route_revision_id }],
+      poiIds: [],
+    };
+    await geo.prepare(manifest);
+    const photo = await largeTripCover();
+    const originalBytes = Buffer.from(photo.data_base64, 'base64');
+    const point = { ...photo, route_revision_id: route.route_revision_id, point_id: route.points[0]!.point_id };
+    const key = randomUUID();
+    type PhotoSaved = { route_id: string; route_revision_id: string; media_id: string };
+    expect((await send('POST', `${path}/media`, visitor, point)).status).toBe(404);
+    const pointSaved = await json<PhotoSaved>(await send('POST', `${path}/media`, owner, point, { key }), 201);
+    expect(await json(await send('POST', `${path}/media`, owner, point, { key }), 201)).toEqual(pointSaved);
+    expect((await send('POST', `${path}/media`, owner, point)).status).toBe(409);
+    const track = { ...photo, route_revision_id: pointSaved.route_revision_id, track_id: route.tracks[0]!.track_id };
+    const trackSaved = await json<PhotoSaved>(await send('POST', `${path}/media`, owner, track), 201);
+    const changed = await json<RouteTextResult>(await send('PATCH', path, owner, {
+      route_revision_id: trackSaved.route_revision_id,
+      target: { kind: 'point', id: route.points[0]!.point_id },
+      changes: { name: 'Место встречи' },
+    }), 200);
+    const nextManifest = {
+      ...manifest,
+      operationId: randomUUID(),
+      routes: [{ ...manifest.routes[0]!, route_revision_id: changed.route_revision_id }],
+    };
+    await geo.prepare(nextManifest);
+    await expect(geo.readFeedMedia(manifest)).resolves.toEqual([]);
+    await expect(geo.readFeedImage(manifest, pointSaved.media_id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const expected = [
+      { id: pointSaved.media_id, source: 'point' },
+      { id: trackSaved.media_id, source: 'track' },
+    ];
+    await expect(geo.readFeedMedia(nextManifest)).resolves.toEqual(expected);
+    await expect(geo.readFeedImage(nextManifest, trackSaved.media_id)).resolves.toEqual({
+      bytes: originalBytes,
+      contentType: 'image/png',
+    });
+    const suffix = `?route_revision_id=${changed.route_revision_id}`;
+    expect((await send('GET', `${path}/media${suffix}`, visitor)).status).toBe(404);
+    const list = await json<{ items: { id: string }[] }>(await send('GET', `${path}/media${suffix}`, owner), 200);
+    expect(list.items.map(item => item.id)).toEqual(expected.map(item => item.id));
+    const original = await send('GET', `${path}/media/${pointSaved.media_id}${suffix}`, owner);
+    expect(original.status).toBe(200);
+    expect(Buffer.from(await original.arrayBuffer())).toEqual(originalBytes);
+
+    const { route_revision_id: dividedRevision, track_ids: [firstTrack] } = await json<{
+      route_revision_id: string;
+      track_ids: string[];
+    }>(await send('POST', `/tracks/${route.tracks[0]!.track_id}/split`, owner, {
+      route_id: route.route_id,
+      route_revision_id: changed.route_revision_id,
+      split_position: positions[1],
+    }), 200);
+    const divided = await json<{ items: { id: string; object_id: string }[] }>(
+      await send('GET', `${path}/media?route_revision_id=${dividedRevision}`, owner), 200,
+    );
+    expect(divided.items[1]).toMatchObject({ id: trackSaved.media_id, object_id: firstTrack });
+    const restored = await json<Route>(await send('POST', `${path}/restore`, owner, {
+      route_revision_id: dividedRevision,
+      target_revision_id: pointSaved.route_revision_id,
+    }), 200);
+    const restoredList = await json<{ items: { id: string }[] }>(
+      await send('GET', `${path}/media?route_revision_id=${restored.route_revision_id}`, owner), 200,
+    );
+    expect(restoredList.items.map(item => item.id)).toEqual([pointSaved.media_id]);
+    await expect(geo.readFeedMedia(nextManifest)).resolves.toEqual(expected);
+  });
+
+  it('checks POI media membership and rechecks visibility after requesting the original', async () => {
+    const geo = server.app.get(GeoPublicationService);
+    const draft = await trip(owner);
+    const place = await createPoi(owner, 'global');
+    const other = await createPoi(owner, 'global');
+    const approved = await approve(place);
+    await approve(other);
+    const route = await json<Route>(await send('PUT', routePath(draft), owner, draftBody([positions[0], positions[3]], ['foot'])), 200);
+    expect((await send('PUT', `/trips/${draft.trip_id}/pois/${place.poi_id}`, owner)).status).toBe(204);
+    const manifest = {
+      operationId: randomUUID(),
+      tripId: draft.trip_id,
+      routes: [{ day_id: draft.days[0]!.day_id, route_id: route.route_id, route_revision_id: route.route_revision_id }],
+      poiIds: [place.poi_id],
+    };
+    await geo.prepare(manifest);
+    const approvedId = randomUUID();
+    const unrelatedId = randomUUID();
+    await geoPool.query(
+      `INSERT INTO geo.poi_media (id,poi_id,object_key,media_type,moderation_status,position)
+       VALUES ($1,$2,'test.png','image/png','approved',0),($3,$4,'test.png','image/png','approved',0)`,
+      [approvedId, place.poi_id, unrelatedId, other.poi_id],
+    );
+    await expect(geo.readFeedMedia(manifest)).resolves.toEqual([{ id: approvedId, source: 'poi' }]);
+    await expect(geo.readFeedImage(manifest, unrelatedId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const bytes = Buffer.from((await tripCover('png')).data_base64, 'base64');
+    let revokeOnRead = false;
+    const storage = createServer((_request, response) => {
+      const change = revokeOnRead
+        ? send('PATCH', `/pois/${place.poi_id}/visibility`, owner, {
+            poi_revision_id: approved.poi_revision_id,
+            visibility: 'private',
+          })
+        : Promise.resolve(new Response(null, { status: 200 }));
+      void change.then(result => response.writeHead(result.status, { 'Content-Type': 'image/png' }).end(bytes))
+        .catch(() => response.writeHead(500).end());
+    });
+    await new Promise<void>(resolve => storage.listen(0, '127.0.0.1', resolve));
+    const address = storage.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Missing storage port');
+    }
+    vi.stubEnv('TROPIO_S3_URL', `http://127.0.0.1:${address.port}`);
+    vi.stubEnv('TROPIO_S3_ACCESS_KEY_ID', 'test-key');
+    vi.stubEnv('TROPIO_S3_SECRET_ACCESS_KEY', 'test-secret');
+    try {
+      await expect(geo.readFeedImage(manifest, approvedId)).resolves.toEqual({ bytes, contentType: 'image/png' });
+      revokeOnRead = true;
+      await expect(geo.readFeedImage(manifest, approvedId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(geo.readFeedMedia(manifest)).resolves.toEqual([]);
+    }
+    finally {
+      vi.unstubAllEnvs();
+      await new Promise<void>(resolve => storage.close(() => resolve()));
+    }
+  });
+
   it('clips a held crossing at the antimeridian and preserves its original vertices', async () => {
     const geo = server.app.get(GeoPublicationService);
     const draft = await trip(owner);

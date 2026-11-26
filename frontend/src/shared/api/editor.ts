@@ -29,6 +29,7 @@ export type EditorRequest = { csrf: string; signal?: AbortSignal };
 export type EditorCommand = EditorRequest & { key: string };
 
 export type TravelDraft = Schemas['TripDraft'];
+export type TripCompletion = Schemas['TripCompletion'];
 export type TripDraft = TravelDraft;
 export type DraftDay = Schemas['DraftDay'];
 export type TripDraftSummary = Schemas['TripDraftSummary'];
@@ -257,6 +258,21 @@ export const editorApi = {
       method: 'PATCH',
       body,
       changesOverview: body.visibility === 'private',
+    }),
+  tripCompletion: (tripId: string, signal?: AbortSignal) =>
+    call<TripCompletion>(`/trips/${encodeURIComponent(tripId)}/completion`, { signal }),
+  confirmTripCompletion: (tripId: string, command: EditorRequest) =>
+    call<TripCompletion>(`/trips/${encodeURIComponent(tripId)}/completion`, {
+      ...command,
+      method: 'PUT',
+      changesOverview: true,
+    }),
+  completeTrip: (tripId: string, body: Input<'completeTrip'>, command: EditorCommand) =>
+    call<TravelDraft>(`/trips/${encodeURIComponent(tripId)}/complete`, {
+      ...command,
+      method: 'POST',
+      body,
+      changesOverview: true,
     }),
   publishTrip: (tripId: string, body: PublishCommand, command: EditorCommand) =>
     call<PublicationOperation>(`/trips/${encodeURIComponent(tripId)}/publish`, {

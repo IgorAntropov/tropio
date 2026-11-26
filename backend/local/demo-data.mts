@@ -42,6 +42,10 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('feed' in data) {
+    return filename.endsWith('-feed.json') && Array.isArray(data.journeys)
+      && Array.isArray(data.feed?.posts) && Array.isArray(data.feed?.stories);
+  }
   if ('friendRequests' in data) {
     return filename.endsWith('-personal-friends.json') && Array.isArray(data.friendRequests);
   }
@@ -149,6 +153,14 @@ function readDemoVersions(directory: string) {
         completions.add(key);
       }
     }
+    if ('feed' in data) {
+      const entries = [...data.feed.posts, ...data.feed.stories];
+      if (entries.some(entry => !users.has(entry.authorId) || !['friends', 'world'].includes(entry.audience)
+        || !Array.isArray(entry.photos) || entry.photos.some(photo => typeof photo !== 'string'))
+      || data.feed.posts.some(post => post.comments?.some(comment => !users.has(comment.authorId) || !comment.text?.trim()))) {
+        throw new Error(`Некорректные примеры публикаций и историй: ${filename}`);
+      }
+    }
     if ('accountTrips' in data) {
       const id = data.accountTrips.archive.id.toLowerCase();
       if (ids.has(id) || !data.accountTrips.favorites.every(tripId => ids.has(tripId))
@@ -189,6 +201,7 @@ export async function retryDemoStatementTimeout(apply: () => Promise<void>) {
 
 async function applyPendingVersions(client: pg.Client, databases: DemoDatabases, versions: ReturnType<typeof readDemoVersions>) {
   const outputRoot = fileURLToPath(new URL('./dist/', import.meta.url));
+  const assetsDirectory = fileURLToPath(new URL('../../frontend/public/landing/', import.meta.url));
   await mkdir(outputRoot, { recursive: true });
   const output = await mkdtemp(join(outputRoot, 'build-'));
   try {
@@ -221,7 +234,12 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
           const { id, email, displayName } = data.organizer;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
         }
-        await worker.applyTravelDemoVersion({ ...databases, travelerId: demoAccount.id, startedAt: entry!.started_at }, data);
+        await worker.applyTravelDemoVersion({
+          ...databases,
+          travelerId: demoAccount.id,
+          startedAt: entry!.started_at,
+          assetsDirectory,
+        }, data);
       });
       await client.query('UPDATE travel.local_demo_versions SET applied_at = clock_timestamp() WHERE version = $1', [version]);
     }

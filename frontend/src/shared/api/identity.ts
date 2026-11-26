@@ -42,7 +42,7 @@ export function identityErrorMessage(error: unknown) {
 }
 
 async function call<T>(path: string, options: {
-  method?: 'POST' | 'PATCH' | 'PUT';
+  method?: 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: object;
   csrf?: string;
   key?: string;

@@ -18,7 +18,9 @@ export async function recordLifecycle(
     await editor.confirmSession();
     const action = 'trip.lifecycle.' + lifecycle;
     const { rows: [previous] } = await client.query<{ matches: boolean }>(
-      'SELECT (trip_id, actor_user_id, action, object_id) = ($2, $3, $4, $5) AS matches FROM travel.trip_audit_events WHERE id = $1',
+      `SELECT object_id = $5 AS matches FROM travel.trip_audit_events
+       WHERE (trip_id, actor_user_id, action) = ($2, $3, $4)
+         AND (command_key = $1 OR (command_key IS NULL AND id = $1))`,
       [key, tripId, editor.userId, action, expectedRevision],
     );
     if (previous) {
@@ -31,6 +33,12 @@ export async function recordLifecycle(
       throw new BffProblem('NOT_FOUND');
     }
     checkRevision(trip, expectedRevision);
+    if (lifecycle === 'completed') {
+      const { rows: [current] } = await client.query<{ lifecycle: TripLifecycle }>('SELECT lifecycle FROM travel.trips WHERE id = $1', [tripId]);
+      if (current?.lifecycle !== 'planned' && current?.lifecycle !== 'in_progress') {
+        throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
+      }
+    }
     await client.query(
       `UPDATE travel.trips SET lifecycle = $2, trip_revision_id = gen_random_uuid(), version = version + 1,
        updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,
@@ -38,7 +46,7 @@ export async function recordLifecycle(
     );
     await revokeActiveTripInvitation(client, tripId);
     await client.query(
-      'INSERT INTO travel.trip_audit_events (id, trip_id, actor_user_id, action, object_id) VALUES ($1, $2, $3, $4, $5)',
+      'INSERT INTO travel.trip_audit_events (command_key, trip_id, actor_user_id, action, object_id, occurred_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())',
       [key, tripId, editor.userId, action, expectedRevision],
     );
   });

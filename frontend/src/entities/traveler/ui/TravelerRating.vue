@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { AccountOverview } from '@fsd/shared/api';
 
-const props = defineProps<{ rating: AccountOverview['rating']; compact?: boolean }>();
+const props = defineProps<{ rating: AccountOverview['rating']; compact?: boolean; hideVotes?: boolean }>();
 const { t, locale } = useI18n();
 const average = computed(() => props.rating.average?.toLocaleString(locale.value, {
   minimumFractionDigits: 1,
@@ -34,9 +34,9 @@ const snow = 'm6.2 9.8 2.1 1.3 2-1.75 2.9 1.45';
     <template v-if="average && rating.count">
       <strong aria-hidden="true">{{ average }}</strong>
       <span class="tk-sr-only">{{ t('profileOverview.ratingValue', { value: average }) }}</span>
-      <span>{{ votes }}</span>
+      <span v-if="!hideVotes">{{ votes }}</span>
     </template>
-    <span v-else>{{ t('profileOverview.noRatings') }}</span>
+    <span v-else>{{ t(hideVotes ? 'profileOverview.noRatingsShort' : 'profileOverview.noRatings') }}</span>
   </div>
 </template>
 

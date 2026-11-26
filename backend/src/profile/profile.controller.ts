@@ -4,16 +4,22 @@ import {
   Header,
   Inject,
   Param,
+  Put,
   Req,
 } from '@nestjs/common';
 import type { NodeRequest } from '@nestjs/platform-node';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
 import { uuid } from '../identity/identity-input.js';
 import { requireSession } from '../identity/identity-session.js';
+import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
+import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { CatalogService } from '../publication/catalog.service.js';
+import { FeedProgress } from '../publication/feed-progress.js';
 import { ProfileSocial } from '../social/profile-social.js';
 import { ProfileTrips } from '../travel/profile-trips.js';
+
+import { travelActor } from '../travel/travel-command-context.js';
 
 @Controller()
 export class ProfileController {
@@ -23,7 +29,29 @@ export class ProfileController {
     @Inject(CatalogService) private readonly catalog: CatalogService,
     @Inject(GeoPublicationService) private readonly geo: GeoPublicationService,
     @Inject(ProfileSocial) private readonly social: ProfileSocial,
+    @Inject(FeedProgress) private readonly milestones: FeedProgress,
+    @Inject(IDENTITY_SETTINGS) private readonly identitySettings: IdentitySettings,
   ) {}
+
+  @Get('trips/:id/completion')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async completion(@Req() request: NodeRequest, @Param('id') rawId: string) {
+    const token = requireSession(request);
+    const viewer_id = await this.identity.authenticate(token);
+    const state = await this.trips.completionState(viewer_id, uuid(rawId).toLowerCase());
+    await this.identity.authenticate(token);
+    return { viewer_id, state };
+  }
+
+  @Put('trips/:id/completion')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async confirmCompletion(@Req() request: NodeRequest, @Param('id') rawId: string) {
+    const actor = await travelActor(request, this.identity, this.identitySettings.browserOrigin);
+    await this.trips.confirmCompletion(actor, uuid(rawId).toLowerCase());
+    return { viewer_id: actor.userId, state: 'confirmed' as const };
+  }
 
   @Get('me/overview')
   @Header('Cache-Control', 'private, no-store')
@@ -73,8 +101,11 @@ export class ProfileController {
 
   private async visitorView(userId: string, viewerId?: string) {
     await this.identity.getPublicProfile(userId);
-    const { trips, progress, visibleIds } = await this.catalog.publicProfileFacts(userId);
-    const summary = await this.social.publicOverview(userId, visibleIds, progress);
+    const [{ trips, progress, visibleIds }, travel] = await Promise.all([
+      this.catalog.publicProfileFacts(userId),
+      this.milestones.publicTravelCount(userId),
+    ]);
+    const summary = await this.social.publicOverview(userId, visibleIds, { ...progress, travel });
     const friend = viewerId && await this.social.areFriends(userId, viewerId);
     let access = await this.identity.getVisitingProfile(userId, friend ? 'friends' : 'public');
     if (friend && !await this.social.areFriends(userId, viewerId)) {

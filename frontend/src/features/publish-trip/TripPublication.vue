@@ -9,6 +9,7 @@ import {
   UiDialog,
   UiSegmented,
 } from '@fsd/shared/ui/kit';
+import CompleteTripControl from './CompleteTripControl.vue';
 import { useTripPublication } from './use-trip-publication';
 
 const props = defineProps<{ draft: TravelDraft }>();
@@ -25,7 +26,9 @@ const {
   current.value = draft;
   emit('refresh', draft);
 }, error => emit('denied', error));
-defineExpose({ locked });
+const completing = ref(false);
+const lockedForChanges = computed(() => locked.value || completing.value);
+defineExpose({ locked: lockedForChanges });
 const savedMode = computed(() => current.value.admission_mode ?? 'request');
 const selectedMode = ref<string>(savedMode.value);
 const modeOptions = computed(() => [
@@ -69,11 +72,11 @@ const publishLabel = computed(() => {
     <form class="publication-actions" @submit.prevent="setAdmissionMode(selectedMode)">
       <UiSegmented
         v-model="selectedMode"
-        :disabled="locked || conflict || !!prepared"
+        :disabled="lockedForChanges || conflict || !!prepared"
         :label="t('publication.admission')"
         :options="modeOptions"
       />
-      <button class="tk-button" :disabled="locked || conflict || !!prepared || selectedMode === savedMode" type="submit">{{ t('publication.admissionSave') }}</button>
+      <button class="tk-button" :disabled="lockedForChanges || conflict || !!prepared || selectedMode === savedMode" type="submit">{{ t('publication.admissionSave') }}</button>
     </form>
     <p v-if="draft.publication_id">{{ t('publication.admissionPublishHint') }}</p>
     <p v-if="notice === 'admissionSaved'" role="status">{{ t('publication.admissionSaved') }}</p>
@@ -89,7 +92,7 @@ const publishLabel = computed(() => {
     </div>
     <p v-if="issue" class="publication-issue" role="alert">{{ issueText }}</p>
     <p v-else-if="busy || (notice && notice !== 'admissionSaved')" role="status">{{ t(busy ? 'publication.processing' : 'publication.' + notice) }}</p>
-    <fieldset v-if="prepared && !issue" class="publication-pois" :disabled="locked">
+    <fieldset v-if="prepared && !issue" class="publication-pois" :disabled="lockedForChanges">
       <legend>{{ t('publication.pois') }}</legend>
       <p v-if="pois.length">{{ t('publication.poiHint') }}</p>
       <UiEmptyState
@@ -125,7 +128,7 @@ const publishLabel = computed(() => {
         <button
           v-if="draft.visibility === 'private'"
           class="tk-button tk-button-primary"
-          :disabled="locked"
+          :disabled="lockedForChanges"
           type="button"
           @click="setVisibility('public')"
         >{{ t('publication.allow') }}</button>
@@ -133,7 +136,7 @@ const publishLabel = computed(() => {
           <button
             v-if="!operation && !issue"
             class="tk-button tk-button-primary"
-            :disabled="locked || unchanged || selectedMode !== savedMode"
+            :disabled="lockedForChanges || unchanged || selectedMode !== savedMode"
             type="button"
             @click="prepared ? publish() : prepare()"
           >
@@ -149,19 +152,26 @@ const publishLabel = computed(() => {
           <button
             v-if="draft.publication_id || operation"
             class="tk-button"
-            :disabled="busy || !!action"
+            :disabled="busy || completing || !!action"
             type="button"
             @click="confirmation = 'withdraw'"
           >{{ t(operation && !draft.publication_id ? 'publication.cancel' : 'publication.withdraw') }}</button>
           <button
             v-if="!operation && !prepared"
             class="tk-button tk-button-text"
-            :disabled="locked"
+            :disabled="lockedForChanges"
             type="button"
             @click="confirmation = 'private'"
           >{{ t('publication.makePrivate') }}</button>
         </template>
       </template>
+      <CompleteTripControl
+        :disabled="locked || conflict || !!prepared"
+        :draft="draft"
+        @busy="completing = $event"
+        @denied="emit('denied', $event)"
+        @refresh="emit('refresh', $event)"
+      />
     </div>
     <UiDialog v-model="dialog" layout="confirmation" :title="t(confirmation === 'private' ? 'publication.privateConfirm' : 'publication.withdrawConfirm')">
       <p>{{ t('publication.confirmHint') }}</p>

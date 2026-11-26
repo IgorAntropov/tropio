@@ -54,6 +54,7 @@ type Card = {
   pois: { poi_id: string }[];
 };
 type Page = { items: { trip_id: string; title: string; distance_m?: number; start: { lon: number; lat: number } }[]; next_cursor: string | null };
+type FeedPage = { viewer_id: string; items: { id: string; published_at: string; organizer: { id: string }; trip: { trip_id: string; publication_id: string; title: string; completed: boolean } }[]; next_cursor: string | null };
 const contractTrip = '/trips/{tripId}';
 const publicPath = '/catalog/trips';
 const publicCoverPath = publicPath + '/{tripId}/covers/{coverId}';
@@ -89,12 +90,12 @@ function manifest(draft: Trip, route: Route, poiIds: string[] = []) {
   };
 }
 
-async function prepareTrip(linkedPoi?: string, near = positions[0] as { lon: number; lat: number }, title?: string, difficulty = 'Легко', mode: 'foot' | 'bicycle' = 'foot') {
-  const created = await trip(owner);
+async function prepareTrip(linkedPoi?: string, near = positions[0] as { lon: number; lat: number }, title?: string, difficulty = 'Легко', mode: 'foot' | 'bicycle' = 'foot', publisher = owner) {
+  const created = await trip(publisher);
   if (linkedPoi) {
-    expect((await send('PUT', `/trips/${created.trip_id}/pois/${linkedPoi}`, owner)).status).toBe(204);
+    expect((await send('PUT', `/trips/${created.trip_id}/pois/${linkedPoi}`, publisher)).status).toBe(204);
   }
-  const draft = await json<Draft>(await send('PATCH', `/trips/${created.trip_id}`, owner, {
+  const draft = await json<Draft>(await send('PATCH', `/trips/${created.trip_id}`, publisher, {
     trip_revision_id: created.trip_revision_id,
     visibility: 'public',
     title: title ?? `Томь ${created.trip_id}`,
@@ -104,7 +105,7 @@ async function prepareTrip(linkedPoi?: string, near = positions[0] as { lon: num
     free_capacity: 4,
   }), 200);
   const body = draftBody([near, positions[2]], [mode]);
-  const route = await json<Route>(await send('PUT', routePath(draft), owner, {
+  const route = await json<Route>(await send('PUT', routePath(draft), publisher, {
     ...body,
     points: [{ position: near, ...(linkedPoi ? { poi_id: linkedPoi } : {}) }, body.points[1]],
   }), 200);
@@ -116,20 +117,20 @@ async function prepareTrip(linkedPoi?: string, near = positions[0] as { lon: num
   };
 }
 
-async function waitForOperation(path: string, id: string) {
+async function waitForOperation(path: string, id: string, publisher = owner) {
   let terminal: Operation | undefined;
   await expect.poll(async () => {
-    terminal = await json<Operation>(await send('GET', `${path}/publication-operations/${id}`, owner), 200);
+    terminal = await json<Operation>(await send('GET', `${path}/publication-operations/${id}`, publisher), 200);
     return terminal.status;
   }, { timeout: 10_000, interval: 40 }).not.toBe('pending');
   return terminal!;
 }
 
-async function publish(path: string, body: ReturnType<typeof manifest>, key = randomUUID()) {
-  const response = await send('POST', `${path}/publish`, owner, body, { key });
+async function publish(path: string, body: ReturnType<typeof manifest>, key = randomUUID(), publisher = owner) {
+  const response = await send('POST', `${path}/publish`, publisher, body, { key });
   const pending = await json<Operation>(response, 202);
   expect(response.headers.get('location')).toBe(`/api/v1${path}/publication-operations/${pending.operation_id}`);
-  const terminal = await waitForOperation(path, pending.operation_id);
+  const terminal = await waitForOperation(path, pending.operation_id, publisher);
   expect(terminal).toMatchObject({ status: 'succeeded', publication_id: expect.any(String) });
   return terminal;
 }
@@ -1537,5 +1538,107 @@ describe('SOC-01 link invitations through the BFF', () => {
     await problem(await send('DELETE', revoke, owner), 'DELETE', revokeInvitationPath, 404, 'NOT_FOUND');
     const declared = declaredErrors('Travel invitations');
     expect([...seen].filter(item => declared.includes(item)).sort()).toEqual(declared.sort());
+  }, 30_000);
+});
+
+describe('SOC-03 trip publication feed through the BFF', () => {
+  it('paginates active publications for confirmed friends and the world', async () => {
+    const path = '/feed';
+    const publisher = await actor();
+    const friend = await actor();
+    const pending = await actor();
+    const stranger = await actor();
+    await problem(await send('GET', path + '?audience=world'), 'GET', path, 401, 'SESSION_REQUIRED');
+    await json(await send('PUT', '/me/friend-requests/with/' + friend.id, publisher), 200);
+    await json(await send('PUT', '/me/friend-requests/with/' + pending.id, publisher), 200);
+    const incoming = await json<{ items: { request_id: string }[] }>(await send('GET', '/me/friends?kind=incoming', friend), 200);
+    expect((await send('POST', '/me/friend-requests/' + incoming.items[0]!.request_id + '/accept', friend)).status).toBe(204);
+
+    const linked = await createPoi(publisher, 'global');
+    const linkedVersion = await approve(linked);
+    const first = await prepareTrip(linked.poi_id, undefined, undefined, undefined, undefined, publisher);
+    const title = 'Публикация в ленте ' + randomUUID();
+    const second = await prepareTrip(undefined, undefined, title, undefined, undefined, publisher);
+    const drafts = await json<FeedPage>(await send('GET', path + '?audience=friends', friend), 200);
+    expect(drafts.items).toHaveLength(0);
+    await publish(first.path, manifest(first.draft, first.route, [linked.poi_id]), undefined, publisher);
+    const command = manifest(second.draft, second.route);
+    const key = randomUUID();
+    const secondPublication = await publish(second.path, command, key, publisher);
+    const replay = await json<Operation>(await send('POST', second.path + '/publish', publisher, command, { key }), 200);
+    expect(replay.operation_id).toBe(secondPublication.operation_id);
+
+    const firstPageResponse = await send('GET', path + '?audience=friends&limit=1', friend);
+    expect(firstPageResponse.headers.get('cache-control')).toBe('private, no-store');
+    expect(firstPageResponse.headers.get('vary')).toBe('Cookie');
+    const firstPage = await json<FeedPage>(firstPageResponse, 200);
+    expect(firstPage).toMatchObject({
+      viewer_id: friend.id,
+      items: [{
+        id: second.draft.trip_id,
+        organizer: { id: publisher.id },
+        trip: { trip_id: second.draft.trip_id, publication_id: secondPublication.publication_id, title },
+        published_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
+      }],
+      next_cursor: expect.any(String),
+    });
+    const next = '&cursor=' + firstPage.next_cursor;
+    const secondPage = await json<FeedPage>(await send('GET', path + '?audience=friends&limit=1' + next, friend), 200);
+    expect(secondPage).toMatchObject({ items: [{ trip: { trip_id: first.draft.trip_id } }], next_cursor: null });
+    const own = await json<FeedPage>(await send('GET', path + '?audience=friends', publisher), 200);
+    expect(own.items.map(item => item.trip.trip_id)).toEqual([second.draft.trip_id, first.draft.trip_id]);
+    await problem(await send('GET', path + '?audience=world' + next, friend), 'GET', path, 400, 'INVALID_REQUEST');
+    await problem(await send('GET', path + '?audience=friends' + next, stranger), 'GET', path, 400, 'INVALID_REQUEST');
+    await problem(await send('GET', path + '?audience=friends&limit=51', friend), 'GET', path, 400, 'INVALID_REQUEST');
+    for (const observer of [pending, stranger]) {
+      const restricted = await json<FeedPage>(await send('GET', path + '?audience=friends', observer), 200);
+      expect(restricted).toEqual({ viewer_id: observer.id, items: [], next_cursor: null });
+      const world = await json<FeedPage>(await send('GET', path + '?audience=world&limit=50', observer), 200);
+      expect(world.items.filter(item => item.organizer.id === publisher.id).map(item => item.trip.trip_id)).toEqual([second.draft.trip_id, first.draft.trip_id]);
+    }
+
+    const current = await json<Draft>(await send('GET', second.path + '/draft', publisher), 200);
+    const completedPath = second.path + '/complete';
+    const completeKey = first.draft.trip_id;
+    const completeInput = { trip_revision_id: current.trip_revision_id };
+    expect((await send('POST', completedPath, stranger, completeInput, { key: completeKey })).status).toBe(404);
+    const completed = await json<Draft>(await send('POST', completedPath, publisher, completeInput, { key: completeKey }), 200);
+    expect(completed).toMatchObject({ lifecycle: 'completed' });
+    expect(await json(await send('POST', completedPath, publisher, completeInput, { key: completeKey }), 200)).toEqual(completed);
+    expect((await send('POST', completedPath, publisher, { trip_revision_id: completed.trip_revision_id })).status).toBe(422);
+    const completedFeed = await json<FeedPage>(await send('GET', path + '?audience=friends', friend), 200);
+    expect(completedFeed.items[0]).toMatchObject({ trip: { trip_id: current.trip_id, completed: true } });
+    expect(completedFeed.items[0]?.id).not.toBe(completeKey);
+    expect(completedFeed.items.find(item => item.id === completeKey)?.trip.trip_id).toBe(first.draft.trip_id);
+    expect(completedFeed.items.filter(item => item.trip.trip_id === current.trip_id)).toHaveLength(2);
+    const personalPath = second.path + '/completion';
+    expect(await json(await send('GET', personalPath, publisher), 200)).toEqual({ viewer_id: publisher.id, state: 'ready' });
+    expect((await send('GET', personalPath)).status).toBe(401);
+    expect(await json(await send('GET', personalPath, stranger), 200)).toEqual({ viewer_id: stranger.id, state: 'unavailable' });
+    expect((await send('PUT', personalPath, stranger)).status).toBe(404);
+    expect((await send('PUT', personalPath, publisher, undefined, { origin: 'https://foreign.example' })).status).toBe(403);
+    const confirmations = await Promise.all([send('PUT', personalPath, publisher), send('PUT', personalPath, publisher)]);
+    for (const confirmation of confirmations) {
+      expect(await json(confirmation, 200)).toEqual({ viewer_id: publisher.id, state: 'confirmed' });
+    }
+    expect(await json(await send('GET', personalPath, publisher), 200)).toEqual({ viewer_id: publisher.id, state: 'confirmed' });
+    const milestones = await json<{ items: { kind: string; progress?: { achievement: string } }[] }>(
+      await send('GET', path + '?audience=friends&author=' + publisher.id, friend), 200,
+    );
+    expect(milestones.items.filter(item => item.kind === 'progress')).toMatchObject([{ progress: { achievement: 'first_trip' } }]);
+    await json(await send('POST', second.path + '/unpublish', publisher, {
+      trip_revision_id: completed.trip_revision_id,
+      publication_id: secondPublication.publication_id,
+    }), 200);
+    const friends = await json<FeedPage>(await send('GET', path + '?audience=friends', friend), 200);
+    expect(friends.items.map(item => item.trip.trip_id)).toEqual([first.draft.trip_id]);
+    const world = await json<FeedPage>(await send('GET', path + '?audience=world&limit=50', stranger), 200);
+    expect(world.items.map(item => item.trip?.trip_id)).not.toContain(second.draft.trip_id);
+    await json(await send('PATCH', `/pois/${linked.poi_id}/visibility`, publisher, {
+      poi_revision_id: linkedVersion.poi_revision_id,
+      visibility: 'private',
+    }), 200);
+    const restricted = await json<FeedPage>(await send('GET', path + '?audience=friends', friend), 200);
+    expect(restricted.items).toHaveLength(0);
   }, 30_000);
 });

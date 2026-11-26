@@ -22,6 +22,9 @@ import type {
   updateTripInput,
 } from './travel-input.js';
 
+import { recordLifecycle } from './trip-lifecycle.js';
+import type { TripLifecycle } from './trip-lifecycle.js';
+
 export interface TravelEditor {
   userId: string;
   confirmSession(): Promise<void>;
@@ -44,7 +47,7 @@ interface TripSummary extends Dates {
   title: string;
 }
 
-interface TripRow extends TripSummary, TripWriteFields {}
+interface TripRow extends TripSummary, TripWriteFields { lifecycle: TripLifecycle }
 
 interface DraftDay extends DayFields {
   day_id: string;
@@ -84,7 +87,7 @@ const summaryColumns = `
 `;
 
 const draftColumns = `
-  ${summaryColumns}, t.description, t.timezone, t.free_capacity, t.difficulty, t.participation_rules
+  ${summaryColumns}, t.lifecycle, t.description, t.timezone, t.free_capacity, t.difficulty, t.participation_rules
 `;
 
 const dayColumns = `
@@ -306,6 +309,11 @@ export class TravelService {
       const next_cursor = rows.length > input.limit ? items.at(-1)?.trip_id ?? null : null;
       return { items, next_cursor };
     });
+  }
+
+  async completeTrip(editor: TravelEditor, tripId: string, key: string, expectedRevision: string) {
+    await recordLifecycle(this.database, editor, tripId, key, expectedRevision, 'completed');
+    return this.readDraft(editor.userId, tripId);
   }
 
   async draftCover(ownerId: string, tripId: string, coverId: string) {

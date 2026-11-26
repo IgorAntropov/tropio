@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -79,6 +80,27 @@ export class GeoController {
   async updateRouteObjectText(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
     const { actorId, key } = await this.access.mutation(request);
     return this.routes.updateObjectText(actorId, id(routeId), key, body);
+  }
+
+  @Get('routes/:routeId/media')
+  async readRouteMedia(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Query() query: unknown) {
+    return this.routes.readDraftMedia(await this.access.viewer(request), id(routeId), routeDraftRevisionInput(query));
+  }
+
+  @Get('routes/:routeId/media/:mediaId')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async readRouteImage(
+    @Req() request: NodeRequest, @Param('routeId') routeId: string, @Param('mediaId') mediaId: string, @Query() query: unknown,
+  ) {
+    const image = await this.routes.readDraftImage(await this.access.viewer(request), id(routeId), routeDraftRevisionInput(query), id(mediaId));
+    return new StreamableFile(image.bytes, { type: image.contentType });
+  }
+
+  @Post('routes/:routeId/media')
+  @HttpCode(201)
+  async addRouteMedia(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
+    const { actorId, key } = await this.access.mutation(request);
+    return this.routes.addObjectMedia(actorId, id(routeId), key, body);
   }
 
   @Post('routes/:routeId/restore')

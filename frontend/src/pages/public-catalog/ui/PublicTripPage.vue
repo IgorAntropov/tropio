@@ -5,6 +5,7 @@ import {
   TripEquipmentList,
   TripTimeline,
 } from '@fsd/entities/public-trip';
+import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
 import { TripFavoriteButton } from '@fsd/features/trip-favorite';
 import { TripParticipationAction } from '@fsd/features/trip-participation';
 import type {
@@ -85,6 +86,7 @@ watch(() => [props.trip?.trip_id, props.pending, props.status], focusDetails, { 
         <template #participation>
           <div v-if="trip" class="catalog-personal-actions">
             <TripParticipationAction :trip="trip" />
+            <TripCompletionAction v-if="trip.lifecycle === 'completed'" :trip-id="trip.trip_id" />
             <NuxtLink v-if="own" class="tk-button" :to="{ path: '/trips/' + trip.trip_id, hash: '#members' }">{{ t('accountTrips.manageRoster') }}</NuxtLink>
           </div>
           <UiSkeleton v-else class="catalog-participation-skeleton" />

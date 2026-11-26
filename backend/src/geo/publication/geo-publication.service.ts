@@ -5,6 +5,11 @@ import {
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
 import { GeoDatabase } from '../geo-database.js';
+import { readPrivatePoiMedia } from '../pois/poi-storage.js';
+import { readRouteImage } from '../routes/route-media-store.js';
+import type { GeoImage } from '../routes/route-media-store.js';
+import { feedMediaRows } from './feed-media-store.js';
+import type { GeoFeedMedia } from './feed-media-store.js';
 import {
   countMappedTrips,
   heldSummaries,
@@ -210,5 +215,37 @@ export class GeoPublicationService {
 
   async readSummaries(manifests: GeoManifest[]) {
     return this.snapshot(client => heldSummaries(client, manifests));
+  }
+
+  async readFeedMedia(manifest: GeoManifest): Promise<GeoFeedMedia[]> {
+    const rows = await this.snapshot(client => feedMediaRows(client, manifest));
+    return rows.map(({ id, source }) => ({ id, source }));
+  }
+
+  async readFeedImage(manifest: GeoManifest, mediaId: string): Promise<GeoImage> {
+    const image = await this.snapshot(async (client) => {
+      const [row] = await feedMediaRows(client, manifest, mediaId);
+      if (!row) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (row.source === 'poi') {
+        return row;
+      }
+      const file = await readRouteImage(client, row.route_id, row.route_version, mediaId);
+      if (!file) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return file;
+    });
+    if ('bytes' in image) {
+      return image;
+    }
+    const bytes = await readPrivatePoiMedia(image.object_key, image.content_type);
+    const [current] = await this.snapshot(client => feedMediaRows(client, manifest, mediaId));
+    if (current?.source !== 'poi' || current.poi_id !== image.poi_id
+      || current.object_key !== image.object_key || current.content_type !== image.content_type) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return { bytes, contentType: current.content_type };
   }
 }

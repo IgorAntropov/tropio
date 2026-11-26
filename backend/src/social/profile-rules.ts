@@ -52,6 +52,21 @@ const levels = [
   { code: 'expert', minimum: 100 },
 ];
 
+const levelMilestones = levels.slice(1);
+
+export const travelMilestoneCounts = [...new Set([
+  ...grades.travel.map(grade => grade.threshold),
+  ...levelMilestones.map(level => level.minimum),
+])].sort((a, b) => a - b);
+
+export function travelMilestone(completed: number) {
+  return {
+    achievement: grades.travel.find(grade => grade.threshold === completed)?.code ?? null,
+    level: levelMilestones.find(level => level.minimum === completed)?.code ?? null,
+    completed,
+  };
+}
+
 export function travelerLevel(completed: number) {
   const current = levels.findLastIndex(level => level.minimum <= completed);
   return { code: levels[current]!.code, completed, next_at: levels[current + 1]?.minimum ?? null };

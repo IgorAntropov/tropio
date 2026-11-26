@@ -53,16 +53,47 @@ interface FilterOption {
   label: string;
 }
 
+export interface FeedPosition {
+  id: string;
+  published_at: string;
+}
+
+export interface FeedCandidate extends Candidate {
+  entry_id: string;
+  published_at: string;
+  completed: boolean;
+}
+
+export interface TravelFeedQuery {
+  owners: string[] | null;
+  after?: FeedPosition | null;
+  asOf?: string;
+  includeIds?: string[];
+  excludeIds?: string[];
+  limit: number;
+}
+
 export const startingSoonSql = `(t.lifecycle = 'planned' AND COALESCE(
   tstzrange(statement_timestamp(), statement_timestamp() + interval '24 hours', '()') @>
     COALESCE(v.meeting_at, (v.snapshot->>'start_date')::date::timestamp AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC')), false))`;
 
-export const candidateQuery = (distance = '0') => `SELECT ${distance} AS distance_m, t.id AS "tripId", t.owner_user_id AS "ownerId", t.access_generation, t.lifecycle AS current_lifecycle, ${startingSoonSql} AS starting_soon, v.publication_id, v.operation_id AS "operationId",
-  v.snapshot, v.cover_id, seats.confirmed_participants, ${applicationsOpenSql} AS applications_open, ${manifestColumns('v.operation_id')}
+export const candidateQuery = (distance = '0', additionalProjection = '', additionalJoins = '') => `SELECT ${distance} AS distance_m, t.id AS "tripId", t.owner_user_id AS "ownerId", t.access_generation, t.lifecycle AS current_lifecycle, ${startingSoonSql} AS starting_soon, v.publication_id, v.operation_id AS "operationId",
+  v.snapshot, v.cover_id, seats.confirmed_participants, ${applicationsOpenSql} AS applications_open, ${manifestColumns('v.operation_id')}${additionalProjection}
   FROM travel.trip_catalog_entries c JOIN travel.trips t ON (t.id,t.publication_id) = (c.trip_id,c.publication_id)
   JOIN travel.trip_versions v ON (v.trip_id,v.publication_id) = (t.id,t.publication_id)
   ${participantCountSql}
+  ${additionalJoins}
   WHERE t.visibility = 'public' AND t.archived_at IS NULL`;
+
+const feedEvents = `CROSS JOIN LATERAL (
+  SELECT t.id, v.created_at AS published_at, false AS completed
+  UNION ALL
+  SELECT completion.id, completion.occurred_at, true FROM (
+    SELECT id, occurred_at FROM travel.trip_audit_events
+    WHERE trip_id = t.id AND action = 'trip.lifecycle.completed' AND t.lifecycle = 'completed'
+    ORDER BY occurred_at DESC, id DESC LIMIT 1
+  ) completion
+) event`;
 
 @Injectable()
 export class PublicCatalog {
@@ -175,6 +206,45 @@ export class PublicCatalog {
       );
       return rows;
     });
+  }
+
+  feedCandidates({ owners, after, asOf, includeIds, excludeIds, limit }: TravelFeedQuery) {
+    return this.database.transaction(async (client) => {
+      const projection = `, event.id AS entry_id, event.completed,
+        to_char(event.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at`;
+      const { rows } = await client.query<FeedCandidate>(
+        `${candidateQuery('0', projection, feedEvents)}
+         AND ($1::uuid[] IS NULL OR t.owner_user_id = ANY($1))
+         AND ($2::timestamptz IS NULL OR (event.published_at, event.id) < ($2::timestamptz, $3::uuid))
+         AND ($5::timestamptz IS NULL OR event.published_at <= $5)
+         AND ($6::uuid[] IS NULL OR event.id = ANY($6))
+         AND ($7::uuid[] IS NULL OR NOT event.id = ANY($7))
+         ORDER BY event.published_at DESC, event.id DESC LIMIT $4`,
+        [owners, after?.published_at ?? null, after?.id ?? null, limit, asOf ?? null, includeIds ?? null, excludeIds ?? null],
+      );
+      return rows;
+    });
+  }
+
+  feedTripPositions(includeIds: string[], asOf?: string) {
+    return this.database.transaction(async client => (await client.query<{ entry_id: string; published_at: string }>(
+      `SELECT event.id AS entry_id,
+        to_char(event.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
+       FROM travel.trip_catalog_entries c
+       JOIN travel.trips t ON (t.id,t.publication_id) = (c.trip_id,c.publication_id)
+       JOIN travel.trip_versions v ON (v.trip_id,v.publication_id) = (t.id,t.publication_id)
+       ${feedEvents}
+       WHERE t.visibility = 'public' AND t.archived_at IS NULL AND event.id = ANY($1::uuid[])
+         AND ($2::timestamptz IS NULL OR event.published_at <= $2)`,
+      [includeIds, asOf ?? null],
+    )).rows);
+  }
+
+  ratingCandidates(owners: string[], after: string | null, limit: number) {
+    return this.database.transaction(async client => (await client.query<Candidate>(
+      `${candidateQuery()} AND t.owner_user_id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR t.id > $2)
+       ORDER BY t.id LIMIT $3`, [owners, after, limit],
+    )).rows);
   }
 
   confirm(candidates: Candidate[], participantId?: string) {

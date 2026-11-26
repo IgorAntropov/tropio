@@ -37,7 +37,7 @@ export async function lockBatch(client: PoolClient, operationId: string, tripId:
   return batch;
 }
 
-const publicRevision = `r.visibility = 'global' AND r.deleted_at IS NULL AND r.moderation_status = 'approved'
+export const publicPoiRevisionSql = `r.visibility = 'global' AND r.deleted_at IS NULL AND r.moderation_status = 'approved'
   AND r.approved_position_revision_id = r.position_revision_id`;
 
 function dependenciesAllowed(visibility: string) {
@@ -103,7 +103,7 @@ export async function retainRoutes(client: PoolClient, manifest: GeoManifest) {
   const { rows } = await client.query<{ route_id: string; revision_id: string; ready: boolean; allowed: boolean }>(
     `SELECT v.route_id, v.revision_id,
        ${validTopology} AS ready,
-       ${dependenciesAllowed(publicRevision)} AS allowed
+       ${dependenciesAllowed(publicPoiRevisionSql)} AS allowed
      FROM geo.route_geometries g
      JOIN geo.route_geometry_versions v ON (v.route_id, v.version) = (g.route_id, g.head_version) AND v.sealed
      ${routeTopologyJoins}
@@ -135,7 +135,7 @@ export async function selectedPois(client: PoolClient, manifest: GeoManifest, re
     `SELECT p.id AS poi_id, r.name, jsonb_build_object('lon', public.ST_X(pos.geom), 'lat', public.ST_Y(pos.geom)) AS position
      FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
      JOIN geo.poi_position_revisions pos ON (pos.poi_id, pos.id) = (r.poi_id, r.position_revision_id)
-     WHERE p.id = ANY($1::uuid[]) AND ${publicRevision}
+     WHERE p.id = ANY($1::uuid[]) AND ${publicPoiRevisionSql}
        AND (NOT $2::boolean OR EXISTS (SELECT FROM geo.trip_pois tp WHERE (tp.trip_id, tp.poi_id) = ($3, p.id)))
      ORDER BY p.id`,
     [manifest.poiIds, requireAttachment, manifest.tripId],
@@ -167,7 +167,7 @@ export async function heldSummaries(client: PoolClient, manifests: GeoManifest[]
     [manifests.map(m => m.operationId)],
   );
   const { rows: routes } = await client.query<HeldRoute>(
-    `SELECT e.operation_id, h.route_id, v.revision_id, v.distance_m, ${dependenciesAllowed(publicRevision)} AS allowed,
+    `SELECT e.operation_id, h.route_id, v.revision_id, v.distance_m, ${dependenciesAllowed(publicPoiRevisionSql)} AS allowed,
        CASE WHEN p.geom IS NOT NULL THEN jsonb_build_object('lon', public.ST_X(p.geom), 'lat', public.ST_Y(p.geom)) END AS start
      FROM jsonb_to_recordset($1::jsonb) AS e(operation_id uuid, first_route_id uuid)
      JOIN geo.route_geometry_holds h ON h.travel_operation_id = e.operation_id
@@ -217,7 +217,7 @@ export interface OwnedRouteSummary {
 }
 
 export async function ownedRouteSummaries(client: PoolClient, userId: string, trips: OwnedRouteSet[]) {
-  const readable = `r.deleted_at IS NULL AND ((${publicRevision}) OR
+  const readable = `r.deleted_at IS NULL AND ((${publicPoiRevisionSql}) OR
     (r.visibility = 'trip' AND r.scope_trip_id = owned.trip_id AND NOT owned.archived) OR
     (r.visibility <> 'trip' AND p.author_user_id = $2))`;
   const { rows } = await client.query<OwnedRouteSummary & { trip_id: string }>(

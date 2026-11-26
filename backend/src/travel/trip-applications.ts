@@ -18,7 +18,7 @@ interface RosterEntry {
 
 export const participantCountSql = `CROSS JOIN LATERAL (
   SELECT count(*)::int AS confirmed_participants FROM travel.trip_participants p
-  WHERE p.trip_id = t.id AND p.status = 'confirmed'
+  WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> t.owner_user_id
 ) seats`;
 
 export const activeCapacitySql = `CASE WHEN v.publication_id IS NULL THEN t.free_capacity ELSE (v.snapshot->>'free_capacity')::int END`;
@@ -85,8 +85,8 @@ export class TripApplications {
            SELECT id, applicant_user_id AS user_id, 'pending' AS status, created_at AS since
            FROM travel.trip_applications WHERE trip_id = $1 AND status = 'pending'
            UNION ALL SELECT id, user_id, 'joined', joined_at
-           FROM travel.trip_participants WHERE trip_id = $1 AND status = 'confirmed'
-         ) roster ORDER BY since, id`, [tripId],
+           FROM travel.trip_participants WHERE trip_id = $1 AND status = 'confirmed' AND user_id <> $2
+         ) roster ORDER BY since, id`, [tripId, userId],
       );
       return {
         occupied_slots: state.occupied_slots,

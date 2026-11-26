@@ -110,6 +110,34 @@ export class SocialFriendships {
     return this.database.transaction(client => relationship(client, userId, otherId));
   }
 
+  states(viewerId: string, ids: string[]) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string; state: FriendshipState }>(
+        `SELECT person.id, CASE WHEN f.id IS NOT NULL THEN 'friends'
+                WHEN r.sender_id = $1 THEN 'sent' WHEN r.id IS NOT NULL THEN 'incoming' ELSE 'none' END AS state
+         FROM unnest($2::uuid[]) AS person(id)
+         LEFT JOIN social.friendships f ON (f.first_user_id, f.second_user_id) =
+           (least($1::uuid, person.id), greatest($1::uuid, person.id)) AND f.ended_at IS NULL
+         LEFT JOIN social.friend_requests r ON (r.first_user_id, r.second_user_id) =
+           (least($1::uuid, person.id), greatest($1::uuid, person.id)) AND r.resolved_at IS NULL`,
+        [viewerId, ids],
+      );
+      return new Map(rows.map(row => [row.id, row.state]));
+    });
+  }
+
+  activeFriendIds(userId: string) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ user_id: string }>(
+        `SELECT second_user_id AS user_id FROM social.friendships WHERE first_user_id = $1 AND ended_at IS NULL
+         UNION ALL
+         SELECT first_user_id AS user_id FROM social.friendships WHERE second_user_id = $1 AND ended_at IS NULL`,
+        [userId],
+      );
+      return rows.map(row => row.user_id);
+    });
+  }
+
   candidates(userId: string, kind: FriendshipList, cursor: string | undefined, limit: number) {
     return this.database.transaction(async (client) => {
       if (kind === 'friends') {

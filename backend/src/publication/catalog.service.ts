@@ -10,7 +10,11 @@ import type { PublicOrganizer } from '../identity/identity.service.js';
 import { AccountTrips } from '../travel/account-trips.js';
 import type { AccountTripFilter } from '../travel/account-trips.js';
 import { PublicCatalog } from '../travel/public-catalog.js';
-import type { Candidate } from '../travel/public-catalog.js';
+import type {
+  Candidate,
+  FeedCandidate,
+  TravelFeedQuery,
+} from '../travel/public-catalog.js';
 import type { AdmissionMode } from '../travel/travel-input.js';
 import type { TravelEditor } from '../travel/travel.service.js';
 import type { RosterAction } from '../travel/trip-applications.js';
@@ -43,6 +47,30 @@ function accountFields({ tripId, publication_id, cover_id, snapshot, confirmed_p
 
 function fields(candidate: Candidate, organizer: PublicOrganizer | null) {
   return { ...accountFields(candidate, organizer), applications_open: candidate.applications_open, admission_mode: candidate.snapshot.admission_mode ?? 'request' };
+}
+
+function feedCard(candidate: FeedCandidate, organizer: PublicOrganizer) {
+  const { title, start_date, end_date, difficulty, trip_type } = candidate.snapshot;
+  return {
+    id: candidate.entry_id,
+    kind: 'trip' as const,
+    audience: 'world' as const,
+    published_at: candidate.published_at,
+    text: '',
+    organizer,
+    trip: {
+      trip_id: candidate.tripId,
+      publication_id: candidate.publication_id,
+      title,
+      start_date,
+      end_date,
+      difficulty,
+      trip_type,
+      confirmed_participants: candidate.confirmed_participants,
+      cover_id: candidate.cover_id,
+      completed: candidate.completed,
+    },
+  };
 }
 
 function manifest({ tripId, operationId, routes, poiIds }: Candidate) {
@@ -553,5 +581,90 @@ export class CatalogService {
       after = last && candidates.length === size ? { id: last.tripId, distance: last.distance_m } : null;
     } while (after);
     return { items, next_cursor: null };
+  }
+
+  async ratableTrips(owners: string[]) {
+    const items: { ownerId: string; tripId: string }[] = [];
+    if (owners.length) {
+      let after: string | null = null;
+      do {
+        const { candidates, visible } = await this.visibleCandidates(() => this.travel.ratingCandidates(owners, after, 32));
+        items.push(...visible.map(({ candidate: { ownerId, tripId } }) => ({ ownerId, tripId })));
+        after = candidates.length === 32 ? candidates.at(-1)!.tripId : null;
+      } while (after);
+    }
+    return items;
+  }
+
+  async feedTripPositions(query: TravelFeedQuery) {
+    return await this.travel.feedTripPositions(query.includeIds ?? [], query.asOf);
+  }
+
+  async listFeedTrips(query: TravelFeedQuery) {
+    let { after } = query;
+    const items: { candidate: FeedCandidate; organizer: PublicOrganizer }[] = [];
+    const size = Math.max(16, query.limit);
+    do {
+      const { candidates, visible } = await this.visibleCandidates(() => this.travel.feedCandidates({ ...query, after, limit: size }));
+      for (const { candidate, organizer } of visible) {
+        if (organizer) {
+          items.push({ candidate, organizer });
+        }
+      }
+      const last = candidates.at(-1);
+      after = last && candidates.length === size ? { id: last.entry_id, published_at: last.published_at } : null;
+    } while (after && items.length < query.limit);
+    return items.slice(0, query.limit);
+  }
+
+  async hydrateFeedTrip(candidate: FeedCandidate, organizer: PublicOrganizer) {
+    const entry = feedCard(candidate, organizer);
+    const center = { focus_x: 50, focus_y: 50 };
+    const photos = [{
+      id: candidate.cover_id ?? candidate.entry_id,
+      url: candidate.cover_id ? `/api/v1/feed/travel-media/${candidate.entry_id}/${candidate.cover_id}` : '/default-trip-cover.webp',
+      ...center,
+    }];
+    if (candidate.completed) {
+      const media = await this.geo.readFeedMedia(manifest(candidate));
+      for (const image of media) {
+        photos.push({ id: image.id, url: `/api/v1/feed/travel-media/${candidate.entry_id}/${image.id}`, ...center });
+      }
+    }
+    return { ...entry, photos };
+  }
+
+  async confirmFeedTrips(candidates: FeedCandidate[]) {
+    if (!candidates.length) {
+      return new Set<string>();
+    }
+    const summaries = await this.geo.readSummaries(candidates.map(manifest));
+    const current = await this.travel.confirm(candidates);
+    return new Set(candidates.flatMap((candidate, index) => {
+      const active = current.get(candidate.tripId);
+      return summaries[index] && active && matches(candidate, active) && candidate.current_lifecycle === active.current_lifecycle
+        ? [candidate.entry_id]
+        : [];
+    }));
+  }
+
+  async canAccessFeedTrip(id: string) {
+    return (await this.listFeedTrips({ owners: null, includeIds: [id], limit: 1 })).length === 1;
+  }
+
+  async feedImage(id: string, mediaId: string) {
+    const [source] = await this.listFeedTrips({ owners: null, includeIds: [id], limit: 1 });
+    if (!source) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const { candidate } = source;
+    const file = candidate.cover_id === mediaId
+      ? await this.travel.cover(candidate, mediaId)
+      : candidate.completed && await this.geo.readFeedImage(manifest(candidate), mediaId);
+    const [current] = await this.listFeedTrips({ owners: null, includeIds: [id], limit: 1 });
+    if (!file || !current || !matches(candidate, current.candidate) || candidate.completed !== current.candidate.completed) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return { bytes: file.bytes, contentType: 'contentType' in file ? file.contentType : file.content_type };
   }
 }

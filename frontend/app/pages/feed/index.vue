@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { WorkspacePlaceholder } from '@fsd/shared/ui/workspace-placeholder/index';
+import { WorkspaceFeedPage } from '@fsd/pages/workspace-feed';
 
 definePageMeta({ layout: 'workspace', middleware: 'workspace' });
 
@@ -11,5 +11,5 @@ useHead(() => ({
 </script>
 
 <template>
-  <WorkspacePlaceholder illustration="feed" :label="t('workspace.feed.title')" />
+  <WorkspaceFeedPage />
 </template>

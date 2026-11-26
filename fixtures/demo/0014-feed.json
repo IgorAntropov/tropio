@@ -1,0 +1,62 @@
+{
+  "version": 14,
+  "journeys": [
+    {
+      "id": "e106fba9-619c-4d46-9555-12b104043de9",
+      "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+      "title": "Белое озеро и старые улицы Томска",
+      "description": "Прошли от Белого озера по тихим улицам Воскресенской горы.",
+      "startsInDays": -2,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 5,
+      "admissionMode": "open",
+      "lifecycle": "completed",
+      "cover": "places/lake.webp",
+      "routePhotos": [
+        { "track": 0, "asset": "places/grove.webp" },
+        { "point": 1, "asset": "places/chekhov.webp" }
+      ],
+      "stops": [
+        { "name": "Белое озеро", "lon": 84.9609, "lat": 56.4956 },
+        { "name": "Воскресенская гора", "lon": 84.9532, "lat": 56.4923 },
+        { "name": "Томская набережная", "lon": 84.9439, "lat": 56.4865 }
+      ],
+      "confirmed": ["408ebed2-9c44-557a-a019-e227cb9f0d47"]
+    }
+  ],
+  "feed": {
+    "posts": [
+      {
+        "authorId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+        "audience": "friends",
+        "text": "На Белом озере было тихо. После прогулки остались у воды и дождались, пока солнце выйдет из-за облаков.",
+        "photos": ["places/lake.webp", "places/chekhov.webp"]
+      },
+      {
+        "authorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+        "audience": "world",
+        "text": "Поймали ясное утро в горах. От стоянки дошли до смотровой тропы, а на спуске встретили первую группу туристов.",
+        "photos": ["mountains.webp", "places/grove.webp"],
+        "comments": [
+          { "authorId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10", "text": "Какие виды! Во сколько вы вышли?" },
+          { "authorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9", "text": "Около семи утра, до жары." }
+        ]
+      }
+    ],
+    "stories": [
+      {
+        "authorId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+        "audience": "world",
+        "caption": "Прогулка по Томску",
+        "photos": ["places/lake.webp", "places/chekhov.webp"]
+      },
+      {
+        "authorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+        "audience": "world",
+        "caption": "Утро в горах",
+        "photos": ["mountains.webp"]
+      }
+    ]
+  }
+}

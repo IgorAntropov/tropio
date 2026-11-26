@@ -611,11 +611,12 @@ export class IdentityService {
     }
     return this.database.transaction(async (client) => {
       const allowed = audience === 'friends' ? ['public', 'friends'] : ['public'];
-      const { rows } = await client.query<ProfileRow & { trips: boolean; achievements: boolean }>(
+      const { rows } = await client.query<ProfileRow & { trips: boolean; achievements: boolean; achievement_audience: string }>(
         `SELECT u.id, u.display_name,
                 CASE WHEN $3::boolean OR p.privacy_settings->>'bio' = ANY($2::text[]) THEN u.bio END AS bio,
                 $3 OR COALESCE(p.privacy_settings->>'trips', 'public') = ANY($2) AS trips,
                 $3 OR COALESCE(p.privacy_settings->>'achievements', 'public') = ANY($2) AS achievements,
+                COALESCE(p.privacy_settings->>'achievements', 'public') AS achievement_audience,
                 a.id AS avatar_id, a.object_key, custom.id AS custom_avatar_id
          FROM identity.users u
          LEFT JOIN identity.avatar_assets a ON a.id = u.avatar_asset_id
@@ -624,7 +625,12 @@ export class IdentityService {
          WHERE u.id = ANY($1::uuid[]) AND ${activeProfile}`,
         [ids, allowed, audience === 'owner'],
       );
-      return rows.map(row => ({ profile: profile(row), trips: row.trips, achievements: row.achievements }));
+      return rows.map(row => ({
+        profile: profile(row),
+        trips: row.trips,
+        achievements: row.achievements,
+        achievementAudience: row.achievement_audience,
+      }));
     });
   }
 
@@ -633,7 +639,7 @@ export class IdentityService {
     if (!user) {
       throw new BffProblem('NOT_FOUND');
     }
-    return user;
+    return { profile: user.profile, trips: user.trips, achievements: user.achievements };
   }
 
   async getPublicProfile(id: string) {
@@ -643,6 +649,61 @@ export class IdentityService {
   async publicOrganizers(ids: string[]): Promise<Map<string, PublicOrganizer>> {
     const users = await this.visibleProfiles(ids, 'public');
     return new Map(users.map(({ profile: { id, display_name, avatar } }) => [id, { id, display_name, avatar }]));
+  }
+
+  async achievementProfiles(ids: string[]) {
+    const users = await this.visibleProfiles(ids, 'public');
+    return new Map(users.map(({ profile: { id, display_name, avatar }, achievementAudience }) => {
+      const audience = achievementAudience === 'public' ? 'world' : achievementAudience === 'friends' ? 'friends' : 'private';
+      return [id, { organizer: { id, display_name, avatar }, audience }] as const;
+    }));
+  }
+
+  async findTravelers(viewerId: string, q: string, owners: string[] | null, cursor: string | undefined, limit: number) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<ProfileRow>(
+        `SELECT u.id, u.display_name, NULL::text AS bio, a.id AS avatar_id, a.object_key, custom.id AS custom_avatar_id
+         FROM identity.users u
+         LEFT JOIN identity.avatar_assets a ON a.id = u.avatar_asset_id
+         LEFT JOIN identity.custom_avatars custom ON custom.user_id = u.id AND custom.id::text = u.custom_avatar_object_key
+         WHERE u.id <> $1 AND ${activeProfile}
+           AND ($2::text = '' OR strpos(lower(u.display_name), lower($2)) > 0)
+           AND ($3::uuid[] IS NULL OR u.id = ANY($3))
+           AND ($4::uuid IS NULL OR (u.created_at, u.id) < (SELECT created_at, id FROM identity.users WHERE id = $4))
+         ORDER BY u.created_at DESC, u.id DESC LIMIT $5`,
+        [viewerId, q, owners, cursor ?? null, limit],
+      );
+      return rows.map((row) => {
+        const { id, display_name, avatar } = profile(row);
+        return { id, display_name, avatar };
+      });
+    });
+  }
+
+  async markSessionActive(token: string) {
+    await this.database.transaction(async (client) => {
+      await client.query(
+        `UPDATE identity.sessions s SET last_active_at = statement_timestamp()
+         FROM identity.users u WHERE u.id = s.user_id AND ${validSession}
+           AND (s.last_active_at IS NULL OR s.last_active_at < statement_timestamp() - interval '1 minute')`,
+        [tokenHash(token)],
+      );
+    });
+  }
+
+  async activeTravelers(ids: string[]) {
+    if (!ids.length) {
+      return new Set<string>();
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ user_id: string }>(
+        `SELECT DISTINCT user_id FROM identity.sessions
+         WHERE user_id = ANY($1::uuid[]) AND revoked_at IS NULL AND expires_at > statement_timestamp()
+           AND last_active_at > statement_timestamp() - interval '3 minutes'`,
+        [ids],
+      );
+      return new Set(rows.map(row => row.user_id));
+    });
   }
 
   async requestPasswordReset(email: string): Promise<void> {

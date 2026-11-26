@@ -22,6 +22,12 @@ const identityRoutes = new Set([
 ]);
 
 const editorRoutes = new Set([
+  'GET feed',
+  'GET feed/people',
+  'POST feed/posts',
+  'POST feed/media',
+  'GET feed/stories',
+  'POST feed/stories',
   'GET me/overview',
   'GET me/trips',
   'GET me/friends',
@@ -40,6 +46,20 @@ const editorRoutes = new Set([
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const editorPaths = [
+  /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
+  /^GET feed\/media\/[^/]+$/,
+  /^GET feed\/travel-media\/[^/]+\/[^/]+$/,
+  /^DELETE feed\/stories\/[^/]+$/,
+  /^PUT feed\/stories\/[^/]+\/seen$/,
+  /^POST feed\/entries\/(?:post|trip|progress)\/[^/]+\/(?:views|reports)$/,
+  /^(PUT|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/like$/,
+  /^(GET|POST) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments$/,
+  /^(PATCH|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+$/,
+  /^(PUT|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/like$/,
+  /^(GET|POST) routes\/[^/]+\/media$/,
+  /^GET routes\/[^/]+\/media\/[^/]+$/,
+  /^POST trips\/[^/]+\/complete$/,
+  /^(GET|PUT) trips\/[^/]+\/completion$/,
   /^GET me\/visiting\/[^/]+$/,
   /^(GET|PUT) me\/friend-requests\/with\/[^/]+$/,
   /^POST me\/friend-requests\/[^/]+\/[^/]+$/,
@@ -67,6 +87,7 @@ const editorPaths = [
 
 const mediaPath = /^(?:pois\/[^/]+\/media|(?:catalog\/)?trips\/[^/]+\/covers)\/[^/]+$/;
 const catalogPath = /^GET catalog\/trips(?:\/[^/]+(?:\/route-view|\/covers\/[^/]+|\/routes\/[^/]+\/(?:scheme|geometry|tracks\/[^/]+))?)?$/;
+const privateMediaPath = /^(?:feed\/(?:media\/[^/]+|travel-media\/[^/]+\/[^/]+)|routes\/[^/]+\/media\/[^/]+)$/;
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const identityCookies = ['tropio_session', 'tropio_registration'];
 const oauthCookies = ['tropio_session', 'tropio_oauth', 'tropio_oauth_registration'];
@@ -77,7 +98,10 @@ const editorCookies = ['tropio_session'];
 const localProxyAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 function bodyLimit(methodPath: string) {
-  if (methodPath === 'POST trips' || methodPath === 'PATCH me' || /^PATCH trips\/[^/]+$/.test(methodPath)) {
+  if (methodPath === 'POST feed/media') {
+    return 11 * 1024 * 1024;
+  }
+  if (/^POST routes\/[^/]+\/media$/.test(methodPath) || methodPath === 'POST trips' || methodPath === 'PATCH me' || /^PATCH trips\/[^/]+$/.test(methodPath)) {
     return 3 * 1024 * 1024;
   }
   if (routeTextCommandPath.test(methodPath)) {
@@ -163,7 +187,10 @@ export default defineEventHandler(async (event) => {
   const adminUsers = methodPath === 'GET admin/users';
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
-  const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
+  const routeMedia = /^routes\/[^/]+\/media(?:\/|$)/.test(path);
+  const feed = path === 'feed' || path.startsWith('feed/');
+  const tripCompletion = /^trips\/[^/]+\/completion$/.test(path);
+  const account = feed || routeMedia || tripCompletion || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
   if (account || draftRouteRead || adminUsers) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
@@ -187,7 +214,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const config = useRuntimeConfig(event);
-  const media = avatarImage || mediaPath.test(path);
+  const media = avatarImage || mediaPath.test(path) || privateMediaPath.test(path);
   const accept = media ? imageTypes.join(', ') : 'application/json';
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || (invitation && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];

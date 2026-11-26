@@ -11,6 +11,14 @@ import type {
   RouteObjectTarget,
   RouteObjectText,
 } from './route-input.js';
+import {
+  copyRouteMedia,
+  insertRouteMedia,
+} from './route-media-store.js';
+import type {
+  GeoImage,
+  TrackMediaTransfer,
+} from './route-media-store.js';
 
 export type Elevation = Awaited<ReturnType<GeoProviders['elevation']>>;
 
@@ -235,7 +243,7 @@ export interface SaveOperation {
   actorId: string;
   key: string;
   fingerprint: string;
-  kind: 'replace' | 'split' | 'restore' | 'text';
+  kind: 'replace' | 'split' | 'restore' | 'text' | 'media';
   details?: Record<string, unknown>;
 }
 
@@ -248,6 +256,7 @@ function completeSum(tracks: RouteTrack[], key: 'ascent_m' | 'descent_m'): numbe
 
 export async function saveSnapshot(
   client: PoolClient, routeId: string, baseVersion: string | null, snapshot: Snapshot, operation: SaveOperation,
+  media?: { version?: string; track?: TrackMediaTransfer },
 ): Promise<Revision> {
   const id = randomUUID();
   const { rows: [revision] } = await client.query<Revision>(
@@ -276,6 +285,10 @@ export async function saveSnapshot(
      FROM jsonb_populate_recordset(NULL::geo.track_surfaces, $3::jsonb)`,
     [routeId, version, JSON.stringify(snapshot.surfaces)],
   );
+  const mediaVersion = media?.version ?? baseVersion;
+  if (mediaVersion) {
+    await copyRouteMedia(client, routeId, mediaVersion, version, media?.track);
+  }
   await sealRevision(client, routeId, baseVersion, revision, operation);
   return revision;
 }
@@ -288,8 +301,8 @@ export async function hasRouteObject(client: PoolClient, routeId: string, versio
   return result.rowCount === 1;
 }
 
-export async function saveRouteObjectText(
-  client: PoolClient, routeId: string, baseVersion: string, target: RouteObjectTarget, changes: RouteObjectText, operation: SaveOperation,
+async function copyRouteObjectRevision(
+  client: PoolClient, routeId: string, baseVersion: string, target: RouteObjectTarget, changes: RouteObjectText,
 ): Promise<Revision> {
   const { rows: [revision] } = await client.query<Revision>(
     `INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status, distance_m, ascent_m, descent_m)
@@ -331,8 +344,25 @@ export async function saveRouteObjectText(
      FROM geo.track_surfaces WHERE route_id = $1 AND route_version = $2`,
     revisions,
   );
+  await copyRouteMedia(client, routeId, baseVersion, revision.version);
+  return revision;
+}
+
+export async function saveRouteObjectText(
+  client: PoolClient, routeId: string, baseVersion: string, target: RouteObjectTarget, changes: RouteObjectText, operation: SaveOperation,
+): Promise<Revision> {
+  const revision = await copyRouteObjectRevision(client, routeId, baseVersion, target, changes);
   await sealRevision(client, routeId, baseVersion, revision, operation);
   return revision;
+}
+
+export async function saveRouteObjectMedia(
+  client: PoolClient, routeId: string, baseVersion: string, target: RouteObjectTarget, image: GeoImage, operation: SaveOperation,
+) {
+  const revision = await copyRouteObjectRevision(client, routeId, baseVersion, target, {});
+  const details = { media_id: await insertRouteMedia(client, routeId, revision.version, target, image) };
+  await sealRevision(client, routeId, baseVersion, revision, { ...operation, details });
+  return { revision, details };
 }
 
 async function sealRevision(client: PoolClient, routeId: string, baseVersion: string | null, revision: Revision, operation: SaveOperation) {

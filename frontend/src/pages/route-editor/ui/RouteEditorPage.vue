@@ -95,6 +95,7 @@ const editor = useRouteEditor(() => day.value?.route_id ?? '', () => csrf.value,
 const {
   draft, mode, selection, editing, status, issue, busy, changed, readOnly, buildMode, transportMode,
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
+  photoSource, canAddPhoto, canRetryPhoto,
 } = editor;
 const viewport = useRouteDraftViewport({
   schemeVisible,
@@ -664,9 +665,11 @@ onBeforeUnmount(() => {
     :back-to="backTo"
     :build-mode="buildMode"
     :busy="busy || poiBusy || preparing"
+    :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
     :can-fit-route="canFitRoute"
     :can-redo="canRedo"
+    :can-retry-photo="canRetryPhoto"
     :can-undo="canUndo"
     :conflict="conflict"
     :day-id="dayId"
@@ -682,6 +685,7 @@ onBeforeUnmount(() => {
     :other-days="otherDays"
     :pending-object="pendingObject"
     :pending-poi="pendingPoi"
+    :photo-source="photoSource"
     :preparing-edit="preparing"
     :preview="preview"
     :read-only="!routeAvailable || readOnly"
@@ -693,6 +697,7 @@ onBeforeUnmount(() => {
     :transport-mode="transportMode"
     :viewing-local="reviewingLocal"
     @accept-preview="editWorking(editor.acceptPreview)"
+    @add-photo="editWorking(() => editor.addPhoto($event))"
     @build-change="buildMode = $event"
     @cancel-opening="viewport.cancelEdit"
     @cancel-poi="stopPoi"
@@ -711,6 +716,7 @@ onBeforeUnmount(() => {
     @redo="editWorking(editor.redo)"
     @remove-point="editWorking(() => editor.dropPoint($event))"
     @retry="editor.retry"
+    @retry-photo="editor.retry"
     @scheme-visible="schemeVisible = $event"
     @select="focus"
     @split-track="beginPositionEdit('track', $event)"

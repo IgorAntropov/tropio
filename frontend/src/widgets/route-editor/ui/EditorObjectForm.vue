@@ -5,6 +5,7 @@ import {
   ref,
   useId,
 } from 'vue';
+import type { ImageUpload } from '@fsd/shared/image-file';
 import {
   hasInvalidText,
   useFormValidation,
@@ -22,6 +23,7 @@ import type {
   EditorTransportMode,
 } from '../types';
 import EditorIssue from './EditorIssue.vue';
+import EditorObjectPhotos from './EditorObjectPhotos.vue';
 import {
   coordinateLabel,
   distanceLabel,
@@ -37,6 +39,9 @@ const props = defineProps<{
   canEdit?: boolean;
   issue?: string | null;
   signInRequired?: boolean;
+  photoSource?: { routeId: string; revisionId: string };
+  canAddPhoto?: boolean;
+  canRetryPhoto?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -46,6 +51,8 @@ const emit = defineEmits<{
   move: [id: string];
   split: [id: string];
   remove: [id: string];
+  upload: [ImageUpload];
+  retryPhoto: [];
 }>();
 
 const { t } = useEditorCopy();
@@ -63,6 +70,9 @@ const removeDescription = useId();
 const transportMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.transport_mode] : []);
 const buildMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.build_mode] : []);
 const lockedPosition = computed(() => props.object.type === 'point' && !!props.object.point.poi_id);
+const photoTarget = computed(() => props.object.type === 'point'
+  ? { type: props.object.type, id: props.object.point.point_id }
+  : { type: props.object.type, id: props.object.track.track_id });
 const transportChoices = Object.keys(transportIcons) as EditorTransportMode[];
 const transports = computed(() => transportChoices.map(value => ({
   value,
@@ -109,7 +119,8 @@ const { valid, errors, touch } = useFormValidation({
   longitude: () => editingPosition.value && longitude.value === null ? t('invalidLongitude') : undefined,
 });
 const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value
-  && !confirmingRemoval.value && (props.object.type === 'point' || (!!selectedTransport.value && !!selectedBuild.value)));
+  && !props.canRetryPhoto && !confirmingRemoval.value
+  && (props.object.type === 'point' || (!!selectedTransport.value && !!selectedBuild.value)));
 
 async function editPosition() {
   showPosition.value = true;
@@ -272,6 +283,18 @@ function submit() {
         </p>
       </template>
 
+      <EditorObjectPhotos
+        v-if="!confirmingRemoval"
+        :can-edit="canEdit"
+        :can-retry-upload="canRetryPhoto"
+        :can-upload="canAddPhoto"
+        :disabled="disabled"
+        :revision-id="photoSource?.revisionId"
+        :route-id="photoSource?.routeId"
+        :target="photoTarget"
+        @retry-upload="emit('retryPhoto')"
+        @upload="emit('upload', $event)"
+      />
       <div v-if="canEdit" class="editor-object-tools">
         <template v-if="object.type === 'point'">
           <button

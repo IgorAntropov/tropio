@@ -11,7 +11,7 @@ import { BffProblemFilter } from './http/bff-problem.js';
 import type { IdentityOptions } from './identity/identity.config.js';
 import type { TravelOptions } from './travel/travel.config.js';
 
-function jsonBodyKind(request: IncomingMessage): 'image' | 'large' | 'route-text' | 'default' | undefined {
+function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large' | 'route-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -19,7 +19,10 @@ function jsonBodyKind(request: IncomingMessage): 'image' | 'large' | 'route-text
   }
 
   const method = request.method;
-  if ((method === 'POST' && path === '/api/v1/trips')
+  if (method === 'POST' && path === '/api/v1/feed/media') {
+    return 'feed-image';
+  }
+  if ((method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/media$/.test(path)) || (method === 'POST' && path === '/api/v1/trips')
     || (method === 'PATCH' && (path === '/api/v1/me' || /^\/api\/v1\/trips\/[^/]+$/.test(path)))) {
     return 'image';
   }
@@ -62,6 +65,11 @@ export async function createApplication(
     { ...options, bodyParser: false },
   );
 
+  app.useBodyParser('json', {
+    limit: '11mb',
+    inflate: false,
+    type: request => jsonBodyKind(request) === 'feed-image',
+  });
   app.useBodyParser('json', {
     limit: '3mb',
     inflate: false,

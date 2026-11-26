@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { ProfileAchievements } from '@fsd/entities/achievement';
 import {
-  ProfileAchievements,
   ProfileTripStats,
   TravelerProfileLayout,
   TravelerRating,
@@ -18,6 +18,7 @@ import {
   accountTripsReturnPath,
   tripRosterReturnPath,
   workspaceMemberKey,
+  workspaceReturnPath,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
 import {
@@ -36,6 +37,10 @@ const route = useRoute();
 const router = useRouter();
 const fromTrips = computed(() => accountTripsReturnPath(route.query.returnTo));
 const fromRoster = computed(() => tripRosterReturnPath(route.query.returnTo));
+const fromFeed = computed(() => {
+  const path = workspaceReturnPath(route.query.returnTo);
+  return props.sessionConfirmed && path && ['/feed', '/feed/people'].includes(router.resolve(path).path) ? path : undefined;
+});
 const previousCatalog = ref<string>();
 onMounted(() => {
   const previous = router.options.history.state.back;
@@ -156,6 +161,11 @@ if (import.meta.server) {
             <UiSkeleton class="public-name-placeholder" />
           </div>
           <FriendRequestControl v-if="profile && viewer && viewer !== profile.id" :user-id="profile.id" :viewer-id="viewer" />
+          <NuxtLink
+            v-if="profile && viewer"
+            class="tk-button"
+            :to="{ path: '/feed', query: { author: profile.id, returnTo: '/organizers/' + profile.id } }"
+          >{{ t('feedPeople.blog') }}</NuxtLink>
           <p v-if="profile?.bio" class="public-profile-bio">{{ profile.bio }}</p>
           <ProfileTripStats v-if="overview?.trips || !overviewStatus" :trips="overview?.trips ?? undefined" visitor />
         </template>
@@ -173,9 +183,9 @@ if (import.meta.server) {
         <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
       </TravelerProfileLayout>
       <footer class="public-profile-footer">
-        <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? previousCatalog ?? '/catalog'">
+        <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? fromFeed ?? previousCatalog ?? '/catalog'">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
-          {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : 'catalog.title') }}
+          {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromFeed ? 'workspace.feed.title' : 'catalog.title') }}
         </UiBackLink>
       </footer>
     </article>
