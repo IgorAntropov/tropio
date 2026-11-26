@@ -10,7 +10,7 @@ const localAdmin = defineNuxtModule({
         name: 'admin',
         path: '/admin',
         file: fileURLToPath(new URL(nuxt.options.dev
-          ? './src/pages/admin/ui/AdminPage.vue'
+          ? './src/pages/admin/ui/AdminDemoPage.vue'
           : './src/pages/admin/ui/AdminAccessPage.vue', import.meta.url)),
       });
     });

@@ -19,9 +19,12 @@ import { Marked } from 'marked';
 const handbook = fileURLToPath(new URL('.', import.meta.url));
 const project = resolve(handbook, '..');
 const localDocs = join(project, '.agents', 'docs');
-const localBuild = process.argv.includes('--local');
+const deployBuild = process.argv.includes('--deploy');
+const localBuild = !deployBuild && process.argv.includes('--local');
 const includeLocal = localBuild && existsSync(localDocs);
-const output = localBuild ? join(project, '.local', 'handbook') : handbook;
+const output = deployBuild
+  ? join(project, 'frontend', 'server', 'assets', 'handbook')
+  : localBuild ? join(project, '.local', 'handbook') : handbook;
 const generated = join(output, 'generated');
 const mermaid = resolve(fileURLToPath(import.meta.resolve('mermaid')), '../..');
 const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -54,6 +57,20 @@ function renderMarkdown(text) {
     },
   });
   return marked.parse(text);
+}
+
+function deployLink(href, document, documents) {
+  const base = new URL('https://handbook.invalid/docs/');
+  const target = URL.parse(href, new URL(document, base));
+  if (!target) {
+    return false;
+  }
+  if (target.origin === base.origin) {
+    const path = target.pathname.slice(base.pathname.length);
+    return target.pathname.startsWith(base.pathname) && (path === 'index.html' || Object.hasOwn(documents, path));
+  }
+  return ['https:', 'http:', 'mailto:'].includes(target.protocol)
+    && !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname);
 }
 
 const excluded = new Set(['generated', 'node_modules']);
@@ -101,6 +118,23 @@ if (localBuild) {
     .replace('src="reader.js"', `src="${sourceDirectory}/reader.js"`)
     .replace('href="README.md"', `href="${sourceDirectory}/README.md"`);
   writeFileSync(join(output, 'index.html'), entry);
+}
+if (deployBuild) {
+  for (const [path, html] of Object.entries(documents)) {
+    documents[path] = html.replace(
+      /<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
+      (link, href, label) => deployLink(href, path, documents) ? link : label,
+    );
+  }
+  const entry = readFileSync(join(handbook, 'index.html'), 'utf8')
+    .replace('<body class="handbook">', '<body class="handbook" data-deployed>')
+    .replace(/^[ \t]*<li><a href="([^"]+)">[^\n]*<\/a><\/li>\r?\n/gm,
+      (item, href) => deployLink(href, 'index.html', documents) ? item : '')
+    .replace(/<p>Собери справочник[^\n]*<\/p>/, '<p>Если справочник не загрузился, обнови страницу.</p>');
+  const styles = readFileSync(join(handbook, 'handbook.css'), 'utf8').replace(/@font-face\s*\{[^}]*\}\s*/g, '');
+  writeFileSync(join(output, 'index.html'), entry);
+  writeFileSync(join(output, 'handbook.css'), styles);
+  copyFileSync(join(handbook, 'reader.js'), join(output, 'reader.js'));
 }
 const bundle = { documents, includeLocal };
 writeFileSync(join(generated, 'documents.js'), `globalThis.handbookBundle = ${JSON.stringify(bundle, null, 2)};\n`);

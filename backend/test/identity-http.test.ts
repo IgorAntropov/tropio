@@ -360,13 +360,12 @@ async function accountSession() {
 }
 
 describe('Owner access', () => {
-  it('supports exactly one separate account and denies ordinary sessions', async () => {
-    expect((await send('/admin/access')).status).toBe(401);
-    const ordinary = await accountSession();
-    expect((await send('/admin/access', { cookie: ordinary.cookie })).status).toBe(404);
+  const email = testEmail();
+  let ordinary: Awaited<ReturnType<typeof accountSession>>;
 
+  beforeAll(async () => {
+    ordinary = await accountSession();
     const database = new ServiceDatabase(databaseUrl, 'tropio_identity_runtime');
-    const email = testEmail();
     try {
       await expect(createOwner(database, { email: ordinary.email, password })).rejects.toThrow('existing application account');
       await createOwner(database, { email, password });
@@ -375,6 +374,11 @@ describe('Owner access', () => {
     finally {
       await database.onModuleDestroy();
     }
+  });
+
+  it('supports exactly one separate account and denies ordinary sessions', async () => {
+    expect((await send('/admin/access')).status).toBe(401);
+    expect((await send('/admin/access', { cookie: ordinary.cookie })).status).toBe(404);
 
     const response = await send('/auth/login', { method: 'POST', body: { email, password } });
     expect(response.status).toBe(200);
@@ -384,6 +388,115 @@ describe('Owner access', () => {
     const reset = await send('/auth/request-password-reset', { method: 'POST', body: { email } });
     expect(reset.status).toBe(202);
     expect(mail.some(letter => letter.email === email)).toBe(false);
+  });
+
+  it('returns only the requested page of real users to the current owner', async () => {
+    const owner = await login(email);
+    const prefix = randomUUID();
+    const created = '2026-11-01T09:00:00.000Z';
+    const database = new ServiceDatabase(databaseUrl, 'tropio_identity_runtime');
+    let records: { id: string; display_name: string; email: string | null }[];
+    try {
+      records = await database.transaction(async (client) => {
+        const { rows } = await client.query<typeof records[number]>(
+          `INSERT INTO identity.users (display_name, email_normalized, email_verified_at, status, created_at, updated_at)
+           SELECT $1 || CASE WHEN position = 1 THEN '_%' ELSE ' ' || position END,
+                  CASE WHEN position <> 2 THEN $1 || '+' || position || '@example.test' END,
+                  CASE WHEN position NOT IN (2, 3) THEN $2::timestamptz END,
+                  CASE position WHEN 1 THEN 'blocked' WHEN 28 THEN 'deleted' ELSE 'active' END,
+                  $2::timestamptz, $2::timestamptz
+           FROM generate_series(1, 28) AS position
+           RETURNING id, display_name, email_normalized AS email`,
+          [prefix, created],
+        );
+        const linked = rows.find(row => row.email === null);
+        await client.query(
+          `INSERT INTO identity.auth_identities (user_id, provider, provider_subject) VALUES ($1, 'yandex', $2)`,
+          [linked!.id, prefix],
+        );
+        return rows;
+      });
+    }
+    finally {
+      await database.onModuleDestroy();
+    }
+
+    const cookie = owner.cookie;
+    const path = '/admin/users';
+    const guest = await send(path);
+    expect(guest.status).toBe(401);
+    expect(await guest.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
+    const forbidden = await send(`${path}?page=0`, { cookie: ordinary.cookie });
+    expect(forbidden.status).toBe(404);
+    expect(await forbidden.json()).toMatchObject({ code: 'NOT_FOUND' });
+
+    const valid = records.filter(row => row.display_name !== `${prefix} 28`).map(row => row.id).sort().reverse();
+    const pageOne = await send(`${path}?q=${prefix.toUpperCase()}`, { cookie });
+    expect(pageOne.status).toBe(200);
+    expect(pageOne.headers.get('cache-control')).toBe('private, no-store');
+    const first = await pageOne.json() as { items: { id: string }[]; has_more: boolean };
+    expect(first.items.map(row => row.id)).toEqual(valid.slice(0, 25));
+    expect(first.has_more).toBe(true);
+    const pageTwo = await send(`${path}?q=${prefix}&page=2`, { cookie });
+    expect(pageTwo.status).toBe(200);
+    const second = await pageTwo.json() as typeof first;
+    expect(second.items.map(row => row.id)).toEqual(valid.slice(25));
+    expect(second.has_more).toBe(false);
+    const pageThree = await send(`${path}?q=${prefix}&page=3`, { cookie });
+    expect(await pageThree.json()).toEqual({ items: [], has_more: false });
+
+    const blocked = await send(`${path}?q=${encodeURIComponent(`${prefix}_%`)}`, { cookie });
+    expect(await blocked.json()).toEqual({
+      has_more: false,
+      items: [{
+        ...records.find(row => row.email === `${prefix}+1@example.test`),
+        status: 'blocked',
+        created_at: created,
+      }],
+    });
+    const linked = await send(`${path}?q=${prefix}%202&status=active`, { cookie });
+    expect(await linked.json()).toMatchObject({ items: expect.arrayContaining([{ ...records.find(row => row.email === null), status: 'active', created_at: created }]) });
+    const pending = await send(`${path}?q=${encodeURIComponent(`${prefix}+3@`)}&status=unverified`, { cookie });
+    expect(await pending.json()).toEqual({
+      has_more: false,
+      items: [{
+        ...records.find(row => row.email === `${prefix}+3@example.test`),
+        status: 'unverified',
+        created_at: created,
+      }],
+    });
+
+    for (const query of ['page=0', 'page=2147483648', 'page=1&page=2', 'page=1.5', 'status=archived', `q=${'x'.repeat(121)}`, 'q=%00']) {
+      const badRequest = await send(`${path}?${query}`, { cookie });
+      expect(badRequest.status, query).toBe(400);
+      expect(await badRequest.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+    }
+    const permissions = new ServiceDatabase(databaseUrl, 'tropio_identity_runtime');
+    try {
+      await permissions.transaction(client => client.query(
+        `DELETE FROM identity.user_roles WHERE user_id = $1 AND role_code = 'super_admin'`,
+        [owner.profile.id],
+      ));
+      try {
+        const removed = await send(path, { cookie });
+        expect(removed.status).toBe(404);
+        expect(await removed.json()).toMatchObject({ code: 'NOT_FOUND' });
+      }
+      finally {
+        await permissions.transaction(client => client.query(
+          `INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, 'super_admin')`,
+          [owner.profile.id],
+        ));
+      }
+    }
+    finally {
+      await permissions.onModuleDestroy();
+    }
+    const logout = await send('/auth/logout', { method: 'POST', cookie, csrf: owner.profile.csrf_token });
+    expect(logout.status).toBe(204);
+    const expired = await send(path, { cookie });
+    expect(expired.status).toBe(401);
+    expect(await expired.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
   });
 });
 

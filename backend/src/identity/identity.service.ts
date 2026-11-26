@@ -15,7 +15,11 @@ import {
   tokenHash,
 } from './identity-crypto.js';
 import { IdentityDatabase } from './identity-database.js';
-import type { ProfilePatch } from './identity-input.js';
+import { adminUsersInput } from './identity-input.js';
+import type {
+  AdminUserStatus,
+  ProfilePatch,
+} from './identity-input.js';
 import {
   passwordResetLifetimeSeconds,
   registrationLifetimeSeconds,
@@ -28,12 +32,18 @@ import type {
 } from './identity.config.js';
 
 const sessionLifetimeSeconds = 30 * 24 * 3600;
+const adminUsersPageSize = 25;
 
 type AuthFlow = 'register' | 'resend-verification' | 'verify-email' | 'login' | 'request-password-reset' | 'reset-password' | 'oauth-start' | 'oauth-callback' | 'oauth-registration';
 
 // Credential-dependent paths for email and privileged roles still require a verified address.
 const activeProfile = `u.status = 'active' AND (u.email_verified_at IS NOT NULL
   OR EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id))`;
+const validSession = `s.refresh_token_hash = $1 AND s.revoked_at IS NULL
+  AND s.expires_at > clock_timestamp() AND ${activeProfile}`;
+const ownerProfile = `u.status = 'active' AND u.password_hash IS NOT NULL AND u.email_verified_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id)
+  AND EXISTS (SELECT 1 FROM identity.user_roles r WHERE r.user_id = u.id AND r.role_code = 'super_admin')`;
 
 interface AvatarRow {
   id: string;
@@ -65,6 +75,16 @@ interface RegistrationRow {
   terms_version: string;
   accepted_at: Date;
 }
+
+interface AdminUserRow {
+  id: string;
+  display_name: string;
+  email: string | null;
+  created_at: Date;
+  status: AdminUserStatus;
+}
+
+type AdminUserAccessRow = (AdminUserRow & { allowed: true }) | { allowed: boolean | null; id: null };
 
 function avatar(row: AvatarRow): { id: string; url: string } | null {
   if (!/^avatars\/[a-zA-Z0-9][a-zA-Z0-9._-]*\.(png|webp|avif)$/.test(row.object_key)) {
@@ -108,8 +128,7 @@ async function loadSession(client: PoolClient, token: string): Promise<SessionRo
      JOIN identity.users u ON u.id = s.user_id
      LEFT JOIN identity.avatar_assets a ON a.id = u.avatar_asset_id
      LEFT JOIN identity.custom_avatars custom ON custom.user_id = u.id AND custom.id::text = u.custom_avatar_object_key
-     WHERE s.refresh_token_hash = $1 AND s.revoked_at IS NULL
-       AND s.expires_at > clock_timestamp() AND ${activeProfile}`,
+     WHERE ${validSession}`,
     [tokenHash(token)],
   );
   if (!session) {
@@ -124,10 +143,7 @@ async function lockAccount(client: PoolClient, id: string): Promise<void> {
 
 async function ownerAccess(client: PoolClient, id: string): Promise<boolean> {
   const { rowCount } = await client.query(
-    `SELECT 1 FROM identity.user_roles r JOIN identity.users u ON u.id = r.user_id
-     WHERE r.user_id = $1 AND r.role_code = 'super_admin' AND u.status = 'active'
-       AND u.password_hash IS NOT NULL AND u.email_verified_at IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id)`,
+    `SELECT 1 FROM identity.users u WHERE u.id = $1 AND ${ownerProfile}`,
     [id],
   );
   return rowCount === 1;
@@ -371,6 +387,65 @@ export class IdentityService {
     if (!authorized) {
       throw new BffProblem('NOT_FOUND');
     }
+  }
+
+  async listAdminUsers(token: string, query: unknown) {
+    const input = adminUsersInput(query);
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<AdminUserAccessRow>(
+        `WITH viewer AS (
+           SELECT ${ownerProfile} AS allowed
+           FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id
+           WHERE ${validSession}
+         )
+         SELECT access.allowed, page.*
+         FROM (SELECT (SELECT allowed FROM viewer) AS allowed) access
+         LEFT JOIN LATERAL (
+           SELECT id, display_name, email, created_at, status FROM (
+             SELECT u.id, u.display_name, u.email_normalized AS email, u.created_at,
+                    CASE WHEN u.status = 'blocked' THEN 'blocked'
+                         WHEN ${activeProfile} THEN 'active'
+                         ELSE 'unverified' END AS status
+             FROM identity.users u
+             WHERE access.allowed IS TRUE AND $2::boolean AND u.status <> 'deleted' AND ($3::text IS NULL
+               OR strpos(lower(u.display_name), lower($3)) > 0
+               OR strpos(lower(u.email_normalized), lower($3)) > 0)
+           ) matching
+           WHERE $4::text IS NULL OR status = $4
+           ORDER BY created_at DESC, id DESC
+           LIMIT $5 OFFSET $6
+         ) page ON TRUE
+         ORDER BY page.created_at DESC, page.id DESC`,
+        [
+          tokenHash(token),
+          input !== null,
+          input?.search ?? null,
+          input?.status ?? null,
+          adminUsersPageSize + 1,
+          ((input?.page ?? 1) - 1) * adminUsersPageSize,
+        ],
+      );
+      const [first] = rows;
+      if (!first || first.allowed === null) {
+        throw new BffProblem('SESSION_REQUIRED');
+      }
+      if (!first.allowed) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (!input) {
+        throw new BffProblem('INVALID_REQUEST');
+      }
+      const items = rows.slice(0, adminUsersPageSize).flatMap(row => row.id === null
+        ? []
+        : [{
+            id: row.id,
+            display_name: row.display_name,
+            email: row.email,
+            created_at: row.created_at,
+            status: row.status,
+          }]);
+      return { items, has_more: rows.length > adminUsersPageSize };
+    });
   }
 
   async optionalViewer(token: string | undefined): Promise<string | null> {

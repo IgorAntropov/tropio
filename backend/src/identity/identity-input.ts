@@ -11,12 +11,12 @@ export function uuid(value: unknown): string {
   return value;
 }
 
-function fields(value: unknown, allowed: string[]): Record<string, unknown> {
+function fields(value: unknown, allowed: string[], allowEmpty = false): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const keys = Object.keys(value);
-  if (keys.length === 0 || keys.some(key => !allowed.includes(key))) {
+  if ((!allowEmpty && keys.length === 0) || keys.some(key => !allowed.includes(key))) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return value as Record<string, unknown>;
@@ -75,6 +75,28 @@ export function tokenInput(value: unknown): string {
 export function resetInput(value: unknown) {
   const input = fields(value, ['token', 'password']);
   return { token: string(input.token, 1, 256), password: string(input.password, 12, 128) };
+}
+
+export type AdminUserStatus = 'active' | 'blocked' | 'unverified';
+
+export function adminUsersInput(value: unknown) {
+  try {
+    const { q, status, page = '1' } = fields(value, ['q', 'status', 'page'], true);
+    const search = q === undefined ? null : string(q, 0, 120).trim() || null;
+    if (status !== undefined && status !== 'active' && status !== 'blocked' && status !== 'unverified') {
+      return null;
+    }
+    if (typeof page !== 'string' || !/^[1-9][0-9]{0,9}$/.test(page) || Number(page) > 2_147_483_647) {
+      return null;
+    }
+    return { search, status: status ?? null, page: Number(page) };
+  }
+  catch (error) {
+    if (error instanceof BffProblem && error.code === 'INVALID_REQUEST') {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export interface ProfilePatch {

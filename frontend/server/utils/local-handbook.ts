@@ -7,21 +7,12 @@ import type {
   ServerResponse,
 } from 'node:http';
 import { isLoopbackHost } from '../../shared/utils/loopback-host.ts';
+import { handbookContentTypes } from './handbook-files.ts';
 
 export const localHandbookPrefix = '/_local/handbook/';
 
 const handbook = new URL('../../../docs/', import.meta.url);
 const loopbackAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-const handbookFiles = new Map([
-  ['index.html', 'text/html; charset=utf-8'],
-  ['handbook.css', 'text/css; charset=utf-8'],
-  ['reader.js', 'text/javascript; charset=utf-8'],
-  ['generated/documents.js', 'text/javascript; charset=utf-8'],
-  ['generated/mermaid.min.js', 'text/javascript; charset=utf-8'],
-  ['generated/favicon.ico', 'image/vnd.microsoft.icon'],
-  ['generated/trulala-icon.svg', 'image/svg+xml'],
-  ['generated/trulala-logo.svg', 'image/svg+xml'],
-]);
 
 export async function serveLocalHandbook(
   request: IncomingMessage & { originalUrl?: string },
@@ -29,7 +20,7 @@ export async function serveLocalHandbook(
 ) {
   const path = (request.originalUrl ?? request.url)?.split('?', 1)[0] ?? '';
   const file = path.split(localHandbookPrefix)[1] ?? '';
-  const type = handbookFiles.get(file);
+  const type = handbookContentTypes.get(file);
   const { remoteAddress } = request.socket;
   response.setHeader('cache-control', 'no-store');
   response.setHeader('x-robots-tag', 'noindex, nofollow');

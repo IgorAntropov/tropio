@@ -13,6 +13,7 @@ function startReader({ documents, includeLocal }) {
   const reader = document.querySelector('#reader');
   const article = document.querySelector('#document');
   const sourceLink = document.querySelector('#reader-source');
+  const deployed = document.body.hasAttribute('data-deployed');
   const sectionLabel = document.querySelector('#reader-section');
   const toggle = document.querySelector('.sidebar-toggle');
   if (includeLocal) {
@@ -175,8 +176,8 @@ function startReader({ documents, includeLocal }) {
     }
     document.title = title ? `${title.textContent} · Тру-ла-ла` : 'Технический справочник Тру-ла-ла';
 
-    sourceLink.hidden = !hasDocument;
-    if (hasDocument) {
+    sourceLink.hidden = deployed || !hasDocument;
+    if (!sourceLink.hidden) {
       sourceLink.href = base;
     }
     article.replaceChildren(template.content);

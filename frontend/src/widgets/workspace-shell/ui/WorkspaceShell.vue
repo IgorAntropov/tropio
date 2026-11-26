@@ -148,6 +148,7 @@ const active = computed(() => {
               :aria-label="t(entry.label)"
               class="workspace-nav-link"
               :data-active="active === entry.id"
+              :external="entry.id === 'admin'"
               :title="sidebarCollapsed ? t(entry.label) : undefined"
               :to="entry.path"
             >

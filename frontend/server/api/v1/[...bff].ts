@@ -18,6 +18,7 @@ const identityRoutes = new Set([
   'PATCH me/avatar',
   'GET avatar-assets',
   'GET admin/access',
+  'GET admin/users',
 ]);
 
 const editorRoutes = new Set([
@@ -159,16 +160,17 @@ export default defineEventHandler(async (event) => {
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
+  const adminUsers = methodPath === 'GET admin/users';
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
   const account = path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  if (account || draftRouteRead) {
+  if (account || draftRouteRead || adminUsers) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
-  if (participation || account || draftRouteRead) {
+  if (participation || account || draftRouteRead || adminUsers) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (invitation || oauth) {
+  if (invitation || oauth || adminUsers) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
@@ -227,7 +229,7 @@ export default defineEventHandler(async (event) => {
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   try {
     const url = new URL(`/api/v1/${upstreamPath}`, config.bffBaseUrl);
-    if ((!identity || oauthRedirect) && rawQuery) {
+    if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
     const response = await fetch(url, {

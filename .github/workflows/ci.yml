@@ -45,6 +45,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build the handbook for the app
+        run: |
+          npm --prefix docs ci
+          npm --prefix docs run build:deploy
+
       - name: Start PostgreSQL and ClickHouse
         run: docker compose -f compose.yaml -f infra/deploy/compose.production.yml up -d --wait --wait-timeout 180 postgres clickhouse
 

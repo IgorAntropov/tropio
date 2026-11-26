@@ -9,6 +9,7 @@ node_modules/
 .nuxt/
 .output/
 /frontend/ui-kit/dist
+/frontend/server/assets/handbook/
 dist/
 coverage/
 *.log

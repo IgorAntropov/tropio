@@ -7,6 +7,7 @@ import openapiTS, { astToString } from 'openapi-typescript';
 import ts from 'typescript';
 
 const identitySchemas = [
+  'AdminUserList',
   'IdentityProfile',
   'PublicIdentityProfile',
   'SystemAvatar',

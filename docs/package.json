@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "build:local": "node build.mjs --local"
+    "build:local": "node build.mjs --local",
+    "build:deploy": "node build.mjs --deploy"
   },
   "devDependencies": {
     "marked": "17.0.1",

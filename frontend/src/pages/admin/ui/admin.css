@@ -1530,6 +1530,58 @@ body:has(.admin-page) {
     --tk-muted: var(--muted);
   }
 
+  .admin-user-filter {
+    flex: 0 1 198px;
+    --tk-line: #becfc4;
+    --tk-surface: var(--surface);
+    --tk-muted: var(--muted);
+  }
+
+  .admin-back-link {
+    white-space: normal;
+  }
+
+  .admin-back-link svg,
+  .admin-users-table .badge::before {
+    flex: none;
+  }
+
+  .admin-users-table .badge {
+    max-inline-size: 100%;
+    white-space: normal;
+  }
+
+  .admin-section-notice {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    padding: 18px;
+  }
+
+  .admin-section-notice p {
+    margin: 0;
+  }
+
+  .admin-users-loading {
+    display: grid;
+    gap: 26px;
+    padding: 22px 16px;
+  }
+
+  .admin-users-loading .tk-skeleton {
+    inline-size: min(320px, 100%);
+  }
+
+  .admin-users-pagination {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: end;
+    margin-block-start: 14px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
   .admin-dialog-field {
     margin-top: 13px;
     --tk-line: #becfc4;
@@ -1577,6 +1629,20 @@ body:has(.admin-page) {
     .admin-search {
       flex-basis: 100%;
       max-width: unset;
+    }
+
+    .admin-user-filter {
+      flex-basis: 100%;
+    }
+
+    .admin-users-table td:nth-child(2) {
+      align-self: center;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .admin-users-pagination {
+      justify-content: space-between;
     }
   }
 }

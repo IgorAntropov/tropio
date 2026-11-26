@@ -7,6 +7,8 @@ import {
 
 type Schemas = components['schemas'];
 
+export type AdminUserList = Schemas['AdminUserList'];
+export type AdminUserStatus = Schemas['AdminUserStatus'];
 export type IdentityProfile = Schemas['IdentityProfile'];
 export type AccountOverview = Schemas['AccountOverview'];
 export type PublicProfileOverview = Schemas['PublicProfileOverview'];
@@ -128,6 +130,16 @@ export const identityApi = {
     ? browserSession.read(readMe, signal, () => new IdentityResponseError(401, 'SESSION_REQUIRED'))
     : readMe(signal),
   checkAdminAccess: (signal: AbortSignal) => call<undefined>('/admin/access', { signal }),
+  listAdminUsers({ q, status, page }: { q: string; status?: AdminUserStatus; page: number }, signal: AbortSignal) {
+    const params = new URLSearchParams({ page: String(page) });
+    if (q) {
+      params.set('q', q);
+    }
+    if (status) {
+      params.set('status', status);
+    }
+    return call<AdminUserList>(`/admin/users?${params}`, { signal });
+  },
   overview: (signal: AbortSignal) => call<AccountOverview>('/me/overview', { signal }),
   visitingProfile: (id: string, signal: AbortSignal) => call<VisitingProfile>('/me/visiting/' + encodeURIComponent(id), { signal }),
   updateProfile: (body: Schemas['UpdateIdentityProfileRequest'], csrf: string, signal: AbortSignal) =>

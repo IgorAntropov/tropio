@@ -73,6 +73,8 @@ export {
 } from './identity';
 export type {
   AccountOverview,
+  AdminUserList,
+  AdminUserStatus,
   IdentityProfile,
   PublicIdentityProfile,
   PublicProfileOverview,

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -260,6 +261,12 @@ export class IdentityController {
   @HttpCode(204)
   async adminAccess(@Req() request: NodeRequest): Promise<void> {
     await this.identity.requireOwner(requireSession(request));
+  }
+
+  @Get('admin/users')
+  @Header('Cache-Control', 'private, no-store')
+  listAdminUsers(@Req() request: NodeRequest, @Query() query: unknown) {
+    return this.identity.listAdminUsers(requireSession(request), query);
   }
 
   @Post('auth/request-password-reset')

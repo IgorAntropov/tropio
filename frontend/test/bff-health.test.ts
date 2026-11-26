@@ -23,6 +23,7 @@ let forwarded: Record<string, string | string[] | undefined> = {};
 let forwardedBody = '';
 let forwardedRouteView = '';
 let invitationForwards = 0;
+let adminUserListReads = 0;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
@@ -115,6 +116,21 @@ const upstream = createServer(async (request, response) => {
       response.writeHead(404, { 'content-type': 'application/problem+json' })
         .end(JSON.stringify({ code: 'NOT_FOUND', status: 404 }));
     }
+    return;
+  }
+  if (request.url?.startsWith('/api/v1/admin/users')) {
+    adminUserListReads++;
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    if (!request.headers.cookie) {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end('{"code":"SESSION_REQUIRED"}');
+      return;
+    }
+    if (request.headers.cookie !== `tropio_session=${ownerProof}`) {
+      response.writeHead(404, { 'content-type': 'application/problem+json' }).end('{"code":"NOT_FOUND"}');
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"has_more":false}');
     return;
   }
   if (request.url?.startsWith(invitationManagementPath) || request.url?.startsWith(invitationReadPath)) {
@@ -433,13 +449,50 @@ it('preserves OAuth browser redirects and scopes the temporary cookies', async (
 it('requires server-side owner access before serving the admin page', async () => {
   const guest = await fetch('/admin');
   expect(guest.status).toBe(404);
-  expect(await (await fetch('/admin', { headers: { cookie: `tropio_owner=${'f'.repeat(43)}` } })).text()).not.toContain('Доступ владельца подтверждён');
+  const invalid = await fetch('/admin', { headers: { cookie: `tropio_owner=${'f'.repeat(43)}` } });
+  expect(invalid.status).toBe(404);
+  const listReads = adminUserListReads;
   const owner = await fetch('/admin', { headers: { cookie: `tropio_owner=${ownerProof}` } });
   expect(owner.status).toBe(200);
   expect(owner.headers.get('x-robots-tag')).toContain('noindex');
   const html = await owner.text();
-  expect(html).toContain('Доступ владельца подтверждён');
+  expect(html).toContain('Имя или почта');
+  expect(html).toContain('href="/admin/handbook/index.html"');
+  expect(html).toContain('Документация, новая вкладка');
+  expect(html).not.toContain('Доступ владельца подтверждён');
+  expect(html).not.toContain('Демонстрационные данные');
   expect(html).not.toContain(ownerProof);
+  expect(adminUserListReads).toBe(listReads);
+});
+
+it('requires owner access for both the handbook and its document bundle', async () => {
+  for (const file of ['index.html', 'generated/documents.js']) {
+    const url = `/admin/handbook/${file}`;
+    const guest = await fetch(url);
+    expect(guest.status).toBe(404);
+    expect(guest.headers.get('cache-control')).toBe('private, no-store');
+    expect(guest.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    expect(guest.headers.get('vary')).toContain('Cookie');
+    const member = await fetch(url, { headers: { cookie: `tropio_owner=${'f'.repeat(43)}` } });
+    expect(member.status).toBe(404);
+    expect(member.headers.get('x-robots-tag')).toContain('noindex');
+  }
+});
+
+it('forwards owner user searches privately with the API session cookie', async () => {
+  const url = '/api/v1/admin/users?q=%D0%9A%D0%B8%D0%BC&status=active&page=2';
+  const response = await fetch(url, {
+    headers: { cookie: `tropio_session=${ownerProof}; tropio_owner=irrelevant; unrelated=test` },
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toContain('Cookie');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(forwardedRouteView).toBe(url);
+  expect(forwarded.cookie).toBe(`tropio_session=${ownerProof}`);
+  expect(await response.json()).toEqual({ items: [], has_more: false });
+  expect((await fetch(url)).status).toBe(401);
+  expect((await fetch(url, { headers: { cookie: 'tropio_session=member' } })).status).toBe(404);
 });
 
 it('returns the BFF health response through the Nuxt origin', async () => {

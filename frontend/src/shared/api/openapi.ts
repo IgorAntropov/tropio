@@ -1,5 +1,17 @@
 export interface components {
     schemas: {
+        AdminUserStatus: "active" | "blocked" | "unverified";
+        AdminUser: {
+            id: components["schemas"]["Uuid"];
+            display_name: string;
+            email: string | null;
+            created_at: string;
+            status: components["schemas"]["AdminUserStatus"];
+        };
+        AdminUserList: {
+            items: components["schemas"]["AdminUser"][];
+            has_more: boolean;
+        };
         IdentityProfile: {
             id: components["schemas"]["Uuid"];
             display_name: string;

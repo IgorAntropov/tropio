@@ -21,19 +21,22 @@ import AdminChart from './AdminChart.vue';
 import AdminIcon from './AdminIcon.vue';
 import AdminRecordDetail from './AdminRecordDetail.vue';
 import AdminRecords from './AdminRecords.vue';
+import AdminUsersPanel from './AdminUsersPanel.vue';
 import '@fsd/shared/ui/kit/kit.css';
 import './admin.css';
 
-definePageMeta({ layout: false });
-
+const props = defineProps<{ live?: boolean }>();
+const { t } = useI18n();
 const base = useRuntimeConfig().app.baseURL.replace(/\/+$/, '');
-const data = ref(demoData());
-const section = ref<AdminSection>('overview');
+const data = ref(props.live ? undefined : demoData());
+const initialSection = props.live ? 'people' : 'overview';
+const section = ref<AdminSection>(initialSection);
 const activeTab = ref(0);
 const menuOpen = ref(false);
 const menu = ref<HTMLButtonElement>();
 const sidebar = ref<HTMLElement>();
 const workspace = ref<HTMLElement>();
+const usersPanel = ref<InstanceType<typeof AdminUsersPanel>>();
 const query = ref('');
 const filter = ref('');
 const dictionary = ref('0');
@@ -44,9 +47,10 @@ const toast = ref('');
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let detailButton: HTMLElement | undefined;
 let narrowScreen: MediaQueryList | undefined;
-const pending = computed(() => data.value.reviews.filter(item => item.status === 'pending').length);
+const pending = computed(() => data.value?.reviews.filter(item => item.status === 'pending').length ?? 0);
 const current = computed<{ title: string; description?: string }>(() => sections[section.value]);
 const sectionTabs = computed(() => tabs[section.value]);
+const viewingUsers = computed(() => section.value === 'people' && activeTab.value === 0);
 const stats = computed(() => [
   {
     name: 'Публикации за 7 дней',
@@ -56,13 +60,13 @@ const stats = computed(() => [
   },
   {
     name: 'Требуют внимания',
-    value: data.value.tasks.filter(row => row.status === 'failed').length,
+    value: data.value?.tasks.filter(row => row.status === 'failed').length ?? 0,
     note: 'Фоновые задачи',
     section: 'system' as const,
   },
   {
     name: 'Ждут проверки',
-    value: data.value.organizations.filter(row => row.status === 'unverified').length,
+    value: data.value?.organizations.filter(row => row.status === 'unverified').length ?? 0,
     note: 'Организации',
     section: 'people' as const,
     tab: 1,
@@ -93,7 +97,7 @@ function changeSection(moveFocus = true) {
   if (selected === 'workspace') {
     return;
   }
-  const next = selected && Object.hasOwn(sections, selected) ? selected as AdminSection : 'overview';
+  const next = selected && Object.hasOwn(sections, selected) ? selected as AdminSection : initialSection;
   section.value = next;
   activeTab.value = subsection && subsection === tabPaths[next] ? 1 : 0;
   menuOpen.value = false;
@@ -151,6 +155,9 @@ function closeDetail() {
 }
 
 function recordChange(entry: Omit<AdminRecord, 'id' | 'actor' | 'date'>) {
+  if (!data.value) {
+    return;
+  }
   const clock = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' }).format(new Date());
   data.value.audit.unshift({
     ...entry,
@@ -174,10 +181,15 @@ function followLink(event: MouseEvent) {
     return;
   }
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-route]');
-  if (link?.hash === window.location.hash) {
-    event.preventDefault();
-    changeSection();
+  if (!link?.hash || (!props.live && link.hash !== window.location.hash)) {
+    return;
   }
+  event.preventDefault();
+  if (link.hash !== window.location.hash) {
+    usersPanel.value?.rememberScroll();
+    window.history.pushState(window.history.state, '', link.hash);
+  }
+  changeSection();
 }
 
 function closeMenu() {
@@ -281,15 +293,23 @@ onUnmounted(() => {
             <a
               aria-label="Документация, новая вкладка"
               class="nav-item"
-              :href="`${base}/_local/handbook/index.html`"
+              :href="`${base}/${live ? 'admin/handbook' : '_local/handbook'}/index.html`"
               rel="noopener"
               target="_blank"
             >
               <AdminIcon name="book" :size="18" /><span>Документация</span>
             </a>
+            <NuxtLink
+              v-if="live"
+              class="nav-item admin-back-link"
+              external
+              to="/feed"
+            >
+              <AdminIcon name="right" :size="18" /><span>{{ t('admin.back') }}</span>
+            </NuxtLink>
           </div>
         </nav>
-        <div class="sidebar-foot"><span class="signal" /><span>Демонстрационные данные</span></div>
+        <div v-if="data" class="sidebar-foot"><span class="signal" /><span>Демонстрационные данные</span></div>
       </aside>
       <div class="work-area" :inert="menuOpen">
         <header class="bar">
@@ -306,7 +326,7 @@ onUnmounted(() => {
           <div aria-label="Текущий раздел" class="breadcrumbs">
             <span class="root-crumb">Администрирование</span><span aria-hidden="true" class="crumb-divider">/</span><span id="crumb">{{ current.title }}</span>
           </div>
-          <div class="operator">
+          <div v-if="data" class="operator">
             <img alt="" :src="`${base}/avatars/avatar_01.png`">
             <div><strong>Мария Орлова</strong><small>Администратор</small></div>
           </div>
@@ -315,11 +335,11 @@ onUnmounted(() => {
           <div class="page-head">
             <div>
               <h1>{{ current.title }}</h1>
-              <p v-if="current.description">{{ current.description }}</p>
+              <p v-if="current.description && (!live || section === 'people')">{{ current.description }}</p>
             </div>
-            <time v-if="section === 'overview'" datetime="2026-11-23">Понедельник, 23 ноября</time>
+            <time v-if="data && section === 'overview'" datetime="2026-11-23">Понедельник, 23 ноября</time>
           </div>
-          <template v-if="section === 'overview'">
+          <template v-if="data && section === 'overview'">
             <section class="overview-hero">
               <div class="hero-body">
                 <strong class="hero-number">{{ pending }}</strong>
@@ -363,7 +383,7 @@ onUnmounted(() => {
               </section>
             </div>
           </template>
-          <template v-else-if="section === 'analytics'">
+          <template v-else-if="data && section === 'analytics'">
             <UiSegmented
               v-model="metric"
               class="admin-segments"
@@ -398,6 +418,7 @@ onUnmounted(() => {
               :role="sectionTabs?.length ? 'tabpanel' : undefined"
             >
               <AdminRecords
+                v-if="data"
                 v-model:dictionary="dictionary"
                 v-model:filter="filter"
                 v-model:query="query"
@@ -407,12 +428,22 @@ onUnmounted(() => {
                 :tab="activeTab"
                 @inspect="inspect"
               />
+              <template v-else>
+                <div v-show="viewingUsers">
+                  <AdminUsersPanel ref="usersPanel" :active="viewingUsers" />
+                </div>
+                <div v-if="!viewingUsers" class="panel admin-section-notice">
+                  <p>{{ t('admin.unavailableSection') }}</p>
+                  <a class="button" data-route="people" href="#people">{{ sections.people.title }}</a>
+                </div>
+              </template>
             </div>
           </template>
         </main>
       </div>
     </div>
     <AdminRecordDetail
+      v-if="data"
       :base="base"
       :record="detail"
       @change="recordChange"

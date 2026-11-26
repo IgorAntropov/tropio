@@ -2,7 +2,7 @@ import codeStyle from '../eslint/style.mjs';
 import withNuxt from './.nuxt/eslint.config.mjs';
 
 export default withNuxt(
-  { ignores: ['src/shared/api/openapi.ts'] },
+  { ignores: ['server/assets/handbook/**', 'src/shared/api/openapi.ts'] },
   codeStyle,
   { languageOptions: { parserOptions: { tsconfigRootDir: import.meta.dirname } } },
   {
