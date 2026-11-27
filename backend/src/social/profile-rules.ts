@@ -27,7 +27,11 @@ const grades = {
 
 export type Progress = Record<keyof typeof grades, number>;
 
-export const feedAchievementGrades = { friends: grades.friends, cartography: grades.cartography };
+export const feedAchievementGrades = {
+  friends: grades.friends,
+  cartography: grades.cartography,
+  organizing: grades.organizing,
+};
 
 export type FeedAchievementGroup = keyof typeof feedAchievementGrades;
 

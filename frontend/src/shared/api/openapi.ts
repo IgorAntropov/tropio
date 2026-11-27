@@ -605,6 +605,10 @@ export interface components {
                 group: "cartography";
                 achievement: "cartographer_1" | "cartographer_2" | "cartographer_3" | "cartographer_4";
                 threshold: 1 | 10 | 50 | 100;
+            } | {
+                group: "organizing";
+                achievement: "guide_1" | "guide_2" | "guide_3" | "guide_4";
+                threshold: 1 | 5 | 20 | 50;
             };
         };
         FeedEntry: {

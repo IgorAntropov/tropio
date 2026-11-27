@@ -22,6 +22,13 @@ export interface CompletionMilestone extends FeedPosition {
   source_ids: string[];
 }
 
+interface OrganizerMilestone {
+  organizer_id: string;
+  threshold: number;
+  published_at: string;
+  source_ids: string[];
+}
+
 export type AuthoredRoute = { route_id: string; trip_id: string; participant_id: string };
 
 interface TripStatistics {
@@ -147,6 +154,30 @@ export class ProfileTrips {
         'SELECT trip_id FROM travel.trip_completions WHERE participant_id = $1', [userId],
       );
       return rows.map(row => row.trip_id);
+    });
+  }
+
+  organizerMilestones(owners: string[] | null, thresholds: number[]) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<OrganizerMilestone>(
+        `WITH first_completions AS (
+           SELECT organizer_id, trip_id, min(confirmed_at) AS confirmed_at FROM travel.trip_completions
+           WHERE organizer_id <> participant_id AND ($1::uuid[] IS NULL OR organizer_id = ANY($1))
+           GROUP BY organizer_id, trip_id
+         ), ordered AS (
+           SELECT organizer_id, trip_id, confirmed_at,
+                  row_number() OVER (PARTITION BY organizer_id ORDER BY confirmed_at, trip_id)::int AS threshold
+           FROM first_completions
+         ), milestones AS (
+           SELECT organizer_id, confirmed_at, threshold,
+                  array_agg(trip_id) OVER (PARTITION BY organizer_id ORDER BY threshold ROWS UNBOUNDED PRECEDING) AS source_ids
+           FROM ordered WHERE threshold <= $3
+         )
+         SELECT organizer_id, threshold, source_ids, to_char(confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
+         FROM milestones WHERE threshold = ANY($2::int[])`,
+        [owners, thresholds, Math.max(...thresholds)],
+      );
+      return rows;
     });
   }
 

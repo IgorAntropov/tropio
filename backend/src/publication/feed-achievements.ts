@@ -54,8 +54,10 @@ export class FeedAchievements {
   ) {}
 
   async list(owners: string[] | null, privateOwner: string | null) {
-    const [friends, cartography] = await Promise.all([this.friends(owners), this.cartography(owners, privateOwner)]);
-    const candidates = [...friends, ...cartography];
+    const [friends, cartography, organizing] = await Promise.all([
+      this.friends(owners), this.cartography(owners, privateOwner), this.organizing(owners),
+    ]);
+    const candidates = [...friends, ...cartography, ...organizing];
     const indexed = new Map((await this.index.find(candidates.map(item => item.id))).map(item => [item.id, item]));
     return progressEntries(candidates.map(item => indexed.get(item.id) ?? item));
   }
@@ -72,6 +74,13 @@ export class FeedAchievements {
     const grades = new Map(feedAchievementGrades.friends.map(grade => [grade.threshold, grade.code]));
     const facts = await this.friendships.milestones(owners, [...grades.keys()]);
     return facts.map(({ participant_id, threshold, published_at }) => milestone(participant_id, published_at, grades.get(threshold)!, []));
+  }
+
+  private async organizing(owners: string[] | null) {
+    const grades = new Map(feedAchievementGrades.organizing.map(grade => [grade.threshold, grade.code]));
+    const facts = await this.trips.organizerMilestones(owners, [...grades.keys()]);
+    return facts.map(({ organizer_id, threshold, published_at, source_ids }) =>
+      milestone(organizer_id, published_at, grades.get(threshold)!, source_ids));
   }
 
   private async cartography(owners: string[] | null, privateOwner: string | null) {

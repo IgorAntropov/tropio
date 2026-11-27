@@ -7,6 +7,7 @@ import { CatalogService } from '../src/publication/catalog.service.js';
 import { FeedProgress } from '../src/publication/feed-progress.js';
 import { SocialDatabase } from '../src/social/profile-social.js';
 import { ProfileTrips } from '../src/travel/profile-trips.js';
+import { TravelDatabase } from '../src/travel/travel-database.js';
 import type {
   Actor,
   Route,
@@ -35,14 +36,13 @@ type Progress = {
   metrics: { likes: number; liked: boolean };
 };
 
-async function createCompleted(owner: Actor) {
+async function createCompleted(owner: Actor, participants: Actor[] = []) {
   const created = await trip(owner);
   const path = '/trips/' + created.trip_id;
   const draft = await json<Trip>(await send('PATCH', path, owner, {
     trip_revision_id: created.trip_revision_id,
     visibility: 'public',
-    start_date: '2026-05-01',
-    end_date: '2026-05-02',
+    admission_mode: 'open',
   }), 200);
   const route = await json<Route>(await send('PUT', routePath(draft), owner, draftBody([positions[0], positions[1]], ['foot'])), 200);
   const operation = await json<Operation>(await send('POST', path + '/publish', owner, {
@@ -55,6 +55,9 @@ async function createCompleted(owner: Actor) {
     terminal = await json<Operation>(await send('GET', path + '/publication-operations/' + operation.operation_id, owner), 200);
     return terminal.status;
   }, { timeout: 10_000, interval: 40 }).toBe('succeeded');
+  for (const participant of participants) {
+    expect(await json(await send('POST', path + '/applications', participant, { admission_mode: 'open' }), 200)).toMatchObject({ status: 'joined' });
+  }
   const current = await json<Trip>(await send('GET', path + '/draft', owner), 200);
   const completed = await json<Trip>(await send('POST', path + '/complete', owner, { trip_revision_id: current.trip_revision_id }), 200);
   return { ...completed, publication_id: terminal!.publication_id };
@@ -188,6 +191,85 @@ it('AT-22 counts trips once and keeps a milestone based on private trips out of 
   expect((await progress(owner, owner, friendsFeed)).filter(item => item.progress.group === 'cartography')).toMatchObject([
     { id: cards[0]!.id, audience: 'private' }, { id: cards[1]!.id, audience: 'private' },
   ]);
+}, 30_000);
+
+it('awards organizers once per journey after another member confirms completion and respects withdrawn sources', async () => {
+  const owner = await actor();
+  const friend = await actor();
+  const traveler = await actor();
+  const outsider = await actor();
+  expect((await send('POST', await requestFriendship(owner, friend), friend)).status).toBe(204);
+  const query = 'audience=world&limit=50&author=' + owner.id;
+  const cards = async (viewer: Actor) => (await progress(viewer, owner, query)).filter(item => item.progress.group === 'organizing');
+  const confirm = (journey: Trip, member: Actor) => send('PUT', '/trips/' + journey.trip_id + '/completion', member);
+
+  const first = await createCompleted(owner, [friend, traveler]);
+  expect((await confirm(first, owner)).status).toBe(200);
+  expect((await confirm(first, outsider)).status).toBe(404);
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({ progress: 0, earned: [] });
+  expect(await cards(outsider)).toEqual([]);
+
+  const replies = await Promise.all([confirm(first, friend), confirm(first, traveler), confirm(first, friend)]);
+  expect(replies.map(reply => reply.status)).toEqual([200, 200, 200]);
+  const [firstCard] = await cards(outsider);
+  expect(firstCard).toMatchObject({
+    audience: 'world',
+    progress: { achievement: 'guide_1', threshold: 1 },
+    photos: [],
+    text: '',
+  });
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({ progress: 1, earned: [{ code: 'guide_1' }] });
+
+  const other = await Promise.all(Array.from({ length: 4 }, () => createCompleted(owner, [friend])));
+  const remaining = await Promise.all([...other.map(item => confirm(item, friend)), confirm(other[3]!, friend)]);
+  expect(remaining.map(reply => reply.status)).toEqual([200, 200, 200, 200, 200]);
+  const earned = await cards(outsider);
+  expect(earned).toMatchObject([
+    { audience: 'world', progress: { achievement: 'guide_2', threshold: 5 } },
+    { id: firstCard!.id, audience: 'world', progress: { achievement: 'guide_1', threshold: 1 } },
+  ]);
+  expect(JSON.stringify(earned)).not.toContain(friend.id);
+  expect(JSON.stringify(earned)).not.toContain(other[0]!.trip_id);
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({ progress: 5, earned: [{ code: 'guide_1' }, { code: 'guide_2' }] });
+
+  const withdrawn = other[0]!;
+  await json(await send('POST', '/trips/' + withdrawn.trip_id + '/unpublish', owner, {
+    trip_revision_id: withdrawn.trip_revision_id,
+    publication_id: withdrawn.publication_id,
+  }), 200);
+  expect(await cards(outsider)).toMatchObject([{ id: firstCard!.id }]);
+  expect(await cards(friend)).toMatchObject([{ id: firstCard!.id }]);
+  expect(await cards(owner)).toMatchObject([{ id: earned[0]!.id, audience: 'private' }, { id: firstCard!.id, audience: 'world' }]);
+  const endpoint = '/feed/entries/progress/' + earned[0]!.id;
+  expect((await send('PUT', endpoint + '/like', outsider)).status).toBe(404);
+  expect((await send('GET', endpoint + '/comments', friend)).status).toBe(404);
+  expect((await send('GET', endpoint + '/comments', owner)).status).toBe(200);
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({ progress: 5, earned: [{ code: 'guide_1' }, { code: 'guide_2' }] });
+
+  const database = server.app.get(TravelDatabase);
+  await database.transaction(client => client.query(
+    `WITH journeys AS (
+       INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, lifecycle)
+       SELECT $1, $1, 'Завершённая поездка', 'completed' FROM generate_series(1, 46) RETURNING id
+     ), members AS (
+       INSERT INTO travel.trip_participants (trip_id, user_id)
+       SELECT id, $2 FROM journeys RETURNING id, trip_id, user_id
+     ) INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id, confirmed_at)
+       SELECT trip_id, user_id, id, $1, statement_timestamp() - row_number() OVER (ORDER BY trip_id) * interval '1 microsecond'
+       FROM members`,
+    [owner.id, traveler.id],
+  ));
+  expect(await cards(owner)).toMatchObject([
+    { audience: 'private', progress: { achievement: 'guide_4', threshold: 50 } },
+    { audience: 'private', progress: { achievement: 'guide_3', threshold: 20 } },
+    { id: earned[0]!.id, audience: 'private' },
+    { id: firstCard!.id, audience: 'world' },
+  ]);
+  expect(await cards(outsider)).toMatchObject([{ id: firstCard!.id }]);
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({
+    progress: 51,
+    earned: ['guide_1', 'guide_2', 'guide_3', 'guide_4'].map(code => ({ code })),
+  });
 }, 30_000);
 
 it('continues pagination without revealing the cursor of a milestone hidden during the request', async () => {

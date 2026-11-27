@@ -4910,6 +4910,13 @@ components:
                     group: {const: cartography}
                     achievement: {enum: [cartographer_1, cartographer_2, cartographer_3, cartographer_4]}
                     threshold: {enum: [1, 10, 50, 100]}
+                - type: object
+                  additionalProperties: false
+                  required: [group, achievement, threshold]
+                  properties:
+                    group: {const: organizing}
+                    achievement: {enum: [guide_1, guide_2, guide_3, guide_4]}
+                    threshold: {enum: [1, 5, 20, 50]}
     FeedEntry:
       type: object
       required: [id, published_at, organizer, audience, text, photos, metrics]
