@@ -89,6 +89,21 @@ export async function countMappedTrips(client: PoolClient, routes: { route_id: s
   return result!.total;
 }
 
+export async function mappedRouteDates(client: PoolClient, routeIds: string[]) {
+  const { rows } = await client.query<{ route_id: string; mapped_at: string }>(
+    `SELECT r.id AS route_id, to_char(first_valid.sealed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS mapped_at
+     FROM unnest($1::uuid[]) r(id)
+     CROSS JOIN LATERAL (
+       SELECT v.sealed_at FROM geo.route_geometry_versions v
+       ${routeTopologyJoins}
+       WHERE v.route_id = r.id AND v.sealed AND v.distance_m > 0 AND ${validTopology}
+       ORDER BY v.version LIMIT 1
+     ) first_valid`,
+    [routeIds],
+  );
+  return rows;
+}
+
 export async function retainRoutes(client: PoolClient, manifest: GeoManifest) {
   const routeIds = manifest.routes.map(route => route.route_id);
   await client.query('SELECT route_id FROM geo.route_geometries WHERE route_id = ANY($1::uuid[]) ORDER BY route_id FOR SHARE', [routeIds]);

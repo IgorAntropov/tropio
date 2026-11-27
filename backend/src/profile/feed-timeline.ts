@@ -202,6 +202,16 @@ export class FeedTimeline {
   }
 
   async list(input: Input, viewerId: string, owners: string[] | null) {
+    for (;;) {
+      const { page, continuation } = await this.page(input, viewerId, owners);
+      if (page) {
+        return page;
+      }
+      input = { ...input, ...continuation };
+    }
+  }
+
+  private async page(input: Input, viewerId: string, owners: string[] | null) {
     const asOf = input.asOf ?? clock();
     const { entries, rank } = await this.orderedEntries(input, viewerId, owners, asOf);
     const selected = entries.slice(0, input.limit);
@@ -227,7 +237,7 @@ export class FeedTimeline {
       trips.length ? this.catalog.confirmFeedTrips(trips.map(trip => trip.candidate)) : new Set<string>(),
       progressIds.length
         ? this.progress.list(viewerId, {
-            owners,
+            owners: [...new Set(selected.flatMap(entry => entry.kind === 'progress' ? [entry.item.organizer.id] : []))],
             scope: input.authorId ? 'profile' : input.audience,
             asOf,
             includeIds: progressIds,
@@ -238,7 +248,7 @@ export class FeedTimeline {
     const visiblePosts = new Map(currentPosts.map(post => [post.id, post]));
     const visibleTrips = new Map(hydrated.filter(trip => confirmedTrips.has(trip.id)).map(trip => [trip.id, trip]));
     const visibleProgress = new Map(currentProgress.map(entry => [entry.id, entry]));
-    const visible = selected.map((entry) => {
+    const confirmed = selected.map((entry) => {
       if (entry.kind === 'trip') {
         return visibleTrips.get(entry.id);
       }
@@ -252,10 +262,15 @@ export class FeedTimeline {
         return organizer ? { ...item, organizer } : undefined;
       }
     });
-    const items = visible.flatMap(item => item ? [{ ...item, metrics: metrics.get(targetKey(item)) ?? zeroMetrics }] : []);
-    return {
+    const items = confirmed.flatMap(item => item ? [{ ...item, metrics: metrics.get(targetKey(item)) ?? zeroMetrics }] : []);
+    const lastVisible = items.at(-1);
+    if (next && !lastVisible) {
+      const { id, published_at } = next;
+      return { continuation: { after: { id, published_at }, asOf, snapshot } };
+    }
+    return { page: {
       items,
-      next_cursor: next ? input.encode(next, snapshot, asOf) : null,
-    };
+      next_cursor: next && lastVisible ? input.encode(lastVisible, snapshot, asOf) : null,
+    } };
   }
 }

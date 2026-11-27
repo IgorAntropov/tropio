@@ -15,6 +15,7 @@ import {
   heldSummaries,
   lockBatch,
   manifestHash,
+  mappedRouteDates,
   ownedRouteSummaries,
   publicDays,
   retainRoutes,
@@ -57,6 +58,10 @@ export class GeoPublicationService {
 
   countMappedTrips(routes: { route_id: string; trip_id: string }[]) {
     return this.snapshot(client => countMappedTrips(client, routes));
+  }
+
+  mappedRouteDates(routeIds: string[]) {
+    return routeIds.length ? this.snapshot(client => mappedRouteDates(client, routeIds)) : Promise.resolve([]);
   }
 
   async prepare(manifest: GeoManifest) {

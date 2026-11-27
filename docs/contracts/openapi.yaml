@@ -4888,13 +4888,28 @@ components:
           properties:
             kind: {type: string, const: progress}
             progress:
-              type: object
-              additionalProperties: false
-              required: [achievement, level, completed]
-              properties:
-                achievement: {enum: [first_trip, on_the_road_1, on_the_road_2, on_the_road_3, on_the_road_4, null]}
-                level: {enum: [seeker, traveler, seasoned, pro, expert, null]}
-                completed: {type: integer, minimum: 1}
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [achievement, level, completed]
+                  properties:
+                    achievement: {enum: [first_trip, on_the_road_1, on_the_road_2, on_the_road_3, on_the_road_4, null]}
+                    level: {enum: [seeker, traveler, seasoned, pro, expert, null]}
+                    completed: {type: integer, minimum: 1}
+                - type: object
+                  additionalProperties: false
+                  required: [group, achievement, threshold]
+                  properties:
+                    group: {const: friends}
+                    achievement: {enum: [first_friend, sociable, life_of_the_party]}
+                    threshold: {enum: [1, 20, 50]}
+                - type: object
+                  additionalProperties: false
+                  required: [group, achievement, threshold]
+                  properties:
+                    group: {const: cartography}
+                    achievement: {enum: [cartographer_1, cartographer_2, cartographer_3, cartographer_4]}
+                    threshold: {enum: [1, 10, 50, 100]}
     FeedEntry:
       type: object
       required: [id, published_at, organizer, audience, text, photos, metrics]

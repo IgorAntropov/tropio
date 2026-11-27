@@ -10,7 +10,16 @@ const props = defineProps<{
 const { t, locale } = useI18n();
 
 const rows = computed(() => {
-  const { achievement, level, completed } = props.progress;
+  const progress = props.progress;
+  if ('group' in progress) {
+    return [{
+      kind: 'achievement',
+      code: progress.achievement,
+      title: t('profileOverview.grades.' + progress.achievement),
+      reason: t('profileOverview.criteria.' + progress.group, { count: new Intl.NumberFormat(locale.value).format(progress.threshold) }),
+    }];
+  }
+  const { achievement, level, completed } = progress;
   const plural = new Intl.PluralRules(locale.value).select(completed);
   const count = new Intl.NumberFormat(locale.value).format(completed);
   const trips = t('workspace.feed.progress.completed.' + plural, { count });

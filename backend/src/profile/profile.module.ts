@@ -1,6 +1,8 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { FeedAchievements } from '../publication/feed-achievements.js';
 import { FeedProgress } from '../publication/feed-progress.js';
+import { AchievementFeedIndex } from '../social/achievement-feed-index.js';
 import { FeedContent } from '../social/feed-content.js';
 import { FeedEngagement } from '../social/feed-engagement.js';
 import { FeedMediaRetention } from '../social/feed-media-retention.js';
@@ -25,7 +27,7 @@ export class ProfileModule {
       module: ProfileModule,
       imports: [identity, travel, geo, publication],
       controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController],
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: socialUrl }, SocialDatabase, ProfileSocial, SocialFriendships, FeedContent, FeedEngagement, FeedMediaRetention, FeedRankSnapshots, FeedProgress, FeedTimeline],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: socialUrl }, SocialDatabase, ProfileSocial, SocialFriendships, AchievementFeedIndex, FeedContent, FeedEngagement, FeedMediaRetention, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline],
     };
   }
 }

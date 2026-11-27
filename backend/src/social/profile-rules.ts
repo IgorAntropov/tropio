@@ -27,6 +27,12 @@ const grades = {
 
 export type Progress = Record<keyof typeof grades, number>;
 
+export const feedAchievementGrades = { friends: grades.friends, cartography: grades.cartography };
+
+export type FeedAchievementGroup = keyof typeof feedAchievementGrades;
+
+export type FeedAchievement = { group: FeedAchievementGroup; achievement: string; threshold: number };
+
 export function achievementGroups(progress: Progress, awarded: Set<string>, peakFriends: number) {
   const groups = Object.keys(grades) as (keyof typeof grades)[];
   return groups.map((group) => {

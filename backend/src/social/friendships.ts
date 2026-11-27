@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
+import { timestamp } from './feed-queries.js';
 import { SocialDatabase } from './profile-social.js';
 
 export type FriendshipList = 'friends' | 'incoming' | 'sent';
@@ -135,6 +136,30 @@ export class SocialFriendships {
         [userId],
       );
       return rows.map(row => row.user_id);
+    });
+  }
+
+  milestones(owners: string[] | null, thresholds: number[]) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ participant_id: string; threshold: number; published_at: string }>(
+        `WITH participant AS (
+           SELECT first_user_id AS id, confirmed_at, ended_at FROM social.friendships WHERE $1::uuid[] IS NULL OR first_user_id = ANY($1)
+           UNION ALL
+           SELECT second_user_id AS id, confirmed_at, ended_at FROM social.friendships WHERE $1::uuid[] IS NULL OR second_user_id = ANY($1)
+         ), changes AS (
+           SELECT f.id, event.occurred_at, sum(event.delta) AS delta FROM participant f
+           CROSS JOIN LATERAL (VALUES (f.confirmed_at, 1), (f.ended_at, -1)) event(occurred_at, delta)
+           WHERE event.occurred_at IS NOT NULL
+           GROUP BY f.id, event.occurred_at
+         ), totals AS (
+           SELECT id, occurred_at, sum(delta) OVER (PARTITION BY id ORDER BY occurred_at) AS active FROM changes
+         )
+         SELECT id AS participant_id, threshold, ${timestamp('min(occurred_at)')} AS published_at
+         FROM totals JOIN unnest($2::int[]) AS threshold ON active >= threshold
+         GROUP BY id, threshold`,
+        [owners, thresholds],
+      );
+      return rows;
     });
   }
 

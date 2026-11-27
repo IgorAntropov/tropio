@@ -24,8 +24,13 @@ import {
 } from './migrate.mjs';
 
 const contract = readFileSync(new URL('./verify.sql', import.meta.url), 'utf8');
-const migrationCount = migrationOwners.reduce((count, owner) =>
-  count + readdirSync(join(migrationDirectory, owner)).filter(name => name.endsWith('.sql')).length, 0);
+
+function countMigrations(directory) {
+  return migrationOwners.reduce((count, owner) =>
+    count + readdirSync(join(directory, owner)).filter(name => name.endsWith('.sql')).length, 0);
+}
+
+const migrationCount = countMigrations(migrationDirectory);
 
 function inTestDatabase(check) {
   const database = `tropio_migration_test_${randomBytes(8).toString('hex')}`;
@@ -137,6 +142,18 @@ SET LOCAL ROLE tropio_social_runtime;
 INSERT INTO social.friend_requests (id, sender_id, recipient_id)
 VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003');
 `);
+    for (const owner of migrationOwners) {
+      cpSync(join(migrationDirectory, owner), join(beforeCovers, owner), {
+        recursive: true,
+        filter: entry => owner !== 'social' || !entry.endsWith('.sql') || Number(basename(entry).slice(0, 4)) <= 8,
+      });
+    }
+    applyMigrations({ database, directory: beforeCovers });
+    checkHistory(sql, countMigrations(beforeCovers));
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.earned_grades (user_id, code) VALUES ('00000000-0000-4000-8000-000000000001', 'first_friend');
+`);
   }
   finally {
     rmSync(beforeCovers, { recursive: true, force: true });
@@ -179,6 +196,11 @@ BEGIN
                         AND recipient_id = '00000000-0000-4000-8000-000000000003'
                         AND resolved_at IS NULL) THEN
         RAISE EXCEPTION 'Existing friendship or request history changed during upgrade';
+    END IF;
+    IF NOT EXISTS (SELECT FROM social.earned_grades
+                   WHERE user_id = '00000000-0000-4000-8000-000000000001' AND code = 'first_friend')
+        OR to_regclass('social.achievement_feed_entries') IS NULL THEN
+        RAISE EXCEPTION 'Achievement feed migration changed existing grades or omitted the index';
     END IF;
 END;
 $fixture$;

@@ -22,6 +22,8 @@ export interface CompletionMilestone extends FeedPosition {
   source_ids: string[];
 }
 
+export type AuthoredRoute = { route_id: string; trip_id: string; participant_id: string };
+
 interface TripStatistics {
   created: number;
   planned: number;
@@ -54,6 +56,22 @@ export class ProfileTrips {
         [userId],
       );
       return { stats: stats!, routes, completions: completions! };
+    });
+  }
+
+  authoredRoutes(owners: string[] | null, privateOwner: string | null) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<AuthoredRoute>(
+        `SELECT r.id AS route_id, t.id AS trip_id, t.created_by_user_id AS participant_id
+         FROM travel.trips t JOIN travel.routes r ON r.trip_id = t.id
+         WHERE ($1::uuid[] IS NULL OR t.created_by_user_id = ANY($1))
+           AND (t.created_by_user_id = $2 OR EXISTS (
+             SELECT FROM travel.trips public_trip WHERE public_trip.created_by_user_id = t.created_by_user_id
+               AND public_trip.visibility = 'public' AND public_trip.publication_id IS NOT NULL AND public_trip.archived_at IS NULL
+           ))`,
+        [owners, privateOwner],
+      );
+      return rows;
     });
   }
 

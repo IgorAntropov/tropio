@@ -38,14 +38,17 @@ const heading = useId();
 const discussion = useId();
 const trip = computed(() => props.publication.kind === 'trip' ? props.publication.trip : undefined);
 const progress = computed(() => {
-  if (props.publication.kind === 'progress' && (props.publication.progress.achievement || props.publication.progress.level)) {
-    return props.publication.progress;
+  if (props.publication.kind === 'progress') {
+    const value = props.publication.progress;
+    if (value.achievement || ('level' in value && value.level)) {
+      return value;
+    }
   }
   return undefined;
 });
 const headings = computed(() => [
   progress.value?.achievement && heading + '-achievement',
-  progress.value?.level && heading + '-level',
+  progress.value && 'level' in progress.value && progress.value.level && heading + '-level',
 ].filter(Boolean).join(' ') || heading);
 const audiences = {
   friends: { icon: PhUsers, label: 'workspace.feed.onlyFriends' },

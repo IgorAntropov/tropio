@@ -597,6 +597,14 @@ export interface components {
                 achievement: "first_trip" | "on_the_road_1" | "on_the_road_2" | "on_the_road_3" | "on_the_road_4" | null;
                 level: "seeker" | "traveler" | "seasoned" | "pro" | "expert" | null;
                 completed: number;
+            } | {
+                group: "friends";
+                achievement: "first_friend" | "sociable" | "life_of_the_party";
+                threshold: 1 | 20 | 50;
+            } | {
+                group: "cartography";
+                achievement: "cartographer_1" | "cartographer_2" | "cartographer_3" | "cartographer_4";
+                threshold: 1 | 10 | 50 | 100;
             };
         };
         FeedEntry: {
