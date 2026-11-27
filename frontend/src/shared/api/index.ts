@@ -86,6 +86,11 @@ export {
   identityErrorMessage,
   IdentityResponseError,
 } from './identity';
+export { notificationsApi } from './notifications';
+export type {
+  NotificationItem,
+  NotificationPage,
+} from './notifications';
 export type {
   AccountOverview,
   AdminUserList,

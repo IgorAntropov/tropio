@@ -72,7 +72,7 @@ export function oauthLaunch(env: Record<string, string | undefined>, browserOrig
 }
 
 const localOrigin = 'https://tropio.invalid';
-const workspacePage = /^\/(?:feed|chats|map|profile|trips|catalog|invite)(?:\/|$)/;
+const workspacePage = /^\/(?:feed|chats|map|profile|trips|catalog|invite|notifications)(?:\/|$)/;
 
 export function oauthReturnPath(value: unknown): string {
   if (typeof value === 'string' && value.length <= 2048 && value.startsWith('/')

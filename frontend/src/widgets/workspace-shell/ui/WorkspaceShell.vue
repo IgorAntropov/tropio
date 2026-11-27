@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import {
+  NotificationBell,
+  provideNotificationCenter,
+} from '@fsd/features/notification-center';
+import {
   TripDraftDialog,
   useTripCreation,
 } from '@fsd/features/trip-draft-dialog';
@@ -17,6 +21,7 @@ const props = defineProps<{ guest?: boolean; immersive?: boolean }>();
 const route = useRoute();
 const { t } = useI18n();
 const creating = useTripCreation();
+provideNotificationCenter();
 const canAccessAdmin = ref(false);
 const sidebarStorageKey = 'tropio:sidebar-collapsed';
 const sidebarPreference = ref<boolean>();
@@ -200,6 +205,7 @@ const active = computed(() => {
             <UiIcon name="plus" />
             <span>{{ t('workspace.createTrip') }}</span>
           </button>
+          <NotificationBell />
           <WorkspaceAccount />
         </div>
       </header>

@@ -1,0 +1,374 @@
+<script setup lang="ts">
+import { TripMeeting } from '@fsd/entities/public-trip';
+import { isResourceId } from '@fsd/shared/api';
+import type { NotificationItem } from '@fsd/shared/api';
+import { UiEmptyState } from '@fsd/shared/ui/empty-state';
+import { UiIcon } from '@fsd/shared/ui/icon';
+import {
+  UiBackLink,
+  UiButton,
+  UiScrollPagination,
+  UiSegmented,
+  UiSkeleton,
+} from '@fsd/shared/ui/kit';
+import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import { useNotificationCenter } from '../model/notification-center';
+
+defineProps<{ backTo?: string }>();
+const emit = defineEmits<{ close: [] }>();
+const { t, locale } = useI18n();
+const {
+  activate, deactivate, load, markRead, count, page, items, filter, loading, initialLoading, loadingMore, readError, writeError, writing,
+} = useNotificationCenter();
+const sectionId = useId();
+const scroll = useTemplateRef<HTMLElement>('scroll');
+const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
+const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
+const tabs = computed(() => [
+  { value: 'all', label: t('notificationCenter.all') },
+  { value: 'unread', label: t('notificationCenter.unread') },
+]);
+
+onMounted(activate);
+onBeforeUnmount(deactivate);
+
+async function open(item: NotificationItem) {
+  if (isResourceId(item.trip_id) && await markRead(item)) {
+    await navigateTo('/catalog/' + item.trip_id);
+  }
+}
+</script>
+
+<template>
+  <section :aria-labelledby="sectionId" class="notifications-panel" :data-page="!!backTo">
+    <header class="notifications-header">
+      <component :is="backTo ? 'h1' : 'h2'" :id="sectionId">{{ t('notificationCenter.title') }}</component>
+      <UiBackLink
+        v-if="backTo"
+        :aria-label="t('notificationCenter.close')"
+        class="tk-button tk-icon-button notifications-page-close"
+        :to="backTo"
+      >
+        <UiIcon name="close" />
+      </UiBackLink>
+      <UiButton
+        v-else
+        :aria-label="t('notificationCenter.close')"
+        class="notifications-close"
+        icon-only
+        variant="info"
+        @click="emit('close')"
+      >
+        <UiIcon name="close" />
+      </UiButton>
+    </header>
+    <div class="notifications-controls">
+      <UiSegmented
+        v-model="filter"
+        :disabled="writing"
+        :label="t('notificationCenter.filter')"
+        :options="tabs"
+      />
+      <UiButton
+        :aria-disabled="readAllDisabled || undefined"
+        class="notifications-read-all"
+        variant="ghost"
+        @click="!readAllDisabled && markRead()"
+      >{{ t('notificationCenter.readAll') }}</UiButton>
+    </div>
+    <div
+      ref="scroll"
+      :aria-busy="loading || loadingMore || writing"
+      class="notifications-content"
+      :data-scroll-pending="initialLoading || undefined"
+      data-scroll-region="notification-center"
+    >
+      <p v-if="writeError" class="notifications-feedback" role="alert">{{ t(`notificationCenter.${writeError}`) }}</p>
+      <div v-if="initialLoading" class="notifications-skeleton" role="status">
+        <span class="tk-sr-only">{{ t('notificationCenter.loading') }}</span>
+        <div
+          v-for="row in 3"
+          :key="row"
+          aria-hidden="true"
+          class="notifications-skeleton-row"
+        >
+          <UiSkeleton />
+          <div>
+            <UiSkeleton />
+            <UiSkeleton />
+            <UiSkeleton />
+          </div>
+        </div>
+      </div>
+      <template v-else>
+        <ul v-if="items.length" class="notifications-list">
+          <li
+            v-for="item in items"
+            :key="item.id"
+            class="notifications-item"
+            :data-scroll-anchor="item.id"
+          >
+            <span class="notifications-item-icon"><UiIcon name="mapPin" /></span>
+            <div class="notifications-item-copy">
+              <strong :id="item.id + '-title'">{{ item.trip_title }}</strong>
+              <span :id="item.id + '-kind'" class="notifications-item-kind">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</span>
+              <TripMeeting :meeting="item.meeting" />
+              <time class="notifications-item-date" :datetime="item.created_at">{{ date.format(new Date(item.created_at)) }}</time>
+            </div>
+            <span v-show="!item.read_at" aria-hidden="true" class="notifications-item-unread" />
+            <span v-if="!item.read_at" :id="item.id + '-unread'" class="tk-sr-only">{{ t('notificationCenter.unreadItem') }}</span>
+            <button
+              :aria-disabled="writing || undefined"
+              :aria-labelledby="`${item.id}-title ${item.id}-kind${item.read_at ? '' : ' ' + item.id + '-unread'}`"
+              class="notifications-item-open"
+              type="button"
+              @click="open(item)"
+            />
+          </li>
+        </ul>
+        <SystemErrorState
+          v-if="readError"
+          compact
+          :status-code="503"
+          :title="t('notificationCenter.listError')"
+        >
+          <UiButton variant="primary" @click="load(!!page?.next_cursor)">{{ t('notificationCenter.retry') }}</UiButton>
+        </SystemErrorState>
+        <UiEmptyState
+          v-else-if="!items.length && (!loading || page || (filter === 'unread' && count === 0))"
+          class="notifications-empty"
+          :description="t(filter === 'unread' ? 'notificationCenter.emptyUnread' : 'notificationCenter.empty')"
+          illustration="chats"
+          role="status"
+          size="compact"
+        />
+        <UiScrollPagination
+          v-if="page?.next_cursor && !readError"
+          :cursor="page.next_cursor"
+          :loading="loadingMore"
+          :paused="loading || writing"
+          :root="scroll"
+          @more="load(true)"
+        />
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.notifications-panel {
+  display: flex;
+  flex-direction: column;
+  block-size: min(34rem, calc(100dvh - 6rem));
+  padding: var(--tk-space-4);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius-panel);
+  background: var(--tk-surface);
+  color: var(--tk-ink);
+  box-shadow: var(--tk-shadow);
+}
+
+.notifications-header,
+.notifications-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tk-space-2);
+}
+
+.notifications-header :is(h1, h2) {
+  margin: 0;
+  font-size: var(--tk-text-lg);
+  line-height: 1.2;
+}
+
+.notifications-close,
+.notifications-page-close {
+  flex: 0 0 var(--tk-target);
+  inline-size: var(--tk-target);
+  block-size: var(--tk-target);
+  color: var(--tk-accent);
+}
+
+.notifications-header .tk-icon {
+  font-size: 1.125rem;
+}
+
+.notifications-controls {
+  flex-wrap: wrap;
+  padding-block: var(--tk-space-2);
+  border-block-end: 1px solid var(--tk-line);
+}
+
+.notifications-read-all {
+  inline-size: auto;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.notifications-read-all[aria-disabled="true"] {
+  color: var(--tk-muted);
+  cursor: default;
+}
+
+.notifications-content {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.notifications-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notifications-list > li + li {
+  border-block-start: 1px solid var(--tk-line);
+}
+
+.notifications-item,
+.notifications-skeleton-row {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr) .5rem;
+  align-items: start;
+  gap: var(--tk-space-2);
+  inline-size: 100%;
+  padding: var(--tk-space-3) var(--tk-space-1);
+}
+
+.notifications-item {
+  position: relative;
+}
+
+.notifications-item-open {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: start;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.notifications-item:has(.notifications-item-open:hover:not(:disabled)) {
+  background: color-mix(in srgb, var(--tk-raised) 55%, var(--tk-surface));
+}
+
+.notifications-item-open:focus-visible {
+  outline: 2px solid var(--tk-focus);
+  outline-offset: -2px;
+}
+
+.notifications-item-icon {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: var(--tk-radius);
+  background: var(--tk-raised);
+  color: var(--tk-accent);
+  font-size: 1.25rem;
+}
+
+.notifications-item-copy {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--tk-space-1);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.notifications-item-copy strong {
+  font-size: var(--tk-text-md);
+}
+
+.notifications-item-copy .trip-meeting {
+  margin-block-start: 0;
+}
+
+.notifications-item-kind,
+.notifications-item-date,
+.notifications-empty {
+  color: var(--tk-muted);
+  font-size: var(--tk-text-sm);
+}
+
+.notifications-item-date {
+  margin-block-start: var(--tk-space-1);
+  font-size: var(--tk-text-xs);
+}
+
+.notifications-item-unread {
+  place-self: start center;
+  inline-size: .5rem;
+  aspect-ratio: 1;
+  margin-block-start: .4rem;
+  border-radius: 50%;
+  background: var(--tk-accent);
+}
+
+.notifications-empty {
+  min-block-size: 100%;
+}
+
+.notifications-feedback {
+  margin: 0;
+  padding: var(--tk-space-5) var(--tk-space-1);
+  color: var(--tk-danger);
+  font-size: var(--tk-text-sm);
+}
+
+.notifications-skeleton-row {
+  min-block-size: 6rem;
+}
+
+.notifications-skeleton-row + .notifications-skeleton-row {
+  border-block-start: 1px solid var(--tk-line);
+}
+
+.notifications-skeleton-row > .tk-skeleton {
+  aspect-ratio: 1;
+  border-radius: var(--tk-radius);
+}
+
+.notifications-skeleton-row > div:not(.tk-skeleton) {
+  display: grid;
+  gap: var(--tk-space-2);
+}
+
+.notifications-skeleton-row > div > .tk-skeleton {
+  block-size: .75rem;
+  max-inline-size: 88%;
+}
+
+.notifications-skeleton-row > div > .tk-skeleton:last-child {
+  max-inline-size: 42%;
+}
+
+.notifications-panel[data-page="true"] {
+  block-size: calc(var(--workspace-content-height, 100dvh) - 2 * var(--tk-space-3));
+  box-shadow: none;
+}
+
+@media (max-width: 767px) {
+  .notifications-panel {
+    padding: var(--tk-space-3);
+  }
+
+  .notifications-controls :deep(.tk-segment > span) {
+    padding-inline: var(--tk-space-3);
+    font-size: var(--tk-text-base);
+  }
+
+  .notifications-read-all {
+    --tk-control-padding: var(--tk-space-2);
+    --tk-control-font: var(--tk-text-base);
+  }
+}
+</style>

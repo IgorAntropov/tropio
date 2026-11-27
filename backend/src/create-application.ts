@@ -9,6 +9,7 @@ import { AppModule } from './app.module.js';
 import type { GeoOptions } from './geo/geo.config.js';
 import { BffProblemFilter } from './http/bff-problem.js';
 import type { IdentityOptions } from './identity/identity.config.js';
+import type { NotificationOptions } from './notification/notification.module.js';
 import type { TravelOptions } from './travel/travel.config.js';
 
 function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large' | 'route-text' | 'default' | undefined {
@@ -49,6 +50,7 @@ export async function createApplication(
   travel: TravelOptions = {},
   geo: GeoOptions = {},
   socialUrl?: string,
+  notification: NotificationOptions = {},
 ) {
   const adapter = new NodeAdapter();
   adapter.setOnRequestHook((request, response, done) => {
@@ -60,7 +62,7 @@ export async function createApplication(
   });
 
   const app = await NestFactory.create<NestNodeApplication>(
-    AppModule.configure(identity, travel, geo, socialUrl),
+    AppModule.configure(identity, travel, geo, socialUrl, notification),
     adapter,
     { ...options, bodyParser: false },
   );

@@ -1,0 +1,27 @@
+{
+  "version": 21,
+  "journeys": [
+    {
+      "id": "0ad35644-66ca-4b9b-ac79-c41a423a0390",
+      "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+      "title": "Утренняя прогулка вдоль Томи",
+      "description": "Встретимся утром у набережной и пройдём к Лагерному саду.",
+      "startsInDays": 2,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 8,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "confirmed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261"],
+      "stops": [
+        {
+          "name": "Набережная Томи",
+          "lon": 84.9421,
+          "lat": 56.4743,
+          "schedule": { "local_date": null, "local_time": "08:30", "timezone": "Asia/Tomsk" }
+        },
+        { "name": "Лагерный сад", "lon": 84.9507, "lat": 56.4524 }
+      ]
+    }
+  ]
+}

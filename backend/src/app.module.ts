@@ -6,6 +6,8 @@ import { GeoModule } from './geo/geo.module.js';
 import { HealthController } from './health/health.controller.js';
 import type { IdentityOptions } from './identity/identity.config.js';
 import { IdentityModule } from './identity/identity.module.js';
+import { NotificationModule } from './notification/notification.module.js';
+import type { NotificationOptions } from './notification/notification.module.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { PublicationModule } from './publication/publication.module.js';
 import { travelDatabaseUrl } from './travel/travel.config.js';
@@ -14,15 +16,19 @@ import { TravelModule } from './travel/travel.module.js';
 
 @Module({ controllers: [HealthController] })
 export class AppModule {
-  static configure(identity: IdentityOptions, travel: TravelOptions, geo: GeoOptions, socialUrl = process.env.TROPIO_SOCIAL_DATABASE_URL): DynamicModule {
+  static configure(identity: IdentityOptions, travel: TravelOptions, geo: GeoOptions, socialUrl = process.env.TROPIO_SOCIAL_DATABASE_URL, notification: NotificationOptions = {}): DynamicModule {
     const identityModule = IdentityModule.configure(identity);
     const travelModule = TravelModule.configure(travel, identityModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
     const workerEnabled = Boolean(travelDatabaseUrl(travel)) && travel.publicationWorker !== false;
     const publication = PublicationModule.configure(identityModule, travelModule, geoModule, workerEnabled);
+    const notifications = NotificationModule.configure(identityModule, travelModule, publication, {
+      databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,
+      worker: Boolean(travelDatabaseUrl(travel)) && notification.worker !== false,
+    });
     return {
       module: AppModule,
-      imports: [ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialUrl)],
+      imports: [ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialUrl), notifications],
     };
   }
 }

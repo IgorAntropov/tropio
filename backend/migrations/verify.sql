@@ -9,13 +9,14 @@ BEGIN
         RAISE EXCEPTION 'PostGIS geometry is unavailable';
     END IF;
 
-    FOREACH service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics'] LOOP
+    FOREACH service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
         runtime := format('tropio_%s_runtime', service);
         domain_table := CASE service
             WHEN 'identity' THEN 'users'
             WHEN 'travel' THEN 'trips'
             WHEN 'geo' THEN 'route_geometries'
             WHEN 'social' THEN 'organizer_ratings'
+            WHEN 'notification' THEN 'notifications'
             ELSE 'inbox'
         END;
 
@@ -28,7 +29,7 @@ BEGIN
             RAISE EXCEPTION 'Unexpected domain or migration grants for %', runtime;
         END IF;
 
-        FOREACH other_service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics'] LOOP
+        FOREACH other_service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
             IF service <> other_service AND (
                 has_schema_privilege(runtime, other_service, 'USAGE')
                 OR has_schema_privilege(format('tropio_%s_owner', service), other_service, 'USAGE')
@@ -54,7 +55,7 @@ BEGIN
         JOIN pg_namespace AS child_schema ON child_schema.oid = child.relnamespace
         JOIN pg_class AS parent ON parent.oid = constraint_row.confrelid
         WHERE constraint_row.contype = 'f'
-            AND child_schema.nspname IN ('identity', 'travel', 'geo', 'social', 'analytics')
+            AND child_schema.nspname IN ('identity', 'travel', 'geo', 'social', 'analytics', 'notification')
             AND child.relnamespace <> parent.relnamespace
     ) THEN
         RAISE EXCEPTION 'A domain foreign key crosses service schemas';
@@ -74,6 +75,13 @@ BEGIN
         OR NOT has_table_privilege('tropio_travel_runtime', 'travel.automatic_trip_schedule', 'SELECT')
     THEN
         RAISE EXCEPTION 'Invalid automatic trip lifecycle rollout privileges or configuration';
+    END IF;
+
+    IF NOT has_column_privilege('tropio_notification_runtime', 'notification.notifications', 'read_at', 'UPDATE')
+        OR has_column_privilege('tropio_notification_runtime', 'notification.notifications', 'meeting_at', 'UPDATE')
+        OR has_table_privilege('tropio_notification_runtime', 'notification.notifications', 'DELETE')
+    THEN
+        RAISE EXCEPTION 'Unexpected notification runtime grants';
     END IF;
 END;
 $contract$;

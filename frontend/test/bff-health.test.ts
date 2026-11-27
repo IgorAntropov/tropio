@@ -133,6 +133,24 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"has_more":false}');
     return;
   }
+  if (request.url?.startsWith('/api/v1/notifications')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    if (request.method === 'PATCH') {
+      response.writeHead(204).end();
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({
+          viewer_id: dayId,
+          items: [],
+          next_cursor: null,
+          unread_count: 0,
+        }));
+    }
+    return;
+  }
   if (request.url?.startsWith(invitationManagementPath) || request.url?.startsWith(invitationReadPath)) {
     invitationForwards++;
     forwarded = request.headers;
@@ -1268,6 +1286,34 @@ it.each([
     expect(forwarded[name]).toBeUndefined();
   }
   expect(forwardedBody).toBe('');
+});
+
+it('proxies notification reads and read commands without exposing adjacent routes', async () => {
+  const list = '/api/v1/notifications?unread_only=true&limit=20';
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  const read = await fetch(list, { headers });
+  expect(read.status).toBe(200);
+  expect(read.headers.get('cache-control')).toContain('private, no-store');
+  expect(read.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(read.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+  expect(await read.json()).toMatchObject({ viewer_id: dayId, unread_count: 0 });
+  expect(forwardedRouteView).toBe(list);
+  expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+  for (const path of ['/api/v1/notifications/read', `/api/v1/notifications/${invitationId}/read`]) {
+    const response = await fetch(path, {
+      method: 'PATCH',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get('cache-control')).toContain('private, no-store');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=workspace-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+    expect(forwardedBody).toBe('{}');
+  }
+  expect((await fetch('/api/v1/notifications/other')).status).toBe(404);
+  expect((await fetch('/api/v1/notifications/read', { method: 'PUT' })).status).toBe(404);
 });
 
 it('proxies invitation management and acceptance with session, origin and CSRF while keeping adjacent routes closed', async () => {

@@ -1,6 +1,7 @@
 import {
   PhArrowUUpLeft,
   PhArrowUUpRight,
+  PhBell,
   PhBicycle,
   PhCarSimple,
   PhChatCircleText,
@@ -12,6 +13,7 @@ import {
   PhGitBranch,
   PhHandPalm,
   PhMagnifyingGlass,
+  PhMapPin,
   PhMapPinPlus,
   PhMinus,
   PhNewspaper,
@@ -23,14 +25,17 @@ import {
   PhSlidersHorizontal,
   PhSuitcaseSimple,
   PhTrash,
+  PhX,
 } from '@phosphor-icons/vue';
 
 export const icons = {
   addLocation: PhMapPinPlus,
+  bell: PhBell,
   bicycle: PhBicycle,
   car: PhCarSimple,
   chat: PhChatCircleText,
   check: PhCheck,
+  close: PhX,
   compass: PhCompass,
   edit: PhPencilSimple,
   eye: PhEye,
@@ -39,6 +44,7 @@ export const icons = {
   fit: PhCornersOut,
   hand: PhHandPalm,
   minus: PhMinus,
+  mapPin: PhMapPin,
   news: PhNewspaper,
   plus: PhPlus,
   redo: PhArrowUUpRight,

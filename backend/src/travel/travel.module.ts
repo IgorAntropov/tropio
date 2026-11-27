@@ -20,6 +20,7 @@ import {
   TRIP_LIFECYCLE_WORKER_ENABLED,
   TripLifecycleWorker,
 } from './trip-lifecycle-worker.js';
+import { TripMeetingReminders } from './trip-meeting-reminders.js';
 
 @Module({})
 export class TravelModule {
@@ -42,8 +43,9 @@ export class TravelModule {
         TripApplications,
         TripInvitations,
         TripLifecycleWorker,
+        TripMeetingReminders,
       ],
-      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripInvitations],
+      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripInvitations, TripMeetingReminders],
     };
   }
 }

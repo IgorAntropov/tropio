@@ -22,7 +22,7 @@ import {
 import { applyMigrations } from './migrate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const services = ['identity', 'travel', 'geo', 'social'];
+const services = ['identity', 'travel', 'geo', 'social', 'notification'];
 
 function startLocalContainers() {
   const mailpit = process.env.TROPIO_AUTH_OUTBOX_DIR ? [] : ['--profile', 'mailpit'];
@@ -69,8 +69,9 @@ async function testService(service) {
       args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');
     }
     const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
-    return await withDatabaseRoles(database, required, true,
-      env => runPnpm(args, env));
+    return await withDatabaseRoles(database, required, true, env => runPnpm(args, service === 'notifications'
+      ? { ...env, TROPIO_NOTIFICATION_DATABASE_URL: env.TROPIO_NOTIFICATION_TEST_DATABASE_URL }
+      : env));
   }
   finally {
     composeSql(`DROP DATABASE ${database};`);
@@ -160,6 +161,7 @@ const testCommands = {
   'test': 'identity',
   'test-travel': 'travel',
   'test-trip-lifecycle': 'trip-lifecycle',
+  'test-notifications': 'notifications',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',

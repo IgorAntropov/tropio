@@ -509,6 +509,22 @@ export interface components {
             at: string;
             timezone: string;
         };
+        NotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_meeting_reminder";
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
+            meeting: components["schemas"]["TripMeeting"];
+            lead_hours: 24 | 5 | 1;
+            created_at: string;
+            read_at: string | null;
+        };
+        NotificationPage: {
+            viewer_id: components["schemas"]["Uuid"];
+            items: components["schemas"]["NotificationItem"][];
+            next_cursor: string | null;
+            unread_count: number;
+        };
         TripInvitation: {
             trip_id: components["schemas"]["Uuid"];
             title: string;
@@ -1416,6 +1432,13 @@ export interface components {
         Bbox: number[];
         Cursor: string;
         Limit: number;
+    };
+    requestBodies: {
+        EmptyJsonCommand: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
     };
 }
 export interface operations {
@@ -2719,6 +2742,82 @@ export interface operations {
             404: components["responses"]["TravelDraftNotFound"];
             409: components["responses"]["TravelApplicationUnavailable"];
             503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    listNotifications: {
+        parameters: {
+            query?: {
+                unread_only?: boolean;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    readNotification: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                notificationId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["EmptyJsonCommand"];
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["IdentityNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    readAllNotifications: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["EmptyJsonCommand"];
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            503: components["responses"]["IdentityUnavailable"];
         };
     };
     createTripDraft: {

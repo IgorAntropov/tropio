@@ -25,8 +25,8 @@ import {
 
 const contract = readFileSync(new URL('./verify.sql', import.meta.url), 'utf8');
 
-function countMigrations(directory) {
-  return migrationOwners.reduce((count, owner) =>
+function countMigrations(directory, owners = migrationOwners) {
+  return owners.reduce((count, owner) =>
     count + readdirSync(join(directory, owner)).filter(name => name.endsWith('.sql')).length, 0);
 }
 
@@ -70,7 +70,7 @@ inTestDatabase((database, sql) => {
 
 inTestDatabase((database, sql) => {
   sql('CREATE EXTENSION postgis WITH SCHEMA public;');
-  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics'].includes(owner));
+  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification'].includes(owner));
   const beforeCovers = mkdtempSync(join(tmpdir(), 'tropio-travel-upgrade-'));
   try {
     for (const owner of previousOwners) {
@@ -146,16 +146,18 @@ SET LOCAL ROLE tropio_social_runtime;
 INSERT INTO social.friend_requests (id, sender_id, recipient_id)
 VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003');
 `);
-    for (const owner of migrationOwners) {
+    const ownersBeforeNotifications = migrationOwners.filter(owner => owner !== 'notification');
+    for (const owner of ownersBeforeNotifications) {
       cpSync(join(migrationDirectory, owner), join(beforeCovers, owner), {
         recursive: true,
         filter: entry => !entry.endsWith('.sql')
-          || ((owner !== 'social' || Number(basename(entry).slice(0, 4)) <= 8)
+          || ((owner !== 'platform' || Number(basename(entry).slice(0, 4)) <= 3)
+            && (owner !== 'social' || Number(basename(entry).slice(0, 4)) <= 8)
             && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 18)),
       });
     }
-    applyMigrations({ database, directory: beforeCovers });
-    checkHistory(sql, countMigrations(beforeCovers));
+    applyMigrations({ database, directory: beforeCovers, owners: ownersBeforeNotifications });
+    checkHistory(sql, countMigrations(beforeCovers, ownersBeforeNotifications));
     sql(`
 SET LOCAL ROLE tropio_social_runtime;
 INSERT INTO social.earned_grades (user_id, code) VALUES ('00000000-0000-4000-8000-000000000001', 'first_friend');

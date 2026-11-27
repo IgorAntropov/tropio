@@ -532,7 +532,10 @@ export class CatalogService {
     return { trips, progress, visibleIds };
   }
 
-  private async visibleCandidates<T extends Candidate>(load: () => Promise<T[]>, options: { participantId?: string } = {}) {
+  private async visibleCandidates<T extends Candidate>(load: () => Promise<T[]>, options: {
+    participantId?: string;
+    participantEntry?: (candidate: T) => string;
+  } = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const candidates = await load();
       if (!candidates.length) {
@@ -544,7 +547,9 @@ export class CatalogService {
       }
       const owners = new Set(candidates.filter((_, index) => summaries[index]).map(item => item.ownerId));
       const organizers = options.participantId ? new Map<string, PublicOrganizer>() : await this.identity.publicOrganizers([...owners]);
-      const confirmed = await this.travel.confirm(candidates, options.participantId);
+      const confirmed = await this.travel.confirm(candidates, options.participantId, options.participantEntry
+        ? candidates.map(options.participantEntry)
+        : undefined);
       if (candidates.some((item) => {
         const current = confirmed.get(item.tripId);
         return current && (!matches(item, current) || item.current_lifecycle !== current.current_lifecycle);
@@ -558,6 +563,20 @@ export class CatalogService {
       return { candidates, visible };
     }
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+
+  async meetingReminderTrips(recipient: string, ids: string[]) {
+    const { visible } = await this.visibleCandidates(
+      () => this.travel.meetingReminderCandidates(recipient, ids),
+      { participantId: recipient, participantEntry: candidate => candidate.participant_entry_id },
+    );
+    return visible.map(({ candidate }) => ({
+      trip_id: candidate.tripId,
+      trip_title: candidate.snapshot.title,
+      participant_entry_id: candidate.participant_entry_id,
+      meeting_at: candidate.meeting.at,
+      meeting_timezone: candidate.meeting.timezone,
+    }));
   }
 
   async list(input: CatalogInput) {

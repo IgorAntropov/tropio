@@ -22,7 +22,8 @@ import { composeSql } from '../../backend/migrations/compose-sql.mjs';
 const database = 'tropio';
 const writer = 'trulala_analytics_writer';
 const shared = '/srv/trulala/shared';
-const owners = ['identity', 'travel', 'geo', 'social', 'analytics'];
+const existingOwners = ['identity', 'travel', 'geo', 'social', 'analytics'];
+const owners = [...existingOwners, 'notification'];
 const credentialsName = 'database-credentials.json';
 const environmentNames = ['backend.env', 'events.env', 'nuxt.env'];
 
@@ -85,7 +86,8 @@ async function readCredentials(path) {
     throw new Error('Database credentials must be a private regular file');
   }
   const credentials = JSON.parse(await readFile(path, 'utf8'));
-  if (![...owners, 'clickhouse'].every(name => typeof credentials?.[name] === 'string' && /^[0-9a-f]{64}$/u.test(credentials[name]))) {
+  const requiredOwners = Object.hasOwn(credentials ?? {}, 'notification') ? owners : existingOwners;
+  if (![...requiredOwners, 'clickhouse'].every(name => typeof credentials?.[name] === 'string' && /^[0-9a-f]{64}$/u.test(credentials[name]))) {
     throw new Error('Invalid saved database credentials');
   }
   return credentials;
@@ -93,13 +95,18 @@ async function readCredentials(path) {
 
 async function credentialsFor(directory) {
   const path = join(directory, credentialsName);
-  try {
-    return await readCredentials(path);
-  }
-  catch (error) {
+  const existing = await readCredentials(path).catch((error) => {
     if (error.code !== 'ENOENT') {
       throw error;
     }
+  });
+  if (existing) {
+    if (Object.hasOwn(existing, 'notification')) {
+      return existing;
+    }
+    const updated = { ...existing, notification: randomBytes(32).toString('hex') };
+    await writePrivateFile(directory, credentialsName, JSON.stringify(updated) + '\n', true);
+    return updated;
   }
   for (const name of environmentNames) {
     try {
@@ -200,7 +207,7 @@ export async function prepareRuntime({
   await configureKafka(config.kafkaDirectory);
   const connection = owner => databaseEnvironment(owner, credentials, config);
   const backend = {
-    ...Object.fromEntries(['identity', 'travel', 'geo', 'social'].map(connection)),
+    ...Object.fromEntries(['identity', 'travel', 'geo', 'social', 'notification'].map(connection)),
     ...config.appEnvironment,
     TROPIO_BFF_PROXY_SECRET: config.proxySecret,
   };

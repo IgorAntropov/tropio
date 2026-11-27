@@ -253,14 +253,25 @@ export class PublicCatalog {
     )).rows);
   }
 
-  confirm(candidates: Candidate[], participantId?: string) {
+  meetingReminderCandidates(recipient: string, ids: string[]) {
+    type MeetingCandidate = Candidate & { participant_entry_id: string; meeting: NonNullable<Candidate['meeting']> };
+    return this.database.transaction(async client => (await client.query<MeetingCandidate>(
+      `${candidateQuery('0', meetingProjection + ', p.id AS participant_entry_id',
+        'JOIN travel.trip_participants p ON p.trip_id = t.id AND p.user_id = $1 AND p.status = \'confirmed\'')}
+       AND t.id = ANY($2::uuid[]) AND v.meeting_at IS NOT NULL AND t.lifecycle <> 'cancelled'`,
+      [recipient, ids],
+    )).rows);
+  }
+
+  confirm(candidates: Candidate[], participantId?: string, participantEntries?: string[]) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ id: string; ownerId: string; publication_id: string; access_generation: string; current_lifecycle: Candidate['current_lifecycle'] }>(
         `SELECT id, owner_user_id AS "ownerId", publication_id, access_generation, lifecycle AS current_lifecycle FROM travel.trips t
          WHERE id = ANY($1::uuid[]) AND visibility = 'public' AND archived_at IS NULL AND publication_id IS NOT NULL
            AND ($2::uuid IS NULL OR EXISTS (SELECT FROM travel.trip_participants p
-             WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'))`,
-        [candidates.map(candidate => candidate.tripId), participantId ?? null],
+             WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'
+               AND ($3::uuid[] IS NULL OR p.id = ANY($3))))`,
+        [candidates.map(candidate => candidate.tripId), participantId ?? null, participantEntries ?? null],
       );
       return new Map(rows.map(row => [row.id, row]));
     });

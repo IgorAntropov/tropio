@@ -1,0 +1,30 @@
+import { identityRequest } from './identity';
+import type { components } from './openapi';
+
+export type NotificationItem = components['schemas']['NotificationItem'];
+export type NotificationPage = components['schemas']['NotificationPage'];
+
+export const notificationsApi = {
+  list({ unreadOnly, cursor, limit }: { unreadOnly?: boolean; cursor?: string; limit?: number }, signal: AbortSignal) {
+    const query = new URLSearchParams();
+    if (unreadOnly) {
+      query.set('unread_only', 'true');
+    }
+    if (cursor) {
+      query.set('cursor', cursor);
+    }
+    if (limit) {
+      query.set('limit', String(limit));
+    }
+    return identityRequest<NotificationPage>('/notifications' + (query.size ? '?' + query.toString() : ''), { signal });
+  },
+  read(id: string | undefined, csrf: string, signal: AbortSignal) {
+    const path = id ? '/notifications/' + encodeURIComponent(id) + '/read' : '/notifications/read';
+    return identityRequest<undefined>(path, {
+      method: 'PATCH',
+      body: {},
+      csrf,
+      signal,
+    });
+  },
+};
