@@ -1,0 +1,43 @@
+{
+  "version": 18,
+  "poiModerator": {
+    "id": "546c3b1f-be77-41b9-962a-e41fb23ecd63",
+    "email": "poi-review@travelers.trulala.test",
+    "displayName": "Модератор мест демостенда"
+  },
+  "journeys": [
+    {
+      "id": "487ae99b-9194-464b-bd75-5df3fc315188",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "Вдоль Томи и Лагерного сада",
+      "description": "Пешая прогулка от Лагерного сада к городской набережной. От смотровой площадки маршрут спускается к Томи и идёт вдоль реки до старого центра.",
+      "startsInDays": 9,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "stops": [
+        { "name": "Лагерный сад", "lon": 84.948, "lat": 56.448 },
+        { "name": "Берег у университета", "lon": 84.939, "lat": 56.465 },
+        { "name": "Городская набережная", "lon": 84.946, "lat": 56.488 }
+      ],
+      "publicPois": [
+        {
+          "name": "Лагерный сад",
+          "category": "viewpoint",
+          "description": "Парк на высоком берегу Томи. Перед спуском к реке можно остановиться у смотровой площадки.",
+          "lon": 84.948,
+          "lat": 56.448
+        },
+        {
+          "name": "Городская набережная",
+          "category": "landmark",
+          "description": "Прогулочная часть берега Томи у исторического центра и Речного вокзала.",
+          "lon": 84.946,
+          "lat": 56.488
+        }
+      ]
+    }
+  ]
+}

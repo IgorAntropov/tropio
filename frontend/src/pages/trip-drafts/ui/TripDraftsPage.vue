@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { offlineTripId } from '#shared/offline-trip';
 import {
   onBeforeUnmount,
   onMounted,
@@ -8,6 +9,7 @@ import {
 } from 'vue';
 import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
 import { TripPublication } from '@fsd/features/publish-trip';
+import { OfflineTripDownload } from '@fsd/features/save-offline-trip';
 import { TripDraftDialog } from '@fsd/features/trip-draft-dialog';
 import { TripRoster } from '@fsd/features/trip-roster';
 import {
@@ -33,6 +35,13 @@ const { t } = useI18n();
 const route = useRoute();
 const returnPath = computed(() => accountTripsReturnPath(route.query.returnTo) ?? '/trips');
 const draft = shallowRef<TravelDraft | null>(null);
+const offlineTrip = computed(() => {
+  const trip = draft.value;
+  if (trip?.trip_id === offlineTripId && trip.visibility === 'public' && trip.publication_id && trip.lifecycle !== 'completed') {
+    return { tripId: trip.trip_id, publicationId: trip.publication_id };
+  }
+  return null;
+});
 const issue = ref('');
 const readStatus = ref<number>();
 const signedOut = ref(false);
@@ -131,6 +140,7 @@ onBeforeUnmount(() => request.abort());
         @click="load()"
       >Повторить</button>
       <p v-if="loading" role="status">Загружаем…</p>
+      <OfflineTripDownload v-if="offlineTrip" :key="offlineTrip.publicationId" v-bind="offlineTrip" />
       <section v-if="draft" aria-label="Программа по дням">
         <h2>Программа по дням</h2>
         <ul v-if="draft.days.length" class="trip-workspace__list">

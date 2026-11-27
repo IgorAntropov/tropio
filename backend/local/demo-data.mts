@@ -127,12 +127,21 @@ function readDemoVersions(directory: string) {
       }
     }
     if ('journeys' in data) {
+      const moderator = data.poiModerator;
+      if (moderator) {
+        if (!uuidPattern.test(moderator.id) || users.has(moderator.id) || !moderator.email?.endsWith('.test')
+          || !moderator.displayName?.trim()) {
+          throw new Error(`Некорректный модератор демонстрационных POI: ${filename}`);
+        }
+        users.add(moderator.id);
+      }
       for (const journey of data.journeys) {
         const id = journey.id.toLowerCase();
         const members = [...journey.confirmed ?? [], ...journey.pending ?? []];
         if (ids.has(id) || !users.has(journey.ownerId) || !members.every(userId => users.has(userId))
           || members.includes(journey.ownerId) || new Set(members).size !== members.length
           || (journey.ownerId === demoAccount.id && journey.favorite)
+          || (journey.publicPois?.length && (!moderator || journey.ownerId === moderator.id))
           || (journey.pending?.length && journey.admissionMode !== 'request')
           || !Number.isInteger(journey.startsInDays) || !['planned', 'in_progress', 'completed', 'cancelled'].includes(journey.lifecycle)) {
           throw new Error(`Некорректный пример личного путешествия: ${journey.id}`);
@@ -232,6 +241,10 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
         }
         if ('organizer' in data) {
           const { id, email, displayName } = data.organizer;
+          await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
+        }
+        if ('journeys' in data && data.poiModerator) {
+          const { id, email, displayName } = data.poiModerator;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
         }
         await worker.applyTravelDemoVersion({

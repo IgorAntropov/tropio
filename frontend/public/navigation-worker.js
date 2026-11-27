@@ -1,5 +1,8 @@
 const scope = new URL(self.registration.scope);
 const cacheName = `trulala-offline:${encodeURIComponent(scope.pathname)}`;
+const tripCacheName = `trulala-offline-trips:${encodeURIComponent(scope.pathname)}`;
+const offlineTripPath = new URL('offline/trips/487ae99b-9194-464b-bd75-5df3fc315188', scope).pathname;
+const publicationId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const offlinePage = new URL('offline.html', scope).href;
 const style = new URL('system-pages/screen.css', scope).href;
 const logo = new URL('trulala-logo.svg', scope).href;
@@ -63,6 +66,27 @@ async function networkWithFallback(request, key) {
   }
 }
 
+async function savedTripDocument(request) {
+  try {
+    const cached = await caches.match(request.url, { cacheName: tripCacheName });
+    const checksum = cached?.headers.get('x-tropio-offline-sha256') ?? '';
+    if (cached?.status === 200
+      && cached.headers.get('content-type')?.split(';')[0] === 'text/html'
+      && publicationId.test(cached.headers.get('x-tropio-offline-publication') ?? '')
+      && /^[a-f0-9]{64}$/.test(checksum)) {
+      const buffer = await crypto.subtle.digest('SHA-256', await cached.clone().arrayBuffer());
+      const computed = Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (computed === checksum) {
+        return cached;
+      }
+    }
+  }
+  catch {
+    return networkWithFallback(request, offlinePage);
+  }
+  return networkWithFallback(request, offlinePage);
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') {
@@ -77,6 +101,10 @@ self.addEventListener('fetch', (event) => {
   }
   const url = new URL(request.url);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) {
+    return;
+  }
+  if (url.pathname === offlineTripPath && !url.search) {
+    event.respondWith(savedTripDocument(request));
     return;
   }
   let path;

@@ -31,6 +31,7 @@ import invitationsVersion from '../../fixtures/demo/0009-personal-journeys.json'
 import friendsVersion from '../../fixtures/demo/0010-personal-friends.json' with { type: 'json' };
 import largeRoutesVersion from '../../fixtures/demo/0011-large-routes.json' with { type: 'json' };
 import feedVersion from '../../fixtures/demo/0014-feed.json' with { type: 'json' };
+import offlineTripVersion from '../../fixtures/demo/0018-personal-journeys.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -1006,6 +1007,56 @@ it('adds one organizer achievement when a demo participant confirms the existing
   expect(await Promise.all([catalog(), personal()])).toEqual(before);
 }, 120_000);
 
+it('publishes an offline demo journey with readable public POI and retains draft edits when the version resumes', async () => {
+  const { id, title, stops, publicPois } = offlineTripVersion.journeys[0]!;
+  const filename = '0018-personal-journeys.json';
+  const path = '/catalog/trips/' + id;
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect((await fetch(base + path)).status).toBe(404);
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const trip = await read<Card & { title: string; publication_id: string; pois: { poi_id: string; name: string; position: { lon: number; lat: number } }[] }>(path);
+  expect(trip.title).toBe(title);
+  expect(trip.publication_id).toEqual(expect.any(String));
+  expect(trip.days.flatMap(day => day.lines.flatMap(line => line.coordinates))).toEqual(
+    expect.arrayContaining(stops.map(({ lon, lat }) => [lon, lat])),
+  );
+  expect(trip.pois).toHaveLength(publicPois.length);
+  for (const { name, description, lon, lat } of publicPois) {
+    const point = trip.pois.find(item => item.name === name);
+    expect(point).toMatchObject({ position: { lon, lat } });
+    expect(await read('/pois/' + point!.poi_id)).toMatchObject({ name, description });
+    expect(await read('/pois/' + point!.poi_id, auth)).toMatchObject({ visibility: 'global', moderation_status: 'approved' });
+  }
+
+  const draftPath = '/trips/' + id + '/draft';
+  const before = await read<Trip>(draftPath, auth);
+  const patch = await fetch(base + '/trips/' + id, {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({ trip_revision_id: before.trip_revision_id, title: 'Офлайн-прогулка с правками' }),
+  });
+  expect(patch.status).toBe(200);
+  const edited = await patch.json() as Trip;
+  const database = new pg.Client({ connectionString: databases.travelUrl });
+  await database.connect();
+  try {
+    await database.query('SET ROLE tropio_travel_runtime');
+    await database.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [offlineTripVersion.version]);
+  }
+  finally {
+    await database.end();
+  }
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await read<Trip>(draftPath, auth)).toMatchObject({ trip_revision_id: edited.trip_revision_id, title: edited.title });
+  expect(await read(path)).toEqual(trip);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -1015,8 +1066,8 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const content = JSON.stringify({ version: 18, organizer, trips: [trip] });
-  const file = join(fixtureDirectory, '0018-add-trip.json');
+  const content = JSON.stringify({ version: 19, organizer, trips: [trip] });
+  const file = join(fixtureDirectory, '0019-add-trip.json');
   await writeFile(file, content);
   const missingGeo = new URL(databases.geoUrl);
   missingGeo.pathname = '/unavailable_demo_' + randomUUID().replaceAll('-', '');
@@ -1034,7 +1085,8 @@ it('resumes an interrupted new version and rejects changes to its original file'
       { version: 11, applied_at: expect.any(Date) }, { version: 12, applied_at: expect.any(Date) },
       { version: 13, applied_at: expect.any(Date) }, { version: 14, applied_at: expect.any(Date) },
       { version: 15, applied_at: expect.any(Date) }, { version: 16, applied_at: expect.any(Date) },
-      { version: 17, applied_at: expect.any(Date) }, { version: 18, applied_at: null },
+      { version: 17, applied_at: expect.any(Date) }, { version: 18, applied_at: expect.any(Date) },
+      { version: 19, applied_at: null },
     ]);
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
       .toEqual([{ id: trip.id }]);
@@ -1042,7 +1094,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     await expect(applyLocalDemoData(databases, fixtureDirectory)).rejects.toThrow(/История локальных демонстрационных данных/);
     await writeFile(file, content);
     await expect(applyLocalDemoData(databases, fixtureDirectory)).resolves.toBe(true);
-    expect((await history()).rows[17]).toEqual({ version: 18, applied_at: expect.any(Date) });
+    expect((await history()).rows[18]).toEqual({ version: 19, applied_at: expect.any(Date) });
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
       .toEqual([{ id: trip.id }]);
     expect(await read<{ id: string }>(`/users/${organizer.id}`)).toMatchObject({ id: organizer.id, display_name: organizer.displayName });
@@ -1076,7 +1128,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = 19;
+  const version = 20;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, archived, edited];
   const original = TravelService.prototype.updateTrip;
@@ -1118,7 +1170,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
       body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, ...(!archive && { title }) }),
     })).status).toBe(200);
   }
-  await writeFile(join(fixtureDirectory, '0019-personal-journeys.json'), JSON.stringify({ version, journeys: [...interrupted, remaining] }));
+  await writeFile(join(fixtureDirectory, '0020-personal-journeys.json'), JSON.stringify({ version, journeys: [...interrupted, remaining] }));
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
   const after = await read<{ items: Entry[] }>(rosterPath, auth);
   expect(after.items).toEqual(items.filter(entry => entry.id !== removed.id && entry.id !== declined.id));

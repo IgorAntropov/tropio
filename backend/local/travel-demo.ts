@@ -6,6 +6,7 @@ import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
+import { IdentityDatabase } from '../src/identity/identity-database.js';
 import { IdentityService } from '../src/identity/identity.service.js';
 import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
@@ -42,6 +43,8 @@ interface DemoStop {
   incomingTrack?: { name: string; description: string };
 }
 
+type DemoPoi = Omit<DemoStop, 'incomingTrack'> & { category: string; description: string };
+
 interface DemoTrip {
   id: string;
   slug: string;
@@ -60,7 +63,8 @@ interface DemoTrip {
   routePhotos?: DemoRoutePhoto[];
   equipment?: { label: string; required: boolean }[];
   days: { description: string; stops: DemoStop[] }[];
-  pois?: (Omit<DemoStop, 'incomingTrack'> & { category: string; description: string })[];
+  pois?: DemoPoi[];
+  publicPois?: DemoPoi[];
 }
 
 interface TravelVersion {
@@ -121,11 +125,13 @@ interface Journey {
   favorite?: boolean;
   cover?: string;
   routePhotos?: DemoRoutePhoto[];
+  publicPois?: DemoPoi[];
 }
 
 interface JourneysVersion {
   version: number;
   journeys: Journey[];
+  poiModerator?: TravelVersion['organizer'];
   completions?: { tripId: string; participantId: string; stars?: number }[];
 }
 
@@ -226,9 +232,10 @@ async function unlessTripChanged<T>(operation: Promise<T>, skip: BffProblem['cod
   }
 }
 
-async function seedTripPois(pois: PoiService, actorId: string, tripId: string, version: number, places: NonNullable<DemoTrip['pois']>) {
+async function seedTripPois(pois: PoiService, actorId: string, tripId: string, version: number, places: DemoPoi[], moderatorId?: string) {
   const { items } = await pois.categories();
   const categories = new Map(items.map(({ code, category_id }) => [code, category_id]));
+  const published: string[] = [];
   for (const [index, { name, lon, lat, category, description }] of places.entries()) {
     const categoryId = categories.get(category);
     if (!categoryId) {
@@ -239,14 +246,24 @@ async function seedTripPois(pois: PoiService, actorId: string, tripId: string, v
       name,
       description,
       position: { lon, lat },
-      visibility: 'trip',
-      scope_trip_id: tripId,
+      ...(moderatorId ? { visibility: 'global' } : { visibility: 'trip', scope_trip_id: tripId }),
     });
-    await unlessTripChanged(pois.create(actorId, commandKey(tripId, version, `poi/${index}`), input), ['NOT_FOUND']);
+    if (!moderatorId) {
+      await unlessTripChanged(pois.create(actorId, commandKey(tripId, version, `poi/${index}`), input), ['NOT_FOUND']);
+      continue;
+    }
+    const place = await pois.create(actorId, commandKey(tripId, version, `public-poi/${index}`), input);
+    await pois.moderate(moderatorId, place.poi_id, commandKey(tripId, version, `review-poi/${index}`), {
+      poi_revision_id: place.poi_revision_id!,
+      decision: 'approved',
+    });
+    await pois.attach(actorId, tripId, place.poi_id, commandKey(tripId, version, `attach-poi/${index}`));
+    published.push(place.poi_id);
   }
+  return published;
 }
 
-async function prepareTripSeeder(application: INestApplicationContext, version: number, assetsDirectory?: string) {
+async function prepareTripSeeder(application: INestApplicationContext, version: number, assetsDirectory?: string, moderatorId?: string) {
   const geo = application.get(RouteService);
   const pois = application.get(PoiService);
   const travel = application.get(TravelService);
@@ -260,6 +277,9 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
     }
     if (trip.pois?.length && trip.status !== 'draft') {
       throw new Error(`POI демопоездки ${trip.id} требуют личного черновика`);
+    }
+    if (trip.publicPois?.length && (!moderatorId || trip.status !== 'published')) {
+      throw new Error(`Открытые POI демопоездки ${trip.id} требуют публикации и модератора`);
     }
     const key = (action: string) => commandKey(trip.id, version, action);
     const dateForDay = (index: number) => trip.startDate && localDate(trip.startDate, index);
@@ -322,6 +342,9 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       await seedTripPois(pois, editor.userId, trip.id, version, trip.pois);
     }
     if (trip.status === 'published') {
+      const poiIds = trip.publicPois?.length
+        ? await seedTripPois(pois, editor.userId, trip.id, version, trip.publicPois, moderatorId)
+        : [];
       draft = await travel.updateTrip(editor, trip.id, key('public'), updateTripInput({
         trip_revision_id: draft.trip_revision_id,
         visibility: 'public',
@@ -329,9 +352,9 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       const revision = await publishDemoTrip(publications, worker, editor, trip.id, publishInput({
         trip_revision_id: draft.trip_revision_id,
         routes,
-        poi_ids: [],
+        poi_ids: poiIds,
       }), key('publish'));
-      return { revision, routes };
+      return { revision, routes, poiIds };
     }
   };
 }
@@ -402,6 +425,7 @@ async function seedJourney(
       admissionMode: journey.admissionMode,
       cover: journey.cover,
       routePhotos: journey.routePhotos,
+      publicPois: journey.publicPois,
       days: [{ description: journey.description, stops: journey.stops }],
       status: 'published',
     });
@@ -429,7 +453,7 @@ async function seedJourney(
       local_date: startDate,
     }, true));
     const revision = await publishDemoTrip(application.get(PublicationService), application.get(PublicationWorker), editor, journey.id,
-      publishInput({ trip_revision_id: datedDay.trip_revision_id, routes: trip.routes, poi_ids: [] }), key('dated-publication'));
+      publishInput({ trip_revision_id: datedDay.trip_revision_id, routes: trip.routes, poi_ids: trip.poiIds }), key('dated-publication'));
     if (journey.lifecycle !== 'planned') {
       await recordLifecycle(database, editor, journey.id, key('lifecycle'), revision, journey.lifecycle);
     }
@@ -452,6 +476,23 @@ async function seedJourney(
   }
 }
 
+function demoPoiModerator(application: INestApplicationContext, moderatorId: string | undefined) {
+  const database = application.get(IdentityDatabase);
+  return {
+    grant: () => moderatorId
+      ? database.transaction(client => client.query(
+          `INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, 'poi_moderator') ON CONFLICT DO NOTHING`,
+          [moderatorId],
+        ))
+      : undefined,
+    revoke: () => moderatorId
+      ? database.transaction(client => client.query(
+          `DELETE FROM identity.user_roles WHERE user_id = $1 AND role_code = 'poi_moderator'`, [moderatorId],
+        ))
+      : undefined,
+  };
+}
+
 export async function applyTravelDemoVersion(context: DemoContext, version: Exclude<DemoVersion, TravelersVersion>) {
   const application = await NestFactory.createApplicationContext(AppModule.configure(
     { databaseUrl: context.identityUrl },
@@ -459,6 +500,8 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     { databaseUrl: context.geoUrl, providers: { demManifestPath: '' } },
     context.socialUrl,
   ), { logger: false, abortOnError: false });
+  const moderatorId = 'journeys' in version ? version.poiModerator?.id : undefined;
+  const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
     if ('avatars' in version) {
@@ -515,7 +558,8 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
       }
       return;
     }
-    const seedTrip = await prepareTripSeeder(application, version.version, context.assetsDirectory);
+    await moderator.grant();
+    const seedTrip = await prepareTripSeeder(application, version.version, context.assetsDirectory, moderatorId);
     if ('journeys' in version) {
       for (const journey of version.journeys) {
         await seedJourney(application, seedTrip, journey, context, version.version, owner);
@@ -541,6 +585,11 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     }
   }
   finally {
-    await application.close();
+    try {
+      await moderator.revoke();
+    }
+    finally {
+      await application.close();
+    }
   }
 }
