@@ -186,6 +186,13 @@ function responseObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isPointSchedule(value: unknown) {
+  return responseObject(value) && Object.keys(value).length === 3
+    && (value.local_date === null || (typeof value.local_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.local_date)))
+    && typeof value.local_time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value.local_time)
+    && typeof value.timezone === 'string' && /^[A-Za-z][A-Za-z0-9_+/-]{0,99}$/.test(value.timezone);
+}
+
 function isTextConfirmation(value: unknown, routeId: string, request: UpdateRouteObjectText): value is UpdatedRouteObjectText {
   if (!responseObject(value) || value.route_id !== routeId || !isResourceId(value.route_revision_id)
     || value.route_revision_id.toLowerCase() === request.route_revision_id.toLowerCase()) {
@@ -198,7 +205,9 @@ function isTextConfirmation(value: unknown, routeId: string, request: UpdateRout
   }
   const fields = Object.keys(request.changes);
   return Object.keys(changes).length === fields.length
-    && fields.every(field => Object.hasOwn(changes, field) && (changes[field] === null || typeof changes[field] === 'string'));
+    && fields.every(field => Object.hasOwn(changes, field) && (field === 'schedule'
+      ? target.kind === 'point' && (changes.schedule === null || isPointSchedule(changes.schedule))
+      : changes[field] === null || typeof changes[field] === 'string'));
 }
 
 export const editorApi = {

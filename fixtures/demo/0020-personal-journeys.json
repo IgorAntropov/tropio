@@ -1,0 +1,26 @@
+{
+  "version": 20,
+  "journeys": [
+    {
+      "id": "b161dbdf-5184-48ee-96c2-455371e70731",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "Вечерняя прогулка от Белого озера",
+      "description": "Соберёмся у Белого озера и прогуляемся по Воскресенской горе.",
+      "startsInDays": 34,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "stops": [
+        {
+          "name": "Белое озеро",
+          "lon": 84.974,
+          "lat": 56.5001,
+          "schedule": { "local_date": null, "local_time": "23:30", "timezone": "Asia/Tomsk" }
+        },
+        { "name": "Воскресенская гора", "lon": 84.9618, "lat": 56.4933 }
+      ]
+    }
+  ]
+}

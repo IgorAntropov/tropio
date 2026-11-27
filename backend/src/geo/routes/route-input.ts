@@ -12,12 +12,19 @@ import {
 
 export type BuildMode = 'automatic' | 'straight';
 
+export interface RoutePointSchedule {
+  local_date: string | null;
+  local_time: string;
+  timezone: string;
+}
+
 export interface PointInput {
   point_id?: string;
   position: LonLat;
   poi_id?: string;
   name?: string;
   description?: string;
+  schedule?: RoutePointSchedule | null;
 }
 
 export interface TrackInput {
@@ -30,7 +37,7 @@ export interface TrackInput {
 }
 
 export type RouteObjectTarget = { kind: 'point' | 'track'; id: string };
-export type RouteObjectText = { name?: string | null; description?: string | null };
+export type RouteObjectText = { name?: string | null; description?: string | null; schedule?: RoutePointSchedule | null };
 
 function object(input: unknown, keys: string[]): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)
@@ -79,14 +86,55 @@ export function routePosition(value: unknown): LonLat {
   return { lon, lat };
 }
 
+export function isPointScheduleTimezone(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 100 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value)) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value });
+    return true;
+  }
+  catch {
+    return false;
+  }
+}
+
+export function pointScheduleTime(value: unknown) {
+  if (typeof value !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
+    return undefined;
+  }
+  return value.length === 8 && value.endsWith(':00') ? value.slice(0, 5) : value;
+}
+
+export function isPointScheduleDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function pointSchedule(value: unknown): RoutePointSchedule | null | undefined {
+  if (value === undefined || value === null) {
+    return value;
+  }
+  const { local_date, local_time, timezone } = object(value, ['local_date', 'local_time', 'timezone']);
+  const time = pointScheduleTime(local_time);
+  if (!time || !isPointScheduleTimezone(timezone) || (local_date !== null && !isPointScheduleDate(local_date))) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { local_date, local_time: time, timezone };
+}
+
 function point(value: unknown): PointInput {
-  const body = object(value, ['point_id', 'position', 'poi_id', 'name', 'description']);
+  const body = object(value, ['point_id', 'position', 'poi_id', 'name', 'description', 'schedule']);
   return {
     point_id: optionalId(body.point_id),
     position: routePosition(body.position),
     poi_id: optionalId(body.poi_id),
     name: optionalText(body.name, 120),
     description: optionalText(body.description, 4000),
+    schedule: pointSchedule(body.schedule),
   };
 }
 
@@ -147,19 +195,21 @@ export function routeEdit(input: unknown) {
 export function routeObjectText(input: unknown) {
   const body = object(input, ['route_revision_id', 'target', 'changes']);
   const target = object(body.target, ['kind', 'id']);
-  const changes = object(body.changes, ['name', 'description']);
+  const changes = object(body.changes, ['name', 'description', 'schedule']);
   const { kind } = target;
   if (kind !== 'point' && kind !== 'track') {
     throw new BffProblem('INVALID_REQUEST');
   }
   const name = optionalText(changes.name, 120);
   const description = optionalText(changes.description, 4000);
-  if (name === undefined && description === undefined) {
+  const schedule = pointSchedule(changes.schedule);
+  if ((schedule !== undefined && kind !== 'point') || (name === undefined && description === undefined && schedule === undefined)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const result: RouteObjectText = {
     ...(name === undefined ? {} : { name: name || null }),
     ...(description === undefined ? {} : { description: description || null }),
+    ...(schedule === undefined ? {} : { schedule }),
   };
   return {
     route_revision_id: routeUuid(body.route_revision_id),

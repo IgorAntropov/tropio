@@ -1,3 +1,5 @@
+import type { RoutePoint } from '@fsd/shared/api';
+
 export type EditorPosition = { lon: number; lat: number };
 export type EditorTransportMode = 'car' | 'bicycle' | 'foot';
 export type EditorBuildMode = 'automatic' | 'straight';
@@ -12,6 +14,7 @@ export type EditorPoint = {
   poi_id?: string;
   name?: string;
   description?: string;
+  schedule?: RoutePoint['schedule'] | null;
 };
 
 export type EditorTrack = {
@@ -67,7 +70,13 @@ export type EditorPreview = {
   }[];
 };
 
-export type EditorPointChange = { id: string; position: EditorPosition; name: string; description: string };
+export type EditorPointChange = {
+  id: string;
+  position: EditorPosition;
+  name: string;
+  description: string;
+  schedule?: RoutePoint['schedule'] | null;
+};
 export type EditorTrackChange = { id: string; name: string; description: string; transport_mode: EditorTransportMode; build_mode: EditorBuildMode };
 
 export type EditorPoi = { name: string; description?: string; media?: readonly { href: string; media_id: string }[] };
@@ -84,6 +93,8 @@ export type EditorProps = {
   titlePending?: boolean;
   dayLabel: string;
   dayId?: string;
+  firstDay?: boolean;
+  dayDate?: string | null;
   backTo?: string;
   backLabel?: string;
   otherDays?: readonly EditorDay[];

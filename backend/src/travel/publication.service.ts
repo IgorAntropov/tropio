@@ -4,7 +4,10 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
-import type { GeoManifest } from '../geo/publication/geo-publication.service.js';
+import type {
+  GeoManifest,
+  GeoPublicationService,
+} from '../geo/publication/geo-publication.service.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { fingerprint } from '../publication/publication-input.js';
 import type {
@@ -85,7 +88,32 @@ async function ownerTrip(client: PoolClient, editor: TravelEditor, tripId: strin
 }
 
 export type Job = { id: string; trip_id: string };
-type Verified = { start: { lon: number; lat: number }; tripType: string };
+type Verified = Awaited<ReturnType<GeoPublicationService['verify']>>;
+
+async function publishedMeeting(client: PoolClient, schedule: Verified['startSchedule'], firstDayDate: string | null | undefined) {
+  const date = schedule?.local_date ?? firstDayDate;
+  if (!schedule || !date) {
+    return undefined;
+  }
+  const { rows: [result] } = await client.query<{ at: Date }>(
+    `WITH local_clock AS (
+       SELECT $1::date + $2::time AS wall_clock, name AS zone
+       FROM pg_catalog.pg_timezone_names WHERE lower(name) = lower($3) LIMIT 1
+     ), anchor AS (
+       SELECT wall_clock, zone, wall_clock AT TIME ZONE zone AS instant FROM local_clock
+     ), matching AS (
+       SELECT DISTINCT candidate.at
+       FROM anchor
+       CROSS JOIN LATERAL unnest(ARRAY[instant - interval '24 hours', instant, instant + interval '24 hours']) samples(at)
+       CROSS JOIN LATERAL (
+         SELECT (wall_clock - ((samples.at AT TIME ZONE zone) - (samples.at AT TIME ZONE 'UTC'))) AT TIME ZONE 'UTC' AS at
+       ) candidate
+       WHERE candidate.at AT TIME ZONE zone = wall_clock
+     ) SELECT min(at) AS at FROM matching HAVING count(*) = 1`,
+    [date, schedule.local_time, schedule.timezone],
+  );
+  return result && { at: result.at, timezone: schedule.timezone };
+}
 
 @Injectable()
 export class PublicationService {
@@ -284,12 +312,13 @@ export class PublicationService {
         await failPending(client, trip.trip_id, 'PUBLICATION_PRECONDITION_FAILED', job.id);
         return;
       }
+      const meeting = await publishedMeeting(client, verified.startSchedule, draft.days[0]?.local_date);
       const snapshot = {
         title: draft.title,
         description: draft.description,
         start_date: draft.start_date,
         end_date: draft.end_date,
-        timezone: draft.timezone,
+        timezone: draft.timezone ?? meeting?.timezone ?? null,
         free_capacity: draft.free_capacity,
         difficulty: draft.difficulty,
         participation_rules: draft.participation_rules,
@@ -311,8 +340,9 @@ export class PublicationService {
         return;
       }
       await client.query(
-        `INSERT INTO travel.trip_versions (publication_id, trip_id, trip_version, operation_id, snapshot, cover_id)
-         VALUES ($1,$2,$3,$4,$5,$6)`, [publicationId, trip.trip_id, state!.version, job.id, snapshot, draft.cover_id],
+        `INSERT INTO travel.trip_versions (publication_id, trip_id, trip_version, operation_id, snapshot, cover_id, meeting_at, meeting_timezone)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [publicationId, trip.trip_id, state!.version, job.id, snapshot, draft.cover_id, meeting?.at ?? null, meeting?.timezone ?? null],
       );
       await client.query(
         `UPDATE travel.trip_invitations SET revoked_at = greatest(created_at, clock_timestamp())

@@ -2544,8 +2544,8 @@ paths:
     patch:
       operationId: updateRouteObjectText
       tags: [Geo]
-      summary: Сохранить название и описание одной точки или трека
-      description: Обновляет текст одной цели в ожидаемой ревизии черновика. Новая ревизия наследует остальные данные маршрута. Повтор с тем же ключом и телом возвращает результат исходной команды после проверки доступа.
+      summary: Сохранить сведения об одной точке или треке
+      description: Обновляет текст одной цели и точное расписание точки в ожидаемой ревизии черновика. Новая ревизия наследует остальные данные маршрута. Повтор с тем же ключом и телом возвращает результат исходной команды после проверки доступа.
       security:
         - session: []
           csrf: []
@@ -4183,6 +4183,11 @@ components:
           properties:
             name: {type: string, maxLength: 120}
             description: {type: string, maxLength: 4000}
+            schedule:
+              description: Только для точки. Null очищает расписание.
+              anyOf:
+                - $ref: '#/components/schemas/RoutePointSchedule'
+                - type: 'null'
     UpdatedRouteObjectText:
       type: object
       additionalProperties: false
@@ -4199,6 +4204,10 @@ components:
           properties:
             name: {type: [string, 'null'], maxLength: 120}
             description: {type: [string, 'null'], maxLength: 4000}
+            schedule:
+              anyOf:
+                - $ref: '#/components/schemas/RoutePointSchedule'
+                - type: 'null'
     RestoreRouteDraft:
       type: object
       additionalProperties: false
@@ -4206,6 +4215,17 @@ components:
       properties:
         route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
         target_revision_id: {$ref: '#/components/schemas/Uuid'}
+    RoutePointSchedule:
+      type: object
+      additionalProperties: false
+      required: [local_date, local_time, timezone]
+      properties:
+        local_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        local_time:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+          description: Точное местное время в часовых пределах календарного дня.
+        timezone: {type: string, minLength: 1, maxLength: 100, description: Идентификатор часового пояса IANA для места точки.}
     RoutePointInput:
       type: object
       additionalProperties: false
@@ -4216,6 +4236,11 @@ components:
         poi_id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string, maxLength: 120}
         description: {type: string, maxLength: 4000}
+        schedule:
+          description: Для сохранённой точки пропуск поля сохраняет прежнее расписание. Null очищает расписание.
+          anyOf:
+            - $ref: '#/components/schemas/RoutePointSchedule'
+            - type: 'null'
     RouteTrackInput:
       type: object
       additionalProperties: false
@@ -4485,6 +4510,7 @@ components:
         snapped_position: {$ref: '#/components/schemas/LonLat'}
         name: {type: string}
         description: {type: string}
+        schedule: {$ref: '#/components/schemas/RoutePointSchedule'}
     Track:
       type: object
       additionalProperties: false
@@ -4702,6 +4728,13 @@ components:
         viewer_id: {$ref: '#/components/schemas/Uuid'}
         invitation_id: {$ref: '#/components/schemas/NullableUuid'}
         can_create: {type: boolean}
+    TripMeeting:
+      type: object
+      additionalProperties: false
+      required: [at, timezone]
+      properties:
+        at: {type: string, format: date-time, description: Однозначный момент сбора в UTC.}
+        timezone: {type: string, minLength: 1, maxLength: 100, description: Идентификатор часового пояса IANA места сбора.}
     TripInvitation:
       type: object
       additionalProperties: false
@@ -4711,6 +4744,7 @@ components:
         title: {type: string}
         start_date: {$ref: '#/components/schemas/TripCalendarDate'}
         end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        meeting: {$ref: '#/components/schemas/TripMeeting'}
         cover_id: {$ref: '#/components/schemas/NullableUuid'}
         trip_type: {enum: [foot, bicycle, car, combined, null]}
         organizer:
@@ -5175,6 +5209,7 @@ components:
         title: {type: string}
         start_date: {$ref: '#/components/schemas/TripCalendarDate'}
         end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        meeting: {$ref: '#/components/schemas/TripMeeting'}
         difficulty: {$ref: '#/components/schemas/TripDifficulty'}
         free_capacity: {$ref: '#/components/schemas/TripCapacity'}
         trip_type: {enum: [foot, bicycle, car, combined, null]}

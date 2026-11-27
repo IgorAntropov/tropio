@@ -6,13 +6,34 @@ import type {
   LonLat,
   TransportMode,
 } from '../providers/index.js';
-import { lineGeoJsonSql } from '../routes/route-store.js';
+import {
+  exactPointSchedule,
+  lineGeoJsonSql,
+} from '../routes/route-store.js';
+import type { Schedule } from '../routes/route-store.js';
 
 export interface GeoManifest {
   operationId: string;
   tripId: string;
   routes: { day_id: string; route_id: string; route_revision_id: string }[];
   poiIds: string[];
+}
+
+export async function heldStartSchedule(client: PoolClient, manifest: GeoManifest) {
+  const first = manifest.routes[0];
+  if (!first) {
+    return undefined;
+  }
+  const { rows: [point] } = await client.query<Schedule>(
+    `SELECT p.schedule_start_date::text, p.schedule_end_date::text, p.schedule_start_time::text,
+       p.schedule_end_time::text, p.schedule_timezone
+     FROM geo.route_geometry_holds h
+     JOIN geo.route_geometry_versions v ON (v.route_id, v.version) = (h.route_id, h.route_version) AND v.sealed
+     JOIN geo.route_points p ON (p.route_id, p.route_version, p.position) = (h.route_id, h.route_version, 0)
+     WHERE h.travel_operation_id = $1 AND h.route_id = $2 AND v.revision_id = $3`,
+    [manifest.operationId, first.route_id, first.route_revision_id],
+  );
+  return point && exactPointSchedule(point);
 }
 
 interface Batch {

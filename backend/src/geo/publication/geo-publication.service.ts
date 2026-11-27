@@ -12,6 +12,7 @@ import { feedMediaRows } from './feed-media-store.js';
 import type { GeoFeedMedia } from './feed-media-store.js';
 import {
   countMappedTrips,
+  heldStartSchedule,
   heldSummaries,
   lockBatch,
   manifestHash,
@@ -104,7 +105,8 @@ export class GeoPublicationService {
         throw new BffProblem('POI_PUBLICATION_RESTRICTED');
       }
       await selectedPois(client, manifest, true);
-      return { start: summary.start, tripType: await tripType(client, manifest.operationId) };
+      const startSchedule = await heldStartSchedule(client, manifest);
+      return { start: summary.start, tripType: await tripType(client, manifest.operationId), ...(startSchedule ? { startSchedule } : {}) };
     });
   }
 

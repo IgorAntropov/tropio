@@ -9,6 +9,7 @@ import { publicTripCover } from '../trip-cover';
 import OrganizerLink from './OrganizerLink.vue';
 import TripCloseButton from './TripCloseButton.vue';
 import TripFacts from './TripFacts.vue';
+import TripMeeting from './TripMeeting.vue';
 import TripRouteMetrics from './TripRouteMetrics.vue';
 
 defineProps<{ trip: PublicTripSummary | PublicTrip; active?: boolean; expanded?: boolean; showMapAction?: boolean; linkQuery?: LocationQuery }>();
@@ -45,6 +46,7 @@ const { t } = useI18n();
       <OrganizerLink v-if="trip.organizer" compact :organizer="trip.organizer" />
       <p v-if="trip.description">{{ trip.description }}</p>
       <p v-if="'distance_m' in trip && trip.distance_m !== undefined" class="catalog-distance">{{ t('catalog.distance', { distance: new Intl.NumberFormat('ru', { style: 'unit', unit: 'kilometer', maximumFractionDigits: 1 }).format(trip.distance_m / 1000) }) }}</p>
+      <TripMeeting v-if="expanded && 'meeting' in trip && trip.meeting" :meeting="trip.meeting" />
     </div>
     <div class="catalog-card-actions">
       <button

@@ -12,6 +12,7 @@ import type {
   Position,
   ReadableRouteDraft,
   RouteDraft,
+  RoutePoint,
   RouteTrackPreview,
   UpdateRouteObjectText,
 } from '@fsd/shared/api';
@@ -413,7 +414,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     await updateDraft(next, [next.tracks.length - 1]);
   }
 
-  async function updatePoint(input: { id: string; position: Position; name: string; description: string }) {
+  async function updatePoint(input: { id: string; position: Position; name: string; description: string; schedule?: RoutePoint['schedule'] | null }) {
     const index = working.value.points.findIndex(point => point.point_id === input.id);
     const before = working.value.points[index];
     if (!before) {
@@ -423,7 +424,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const next = moved ? movePoint(working.value, input.id, input.position) : working.value;
     await updateDraft({
       ...next,
-      points: next.points.map(point => point.point_id === input.id ? { ...point, name: input.name, description: input.description } : point),
+      points: next.points.map(point => point.point_id === input.id
+        ? {
+            ...point,
+            name: input.name,
+            description: input.description,
+            ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
+          }
+        : point),
     }, moved ? [index - 1, index] : [], moved ? undefined : { kind: 'point', id: input.id });
   }
 

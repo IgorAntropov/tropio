@@ -42,6 +42,7 @@ export interface Candidate extends GeoManifest {
   current_lifecycle: Snapshot['lifecycle'];
   applications_open: boolean;
   confirmed_participants: number;
+  meeting?: { at: string; timezone: string } | null;
   publication_id: string;
   access_generation: string;
   snapshot: Snapshot;
@@ -86,6 +87,10 @@ export const candidateQuery = (distance = '0', additionalProjection = '', additi
   ${additionalJoins}
   WHERE t.visibility = 'public' AND t.archived_at IS NULL`;
 
+const meetingProjection = `, CASE WHEN v.meeting_at IS NOT NULL THEN jsonb_build_object(
+  'at', to_char(v.meeting_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  'timezone', v.meeting_timezone) END AS meeting`;
+
 const feedEvents = `CROSS JOIN LATERAL (
   SELECT t.id, v.created_at AS published_at, false AS completed
   UNION ALL
@@ -110,7 +115,7 @@ export class PublicCatalog {
 
   candidate(id: string) {
     return this.database.transaction(async (client) => {
-      const { rows: [row] } = await client.query<Candidate>(`${candidateQuery()} AND t.id = $1`, [id]);
+      const { rows: [row] } = await client.query<Candidate>(`${candidateQuery('0', meetingProjection)} AND t.id = $1`, [id]);
       return row;
     });
   }
@@ -123,7 +128,7 @@ export class PublicCatalog {
            WHEN EXISTS (SELECT FROM travel.trip_participants WHERE trip_id = candidate."tripId" AND user_id = $2 AND status = 'confirmed') THEN 'joined'
            WHEN EXISTS (SELECT FROM travel.trip_applications WHERE trip_id = candidate."tripId" AND applicant_user_id = $2 AND status = 'pending') THEN 'pending'
          END AS participation_status
-         FROM (${candidateQuery()} AND ${enrollmentOpenSql}
+         FROM (${candidateQuery('0', meetingProjection)} AND ${enrollmentOpenSql}
            AND EXISTS (SELECT FROM travel.trip_invitations WHERE id = $1 AND trip_id = t.id AND revoked_at IS NULL)
          ) candidate`, [id, viewerId],
       );

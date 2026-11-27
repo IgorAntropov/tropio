@@ -575,6 +575,191 @@ describe('GIS-06 through the BFF', () => {
     }
   }, 30_000);
 
+  it('publishes the meeting using the first day date when the first point specifies only local time and timezone', async () => {
+    const { draft, path, card, route } = await prepareTrip();
+    const calendar = await json<Draft>(await send('PATCH', path, owner, {
+      trip_revision_id: draft.trip_revision_id,
+      start_date: '2080-12-30',
+      end_date: '2081-01-02',
+    }), 200);
+    const withFirstDayDate = await json<Draft>(await send('PATCH', `/days/${calendar.days[0]!.day_id}`, owner, {
+      trip_revision_id: calendar.trip_revision_id,
+      local_date: '2080-12-31',
+    }), 200);
+    const withSecondDay = await json<Draft>(await send('POST', `${path}/days`, owner, {
+      trip_revision_id: withFirstDayDate.trip_revision_id,
+      local_date: '2081-01-01',
+    }), 201);
+    const configured = await json<Draft>(await send('PUT', `/days/${withSecondDay.days[1]!.day_id}/route`, owner, {
+      trip_revision_id: withSecondDay.trip_revision_id,
+    }), 200);
+    const schedule = { local_date: null, local_time: '23:30', timezone: 'Asia/Tomsk' };
+    const target = { kind: 'point', id: route.points[0]!.point_id };
+    const routeUrl = routePath(configured);
+    const command = {
+      route_revision_id: route.route_revision_id,
+      target,
+      changes: { schedule: { ...schedule, local_time: '23:30:00' } },
+    };
+    const key = randomUUID();
+    const edited = await json<{ route_revision_id: string }>(await send('PATCH', routeUrl, owner, command, { key }), 200);
+    expect(edited).toMatchObject({ target, changes: { schedule } });
+    expect(edited.route_revision_id).not.toBe(route.route_revision_id);
+    expect(await json(await send('PATCH', routeUrl, owner, command, { key }), 200)).toEqual(edited);
+    expect(await json(await send('PATCH', routeUrl, owner, { ...command, changes: { schedule: null } }, { key }), 409))
+      .toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    const readRoute = () => send('GET', routeUrl, owner).then(response => json<Route>(response, 200));
+    expect((await readRoute()).points[0]).toMatchObject({ schedule });
+
+    const firstRoute = await json<Route>(await send('PUT', routeUrl, owner, {
+      route_revision_id: edited.route_revision_id,
+      points: route.points.map(({ point_id, position }, index) => ({
+        point_id,
+        position,
+        ...(index === 1 ? { schedule: { ...schedule, local_time: '01:00' } } : {}),
+      })),
+      tracks: route.tracks.map(({ track_id, transport_mode, build_mode }) => ({ track_id, transport_mode, build_mode })),
+    }), 200);
+    expect(firstRoute.points[0]).toMatchObject({ schedule });
+    const secondRouteBody = draftBody([positions[1], positions[3]], ['foot']);
+    const secondRoute = await json<Route>(await send('PUT', `/routes/${configured.days[1]!.route_id}`, owner, {
+      ...secondRouteBody,
+      points: [{ ...secondRouteBody.points[0], schedule: { ...schedule, local_time: '08:00' } }, secondRouteBody.points[1]],
+    }), 200);
+    const publication = (draft: Draft, firstRevision: string) => publish(path, {
+      ...manifest(draft, firstRoute),
+      routes: [
+        { day_id: draft.days[0]!.day_id, route_id: firstRoute.route_id, route_revision_id: firstRevision },
+        { day_id: draft.days[1]!.day_id, route_id: secondRoute.route_id, route_revision_id: secondRoute.route_revision_id },
+      ],
+    });
+    const operation = await publication(configured, firstRoute.route_revision_id);
+    const publishedMeeting = {
+      start_date: '2080-12-30',
+      end_date: '2081-01-02',
+      meeting: { at: '2080-12-31T16:30:00.000Z', timezone: 'Asia/Tomsk' },
+    };
+    const readCard = () => send('GET', card).then(response => json<Card>(response, 200));
+    const initial = await readCard();
+    expect(initial).toMatchObject({
+      publication_id: operation.publication_id,
+      ...publishedMeeting,
+    });
+    const automaticSchedule = await server.app.get(TravelDatabase).transaction(client => client.query(
+      'SELECT starts_at, ends_at FROM travel.automatic_trip_schedule WHERE trip_id = $1',
+      [draft.trip_id],
+    ));
+    expect(automaticSchedule.rows).toEqual([{
+      starts_at: new Date(publishedMeeting.meeting.at),
+      ends_at: new Date('2081-01-02T17:00:00.000Z'),
+    }]);
+    expect(initial.days[0]).toMatchObject({ position: 1, local_date: '2080-12-31' });
+    expect(await json(await send('GET', `${card}/route-view`), 200)).toMatchObject({ trip: publishedMeeting });
+    const invite = await json<OwnerInvitation>(await send('POST', `${path}/invitation`, owner, {}), 200);
+    expect(invite.invitation_id).toEqual(expect.any(String));
+    const invitation = `/trip-invitations/${invite.invitation_id}`;
+    expect(await json(await send('GET', invitation, visitor), 200)).toMatchObject({ ...publishedMeeting, viewer_id: visitor.id });
+    const summary = await json<Page>(await send('GET', `${publicPath}?q=${draft.trip_id}`), 200);
+    expect(summary.items).toEqual([expect.objectContaining({ trip_id: draft.trip_id })]);
+    expect(summary.items[0]).not.toHaveProperty('meeting');
+    expect(JSON.stringify(initial.days)).not.toContain('"schedule":');
+
+    const cleared = await json<{ route_revision_id: string }>(await send('PATCH', routeUrl, owner, {
+      ...command,
+      route_revision_id: firstRoute.route_revision_id,
+      changes: { schedule: null },
+    }), 200);
+    expect(cleared).toMatchObject({ target, changes: { schedule: null } });
+    expect((await readRoute()).points[0]).not.toHaveProperty('schedule');
+    expect(await readCard()).toEqual(initial);
+    expect(await json(await send('GET', invitation), 200)).toMatchObject(publishedMeeting);
+    const publicationDraft = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    const refreshed = await publication(publicationDraft, cleared.route_revision_id);
+    const updated = await readCard();
+    expect(updated).toMatchObject({ publication_id: refreshed.publication_id });
+    expect(updated).not.toHaveProperty('meeting');
+    expect(await json(await send('GET', invitation), 200)).not.toHaveProperty('meeting');
+    const current = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    await json(await send('POST', `${path}/unpublish`, owner, {
+      trip_revision_id: current.trip_revision_id,
+      publication_id: refreshed.publication_id,
+    }), 200);
+    expect((await send('GET', card, visitor)).status).toBe(404);
+    expect((await send('GET', invitation, visitor)).status).toBe(404);
+  }, 30_000);
+
+  it('keeps the meeting private when visibility changes and rejects a schedule for a track', async () => {
+    const { draft, path, card, route } = await prepareTrip();
+    const planned = await json<Draft>(await send('PATCH', path, owner, {
+      trip_revision_id: draft.trip_revision_id,
+      start_date: '2080-07-01',
+      end_date: '2080-07-03',
+    }), 200);
+    const schedule = { local_date: '2080-07-02', local_time: '00:15', timezone: 'Asia/Tomsk' };
+    const routeUrl = routePath(planned);
+    expect(await json(await send('PATCH', routeUrl, owner, {
+      route_revision_id: route.route_revision_id,
+      target: { kind: 'track', id: route.tracks[0]!.track_id },
+      changes: { schedule },
+    }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    for (const invalid of [
+      { ...schedule, timezone: 'Europe/Unknown' },
+      { ...schedule, local_date: '2080-02-31' },
+      { ...schedule, local_time: '24:01' },
+    ]) {
+      expect(await json(await send('PATCH', routeUrl, owner, {
+        route_revision_id: route.route_revision_id,
+        target: { kind: 'point', id: route.points[0]!.point_id },
+        changes: { schedule: invalid },
+      }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    }
+    const saved = await json<{ route_revision_id: string }>(await send('PATCH', routeUrl, owner, {
+      route_revision_id: route.route_revision_id,
+      target: { kind: 'point', id: route.points[0]!.point_id },
+      changes: { schedule },
+    }), 200);
+    await publish(path, manifest(planned, { ...route, route_revision_id: saved.route_revision_id }));
+    const { invitation_id } = await json<OwnerInvitation>(await send('POST', `${path}/invitation`, owner, {}), 200);
+    expect(invitation_id).toEqual(expect.any(String));
+    const invitation = `/trip-invitations/${invitation_id}`;
+    const publishedMeeting = {
+      start_date: '2080-07-01',
+      end_date: '2080-07-03',
+      meeting: { at: '2080-07-01T17:15:00.000Z', timezone: 'Asia/Tomsk' },
+    };
+    expect(await json(await send('GET', card, visitor), 200)).toMatchObject(publishedMeeting);
+    expect(await json(await send('GET', invitation, visitor), 200)).toMatchObject(publishedMeeting);
+    const current = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    await json(await send('PATCH', path, owner, {
+      trip_revision_id: current.trip_revision_id,
+      visibility: 'private',
+    }), 200);
+    for (const url of [card, `${card}/route-view`, invitation, routeUrl]) {
+      expect(await json(await send('GET', url, visitor), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    }
+  }, 30_000);
+
+  it.each([
+    { day: '2030-03-10', time: '02:30' },
+    { day: '2030-11-03', time: '01:30' },
+  ])('keeps calendar dates without inventing a meeting at the time change on $day', async ({ day, time }) => {
+    const { draft, path, card, route } = await prepareTrip();
+    const planned = await json<Draft>(await send('PATCH', path, owner, {
+      trip_revision_id: draft.trip_revision_id,
+      start_date: day,
+      end_date: null,
+    }), 200);
+    const saved = await json<{ route_revision_id: string }>(await send('PATCH', routePath(planned), owner, {
+      route_revision_id: route.route_revision_id,
+      target: { kind: 'point', id: route.points[0]!.point_id },
+      changes: { schedule: { local_date: day, local_time: time, timezone: 'America/New_York' } },
+    }), 200);
+    await publish(path, manifest(planned, { ...route, route_revision_id: saved.route_revision_id }));
+    const detail = await json(await send('GET', card), 200);
+    expect(detail).toMatchObject({ start_date: day, end_date: null });
+    expect(detail).not.toHaveProperty('meeting');
+  }, 20_000);
+
   it('rechecks a restricted second day before serving any geometry from a large publication', async () => {
     const linked = await createPoi(owner, 'global');
     const linkedVersion = await approve(linked);

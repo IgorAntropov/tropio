@@ -5,9 +5,12 @@ import {
 } from 'vitest';
 import {
   addPoint,
+  applySavedText,
   draftType,
+  fromServer,
   movePoint,
   removePoint,
+  routeTextChanges,
   toReplaceCommand,
 } from '../src/features/edit-route/route-draft';
 import type { WorkingRoute } from '../src/features/edit-route/route-draft';
@@ -40,5 +43,40 @@ describe('route editor working draft', () => {
     expect(moved.tracks[0]?.coordinates.at(-1)).toEqual([next.lon, next.lat]);
     expect(moved.tracks[1]?.coordinates[0]).toEqual([next.lon, next.lat]);
     expect(removePoint(moved, 'b', 'ac').tracks).toMatchObject([{ track_id: 'ac', start_point_id: 'a', end_point_id: 'c' }]);
+  });
+
+  it('sends point schedules through text edits and geometry saves, with explicit clearing', () => {
+    const target = { kind: 'point' as const, id: 'a' };
+    const schedule = { local_date: null, local_time: '23:30:15', timezone: 'Asia/Tomsk' };
+    const original = {
+      availability: 'available' as const,
+      route_id: 'route',
+      route_revision_id: 'one',
+      trip_type: null,
+      points: [{ point_id: 'a', position: A }],
+      tracks: [],
+    };
+    const changed = { ...fromServer(original), points: [{ ...original.points[0]!, schedule }] };
+    expect(routeTextChanges(original, changed, target)).toEqual({ schedule });
+
+    const confirmed = applySavedText(original, {
+      route_id: 'route',
+      route_revision_id: 'two',
+      target,
+      changes: { schedule },
+    });
+    expect(confirmed.points[0]?.schedule).toEqual(schedule);
+    const moved = movePoint(fromServer(confirmed), 'a', B);
+    expect(toReplaceCommand(moved, confirmed).points[0]).toEqual({ point_id: 'a', position: B, schedule });
+
+    const cleared = { ...fromServer(confirmed), points: [{ ...confirmed.points[0]!, schedule: null }] };
+    expect(routeTextChanges(confirmed, cleared, target)).toEqual({ schedule: null });
+    expect(toReplaceCommand(cleared, confirmed).points[0]?.schedule).toBeNull();
+    expect(applySavedText(confirmed, {
+      route_id: 'route',
+      route_revision_id: 'three',
+      target,
+      changes: { schedule: null },
+    }).points[0]).toEqual({ point_id: 'a', position: A });
   });
 });

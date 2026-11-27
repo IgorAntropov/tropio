@@ -233,6 +233,7 @@ export interface components {
             changes: {
                 name?: string;
                 description?: string;
+                schedule?: components["schemas"]["RoutePointSchedule"] | null;
             };
         };
         UpdatedRouteObjectText: {
@@ -242,11 +243,17 @@ export interface components {
             changes: {
                 name?: string | null;
                 description?: string | null;
+                schedule?: components["schemas"]["RoutePointSchedule"] | null;
             };
         };
         RestoreRouteDraft: {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
+        };
+        RoutePointSchedule: {
+            local_date: components["schemas"]["TripCalendarDate"];
+            local_time: string;
+            timezone: string;
         };
         RoutePointInput: {
             point_id?: components["schemas"]["Uuid"];
@@ -254,6 +261,7 @@ export interface components {
             poi_id?: components["schemas"]["Uuid"];
             name?: string;
             description?: string;
+            schedule?: components["schemas"]["RoutePointSchedule"] | null;
         };
         RouteTrackInput: {
             track_id?: components["schemas"]["Uuid"];
@@ -385,6 +393,7 @@ export interface components {
             snapped_position?: components["schemas"]["LonLat"];
             name?: string;
             description?: string;
+            schedule?: components["schemas"]["RoutePointSchedule"];
         };
         Track: {
             track_id: components["schemas"]["Uuid"];
@@ -496,11 +505,16 @@ export interface components {
             invitation_id: components["schemas"]["NullableUuid"];
             can_create: boolean;
         };
+        TripMeeting: {
+            at: string;
+            timezone: string;
+        };
         TripInvitation: {
             trip_id: components["schemas"]["Uuid"];
             title: string;
             start_date: components["schemas"]["TripCalendarDate"];
             end_date: components["schemas"]["TripCalendarDate"];
+            meeting?: components["schemas"]["TripMeeting"];
             cover_id: components["schemas"]["NullableUuid"];
             trip_type: "foot" | "bicycle" | "car" | "combined" | null;
             organizer: components["schemas"]["PublicOrganizer"] | null;
@@ -787,6 +801,7 @@ export interface components {
             title: string;
             start_date: components["schemas"]["TripCalendarDate"];
             end_date: components["schemas"]["TripCalendarDate"];
+            meeting?: components["schemas"]["TripMeeting"];
             difficulty: components["schemas"]["TripDifficulty"];
             free_capacity: components["schemas"]["TripCapacity"];
             trip_type: "foot" | "bicycle" | "car" | "combined" | null;

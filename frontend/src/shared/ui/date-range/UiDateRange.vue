@@ -24,6 +24,8 @@ const props = defineProps<{
   label: string;
   placeholder?: string;
   startOnlyLabel?: string;
+  single?: boolean;
+  initialDate?: string | null;
   disabled?: boolean;
   error?: string;
   hint?: string;
@@ -53,6 +55,9 @@ const weekdays = computed(() => {
 const summary = computed(() => {
   const first = readDate(start.value);
   const last = readDate(end.value);
+  if (props.single && first) {
+    return formatCalendarPeriod(t, first);
+  }
   if (first && last && first <= last) {
     return formatCalendarPeriod(t, first, last);
   }
@@ -170,8 +175,8 @@ async function toggle() {
   const first = readDate(initialStart);
   const last = readDate(initialEnd);
   today.value = dateKey(current);
-  cursor.value = first ?? last ?? current;
-  anchor.value = first && !last ? initialStart : last && !first ? initialEnd : '';
+  cursor.value = first ?? last ?? readDate(props.initialDate ?? '') ?? current;
+  anchor.value = props.single ? '' : first && !last ? initialStart : last && !first ? initialEnd : '';
   open.value = true;
   await focusDay();
 }
@@ -179,6 +184,12 @@ async function toggle() {
 function choose(day: Date) {
   cursor.value = day;
   const selected = dateKey(day);
+  if (props.single) {
+    start.value = selected;
+    end.value = '';
+    close(true);
+    return;
+  }
   if (anchor.value) {
     start.value = selected < anchor.value ? selected : anchor.value;
     end.value = selected < anchor.value ? anchor.value : selected;
@@ -332,11 +343,11 @@ onUnmounted(() => document.removeEventListener('pointerdown', pointer));
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6" /></svg>
         </button>
       </div>
-      <p class="date-range-instruction" role="status">{{ t(anchor ? 'dateRange.chooseEnd' : 'dateRange.chooseStart') }}</p>
+      <p v-if="!single" class="date-range-instruction" role="status">{{ t(anchor ? 'dateRange.chooseEnd' : 'dateRange.chooseStart') }}</p>
       <table
         ref="grid"
         :aria-label="month.format(cursor) + ' ' + year"
-        aria-multiselectable="true"
+        :aria-multiselectable="!single"
         class="date-range-grid"
         role="grid"
         @keydown="navigate"
@@ -365,7 +376,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', pointer));
         type="button"
         @click="clear"
       >{{ t('dateRange.clear') }}</button><button
-        v-if="startOnlyLabel && start && !end"
+        v-if="!single && startOnlyLabel && start && !end"
         class="tk-button"
         type="button"
         @click="close(true)"

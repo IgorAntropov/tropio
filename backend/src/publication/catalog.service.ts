@@ -199,6 +199,7 @@ export class CatalogService {
         title: current.snapshot.title,
         start_date: current.snapshot.start_date,
         end_date: current.snapshot.end_date,
+        ...(current.meeting ? { meeting: current.meeting } : {}),
         cover_id: current.cover_id,
         trip_type: current.snapshot.trip_type,
         organizer,
@@ -340,6 +341,7 @@ export class CatalogService {
     const organizer = (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null;
     return {
       ...fields(candidate, organizer),
+      ...(candidate.meeting ? { meeting: candidate.meeting } : {}),
       equipment: candidate.snapshot.equipment ?? [],
       start: geo.start,
       route_count: geo.route_count,

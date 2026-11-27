@@ -2,6 +2,7 @@ import type {
   Position,
   ReadableRouteDraft,
   ReplaceRouteDraft,
+  RoutePoint,
   RouteTrackInput,
   RouteTrackPreview,
   UpdatedRouteObjectText,
@@ -18,6 +19,7 @@ export type WorkingPoint = {
   name?: string;
   description?: string;
   poi_id?: string;
+  schedule?: RoutePoint['schedule'] | null;
 };
 export type WorkingTrack = {
   track_id: string;
@@ -157,6 +159,13 @@ export function routeTextChanges(
       changes[field] = value;
     }
   }
+  if ('schedule' in edited && edited.schedule !== undefined) {
+    const before = 'schedule' in previous ? previous.schedule : undefined;
+    const after = edited.schedule;
+    if (before?.local_date !== after?.local_date || before?.local_time !== after?.local_time || before?.timezone !== after?.timezone) {
+      changes.schedule = after;
+    }
+  }
   return changes;
 }
 
@@ -178,11 +187,21 @@ export function applySavedText(route: ReadableRouteDraft, savedText: UpdatedRout
     }
     return next;
   }
+  function updatePoint(point: RoutePoint) {
+    const next = update(point);
+    if (changes.schedule === null) {
+      delete next.schedule;
+    }
+    else if (changes.schedule !== undefined) {
+      next.schedule = changes.schedule;
+    }
+    return next;
+  }
   return {
     ...route,
     route_revision_id,
     ...(target.kind === 'point'
-      ? { points: route.points.map(point => point.point_id === target.id ? update(point) : point) }
+      ? { points: route.points.map(point => point.point_id === target.id ? updatePoint(point) : point) }
       : { tracks: route.tracks.map(track => track.track_id === target.id ? update(track) : track) }),
   };
 }
@@ -203,6 +222,7 @@ export function toReplaceCommand(route: WorkingRoute, saved: ReadableRouteDraft 
       ...(point.name === undefined ? {} : { name: point.name }),
       ...(point.description === undefined ? {} : { description: point.description }),
       ...(point.poi_id ? { poi_id: point.poi_id } : {}),
+      ...(point.schedule === undefined ? {} : { schedule: point.schedule }),
     })),
     tracks: route.tracks.map(track => ({
       ...(trackIds.has(track.track_id) ? { track_id: track.track_id } : {}),

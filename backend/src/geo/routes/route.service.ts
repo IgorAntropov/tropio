@@ -50,6 +50,7 @@ import {
 } from './route-media-store.js';
 import type { TrackMediaTransfer } from './route-media-store.js';
 import {
+  exactPointSchedule,
   hasRouteObject,
   readHead,
   readReceipt,
@@ -117,6 +118,7 @@ function uniqueDependencies(dependencies: Dependency[]): Dependency[] {
 }
 
 function pointPayload(point: RoutePoint) {
+  const schedule = exactPointSchedule(point);
   return {
     point_id: point.point_id,
     position: point.position,
@@ -125,6 +127,7 @@ function pointPayload(point: RoutePoint) {
     ...(point.poi_id ? { poi_id: point.poi_id } : {}),
     ...(point.name ? { name: point.name } : {}),
     ...(point.description ? { description: point.description } : {}),
+    ...(schedule ? { schedule } : {}),
   };
 }
 
@@ -392,6 +395,13 @@ export class RouteService {
         poi_id: edit.poi_id ?? (unchanged ? old?.poi_id : undefined),
       };
       updatePointText(point, edit);
+      if (edit.schedule !== undefined) {
+        point.schedule_start_date = edit.schedule?.local_date ?? null;
+        point.schedule_end_date = null;
+        point.schedule_start_time = edit.schedule?.local_time ?? null;
+        point.schedule_end_time = null;
+        point.schedule_timezone = edit.schedule?.timezone ?? null;
+      }
       return point;
     });
     const linked = [...new Set(points.flatMap(point => point.poi_id ? [point.poi_id] : []))].sort();

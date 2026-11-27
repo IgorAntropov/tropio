@@ -2,6 +2,7 @@
 import {
   OrganizerLink,
   publicTripCover,
+  TripMeeting,
 } from '@fsd/entities/public-trip';
 import {
   browserSession,
@@ -243,6 +244,7 @@ onBeforeUnmount(() => {
         <h1 id="invited-trip">{{ invitation.title }}</h1>
         <p class="tk-muted">{{ dates }}<template v-if="invitation.trip_type"> · {{ t('catalog.types.' + invitation.trip_type) }}</template></p>
         <OrganizerLink v-if="invitation.organizer" :organizer="invitation.organizer" :self="owner" />
+        <TripMeeting v-if="invitation.meeting" :meeting="invitation.meeting" />
         <div :aria-busy="loading || sending" class="invitation-decision">
           <div aria-live="polite">
             <h2 ref="resultHeading" tabindex="-1">{{ heading }}</h2>

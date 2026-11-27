@@ -10,6 +10,12 @@ import type {
   BuildMode,
   RouteObjectTarget,
   RouteObjectText,
+  RoutePointSchedule,
+} from './route-input.js';
+import {
+  isPointScheduleDate,
+  isPointScheduleTimezone,
+  pointScheduleTime,
 } from './route-input.js';
 import {
   copyRouteMedia,
@@ -22,7 +28,7 @@ import type {
 
 export type Elevation = Awaited<ReturnType<GeoProviders['elevation']>>;
 
-type Schedule = {
+export type Schedule = {
   schedule_start_date?: string | null;
   schedule_end_date?: string | null;
   schedule_start_time?: string | null;
@@ -97,11 +103,21 @@ export interface Receipt {
 }
 
 const scheduleColumns = 'schedule_start_date, schedule_end_date, schedule_start_time, schedule_end_time, schedule_timezone';
-const pointColumns = `point_id, position, geom, requested_geom, snapped_geom, point_type, poi_id, ${scheduleColumns}`;
+const pointGeometryColumns = 'point_id, position, geom, requested_geom, snapped_geom, point_type, poi_id';
+const pointColumns = `${pointGeometryColumns}, ${scheduleColumns}`;
 const trackColumns = `track_id, position, start_point_id, end_point_id, geom, build_mode, transport_mode,
         status, difficulty, distance_m, estimated_duration_s, ascent_m, descent_m,
         min_elevation_m, max_elevation_m, surface_override, routing_provider, route_source_version,
         elevation_profile, ${scheduleColumns}`;
+
+export function exactPointSchedule(point: Schedule): RoutePointSchedule | undefined {
+  const time = pointScheduleTime(point.schedule_start_time);
+  if (!time || !isPointScheduleTimezone(point.schedule_timezone) || point.schedule_end_date || point.schedule_end_time
+    || (point.schedule_start_date != null && !isPointScheduleDate(point.schedule_start_date))) {
+    return undefined;
+  }
+  return { local_date: point.schedule_start_date ?? null, local_time: time, timezone: point.schedule_timezone };
+}
 
 function pointSql(expression: string): string {
   return `CASE WHEN ${expression} IS NOT NULL THEN jsonb_build_object(
@@ -318,11 +334,17 @@ async function copyRouteObjectRevision(
   const fields = [changes.name !== undefined, changes.name ?? null, changes.description !== undefined, changes.description ?? null];
   await client.query(
     `INSERT INTO geo.route_points (route_id, route_version, ${pointColumns}, name, description)
-     SELECT route_id, $3, ${pointColumns},
+     SELECT route_id, $3, ${pointGeometryColumns},
+       CASE WHEN point_id = $4 AND $9::boolean THEN $10::date ELSE schedule_start_date END,
+       CASE WHEN point_id = $4 AND $9::boolean THEN NULL ELSE schedule_end_date END,
+       CASE WHEN point_id = $4 AND $9::boolean THEN $11::time ELSE schedule_start_time END,
+       CASE WHEN point_id = $4 AND $9::boolean THEN NULL ELSE schedule_end_time END,
+       CASE WHEN point_id = $4 AND $9::boolean THEN $12::text ELSE schedule_timezone END,
        CASE WHEN point_id = $4 AND $5::boolean THEN $6::text ELSE name END,
        CASE WHEN point_id = $4 AND $7::boolean THEN $8::text ELSE description END
      FROM geo.route_points WHERE route_id = $1 AND route_version = $2`,
-    [...revisions, target.kind === 'point' ? target.id : null, ...fields],
+    [...revisions, target.kind === 'point' ? target.id : null, ...fields, changes.schedule !== undefined,
+      changes.schedule?.local_date ?? null, changes.schedule?.local_time ?? null, changes.schedule?.timezone ?? null],
   );
   await client.query(
     `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)

@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
+import type { PointInput } from '../src/geo/routes/route-input.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
@@ -41,9 +42,10 @@ interface DemoStop {
   lon: number;
   lat: number;
   incomingTrack?: { name: string; description: string };
+  schedule?: NonNullable<PointInput['schedule']>;
 }
 
-type DemoPoi = Omit<DemoStop, 'incomingTrack'> & { category: string; description: string };
+type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'schedule'> & { category: string; description: string };
 
 interface DemoTrip {
   id: string;
@@ -315,7 +317,11 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       const routeId = draft.days[index]!.route_id!;
       const geometry = await geo.replace(editor.userId, routeId, key(`geometry/${index}`), {
         route_revision_id: null,
-        points: day.stops.map(({ name, lon, lat }) => ({ name, position: { lon, lat } })),
+        points: day.stops.map(({ name, lon, lat, schedule }) => ({
+          name,
+          position: { lon, lat },
+          ...(schedule && { schedule }),
+        })),
         tracks: day.stops.slice(1).map(({ incomingTrack }) => ({
           build_mode: 'straight',
           transport_mode: trip.transportMode,

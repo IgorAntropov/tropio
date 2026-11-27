@@ -6,6 +6,7 @@ import {
   useId,
 } from 'vue';
 import type { ImageUpload } from '@fsd/shared/image-file';
+import { UiDateRange } from '@fsd/shared/ui/date-range';
 import {
   hasInvalidText,
   useFormValidation,
@@ -37,6 +38,8 @@ const props = defineProps<{
   disabled?: boolean;
   canRemove?: boolean;
   canEdit?: boolean;
+  meetingPoint?: boolean;
+  dayDate?: string | null;
   issue?: string | null;
   signInRequired?: boolean;
   photoSource?: { routeId: string; revisionId: string };
@@ -63,6 +66,26 @@ const lat = ref(initialPosition ? String(initialPosition.lat) : '');
 const lon = ref(initialPosition ? String(initialPosition.lon) : '');
 const showPosition = ref(false);
 const coordinateFields = ref<HTMLDivElement>();
+const savedSchedule = props.object.type === 'point' ? props.object.point.schedule : undefined;
+const showSchedule = ref(Boolean(savedSchedule));
+const scheduleFields = ref<HTMLDivElement>();
+const scheduleTrigger = ref<HTMLButtonElement>();
+const pointForm = ref<HTMLFormElement>();
+const scheduleDate = ref(savedSchedule?.local_date ?? '');
+const scheduleEnd = ref('');
+const localTime = ref(savedSchedule?.local_time ?? '');
+const timezone = ref<readonly string[]>(savedSchedule ? [savedSchedule.timezone] : []);
+const timezones = computed(() => {
+  const supported = Intl.supportedValuesOf('timeZone');
+  return [...new Set(['UTC', ...supported, ...(savedSchedule ? [savedSchedule.timezone] : [])])].map(value => ({ value, label: value }));
+});
+const parsedTime = computed(() => {
+  const value = localTime.value.trim();
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) {
+    return;
+  }
+  return value.length === 8 && value.endsWith(':00') ? value.slice(0, 5) : value;
+});
 const confirmingRemoval = ref(false);
 const removeTrigger = ref<HTMLButtonElement>();
 const cancelRemoval = ref<HTMLButtonElement>();
@@ -118,7 +141,11 @@ const { valid, errors, touch } = useFormValidation({
   latitude: () => editingPosition.value && latitude.value === null ? t('invalidLatitude') : undefined,
   longitude: () => editingPosition.value && longitude.value === null ? t('invalidLongitude') : undefined,
 });
-const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value
+const { valid: scheduleValid, errors: scheduleErrors, touch: touchSchedule, reset: resetSchedule } = useFormValidation({
+  localTime: () => showSchedule.value && !parsedTime.value ? t('invalidTime') : undefined,
+  timezone: () => showSchedule.value && !timezone.value[0] ? t('timezoneRequired') : undefined,
+});
+const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value && scheduleValid.value
   && !props.canRetryPhoto && !confirmingRemoval.value
   && (props.object.type === 'point' || (!!selectedTransport.value && !!selectedBuild.value)));
 
@@ -126,6 +153,29 @@ async function editPosition() {
   showPosition.value = true;
   await nextTick();
   coordinateFields.value?.querySelector('input')?.focus();
+}
+
+async function editSchedule() {
+  showSchedule.value = true;
+  await nextTick();
+  scheduleFields.value?.querySelector('input')?.focus();
+}
+
+async function removeSchedule() {
+  showSchedule.value = false;
+  scheduleDate.value = '';
+  timezone.value = [];
+  localTime.value = '';
+  resetSchedule();
+  await nextTick();
+  (scheduleTrigger.value ?? pointForm.value?.querySelector('input'))?.focus();
+}
+
+function touchTimezone(event: FocusEvent) {
+  const { currentTarget, relatedTarget } = event;
+  if (currentTarget instanceof HTMLElement && (!(relatedTarget instanceof Node) || !currentTarget.contains(relatedTarget))) {
+    touchSchedule('timezone');
+  }
 }
 
 async function requestRemoval() {
@@ -170,11 +220,15 @@ function submit() {
         position = { lat: latitude.value, lon: longitude.value };
       }
     }
+    const schedule = showSchedule.value && parsedTime.value && timezone.value[0]
+      ? { local_date: scheduleDate.value || null, local_time: parsedTime.value, timezone: timezone.value[0] }
+      : null;
     emit('point', {
       id: point.point_id,
       position,
       name: name.value.trim(),
       description: description.value.trim(),
+      ...(schedule || savedSchedule ? { schedule } : {}),
     });
   }
   else if (selectedTransport.value && selectedBuild.value) {
@@ -202,6 +256,7 @@ function submit() {
   >
     <form
       v-show="!confirmingRemoval"
+      ref="pointForm"
       class="editor-form"
       novalidate
       @submit.prevent="submit"
@@ -261,6 +316,59 @@ function submit() {
             required
             @blur="touch('longitude')"
           />
+        </div>
+        <div v-if="(meetingPoint && canEdit) || showSchedule" class="editor-meeting">
+          <div class="editor-meeting-heading">
+            <h3>{{ t(meetingPoint ? 'meetingSchedule' : 'pointSchedule') }}</h3>
+            <button
+              v-if="!showSchedule && meetingPoint && canEdit"
+              ref="scheduleTrigger"
+              class="tk-button tk-button-text"
+              :disabled="disabled"
+              type="button"
+              @click="editSchedule"
+            >{{ t('addMeetingTime') }}</button>
+          </div>
+          <div v-if="showSchedule" ref="scheduleFields" class="editor-meeting-fields">
+            <UiDateRange
+              v-model:end="scheduleEnd"
+              v-model:start="scheduleDate"
+              :disabled="disabled || !canEdit"
+              :initial-date="meetingPoint ? dayDate : undefined"
+              :label="t('scheduleDate')"
+              :placeholder="t(meetingPoint && dayDate ? 'scheduleDayDate' : 'scheduleNoDate')"
+              single
+            />
+            <UiTextField
+              v-model="localTime"
+              autocomplete="off"
+              :disabled="disabled || !canEdit"
+              :error="scheduleErrors.localTime"
+              :label="t(meetingPoint ? 'meetingLocalTime' : 'pointLocalTime')"
+              :maxlength="8"
+              placeholder="09:00"
+              required
+              @blur="touchSchedule('localTime')"
+            />
+            <UiSelect
+              v-model="timezone"
+              :disabled="disabled || !canEdit"
+              :error="scheduleErrors.timezone"
+              :label="t(meetingPoint ? 'meetingTimezone' : 'pointTimezone')"
+              :options="timezones"
+              :placeholder="t('selectTimezone')"
+              searchable
+              @focusout="touchTimezone"
+            />
+            <p v-if="meetingPoint && !dayDate && !scheduleDate && canEdit" class="editor-support">{{ t('scheduleDateMissing') }}</p>
+            <button
+              v-if="canEdit"
+              class="tk-button tk-button-text editor-meeting-remove"
+              :disabled="disabled"
+              type="button"
+              @click="removeSchedule"
+            >{{ t(meetingPoint ? 'removeMeetingTime' : 'removePointTime') }}</button>
+          </div>
         </div>
       </template>
       <template v-else>
@@ -398,6 +506,35 @@ function submit() {
 .editor-object-position-edit:disabled {
   opacity: .55;
   cursor: not-allowed;
+}
+
+.editor-meeting {
+  display: grid;
+  gap: var(--tk-space-2);
+  padding-block: var(--tk-space-2);
+  border-block: 1px solid var(--tk-line);
+}
+
+.editor-meeting-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tk-space-2);
+}
+
+.editor-meeting-heading h3 {
+  margin: 0;
+  font-size: var(--tk-text-base);
+}
+
+.editor-meeting-fields {
+  display: grid;
+  gap: var(--tk-space-3);
+}
+
+.editor-meeting-remove {
+  justify-self: start;
 }
 
 .editor-object-remove {
