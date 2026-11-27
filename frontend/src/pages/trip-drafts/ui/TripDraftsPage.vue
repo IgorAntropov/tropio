@@ -19,7 +19,10 @@ import {
 } from '@fsd/shared/api';
 import { accountTripsReturnPath } from '@fsd/shared/session';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
-import { UiBackLink } from '@fsd/shared/ui/kit';
+import {
+  UiBackLink,
+  UiSkeleton,
+} from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page/index';
 import type { TravelDraft } from '@fsd/shared/api';
@@ -95,7 +98,7 @@ onBeforeUnmount(() => request.abort());
 </script>
 
 <template>
-  <WorkspacePage class="trip-workspace">
+  <WorkspacePage class="trip-workspace" :data-scroll-pending="loading || undefined">
     <SystemErrorState
       v-if="readStatus && !draft"
       class="trip-workspace__unavailable"
@@ -114,7 +117,11 @@ onBeforeUnmount(() => request.abort());
       <UiBackLink class="trip-workspace__back" :to="returnPath">
         ← {{ t('workspace.trips') }}
       </UiBackLink>
-      <header>
+      <header v-if="loading && !draft" aria-hidden="true">
+        <UiSkeleton class="workspace-page-title trip-workspace__skeleton-title" />
+        <UiSkeleton class="trip-workspace__skeleton-settings" />
+      </header>
+      <header v-else>
         <h1 class="workspace-page-title">{{ draft?.title || t('tripDrafts.programTitle') }}</h1>
         <button
           v-if="draft"
@@ -139,57 +146,88 @@ onBeforeUnmount(() => request.abort());
         type="button"
         @click="load()"
       >Повторить</button>
-      <p v-if="loading" role="status">Загружаем…</p>
-      <OfflineTripDownload v-if="offlineTrip" :key="offlineTrip.publicationId" v-bind="offlineTrip" />
-      <section v-if="draft" aria-label="Программа по дням">
-        <h2>Программа по дням</h2>
-        <ul v-if="draft.days.length" class="trip-workspace__list">
-          <li v-for="day in draft.days" :key="day.day_id">
-            <div>
-              <strong>День {{ day.position }}</strong>
-              <p v-if="day.description">{{ day.description }}</p>
+      <template v-if="loading && !draft">
+        <span class="tk-sr-only" role="status">{{ t('tripDrafts.loading') }}</span>
+        <div aria-hidden="true" class="trip-workspace__layout trip-workspace__loading">
+          <div class="trip-workspace__placeholder">
+            <UiSkeleton class="trip-workspace__skeleton-day" />
+            <UiSkeleton />
+            <UiSkeleton class="trip-workspace__skeleton-route" />
+          </div>
+          <div class="trip-workspace__column">
+            <div v-for="panel in 3" :key="panel" class="trip-workspace__placeholder">
+              <UiSkeleton class="trip-workspace__skeleton-section" />
+              <UiSkeleton />
+              <UiSkeleton class="trip-workspace__skeleton-control" />
             </div>
-            <NuxtLink class="tk-button" :to="dayRoutePath(draft.trip_id, day.day_id)">
-              {{ day.route_id ? 'Открыть маршрут' : 'Построить маршрут' }}
-            </NuxtLink>
-          </li>
-        </ul>
-        <UiEmptyState
-          v-else
-          :description="t('tripDrafts.noDays')"
-          illustration="route"
-          size="compact"
-        />
-      </section>
-      <TripRoster
-        v-if="draft"
-        :published="draft.publication_id !== null && draft.visibility === 'public'"
-        :revision="draft.trip_revision_id"
-        :trip-id="draft.trip_id"
-      />
-      <TripCompletionAction v-if="draft?.lifecycle === 'completed'" :trip-id="draft.trip_id" />
-      <TripPublication
-        v-if="draft"
-        :key="settingsRevision || draft.trip_id"
-        ref="publication"
-        :draft="draft"
-        @denied="denied"
-        @refresh="draft = $event"
-      />
+          </div>
+        </div>
+      </template>
+      <div v-else-if="draft" class="trip-workspace__layout">
+        <div class="trip-workspace__column">
+          <OfflineTripDownload v-if="offlineTrip" :key="offlineTrip.publicationId" v-bind="offlineTrip" />
+          <section aria-label="Программа по дням">
+            <h2 class="tk-sr-only">Программа по дням</h2>
+            <ul v-if="draft.days.length" class="trip-workspace__list">
+              <li v-for="day in draft.days" :key="day.day_id">
+                <div>
+                  <strong>День {{ day.position }}</strong>
+                  <p v-if="day.description">{{ day.description }}</p>
+                </div>
+                <NuxtLink class="tk-button" :to="dayRoutePath(draft.trip_id, day.day_id)">
+                  {{ day.route_id ? 'Открыть маршрут' : 'Построить маршрут' }}
+                </NuxtLink>
+              </li>
+            </ul>
+            <UiEmptyState
+              v-else
+              :description="t('tripDrafts.noDays')"
+              illustration="route"
+              size="compact"
+            />
+          </section>
+        </div>
+        <div class="trip-workspace__column">
+          <TripRoster
+            :published="draft.publication_id !== null && draft.visibility === 'public'"
+            :revision="draft.trip_revision_id"
+            :trip-id="draft.trip_id"
+          />
+          <TripCompletionAction v-if="draft.lifecycle === 'completed'" :trip-id="draft.trip_id" />
+          <TripPublication
+            :key="settingsRevision || draft.trip_id"
+            ref="publication"
+            :draft="draft"
+            @denied="denied"
+            @refresh="draft = $event"
+          />
+        </div>
+      </div>
     </div>
   </WorkspacePage>
 </template>
 
 <style scoped>
 .trip-workspace__unavailable { min-block-size: 100%; }
-.trip-workspace__content { overflow-wrap: anywhere; }
+.trip-workspace__content { container-type: inline-size; max-inline-size: 84rem; margin-inline: auto; overflow-wrap: anywhere; }
 .trip-workspace__content header { display: flex; justify-content: space-between; align-items: center; gap: var(--tk-space-4); flex-wrap: wrap; margin-block-end: var(--tk-space-5); }
-.trip-workspace__content h2 { font-size: var(--tk-text-lg); margin: var(--tk-space-5) 0 var(--tk-space-3); }
+.trip-workspace__layout, .trip-workspace__column { display: grid; align-content: start; min-inline-size: 0; gap: var(--tk-space-4); }
+.trip-workspace__placeholder { display: grid; align-content: start; gap: var(--tk-space-3); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
+.trip-workspace__loading { align-items: start; }
+.trip-workspace__skeleton-title { inline-size: min(100%, 26rem); block-size: 1.16em; }
+.trip-workspace__skeleton-settings { inline-size: min(100%, 14.5rem); block-size: var(--tk-target); }
+.trip-workspace__skeleton-day { inline-size: 4rem; }
+.trip-workspace__skeleton-route { inline-size: min(100%, 11rem); block-size: var(--tk-target); }
+.trip-workspace__skeleton-section { inline-size: min(100%, 12rem); block-size: 1.25rem; }
+.trip-workspace__skeleton-control { block-size: var(--tk-target); }
 .trip-workspace__back { color: var(--tk-accent); font-weight: 650; text-decoration: none; }
 .trip-workspace__back + header { margin-block-start: var(--tk-space-3); }
-.trip-workspace__list { list-style: none; display: grid; gap: .75rem; margin: 0 0 1rem; padding: 0; }
+.trip-workspace__list { list-style: none; display: grid; gap: .75rem; margin: 0; padding: 0; }
 .trip-workspace__list li { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .75rem; padding: 1rem; border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .trip-workspace__list p { margin: .35rem 0 0; white-space: pre-wrap; color: var(--tk-muted); }
 .trip-workspace :deep(a.tk-button) { text-decoration: none; }
 .trip-workspace__message { color: var(--tk-danger); }
+@container (min-width: 60rem) {
+  .trip-workspace__layout { grid-template-columns: minmax(0, 1fr) minmax(23rem, 26rem); gap: var(--tk-space-5); }
+}
 </style>

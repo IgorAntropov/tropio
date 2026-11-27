@@ -9,8 +9,8 @@ export const openFreeMapSource = 'openmaptiles';
 
 const resourcePaths = [
   /^\/styles\/liberty$/,
-  /^\/planet$/,
-  /^\/planet\/\d{8}_\d{6}_pt\/\d+\/\d+\/\d+\.pbf$/,
+  /^\/(?:planet|backup_planet)$/,
+  /^\/(?:planet|backup_planet)\/\d{8}_\d{6}_pt\/\d+\/\d+\/\d+\.pbf$/,
   /^\/natural_earth\/ne2sr\/\d+\/\d+\/\d+\.png$/,
   /^\/fonts\/(?:[\w.,-]|%20|%2[cC])+\/\d+-\d+\.pbf$/,
   /^\/sprites\/ofm_[a-f\d]+\/ofm(?:@2x)?\.(?:json|png)$/,

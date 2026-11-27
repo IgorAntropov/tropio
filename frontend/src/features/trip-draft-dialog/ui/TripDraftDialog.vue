@@ -505,7 +505,7 @@ onBeforeUnmount(() => {
 .trip-settings { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: var(--tk-space-4); }
 .trip-settings-columns, .trip-basics, .trip-parameters { display: grid; align-content: start; min-width: 0; gap: var(--tk-space-4); }
 .trip-settings-columns { position: relative; flex: 1; min-height: 0; gap: var(--tk-space-5); padding: 3px; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior-y: contain; }
-.trip-basics { container-type: inline-size; }
+.trip-basics { container-type: inline-size; padding-block-start: var(--tk-space-2); }
 .trip-settings-load-error { display: grid; flex: 1; place-content: center; justify-items: center; gap: var(--tk-space-3); text-align: center; }
 .trip-settings-load-error p { margin: 0; }
 .skeleton-stack, .skeleton-gear, .skeleton-options { display: grid; align-content: start; gap: var(--tk-space-2); }
@@ -523,7 +523,7 @@ onBeforeUnmount(() => {
 .trip-settings-actions a { text-decoration: none; }
 @media (min-width: 800px) {
   .trip-settings-columns { grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); overflow: clip; scrollbar-gutter: auto; }
-  .trip-basics { overflow-y: auto; padding: 3px var(--tk-space-5) 3px 3px; border-inline-end: 1px solid var(--tk-line); }
+  .trip-basics { overflow-y: auto; padding-inline: 3px var(--tk-space-5); padding-block-end: 3px; border-inline-end: 1px solid var(--tk-line); }
   .skeleton-gear { overflow: clip; }
 }
 @media (min-width: 1024px) {

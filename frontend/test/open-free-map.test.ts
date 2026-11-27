@@ -15,6 +15,8 @@ it('allows only the HTTPS resources used by the Liberty basemap', () => {
     openFreeMapStyleUrl,
     `${origin}/planet`,
     `${origin}/planet/20261122_124456_pt/14/11790/5073.pbf`,
+    `${origin}/backup_planet`,
+    `${origin}/backup_planet/20261122_124456_pt/14/11790/5073.pbf`,
     `${origin}/natural_earth/ne2sr/3/5/2.png`,
     `${origin}/fonts/Noto%20Sans%20Regular/1024-1279.pbf`,
     `${origin}/sprites/ofm_f384/ofm.json`,
@@ -30,6 +32,8 @@ it('allows only the HTTPS resources used by the Liberty basemap', () => {
     `${origin}/styles/positron`,
     `${origin}/planet/anything`,
     `${origin}/planet?redirect=https://elsewhere.example`,
+    `${origin}/backup_planet/anything`,
+    `${origin}/backup_planet?redirect=https://elsewhere.example`,
     `${origin}/fonts/Noto%2fSans/0-255.pbf`,
     `${origin}/sprites/ofm_f384/anything.png`,
   ];

@@ -69,16 +69,17 @@ const publishLabel = computed(() => {
 <template>
   <section v-if="!unavailable" :aria-label="t('publication.admission')" class="publication trip-admission">
     <h2>{{ t('publication.admission') }}</h2>
-    <form class="publication-actions" @submit.prevent="setAdmissionMode(selectedMode)">
+    <form class="trip-admission-form" @submit.prevent="setAdmissionMode(selectedMode)">
       <UiSegmented
         v-model="selectedMode"
+        class="trip-admission-options"
         :disabled="lockedForChanges || conflict || !!prepared"
         :label="t('publication.admission')"
         :options="modeOptions"
       />
+      <p v-if="draft.publication_id" class="trip-admission-hint">{{ t('publication.admissionPublishHint') }}</p>
       <button class="tk-button" :disabled="lockedForChanges || conflict || !!prepared || selectedMode === savedMode" type="submit">{{ t('publication.admissionSave') }}</button>
     </form>
-    <p v-if="draft.publication_id">{{ t('publication.admissionPublishHint') }}</p>
     <p v-if="notice === 'admissionSaved'" role="status">{{ t('publication.admissionSaved') }}</p>
   </section>
   <section :aria-label="t('publication.title')" class="publication">
@@ -116,7 +117,7 @@ const publishLabel = computed(() => {
         @click="morePois"
       >{{ t('catalog.more') }}</button>
     </fieldset>
-    <div class="publication-actions">
+    <div class="publication-controls">
       <button
         v-if="issue"
         class="tk-button"
@@ -181,21 +182,25 @@ const publishLabel = computed(() => {
 </template>
 
 <style scoped>
-.publication { margin-top: 1.75rem; padding: clamp(1rem, 3vw, 1.65rem); background: var(--tk-surface); border: 1px solid var(--tk-line); border-radius: var(--tk-radius-panel); }
+.publication { padding: var(--tk-space-4); background: var(--tk-surface); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); }
 .publication-heading, .publication-actions, .publication-state { display: flex; align-items: center; gap: .8rem; }
-.publication-heading h2 { margin: 0; font-size: 1.3rem; }
+.publication-heading h2 { margin: 0; font-size: var(--tk-text-lg); }
 .trip-admission { display: grid; gap: var(--tk-space-3); }
-.trip-admission h2 { margin: 0; font-size: 1.25rem; }
+.trip-admission h2 { margin: 0; font-size: var(--tk-text-lg); }
 .trip-admission p { margin: 0; color: var(--tk-muted); }
-.trip-admission :deep(.tk-segmented) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 19rem); }
-.trip-admission :deep(.tk-segment > span) { padding-inline: var(--tk-space-2); font-size: var(--tk-text-sm); text-align: center; }
+.trip-admission-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--tk-space-3); }
+.trip-admission-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 0 0 100%; }
+.trip-admission-options :deep(.tk-segment > span) { padding-inline: var(--tk-space-2); font-size: var(--tk-text-sm); text-align: center; }
+.trip-admission-hint { flex: 1 1 12rem; font-size: var(--tk-text-sm); }
+.trip-admission-form > button { margin-inline-start: auto; }
 .publication-heading p, .publication-pois p { margin: .3rem 0 0; color: var(--tk-muted); }
 .publication-symbol { display: grid; place-items: center; width: 2.8rem; height: 2.8rem; flex-shrink: 0; border-radius: 12px; background: var(--tk-selected); color: var(--tk-accent); font-size: 1.65rem; }
-.publication-state { flex-wrap: wrap; justify-content: space-between; margin: 1rem 0; padding: .95rem 0; border-block: 1px solid var(--tk-line); }
+.publication-state { flex-wrap: wrap; justify-content: space-between; margin: var(--tk-space-3) 0; padding: var(--tk-space-3) 0; border-block: 1px solid var(--tk-line); }
 .publication-state a { color: var(--tk-accent); }
 .publication-pois { margin: 1rem 0; padding: .8rem 1rem; border: 1px solid var(--tk-line); border-radius: var(--tk-radius); }
 .publication-pois label { display: flex; gap: .45rem; align-items: center; min-height: 44px; }
 .publication-pois input { accent-color: var(--tk-accent); }
 .publication-actions { flex-wrap: wrap; }
+.publication-controls { display: grid; gap: var(--tk-space-3); }
 .publication-issue { color: var(--tk-danger); }
 </style>

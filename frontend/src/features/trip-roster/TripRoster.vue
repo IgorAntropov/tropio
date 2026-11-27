@@ -242,7 +242,12 @@ onBeforeUnmount(() => {
       </div>
       <template v-if="roster?.can_manage && published">
         <div class="trip-roster-invitation">
-          <UiButton aria-haspopup="dialog" variant="primary" @click="invitationOpen = true">{{ t('tripInvitation.manage.open') }}</UiButton>
+          <UiButton
+            aria-haspopup="dialog"
+            :aria-label="t('tripInvitation.manage.open')"
+            variant="primary"
+            @click="invitationOpen = true"
+          >{{ t('tripInvitation.manage.openShort') }}</UiButton>
         </div>
         <TripInvitationLinkDialog
           v-model="invitationOpen"
@@ -271,6 +276,7 @@ onBeforeUnmount(() => {
     </div>
     <template v-else>
       <UiSegmented
+        class="trip-roster-tabs"
         :label="t('tripRoster.title')"
         :model-value="selected"
         :options="tabs"
@@ -328,7 +334,7 @@ onBeforeUnmount(() => {
         :description="t(selected === 'pending' ? 'tripRoster.noRequests' : 'tripRoster.noMembers')"
         illustration="people"
         role="status"
-        size="compact"
+        size="inline"
       />
     </template>
     <p v-if="message" class="trip-roster-feedback" role="status">{{ message }}</p>
@@ -345,12 +351,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.trip-roster { display: grid; gap: var(--tk-space-3); margin-block: var(--tk-space-5); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); scroll-margin-block-start: var(--tk-space-4); }
-.trip-roster-heading, .trip-roster-list li, .trip-roster-person { display: flex; align-items: center; gap: var(--tk-space-2); }
-.trip-roster-heading, .trip-roster-list li { justify-content: space-between; flex-wrap: wrap; }
+.trip-roster { display: grid; gap: var(--tk-space-3); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); scroll-margin-block-start: var(--tk-space-4); }
+.trip-roster-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--tk-space-2); }
+.trip-roster-list li, .trip-roster-person { display: flex; align-items: center; gap: var(--tk-space-2); }
+.trip-roster-list li { justify-content: space-between; flex-wrap: wrap; }
 .trip-roster-heading h2, .trip-roster p { margin: 0; }
+.trip-roster-heading h2 { font-size: var(--tk-text-lg); }
 .trip-roster-capacity, .trip-roster-note, .trip-roster-feedback { color: var(--tk-muted); font-size: var(--tk-text-sm); }
-.trip-roster :deep(.tk-segmented) { justify-self: start; max-inline-size: 100%; }
+.trip-roster-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.trip-roster-tabs :deep(.tk-segment > span) { padding-inline: var(--tk-space-2); font-size: var(--tk-text-sm); text-align: center; }
 .trip-roster-list { list-style: none; margin: 0; padding: 0; }
 .trip-roster-list li { border-block-start: 1px solid var(--tk-line); padding-block: var(--tk-space-2); }
 .trip-roster-list li:last-child { padding-block-end: 0; }

@@ -7,6 +7,7 @@ const props = withDefaults(defineProps<{
   heading?: 'h1' | 'h2';
   page?: boolean;
   compact?: boolean;
+  stacked?: boolean;
 }>(), {
   heading: 'h2',
   statusCode: 500,
@@ -81,7 +82,11 @@ useHead(() => ({
 </script>
 
 <template>
-  <section :aria-labelledby="headingId" class="system-state" :class="{ 'system-state--page': page, 'system-state--compact': compact }">
+  <section
+    :aria-labelledby="headingId"
+    class="system-state"
+    :class="{ 'system-state--page': page, 'system-state--compact': compact, 'system-state--stacked': compact && stacked }"
+  >
     <img
       alt=""
       class="system-state-art"

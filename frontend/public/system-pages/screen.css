@@ -232,3 +232,28 @@ body:has(.system-page) {
   .system-state--compact .system-state-art { inline-size: 3.25rem; block-size: 3rem; }
   .system-state--compact .system-state-actions { flex-basis: 100%; padding-inline-start: 4rem; }
 }
+
+.system-state--compact.system-state--stacked {
+  display: grid;
+  justify-content: stretch;
+  gap: var(--tk-space-3, .75rem);
+  inline-size: 100%;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border-radius: var(--tk-radius-panel, 1.25rem);
+  text-align: center;
+}
+
+.system-state--stacked .system-state-art {
+  inline-size: clamp(7.5rem, 18vw, 10rem);
+  block-size: auto;
+}
+
+.system-state--stacked .system-state-copy {
+  justify-items: center;
+  gap: var(--tk-space-2, .5rem);
+}
+
+.system-state--stacked .system-state-actions {
+  justify-content: center;
+  padding-inline-start: 0;
+}
