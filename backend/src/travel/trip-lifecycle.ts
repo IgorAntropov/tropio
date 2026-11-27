@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import {
   checkRevision,
@@ -8,10 +9,59 @@ import type { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
 
 export type TripLifecycle = 'planned' | 'in_progress' | 'completed' | 'cancelled';
+type ActiveTransition = Exclude<TripLifecycle, 'planned'>;
+type LifecycleTransition = { trip_id: string; trip_revision_id: string; lifecycle: ActiveTransition };
+
+const lifecycleBatchSize = 24;
+const dueTransitionsSql = `SELECT t.id AS trip_id, t.trip_revision_id,
+  CASE WHEN schedule.ends_at <= tick.at THEN 'completed' ELSE 'in_progress' END AS lifecycle
+  FROM travel.trips t JOIN travel.automatic_trip_schedule schedule
+    ON (schedule.trip_id, schedule.publication_id) = (t.id, t.publication_id)
+  CROSS JOIN (SELECT COALESCE($1::timestamptz, transaction_timestamp()) AS at) tick
+  WHERE t.visibility = 'public' AND t.archived_at IS NULL
+    AND ((t.lifecycle = 'planned' AND schedule.starts_at <= tick.at)
+      OR (t.lifecycle = 'in_progress' AND schedule.ends_at <= tick.at))`;
+
+async function applyLifecycle(
+  client: PoolClient, transition: LifecycleTransition, actor: string | null, key: string | null,
+) {
+  const { trip_id: tripId, trip_revision_id: revision, lifecycle } = transition;
+  await client.query(
+    `UPDATE travel.trips SET lifecycle = $2, trip_revision_id = gen_random_uuid(), version = version + 1,
+     updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,
+    [tripId, lifecycle],
+  );
+  await revokeActiveTripInvitation(client, tripId);
+  await client.query(
+    'INSERT INTO travel.trip_audit_events (command_key, trip_id, actor_user_id, action, object_id, occurred_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())',
+    [key, tripId, actor, 'trip.lifecycle.' + lifecycle, revision],
+  );
+}
+
+export async function runTripLifecycleTick(database: TravelDatabase, at?: Date): Promise<number> {
+  return database.transaction(async (client) => {
+    const { rows: claimed } = await client.query<Pick<LifecycleTransition, 'trip_id'>>(
+      `${dueTransitionsSql}
+       ORDER BY CASE WHEN t.lifecycle = 'planned' THEN schedule.starts_at ELSE schedule.ends_at END, t.id
+       LIMIT $2 FOR UPDATE OF t SKIP LOCKED`,
+      [at ?? null, lifecycleBatchSize],
+    );
+    if (!claimed.length) {
+      return 0;
+    }
+    const { rows: transitions } = await client.query<LifecycleTransition>(
+      `${dueTransitionsSql} AND t.id = ANY($2::uuid[])`, [at ?? null, claimed.map(trip => trip.trip_id)],
+    );
+    for (const transition of transitions) {
+      await applyLifecycle(client, transition, null, null);
+    }
+    return transitions.length;
+  });
+}
 
 export async function recordLifecycle(
   database: TravelDatabase, editor: TravelEditor, tripId: string, key: string,
-  expectedRevision: string, lifecycle: Exclude<TripLifecycle, 'planned'>,
+  expectedRevision: string, lifecycle: ActiveTransition,
 ) {
   return database.transaction(async (client) => {
     const trip = await publicationTrip(client, tripId, editor.userId);
@@ -39,15 +89,6 @@ export async function recordLifecycle(
         throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
       }
     }
-    await client.query(
-      `UPDATE travel.trips SET lifecycle = $2, trip_revision_id = gen_random_uuid(), version = version + 1,
-       updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,
-      [tripId, lifecycle],
-    );
-    await revokeActiveTripInvitation(client, tripId);
-    await client.query(
-      'INSERT INTO travel.trip_audit_events (command_key, trip_id, actor_user_id, action, object_id, occurred_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())',
-      [key, tripId, editor.userId, action, expectedRevision],
-    );
+    await applyLifecycle(client, { trip_id: tripId, trip_revision_id: expectedRevision, lifecycle }, editor.userId, key);
   });
 }

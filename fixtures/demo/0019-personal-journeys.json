@@ -1,0 +1,21 @@
+{
+  "version": 19,
+  "journeys": [
+    {
+      "id": "a4629434-2be3-4618-bf6b-ea24abfe62ca",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "От Белого озера до Воскресенской горы",
+      "description": "Встретимся у Белого озера и прогуляемся до Воскресенской горы.",
+      "startsInDays": 1,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "stops": [
+        { "name": "Белое озеро", "lon": 84.9609, "lat": 56.4956 },
+        { "name": "Воскресенская гора", "lon": 84.9532, "lat": 56.4923 }
+      ]
+    }
+  ]
+}

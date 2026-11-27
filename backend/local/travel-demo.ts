@@ -496,7 +496,7 @@ function demoPoiModerator(application: INestApplicationContext, moderatorId: str
 export async function applyTravelDemoVersion(context: DemoContext, version: Exclude<DemoVersion, TravelersVersion>) {
   const application = await NestFactory.createApplicationContext(AppModule.configure(
     { databaseUrl: context.identityUrl },
-    { databaseUrl: context.travelUrl, publicationWorker: false },
+    { databaseUrl: context.travelUrl, publicationWorker: false, tripLifecycleWorker: false },
     { databaseUrl: context.geoUrl, providers: { demManifestPath: '' } },
     context.socialUrl,
   ), { logger: false, abortOnError: false });

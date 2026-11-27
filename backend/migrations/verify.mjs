@@ -31,6 +31,7 @@ function countMigrations(directory) {
 }
 
 const migrationCount = countMigrations(migrationDirectory);
+const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
 function inTestDatabase(check) {
   const database = `tropio_migration_test_${randomBytes(8).toString('hex')}`;
@@ -59,7 +60,10 @@ inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
   checkHistory(sql, migrationCount);
+  const enabledAt = sql(lifecycleRolloutQuery);
+  assert(enabledAt);
   assert.equal(applyMigrations({ database }), '');
+  assert.equal(sql(lifecycleRolloutQuery), enabledAt);
   checkHistory(sql, migrationCount);
   log('Чистая база без PostGIS, права владельцев, доменные ограничения и повторный запуск проверены.');
 });
@@ -145,7 +149,9 @@ VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-0000000
     for (const owner of migrationOwners) {
       cpSync(join(migrationDirectory, owner), join(beforeCovers, owner), {
         recursive: true,
-        filter: entry => owner !== 'social' || !entry.endsWith('.sql') || Number(basename(entry).slice(0, 4)) <= 8,
+        filter: entry => !entry.endsWith('.sql')
+          || ((owner !== 'social' || Number(basename(entry).slice(0, 4)) <= 8)
+            && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 18)),
       });
     }
     applyMigrations({ database, directory: beforeCovers });
@@ -205,6 +211,10 @@ BEGIN
 END;
 $fixture$;
 `);
+  const enabledAt = sql(lifecycleRolloutQuery);
+  assert(enabledAt);
+  assert.equal(applyMigrations({ database }), '');
+  assert.equal(sql(lifecycleRolloutQuery), enabledAt);
   sql(contract);
   checkHistory(sql, migrationCount);
 

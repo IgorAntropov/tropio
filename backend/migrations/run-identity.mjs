@@ -56,7 +56,7 @@ async function runPnpm(args, env, stopSignal) {
 }
 
 async function testService(service) {
-  const database = `tropio_${service}_test_${randomBytes(8).toString('hex')}`;
+  const database = `tropio_${service.replaceAll('-', '_')}_test_${randomBytes(8).toString('hex')}`;
   composeSql(`CREATE DATABASE ${database} TEMPLATE template0;`);
   try {
     applyMigrations({ database });
@@ -159,6 +159,7 @@ const command = process.argv[2];
 const testCommands = {
   'test': 'identity',
   'test-travel': 'travel',
+  'test-trip-lifecycle': 'trip-lifecycle',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',

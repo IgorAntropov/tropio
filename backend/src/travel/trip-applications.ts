@@ -23,36 +23,47 @@ export const participantCountSql = `CROSS JOIN LATERAL (
 
 export const activeCapacitySql = `CASE WHEN v.publication_id IS NULL THEN t.free_capacity ELSE (v.snapshot->>'free_capacity')::int END`;
 
+export const automaticTripStartSql = `(SELECT starts_at FROM travel.automatic_trip_schedule WHERE publication_id = v.publication_id)`;
+
 export const enrollmentOpenSql = `(t.lifecycle = 'planned' AND v.snapshot->>'lifecycle' = 'planned'
-  AND CASE WHEN v.meeting_at IS NOT NULL THEN v.meeting_at > statement_timestamp()
+  AND COALESCE(${automaticTripStartSql} > statement_timestamp(),
+    CASE WHEN v.meeting_at IS NOT NULL THEN v.meeting_at > statement_timestamp()
        ELSE v.snapshot->>'start_date' IS NULL OR (v.snapshot->>'start_date')::date >=
-         (statement_timestamp() AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC'))::date END)`;
+         (statement_timestamp() AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC'))::date END))`;
 
 export const applicationsOpenSql = `(${enrollmentOpenSql}
   AND (v.snapshot->>'free_capacity' IS NULL OR seats.confirmed_participants < (v.snapshot->>'free_capacity')::int))`;
 
+const openTripForEnrollmentSql = `SELECT t.id FROM travel.trips t
+  JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
+  ${participantCountSql} WHERE t.id = $1 AND ${applicationsOpenSql}`;
+
 async function requestParticipation(client: PoolClient, tripId: string, userId: string) {
-  await client.query(
+  const { rowCount } = await client.query(
     `WITH submitted AS (
-       INSERT INTO travel.trip_applications (trip_id, applicant_user_id) VALUES ($1, $2) RETURNING id
+       INSERT INTO travel.trip_applications (trip_id, applicant_user_id)
+       SELECT id, $2 FROM (${openTripForEnrollmentSql}) open_trip RETURNING id
      ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
        SELECT $1, $2, 'trip.application.submit', id FROM submitted`,
     [tripId, userId],
   );
+  return Boolean(rowCount);
 }
 
 async function joinTrip(client: PoolClient, tripId: string, userId: string, actor = userId) {
-  await client.query(
+  const { rowCount } = await client.query(
     `WITH joined AS (
-       INSERT INTO travel.trip_participants (trip_id, user_id) VALUES ($1, $2) RETURNING id
+       INSERT INTO travel.trip_participants (trip_id, user_id)
+       SELECT id, $2 FROM (${openTripForEnrollmentSql}) open_trip RETURNING id
      ), accepted AS (
        UPDATE travel.trip_applications SET status = 'accepted', decided_at = clock_timestamp()
-       WHERE trip_id = $1 AND applicant_user_id = $2 AND status = 'pending' RETURNING id
+       WHERE trip_id = $1 AND applicant_user_id = $2 AND status = 'pending' AND EXISTS (SELECT FROM joined) RETURNING id
      ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
        SELECT $1, $3::uuid, 'trip.participant.join', id FROM joined
        UNION ALL SELECT $1, $3, 'trip.application.accept', id FROM accepted`,
     [tripId, userId, actor],
   );
+  return Boolean(rowCount);
 }
 
 async function ownedRosterState(client: PoolClient, tripId: string, owner: string, write = false) {
@@ -136,7 +147,9 @@ export class TripApplications {
           }
           await confirmPublicRoute(state.publication_id, state.access_generation);
           await editor.confirmSession();
-          await joinTrip(client, tripId, application.applicant_user_id, editor.userId);
+          if (!await joinTrip(client, tripId, application.applicant_user_id, editor.userId)) {
+            throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
+          }
           return;
         }
         await client.query('UPDATE travel.trip_applications SET status = \'declined\', decided_at = clock_timestamp() WHERE id = $1', [entryId]);
@@ -185,12 +198,13 @@ export class TripApplications {
       if (!state?.open || mode !== (candidate.snapshot.admission_mode ?? 'request')) {
         throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
       }
-      if (mode === 'open') {
-        await joinTrip(client, candidate.tripId, applicant.userId);
-        return 'joined' as const;
+      const saved = mode === 'open'
+        ? await joinTrip(client, candidate.tripId, applicant.userId)
+        : await requestParticipation(client, candidate.tripId, applicant.userId);
+      if (!saved) {
+        throw new BffProblem(invitationId ? 'NOT_FOUND' : 'TRIP_APPLICATION_UNAVAILABLE');
       }
-      await requestParticipation(client, candidate.tripId, applicant.userId);
-      return 'pending' as const;
+      return mode === 'open' ? 'joined' as const : 'pending' as const;
     });
   }
 }

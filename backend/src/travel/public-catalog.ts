@@ -16,6 +16,7 @@ import type {
 } from './travel-input.js';
 import {
   applicationsOpenSql,
+  automaticTripStartSql,
   enrollmentOpenSql,
   participantCountSql,
 } from './trip-applications.js';
@@ -75,7 +76,7 @@ export interface TravelFeedQuery {
 
 export const startingSoonSql = `(t.lifecycle = 'planned' AND COALESCE(
   tstzrange(statement_timestamp(), statement_timestamp() + interval '24 hours', '()') @>
-    COALESCE(v.meeting_at, (v.snapshot->>'start_date')::date::timestamp AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC')), false))`;
+    COALESCE(${automaticTripStartSql}, v.meeting_at, (v.snapshot->>'start_date')::date::timestamp AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC')), false))`;
 
 export const candidateQuery = (distance = '0', additionalProjection = '', additionalJoins = '') => `SELECT ${distance} AS distance_m, t.id AS "tripId", t.owner_user_id AS "ownerId", t.access_generation, t.lifecycle AS current_lifecycle, ${startingSoonSql} AS starting_soon, v.publication_id, v.operation_id AS "operationId",
   v.snapshot, v.cover_id, seats.confirmed_participants, ${applicationsOpenSql} AS applications_open, ${manifestColumns('v.operation_id')}${additionalProjection}

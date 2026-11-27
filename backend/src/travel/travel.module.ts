@@ -16,16 +16,22 @@ import type { TravelOptions } from './travel.config.js';
 import { TravelService } from './travel.service.js';
 import { TripApplications } from './trip-applications.js';
 import { TripInvitations } from './trip-invitations.js';
+import {
+  TRIP_LIFECYCLE_WORKER_ENABLED,
+  TripLifecycleWorker,
+} from './trip-lifecycle-worker.js';
 
 @Module({})
 export class TravelModule {
   static configure(options: TravelOptions, identity: DynamicModule): DynamicModule {
+    const databaseUrl = travelDatabaseUrl(options);
     return {
       module: TravelModule,
       imports: [identity],
       controllers: [TravelController, EquipmentLibraryController],
       providers: [
-        { provide: TRAVEL_DATABASE_URL, useValue: travelDatabaseUrl(options) },
+        { provide: TRAVEL_DATABASE_URL, useValue: databaseUrl },
+        { provide: TRIP_LIFECYCLE_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.tripLifecycleWorker !== false },
         TravelDatabase,
         AccountTrips,
         EquipmentLibrary,
@@ -35,6 +41,7 @@ export class TravelModule {
         PublicCatalog,
         TripApplications,
         TripInvitations,
+        TripLifecycleWorker,
       ],
       exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripInvitations],
     };

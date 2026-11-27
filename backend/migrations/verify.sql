@@ -67,6 +67,14 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Track geometry does not match the GIS contract';
     END IF;
+
+    IF (SELECT count(*) FROM travel.trip_lifecycle_rollout) <> 1
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_lifecycle_rollout', 'SELECT')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.trip_lifecycle_rollout', 'INSERT,UPDATE,DELETE')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.automatic_trip_schedule', 'SELECT')
+    THEN
+        RAISE EXCEPTION 'Invalid automatic trip lifecycle rollout privileges or configuration';
+    END IF;
 END;
 $contract$;
 
