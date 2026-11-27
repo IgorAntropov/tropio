@@ -544,8 +544,8 @@ onBeforeUnmount(() => {
           </UiEmptyState>
           <SystemErrorState
             v-if="issue"
+            :class="{ 'feed-error': !page?.items.length }"
             compact
-            :stacked="!page?.items.length"
             :status-code="issue"
             :title="t(page?.items.length ? 'workspace.feed.moreError' : 'workspace.feed.loadError')"
           >
@@ -606,6 +606,7 @@ onBeforeUnmount(() => {
 .feed-skeleton-controls > * { inline-size: 4rem; }
 .feed-skeleton-controls > :last-child { inline-size: 2rem; margin-inline-start: auto; }
 .feed-empty { min-block-size: min(55dvh, 25rem); }
+.feed-error.system-state--compact { max-inline-size: none; }
 @media (min-width: 1050px) {
   .workspace-feed:not([data-author]) { grid-template-areas: "content toolbar"; grid-template-columns: minmax(0, 1fr) minmax(13rem, 18.25rem); align-items: start; column-gap: var(--tk-space-5); max-inline-size: 69rem; padding: var(--tk-space-5); }
   .workspace-feed:not([data-author]) .feed-toolbar { position: sticky; inset-block-start: var(--tk-space-5); }
