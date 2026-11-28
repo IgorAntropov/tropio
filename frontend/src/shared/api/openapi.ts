@@ -509,6 +509,19 @@ export interface components {
             at: string;
             timezone: string;
         };
+        NotificationPushConfiguration: {
+            public_key: string | null;
+        };
+        NotificationPushSubscriptionState: {
+            enabled: boolean;
+        };
+        NotificationPushSubscription: {
+            endpoint: string;
+            keys: {
+                p256dh: string;
+                auth: string;
+            };
+        };
         NotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -960,6 +973,17 @@ export interface components {
         };
     };
     responses: {
+        NotificationPushSubscriptionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "PUSH_SUBSCRIPTION_CONFLICT";
+                };
+            };
+        };
         GeoInvalidRequest: {
             headers: {
                 [name: string]: unknown;
@@ -2807,6 +2831,106 @@ export interface operations {
             cookie?: never;
         };
         requestBody: components["requestBodies"]["EmptyJsonCommand"];
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getNotificationPushConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPushConfiguration"];
+                };
+            };
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getNotificationPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscriptionId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPushSubscriptionState"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    enableNotificationPushSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                subscriptionId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPushSubscription"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            409: components["responses"]["NotificationPushSubscriptionConflict"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    disableNotificationPushSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                subscriptionId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             204: {
                 headers: {

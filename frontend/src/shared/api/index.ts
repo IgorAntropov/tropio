@@ -87,6 +87,7 @@ export {
   IdentityResponseError,
 } from './identity';
 export { notificationsApi } from './notifications';
+export { meetingPushApi } from './meeting-push';
 export type {
   NotificationItem,
   NotificationPage,

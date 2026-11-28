@@ -62,6 +62,7 @@ function runtimeConfig(env, directory) {
       TROPIO_S3_SECRET_ACCESS_KEY: requiredEnvironment(env, 'TROPIO_S3_SECRET_ACCESS_KEY'),
       ...copyEnvironment(env, 'TROPIO_S3_', ['URL', 'PORT', 'BUCKET', 'REGION']),
       ...copyEnvironment(env, 'TROPIO_MAILOPOST_', ['API_TOKEN', 'FROM_EMAIL']),
+      ...copyEnvironment(env, 'TROPIO_WEB_PUSH_', ['PUBLIC_KEY', 'PRIVATE_KEY', 'SUBJECT']),
       ...copyEnvironment(env, 'TROPIO_OAUTH_', ['ENABLED_PROVIDERS', 'TERMS_URL', 'PRIVACY_URL', 'YANDEX_CLIENT_ID', 'YANDEX_CLIENT_SECRET', 'VK_CLIENT_ID']),
       ...copyEnvironment(env, 'TROPIO_', ['DEM_MANIFEST', 'TERMS_VERSION', 'VALHALLA_URL', 'VALHALLA_GRAPH_VERSION', 'VALHALLA_COVERAGE', 'VALHALLA_SNAP_LIMIT_M']),
     },

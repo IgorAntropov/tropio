@@ -10,6 +10,7 @@ import type {
   MeetingReminderLead,
 } from '../travel/trip-meeting-reminders.js';
 import { NotificationDatabase } from './notification-database.js';
+import { NotificationPush } from './notification-push.js';
 import { notificationCursor } from './notification-input.js';
 import type {
   notificationPageInput,
@@ -48,6 +49,7 @@ export class Notifications {
     @Inject(NotificationDatabase) private readonly database: NotificationDatabase,
     @Inject(TripMeetingReminders) private readonly travel: TripMeetingReminders,
     @Inject(CatalogService) private readonly catalog: CatalogService,
+    @Inject(NotificationPush) private readonly push: NotificationPush,
   ) {}
 
   async runTick(at = new Date()) {
@@ -60,16 +62,26 @@ export class Notifications {
         return created;
       }
       created += await this.database.transaction(async (client) => {
-        const result = await client.query(
-          `INSERT INTO notification.notifications
-             (recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, created_at)
-           SELECT recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, $2
-           FROM jsonb_to_recordset($1::jsonb) AS due(
-             recipient_user_id uuid, trip_id uuid, participant_entry_id uuid, meeting_at timestamptz, lead_hours smallint
-           ) ON CONFLICT (recipient_user_id, trip_id, meeting_at, lead_hours) DO NOTHING`,
-          [JSON.stringify(due), at],
+        const { rows: [result] } = await client.query<{ created: number }>(
+          `WITH reminder AS (
+             INSERT INTO notification.notifications
+               (recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, created_at)
+             SELECT recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, $2
+             FROM jsonb_to_recordset($1::jsonb) AS due(
+               recipient_user_id uuid, trip_id uuid, participant_entry_id uuid, meeting_at timestamptz, lead_hours smallint
+             ) ON CONFLICT (recipient_user_id, trip_id, meeting_at, lead_hours) DO NOTHING
+             RETURNING id, recipient_user_id, meeting_at, lead_hours, created_at
+           ), queued AS (
+             INSERT INTO notification.push_deliveries (notification_id, subscription_id, next_attempt_at, expires_at)
+             SELECT n.id, s.id, n.created_at, least(n.created_at + interval '15 minutes',
+               n.meeting_at - (CASE n.lead_hours WHEN 24 THEN 5 WHEN 5 THEN 1 ELSE 0 END) * interval '1 hour')
+             FROM reminder n JOIN notification.push_subscriptions s USING (recipient_user_id)
+             WHERE s.vapid_public_key = $3 AND s.created_at <= n.meeting_at - n.lead_hours * interval '1 hour'
+             FOR KEY SHARE OF s
+           ) SELECT count(*)::int AS created FROM reminder`,
+          [JSON.stringify(due), at, this.push.publicKey],
         );
-        return result.rowCount ?? 0;
+        return result!.created;
       });
       after = last;
     }

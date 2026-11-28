@@ -1,4 +1,5 @@
 import type { components } from './openapi';
+import { forgetMeetingPushOnSessionChange } from '../session/meeting-push-device';
 import {
   browserSession,
   reportSessionFailure,
@@ -105,6 +106,7 @@ async function saveProfile(path: '/me' | '/me/avatar', body: Schemas['UpdateIden
 export const identityApi = {
   async login(body: Schemas['LoginIdentityRequest'], signal: AbortSignal) {
     const result = await call<IdentityProfile>('/auth/login', { method: 'POST', body, signal });
+    await forgetMeetingPushOnSessionChange();
     browserSession?.replace(result);
     if (browserSession) {
       sessionEvents.dispatchEvent(new Event('changed'));
@@ -121,6 +123,7 @@ export const identityApi = {
     call<undefined>('/auth/request-password-reset', { method: 'POST', body, signal }),
   async resetPassword(body: Schemas['ResetIdentityPasswordRequest'], signal: AbortSignal) {
     await call<undefined>('/auth/reset-password', { method: 'POST', body, signal });
+    await forgetMeetingPushOnSessionChange();
     if (browserSession) {
       browserSession.replace(undefined);
       sessionEvents.dispatchEvent(new Event('changed'));
@@ -149,6 +152,7 @@ export const identityApi = {
     saveProfile('/me/avatar', body, csrf, signal),
   async logout(csrf: string, signal: AbortSignal) {
     await call<undefined>('/auth/logout', { method: 'POST', csrf, signal });
+    await forgetMeetingPushOnSessionChange();
     browserSession?.replace(null);
     if (browserSession) {
       sessionEvents.dispatchEvent(new Event('changed'));

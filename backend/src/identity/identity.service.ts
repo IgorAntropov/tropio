@@ -39,8 +39,8 @@ type AuthFlow = 'register' | 'resend-verification' | 'verify-email' | 'login' | 
 // Credential-dependent paths for email and privileged roles still require a verified address.
 const activeProfile = `u.status = 'active' AND (u.email_verified_at IS NOT NULL
   OR EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id))`;
-const validSession = `s.refresh_token_hash = $1 AND s.revoked_at IS NULL
-  AND s.expires_at > clock_timestamp() AND ${activeProfile}`;
+const activeSession = `s.revoked_at IS NULL AND s.expires_at > clock_timestamp() AND ${activeProfile}`;
+const validSession = `s.refresh_token_hash = $1 AND ${activeSession}`;
 const ownerProfile = `u.status = 'active' AND u.password_hash IS NOT NULL AND u.email_verified_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id)
   AND EXISTS (SELECT 1 FROM identity.user_roles r WHERE r.user_id = u.id AND r.role_code = 'super_admin')`;
@@ -377,6 +377,24 @@ export class IdentityService {
 
   async authenticate(token: string): Promise<string> {
     return this.database.transaction(async client => (await loadSession(client, token)).id);
+  }
+
+  async authenticatePushSession(token: string): Promise<{ userId: string; sessionId: string }> {
+    return this.database.transaction(async (client) => {
+      const session = await loadSession(client, token);
+      return { userId: session.id, sessionId: session.session_id };
+    });
+  }
+
+  async isPushSessionActive(userId: string, sessionId: string): Promise<boolean> {
+    return this.database.transaction(async (client) => {
+      const { rowCount } = await client.query(
+        `SELECT 1 FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id
+         WHERE s.id = $1 AND s.user_id = $2 AND ${activeSession}`,
+        [sessionId, userId],
+      );
+      return rowCount === 1;
+    });
   }
 
   async requireOwner(token: string): Promise<void> {

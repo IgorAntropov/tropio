@@ -25,6 +25,12 @@ export class AppModule {
     const notifications = NotificationModule.configure(identityModule, travelModule, publication, {
       databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,
       worker: Boolean(travelDatabaseUrl(travel)) && notification.worker !== false,
+      push: notification.push ?? {
+        publicKey: process.env.TROPIO_WEB_PUSH_PUBLIC_KEY,
+        privateKey: process.env.TROPIO_WEB_PUSH_PRIVATE_KEY,
+        subject: process.env.TROPIO_WEB_PUSH_SUBJECT,
+      },
+      pushSender: notification.pushSender,
     });
     return {
       module: AppModule,

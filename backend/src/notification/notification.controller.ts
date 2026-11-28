@@ -1,12 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
   Inject,
   Param,
   Patch,
+  Put,
   Query,
   Req,
 } from '@nestjs/common';
@@ -21,7 +23,9 @@ import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
 import { notificationPageInput } from './notification-input.js';
+import { NotificationPush } from './notification-push.js';
 import { Notifications } from './notifications.js';
+import { pushSubscriptionInput } from './web-push.js';
 
 @Controller('notifications')
 export class NotificationController {
@@ -29,6 +33,7 @@ export class NotificationController {
     @Inject(IDENTITY_SETTINGS) private readonly settings: IdentitySettings,
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(Notifications) private readonly notifications: Notifications,
+    @Inject(NotificationPush) private readonly push: NotificationPush,
   ) {}
 
   @Get()
@@ -40,6 +45,36 @@ export class NotificationController {
     const list = await this.notifications.list(viewer_id, notificationPageInput(query));
     await this.identity.authenticate(token);
     return { viewer_id, ...list };
+  }
+
+  @Get('push')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async pushConfiguration(@Req() request: NodeRequest) {
+    await this.identity.authenticate(requireSession(request));
+    return { public_key: this.push.publicKey };
+  }
+
+  @Get('push/subscriptions/:subscriptionId')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async pushStatus(@Req() request: NodeRequest, @Param('subscriptionId') id: string) {
+    const session = await this.identity.authenticatePushSession(requireSession(request));
+    return { enabled: await this.push.enabled(session, uuid(id)) };
+  }
+
+  @Put('push/subscriptions/:subscriptionId')
+  @HttpCode(204)
+  async subscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Body() body: unknown) {
+    const session = await this.identity.authenticatePushSession(mutationSession(request, this.settings.browserOrigin));
+    await this.push.subscribe(session, uuid(id), pushSubscriptionInput(body));
+  }
+
+  @Delete('push/subscriptions/:subscriptionId')
+  @HttpCode(204)
+  async unsubscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string) {
+    const session = await this.identity.authenticatePushSession(mutationSession(request, this.settings.browserOrigin));
+    await this.push.unsubscribe(session, uuid(id));
   }
 
   @Patch('read')

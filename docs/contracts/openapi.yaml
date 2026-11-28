@@ -1464,6 +1464,73 @@ paths:
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/push:
+    get:
+      operationId: getNotificationPushConfiguration
+      tags: [Notifications]
+      summary: Получить настройку Web Push
+      responses:
+        '200':
+          description: Открытый ключ сервера. Null означает, что канал недоступен.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPushConfiguration'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/push/subscriptions/{subscriptionId}:
+    parameters:
+      - {in: path, name: subscriptionId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getNotificationPushSubscription
+      tags: [Notifications]
+      summary: Проверить подписку устройства в текущей сессии
+      responses:
+        '200':
+          description: Состояние подписки. Отсутствующая или чужая подписка возвращает false.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPushSubscriptionState'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: enableNotificationPushSubscription
+      tags: [Notifications]
+      summary: Включить пуш-напоминания на устройстве
+      description: Подписка действует в текущей сессии. Повтор той же команды сохраняет подписку.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationPushSubscription'}
+      responses:
+        '204': {description: Подписка включена.}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '409': {$ref: '#/components/responses/NotificationPushSubscriptionConflict'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    delete:
+      operationId: disableNotificationPushSubscription
+      tags: [Notifications]
+      summary: Отключить пуш-напоминания на устройстве
+      description: Повтор безопасен. Отсутствующая или чужая подписка возвращает тот же результат.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204': {description: Активной подписки текущей сессии с таким UUID больше нет.}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /me/favorites/{tripId}:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -3229,6 +3296,17 @@ components:
         image/jpeg: {schema: {type: string, format: binary}}
         image/png: {schema: {type: string, format: binary}}
         image/webp: {schema: {type: string, format: binary}}
+    NotificationPushSubscriptionConflict:
+      description: UUID подписки или адрес доставки уже связан с другой подпиской.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: PUSH_SUBSCRIPTION_CONFLICT}
     GeoInvalidRequest:
       description: Недопустимое тело, заголовок, UUID или параметры запроса.
       content:
@@ -4803,6 +4881,35 @@ components:
       properties:
         at: {type: string, format: date-time, description: Однозначный момент сбора в UTC.}
         timezone: {type: string, minLength: 1, maxLength: 100, description: Идентификатор часового пояса IANA места сбора.}
+    NotificationPushConfiguration:
+      type: object
+      additionalProperties: false
+      required: [public_key]
+      properties:
+        public_key: {type: [string, 'null'], minLength: 87, maxLength: 87, pattern: '^[A-Za-z0-9_-]+$'}
+    NotificationPushSubscriptionState:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    NotificationPushSubscription:
+      type: object
+      additionalProperties: false
+      required: [endpoint, keys]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 4096
+          description: Адрес HTTPS службы доставки, предоставленный браузером.
+        keys:
+          type: object
+          additionalProperties: false
+          required: [p256dh, auth]
+          properties:
+            p256dh: {type: string, minLength: 87, maxLength: 87, pattern: '^[A-Za-z0-9_-]+$'}
+            auth: {type: string, minLength: 22, maxLength: 22, pattern: '^[A-Za-z0-9_-]+$'}
     NotificationItem:
       type: object
       additionalProperties: false

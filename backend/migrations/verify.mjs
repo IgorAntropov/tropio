@@ -69,6 +69,41 @@ inTestDatabase((database, sql) => {
 });
 
 inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-notification-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => basename(entry) !== '0002_web_push.sql',
+    });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_notification_runtime;
+INSERT INTO notification.notifications (recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, created_at)
+VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-02 UTC', 24, '2027-01-01 UTC');
+UPDATE notification.notifications SET read_at = '2027-01-01 12:00 UTC';
+`);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM notification.notifications WHERE lead_hours = 24 AND read_at = '2027-01-01 12:00 UTC') <> 1
+       OR EXISTS (SELECT FROM notification.push_subscriptions)
+       OR EXISTS (SELECT FROM notification.push_deliveries) THEN
+        RAISE EXCEPTION 'Web Push upgrade must preserve notification history and start without subscriptions';
+    END IF;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount);
+    log('Обновление Notifications 0001 → 0002 сохраняет историю и начинает с пустой очередью Web Push.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
   sql('CREATE EXTENSION postgis WITH SCHEMA public;');
   const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification'].includes(owner));
   const beforeCovers = mkdtempSync(join(tmpdir(), 'tropio-travel-upgrade-'));

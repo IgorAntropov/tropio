@@ -44,6 +44,9 @@ test('grants only domain runtime privileges and limits the secrets present in ea
       ...env,
       TROPIO_MAILOPOST_API_TOKEN: 'test-mail-token',
       TROPIO_MAILOPOST_FROM_EMAIL: 'no-reply@tru-la-la.ru',
+      TROPIO_WEB_PUSH_PUBLIC_KEY: 'test-push-public',
+      TROPIO_WEB_PUSH_PRIVATE_KEY: 'test-push-private',
+      TROPIO_WEB_PUSH_SUBJECT: 'mailto:push@example.test',
       TROPIO_OAUTH_ENABLED_PROVIDERS: 'yandex,mail,vk',
       TROPIO_OAUTH_YANDEX_CLIENT_SECRET: 'test-oauth-secret',
     },
@@ -83,6 +86,10 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   assert.equal(backend.TROPIO_MAILOPOST_API_TOKEN, 'test-mail-token');
   assert.equal(backend.TROPIO_MAILOPOST_FROM_EMAIL, 'no-reply@tru-la-la.ru');
   assert.equal(events.TROPIO_MAILOPOST_API_TOKEN, undefined);
+  assert.equal(backend.TROPIO_WEB_PUSH_PUBLIC_KEY, 'test-push-public');
+  assert.equal(backend.TROPIO_WEB_PUSH_PRIVATE_KEY, 'test-push-private');
+  assert.equal(backend.TROPIO_WEB_PUSH_SUBJECT, 'mailto:push@example.test');
+  assert.equal(events.TROPIO_WEB_PUSH_PRIVATE_KEY, undefined);
   assert.equal(backend.TROPIO_OAUTH_YANDEX_CLIENT_SECRET, 'test-oauth-secret');
   assert.equal(events.TROPIO_OAUTH_YANDEX_CLIENT_SECRET, undefined);
   assert.equal(backend.TROPIO_ANALYTICS_DATABASE_URL, undefined);

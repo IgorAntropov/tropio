@@ -4,16 +4,28 @@ import {
   NOTIFICATION_DATABASE_URL,
   NotificationDatabase,
 } from './notification-database.js';
+import {
+  NotificationPush,
+  WEB_PUSH_CONFIGURATION,
+  WEB_PUSH_SENDER,
+} from './notification-push.js';
 import { NotificationController } from './notification.controller.js';
 import { Notifications } from './notifications.js';
 import {
   REMINDER_WORKER_ENABLED,
   ReminderWorker,
 } from './reminder-worker.js';
+import { pushConfiguration } from './web-push.js';
+import type {
+  PushSender,
+  WebPushConfiguration,
+} from './web-push.js';
 
 export interface NotificationOptions {
   databaseUrl?: string;
   worker?: boolean;
+  push?: Partial<WebPushConfiguration>;
+  pushSender?: PushSender;
 }
 
 @Module({})
@@ -26,7 +38,10 @@ export class NotificationModule {
       providers: [
         { provide: NOTIFICATION_DATABASE_URL, useValue: options.databaseUrl },
         { provide: REMINDER_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && options.worker !== false },
+        { provide: WEB_PUSH_CONFIGURATION, useValue: pushConfiguration(options.push) },
+        { provide: WEB_PUSH_SENDER, useValue: options.pushSender },
         NotificationDatabase,
+        NotificationPush,
         Notifications,
         ReminderWorker,
       ],

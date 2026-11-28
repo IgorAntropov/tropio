@@ -1,18 +1,27 @@
 import { Buffer } from 'node:buffer';
 import {
+  createECDH,
+  randomBytes,
+  randomUUID,
+} from 'node:crypto';
+import {
   afterAll,
   describe,
   expect,
   it,
   vi,
 } from 'vitest';
+import webPush from 'web-push';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { NotificationDatabase } from '../src/notification/notification-database.js';
+import { NotificationPush } from '../src/notification/notification-push.js';
 import { Notifications } from '../src/notification/notifications.js';
 import { ReminderWorker } from '../src/notification/reminder-worker.js';
+import type { PushSender } from '../src/notification/web-push.js';
 import {
   actor,
   approve,
+  configureNotificationFixture,
   createPoi,
   draftBody,
   json,
@@ -31,6 +40,16 @@ import type {
 
 const workerBootstrap = vi.spyOn(ReminderWorker.prototype, 'onApplicationBootstrap').mockImplementation(() => undefined);
 afterAll(() => workerBootstrap.mockRestore());
+
+const vapid = webPush.generateVAPIDKeys();
+const pushSender = vi.fn<PushSender>(async () => ({ statusCode: 201 }));
+configureNotificationFixture({
+  push: {
+    ...vapid,
+    subject: 'mailto:push@example.test',
+  },
+  pushSender,
+});
 
 const notificationsPath = '/notifications';
 const hour = 60 * 60 * 1000;
@@ -54,6 +73,20 @@ function schedule(at: Date) {
 
 function tick(at: Date, hoursBefore: number, milliseconds = 0) {
   return server.app.get(Notifications).runTick(new Date(at.getTime() - hoursBefore * hour + milliseconds));
+}
+
+function pushDevice() {
+  const subscriber = createECDH('prime256v1');
+  subscriber.generateKeys();
+  const id = randomUUID();
+  return {
+    id,
+    path: `${notificationsPath}/push/subscriptions/${id}`,
+    subscription: {
+      endpoint: `https://fcm.googleapis.com/fcm/send/${randomUUID()}`,
+      keys: { p256dh: subscriber.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') },
+    },
+  };
 }
 
 function list(receiver: Actor, query = '') {
@@ -120,6 +153,161 @@ function roster(path: string) {
 }
 
 describe('Trip gathering notifications', () => {
+  it('binds consent to the current session and secures subscription commands', async () => {
+    const receiver = await actor();
+    const config = notificationsPath + '/push';
+    const { path, subscription: body } = pushDevice();
+
+    expect(await json(await send('GET', config), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: false });
+    expect(await json(await send('GET', config, receiver), 200)).toEqual({ public_key: vapid.publicKey });
+    expect(await json(await send('GET', config + '/subscriptions/invalid', receiver), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await send('PUT', path, receiver, body, { csrf: 'invalid' }), 403)).toMatchObject({ code: 'CSRF_REJECTED' });
+    expect(await json(await send('PUT', path, receiver, { ...body, endpoint: 'https://127.0.0.1/push' }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect((await send('PUT', path, receiver, body)).status).toBe(204);
+    expect((await send('PUT', path, receiver, body)).status).toBe(204);
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: true });
+    expect(await json(await send('GET', path, visitor), 200)).toEqual({ enabled: false });
+    expect(await json(await send('PUT', config + '/subscriptions/' + randomUUID(), visitor, body), 409))
+      .toMatchObject({ code: 'PUSH_SUBSCRIPTION_CONFLICT' });
+    expect((await send('DELETE', path, visitor)).status).toBe(204);
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: true });
+    expect(await json(await send('DELETE', path, receiver, undefined, { csrf: 'invalid' }), 403)).toMatchObject({ code: 'CSRF_REJECTED' });
+    expect((await send('DELETE', path, receiver)).status).toBe(204);
+    expect((await send('DELETE', path, receiver)).status).toBe(204);
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: false });
+  });
+
+  it('sends the three upcoming reminders once per enabled device and stops pending and future attempts after disabling', async () => {
+    pushSender.mockClear();
+    const receiver = await actor();
+    const enabled = pushDevice();
+    const disabled = pushDevice();
+    for (const device of [enabled, disabled]) {
+      expect((await send('PUT', device.path, receiver, device.subscription)).status).toBe(204);
+    }
+    const at = meetingIn(80);
+    const { path } = await prepare(at, 'Доставка на два устройства');
+    await join(path, receiver);
+    const push = server.app.get(NotificationPush);
+
+    await Promise.all([tick(at, 24), tick(at, 24)]);
+    const first = (await list(receiver)).items[0]!;
+    await Promise.all([push.runDelivery(new Date(at.getTime() - 24 * hour)), push.runDelivery(new Date(at.getTime() - 24 * hour))]);
+    expect(pushSender.mock.calls.map(([, payload]) => payload)).toEqual(expect.arrayContaining([
+      { kind: 'trip_meeting_reminder', id: first.id, subscription_id: enabled.id },
+      { kind: 'trip_meeting_reminder', id: first.id, subscription_id: disabled.id },
+    ]));
+    expect(pushSender).toHaveBeenCalledTimes(2);
+
+    await tick(at, 5);
+    expect((await send('DELETE', disabled.path, receiver)).status).toBe(204);
+    await push.runDelivery(new Date(at.getTime() - 5 * hour));
+    await tick(at, 1);
+    await push.runDelivery(new Date(at.getTime() - hour));
+    await push.runDelivery(new Date(at.getTime() - hour));
+
+    const reminders = (await list(receiver)).items;
+    expect(reminders.map(item => item.lead_hours)).toEqual([1, 5, 24]);
+    expect(pushSender.mock.calls.map(([, payload]) => payload).filter(payload => payload.subscription_id === enabled.id).map(payload => payload.id))
+      .toEqual(reminders.toReversed().map(item => item.id));
+    expect(pushSender.mock.calls.filter(([, payload]) => payload.subscription_id === disabled.id)).toHaveLength(1);
+    expect((await send('DELETE', enabled.path, receiver)).status).toBe(204);
+  }, 20_000);
+
+  it('queues the next reminder during a provider request and serializes disabling with that delivery', async () => {
+    pushSender.mockClear();
+    const receiver = await actor();
+    const device = pushDevice();
+    expect((await send('PUT', device.path, receiver, device.subscription)).status).toBe(204);
+    const at = meetingIn(80);
+    const { path } = await prepare(at, 'Отключение во время доставки');
+    await join(path, receiver);
+    await tick(at, 24);
+
+    let releaseProvider!: () => void;
+    const providerWait = new Promise<void>((resolve) => {
+      releaseProvider = resolve;
+    });
+    pushSender.mockImplementationOnce(async () => {
+      await providerWait;
+      return { statusCode: 201 };
+    });
+    const push = server.app.get(NotificationPush);
+    const delivery = push.runDelivery(new Date(at.getTime() - 24 * hour));
+    let disable: ReturnType<typeof send> | undefined;
+    try {
+      await expect.poll(() => pushSender.mock.calls.length).toBe(1);
+      expect(await tick(at, 5)).toBe(1);
+      disable = send('DELETE', device.path, receiver);
+      const database = server.app.get(NotificationDatabase);
+      await expect.poll(() => database.transaction(async client => (await client.query(
+        `SELECT DISTINCT waiting.pid FROM pg_locks waiting
+         JOIN pg_locks holding ON holding.pid = ANY(pg_blocking_pids(waiting.pid))
+         WHERE NOT waiting.granted AND holding.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND holding.relation = 'notification.push_subscriptions'::regclass AND holding.mode = 'RowShareLock'`,
+      )).rowCount)).toBe(1);
+    }
+    finally {
+      releaseProvider();
+      await Promise.allSettled([delivery, disable]);
+    }
+
+    expect(await delivery).toBe(1);
+    expect((await disable)?.status).toBe(204);
+    expect(await push.runDelivery(new Date(at.getTime() - 5 * hour))).toBe(0);
+    expect(pushSender).toHaveBeenCalledTimes(1);
+    expect((await list(receiver)).items.map(item => item.lead_hours)).toEqual([5, 24]);
+  }, 20_000);
+
+  it('retries a transient provider error, removes a dead subscription and drops delivery after logout', async () => {
+    pushSender.mockClear();
+    const receiver = await actor();
+    const device = pushDevice();
+    expect((await send('PUT', device.path, receiver, device.subscription)).status).toBe(204);
+    const at = meetingIn(80);
+    const { path } = await prepare(at, 'Повтор доставки и выход');
+    await join(path, receiver);
+    await tick(at, 24);
+
+    pushSender.mockResolvedValueOnce({ statusCode: 503 }).mockResolvedValueOnce({ statusCode: 410 });
+    const push = server.app.get(NotificationPush);
+    const first = at.getTime() - 24 * hour;
+    expect(await push.runDelivery(new Date(first))).toBe(1);
+    expect(await push.runDelivery(new Date(first + 14_999))).toBe(0);
+    expect(await push.runDelivery(new Date(first + 15_000))).toBe(1);
+    expect(pushSender).toHaveBeenCalledTimes(2);
+    expect(pushSender.mock.calls[0]?.[1]).toEqual(pushSender.mock.calls[1]?.[1]);
+    expect(await json(await send('GET', device.path, receiver), 200)).toEqual({ enabled: false });
+
+    const next = pushDevice();
+    expect((await send('PUT', next.path, receiver, next.subscription)).status).toBe(204);
+    await tick(at, 5);
+    expect((await send('POST', '/auth/logout', receiver)).status).toBe(204);
+    expect(await push.runDelivery(new Date(at.getTime() - 5 * hour))).toBe(1);
+    expect(pushSender).toHaveBeenCalledTimes(2);
+    expect((await send('GET', next.path, receiver)).status).toBe(401);
+  }, 20_000);
+
+  it('keeps the center entry but suppresses pending delivery if the trip is completed early', async () => {
+    pushSender.mockClear();
+    const receiver = await actor();
+    const device = pushDevice();
+    expect((await send('PUT', device.path, receiver, device.subscription)).status).toBe(204);
+    const at = meetingIn(80);
+    const { path } = await prepare(at, 'Сбор завершён раньше');
+    await join(path, receiver);
+    await tick(at, 24);
+
+    const current = await json<Trip>(await send('GET', path + '/draft', owner), 200);
+    expect(await json(await send('POST', path + '/complete', owner, { trip_revision_id: current.trip_revision_id }), 200))
+      .toMatchObject({ lifecycle: 'completed' });
+    expect(await server.app.get(NotificationPush).runDelivery(new Date(at.getTime() - 24 * hour))).toBe(1);
+    expect(pushSender).not.toHaveBeenCalled();
+    expect((await list(receiver)).items.map(item => item.lead_hours)).toEqual([24]);
+    expect((await send('DELETE', device.path, receiver)).status).toBe(204);
+  }, 20_000);
+
   it('delivers each absolute interval once and restricts list, reads and the counter to the recipient', async () => {
     const at = meetingIn(30);
     const receiver = await actor();

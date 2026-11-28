@@ -10,6 +10,7 @@ import {
 } from 'vitest';
 import { parse } from 'yaml';
 import { createApplication } from '../src/create-application.js';
+import type { NotificationOptions } from '../src/notification/notification.module.js';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Actor = { id: string; cookie: string; csrf: string };
@@ -71,6 +72,11 @@ let moderator: Actor;
 let ownerTrip: Trip;
 let visitorTrip: Trip;
 let categoryId: string;
+let notificationOptions: NotificationOptions | undefined;
+
+export function configureNotificationFixture(options: NotificationOptions) {
+  notificationOptions = options;
+}
 
 const positions = [
   { lon: 84.94, lat: 56.48 },
@@ -136,7 +142,7 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
             } });
           },
         },
-  }, process.env.TROPIO_SOCIAL_TEST_DATABASE_URL);
+  }, process.env.TROPIO_SOCIAL_TEST_DATABASE_URL, notificationOptions);
   await app.listen(0, '127.0.0.1');
   const result = { app, origin: await app.getUrl() };
   servers.push(result);

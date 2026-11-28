@@ -31,6 +31,8 @@ const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
+const pushConfigPath = '/api/v1/notifications/push';
+const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
 const catalogTripPath = `/api/v1/catalog/trips/${routeId}`;
 const routeContext = `publication_id=${revision}&route_revision_id=${dayId}`;
 const routeViewReads = [
@@ -137,8 +139,12 @@ const upstream = createServer(async (request, response) => {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
-    if (request.method === 'PATCH') {
+    if (request.method === 'PATCH' || request.method === 'PUT' || request.method === 'DELETE') {
       response.writeHead(204).end();
+    }
+    else if (request.url === pushConfigPath || request.url === pushSubscriptionPath) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify(request.url === pushConfigPath ? { public_key: 'key' } : { enabled: true }));
     }
     else {
       response.writeHead(200, { 'content-type': 'application/json' })
@@ -1314,6 +1320,41 @@ it('proxies notification reads and read commands without exposing adjacent route
   }
   expect((await fetch('/api/v1/notifications/other')).status).toBe(404);
   expect((await fetch('/api/v1/notifications/read', { method: 'PUT' })).status).toBe(404);
+});
+
+it('proxies device push configuration, subscription, and unsubscribe with private caching and session credentials', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  function expectPrivate(response: Response) {
+    expect(response.headers.get('cache-control')).toContain('private, no-store');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(response.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+    expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+  }
+  for (const [path, data] of [[pushConfigPath, { public_key: 'key' }], [pushSubscriptionPath, { enabled: true }]] as const) {
+    const response = await fetch(path, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(data);
+    expectPrivate(response);
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.origin).toBeUndefined();
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  const subscription = JSON.stringify({ endpoint: 'https://fcm.googleapis.com/fcm/send/device', keys: { p256dh: 'test-key', auth: 'test-auth' } });
+  for (const [method, body] of [['PUT', subscription], ['DELETE', undefined]] as const) {
+    const response = await fetch(pushSubscriptionPath, {
+      method,
+      headers: body ? { ...headers, 'content-type': 'application/json' } : headers,
+      body,
+    });
+    expect(response.status).toBe(204);
+    expectPrivate(response);
+    expect(forwardedRouteView).toBe(pushSubscriptionPath);
+    expect(forwarded.origin).toBe(headers.origin);
+    expect(forwarded['x-csrf-token']).toBe(headers['x-csrf-token']);
+    expect(forwardedBody).toBe(body ?? '');
+  }
+  expect((await fetch(`${pushConfigPath}/subscriptions`)).status).toBe(404);
+  expect((await fetch(pushSubscriptionPath, { method: 'POST' })).status).toBe(404);
 });
 
 it('proxies invitation management and acceptance with session, origin and CSRF while keeping adjacent routes closed', async () => {

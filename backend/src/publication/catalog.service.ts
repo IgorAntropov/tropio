@@ -573,6 +573,7 @@ export class CatalogService {
     return visible.map(({ candidate }) => ({
       trip_id: candidate.tripId,
       trip_title: candidate.snapshot.title,
+      lifecycle: candidate.current_lifecycle,
       participant_entry_id: candidate.participant_entry_id,
       meeting_at: candidate.meeting.at,
       meeting_timezone: candidate.meeting.timezone,

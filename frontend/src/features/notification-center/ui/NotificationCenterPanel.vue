@@ -13,6 +13,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { useNotificationCenter } from '../model/notification-center';
+import MeetingPushSetting from './MeetingPushSetting.vue';
 
 defineProps<{ backTo?: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -62,6 +63,7 @@ async function open(item: NotificationItem) {
         <UiIcon name="close" />
       </UiButton>
     </header>
+    <MeetingPushSetting />
     <div class="notifications-controls">
       <UiSegmented
         v-model="filter"
