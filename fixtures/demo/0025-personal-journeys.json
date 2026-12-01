@@ -1,0 +1,22 @@
+{
+  "version": 25,
+  "journeys": [
+    {
+      "id": "daf788db-43e2-4ef6-8959-8299e6a0443d",
+      "ownerId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+      "title": "От Белого озера к Университетской роще",
+      "description": "Пройдём от Белого озера через исторический центр Томска к Университетской роще.",
+      "startsInDays": 26,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "request",
+      "lifecycle": "planned",
+      "declined": ["9bd97585-f99b-4a95-a93f-b28d6ffac261"],
+      "stops": [
+        { "name": "Белое озеро", "lon": 84.9609, "lat": 56.4956 },
+        { "name": "Университетская роща", "lon": 84.9464, "lat": 56.4706 }
+      ]
+    }
+  ]
+}

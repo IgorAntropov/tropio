@@ -52,6 +52,14 @@ const confirmation = {
   created_at: '2026-12-01T10:30:00Z',
   read_at: null,
 } satisfies NotificationItem;
+const decline = {
+  id: '60c4cd52-4310-4d58-a740-a9299518ab4b',
+  kind: 'trip_application_declined',
+  trip_id: 'fc3cf471-b723-4af4-987f-7c51057d986c',
+  trip_title: 'На озеро',
+  created_at: '2026-12-01T10:45:00Z',
+  read_at: null,
+} satisfies NotificationItem;
 const reminder = {
   id: 'd2a61105-e07d-4c89-87e3-f1dbb30151d3',
   kind: 'trip_meeting_reminder',
@@ -62,6 +70,8 @@ const reminder = {
   meeting: { at: '2026-12-02T09:00:00Z', timezone: 'Asia/Tomsk' },
   lead_hours: 24,
 } satisfies NotificationItem;
+const decisions = [confirmation, decline];
+const mixedInbox = [decline, confirmation, application, reminder];
 
 const renderer = createRenderer<object, object>({
   createElement: () => ({}),
@@ -136,24 +146,25 @@ afterEach(() => {
 });
 
 it('requests the mixed notification contract for list, read and read all', async () => {
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true';
   const request = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ items: [confirmation, application, reminder] }))
+    .mockResolvedValueOnce(Response.json({ items: mixedInbox }))
     .mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', request);
   const { signal } = new AbortController();
 
   await notificationsApi.list({ unreadOnly: true, cursor: 'next', limit: 20 }, signal);
-  await notificationsApi.read(confirmation.id, 'csrf', signal);
+  await notificationsApi.read(decline.id, 'csrf', signal);
   await notificationsApi.read(undefined, 'csrf', signal);
 
   expect(request.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([
-    ['/api/v1/notifications?include_applications=true&include_confirmations=true&unread_only=true&cursor=next&limit=20', 'GET'],
-    [`/api/v1/notifications/${confirmation.id}/read?include_applications=true&include_confirmations=true`, 'PATCH'],
-    ['/api/v1/notifications/read?include_applications=true&include_confirmations=true', 'PATCH'],
+    [`/api/v1/notifications?${kinds}&unread_only=true&cursor=next&limit=20`, 'GET'],
+    [`/api/v1/notifications/${decline.id}/read?${kinds}`, 'PATCH'],
+    [`/api/v1/notifications/read?${kinds}`, 'PATCH'],
   ]);
 });
 
-it.each([application, confirmation])('rechecks access when opening a previously read $kind', async (item) => {
+it.each([application, ...decisions])('rechecks access when opening a previously read $kind', async (item) => {
   const readItem = { ...item, read_at: item.created_at };
   const { center, navigate, write } = await setup([readItem, reminder]);
   write.mockResolvedValueOnce(Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
@@ -165,12 +176,13 @@ it.each([application, confirmation])('rechecks access when opening a previously 
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it.each([
+const destinations = [
   { item: application, target: { path: '/trips/' + application.trip_id, hash: '#requests' } },
-  { item: confirmation, target: '/catalog/' + confirmation.trip_id },
-])('opens the destination only after marking $item.kind read in a mixed inbox', async ({ item, target }) => {
-  const items = [confirmation, application, reminder];
-  const { center, navigate, write } = await setup(items);
+  ...decisions.map(item => ({ item, target: '/catalog/' + item.trip_id })),
+];
+
+it.each(destinations)('opens the destination only after marking $item.kind read in a mixed inbox', async ({ item, target }) => {
+  const { center, navigate, write } = await setup(mixedInbox);
   const pending = Promise.withResolvers<undefined>();
   const writeItem = write.getMockImplementation()!;
   write.mockImplementationOnce(async (id) => {
@@ -181,13 +193,13 @@ it.each([
 
   await vi.waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(item.id));
   expect(navigate).not.toHaveBeenCalled();
-  expect(center.count.value).toBe(3);
+  expect(center.count.value).toBe(4);
 
   pending.resolve(undefined);
   await opening;
   expect(navigate).toHaveBeenCalledExactlyOnceWith(target);
-  expect(center.count.value).toBe(2);
-  expect(center.items.value).toEqual(items.map(row => row.id === item.id ? { ...row, read_at: expect.any(String) } : row));
+  expect(center.count.value).toBe(3);
+  expect(center.items.value).toEqual(mixedInbox.map(row => row.id === item.id ? { ...row, read_at: expect.any(String) } : row));
 });
 
 it('continues to open reminders in the catalog', async () => {
@@ -198,14 +210,13 @@ it('continues to open reminders in the catalog', async () => {
   expect(navigate).toHaveBeenCalledExactlyOnceWith('/catalog/' + reminder.trip_id);
 });
 
-it.each([
-  { read_at: null, tripId: confirmation.trip_id, suffix: '' },
-  { read_at: confirmation.created_at, tripId: confirmation.trip_id, suffix: '' },
-  { read_at: null, tripId: confirmation.trip_id, suffix: '?view=list#participation' },
-  { read_at: null, tripId: confirmation.trip_id, suffix: '/' },
-  { read_at: null, tripId: confirmation.trip_id.toUpperCase(), suffix: '/?view=list#participation' },
-])('refreshes participation and keeps the address on the open trip ($read_at, $tripId, "$suffix")', async ({ read_at, tripId, suffix }) => {
-  const item = { ...confirmation, read_at };
+it.each(decisions.flatMap(item => [
+  { item, tripId: item.trip_id, suffix: '' },
+  { item: { ...item, read_at: item.created_at }, tripId: item.trip_id, suffix: '' },
+  { item, tripId: item.trip_id, suffix: '?view=list#participation' },
+  { item, tripId: item.trip_id, suffix: '/' },
+  { item, tripId: item.trip_id.toUpperCase(), suffix: '/?view=list#participation' },
+]))('refreshes participation and keeps the address on the open trip ($item.kind, $item.read_at, $tripId, "$suffix")', async ({ item, tripId, suffix }) => {
   const { center, navigate, write, refreshParticipation } = await setup([item, reminder], '/catalog/' + tripId + suffix, tripId);
   const pending = Promise.withResolvers<Response>();
   write.mockReturnValueOnce(pending.promise);
@@ -220,29 +231,26 @@ it.each([
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it('opens the catalog card from the workspace route for the same trip identifier', async () => {
-  const { center, navigate, write, refreshParticipation } = await setup([confirmation], '/trips/' + confirmation.trip_id, confirmation.trip_id);
+it.each(decisions)('opens the catalog card from the workspace for $kind with the same trip identifier', async (item) => {
+  const { center, navigate, write, refreshParticipation } = await setup([item], '/trips/' + item.trip_id, item.trip_id);
 
-  expect(await center.open(confirmation)).toBeFalsy();
-  expect(write).toHaveBeenCalledExactlyOnceWith(confirmation.id);
+  expect(await center.open(item)).toBeFalsy();
+  expect(write).toHaveBeenCalledExactlyOnceWith(item.id);
   expect(refreshParticipation).not.toHaveBeenCalled();
-  expect(navigate).toHaveBeenCalledExactlyOnceWith('/catalog/' + confirmation.trip_id);
+  expect(navigate).toHaveBeenCalledExactlyOnceWith('/catalog/' + item.trip_id);
 });
 
-it('keeps the popover open without refreshing the current trip when access is revoked', async () => {
-  const { center, navigate, write, refreshParticipation } = await setup([confirmation], '/catalog/' + confirmation.trip_id, confirmation.trip_id);
+it.each(decisions)('keeps the popover open when access to the current trip is revoked for $kind', async (item) => {
+  const { center, navigate, write, refreshParticipation } = await setup([item], '/catalog/' + item.trip_id, item.trip_id);
   write.mockResolvedValueOnce(Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
 
-  expect(await center.open(confirmation)).toBeFalsy();
+  expect(await center.open(item)).toBeFalsy();
   expect(center.writeError.value).toBe('outdated');
   expect(refreshParticipation).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it.each([
-  { item: application, target: { path: '/trips/' + application.trip_id, hash: '#requests' } },
-  { item: confirmation, target: '/catalog/' + confirmation.trip_id },
-])('keeps the unread reminder count when reopening an already read $item.kind', async ({ item, target }) => {
+it.each(destinations)('keeps the unread reminder count when reopening an already read $item.kind', async ({ item, target }) => {
   const readItem = { ...item, read_at: item.created_at };
   const { center, navigate, write } = await setup([readItem, reminder]);
 
@@ -253,7 +261,7 @@ it.each([
   expect(center.count.value).toBe(1);
 });
 
-it.each([application, confirmation])('ignores a late response to $kind opened by the previous account', async (item) => {
+it.each([application, ...decisions])('ignores a late response to $kind opened by the previous account', async (item) => {
   const { center, navigate, write } = await setup([item]);
   const pending = Promise.withResolvers<Response>();
   write.mockReturnValueOnce(pending.promise);

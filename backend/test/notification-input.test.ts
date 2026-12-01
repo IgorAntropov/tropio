@@ -26,3 +26,13 @@ it.each([notificationPageInput, notificationReadInput])('opts in to confirmation
   expect(() => parse({ include_confirmations: '1' })).toThrow();
   expect(() => parse({ include_confirmations: ['true', 'false'] })).toThrow();
 });
+
+it.each([notificationPageInput, notificationReadInput])('opts in to declines independently from previous notification kinds', (parse) => {
+  expect(parse({})).toMatchObject({ includeDeclines: false });
+  expect(parse({ include_applications: 'true', include_confirmations: 'true', include_declines: 'false' }))
+    .toMatchObject({ includeApplications: true, includeConfirmations: true, includeDeclines: false });
+  expect(parse({ include_declines: 'true' }))
+    .toMatchObject({ includeApplications: false, includeConfirmations: false, includeDeclines: true });
+  expect(() => parse({ include_declines: '1' })).toThrow();
+  expect(() => parse({ include_declines: ['true', 'false'] })).toThrow();
+});

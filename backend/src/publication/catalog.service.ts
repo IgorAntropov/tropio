@@ -535,6 +535,7 @@ export class CatalogService {
   private async visibleCandidates<T extends Candidate>(load: () => Promise<T[]>, options: {
     participantId?: string;
     participantEntry?: (candidate: T) => string;
+    skipOrganizerProfiles?: boolean;
   } = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const candidates = await load();
@@ -546,7 +547,9 @@ export class CatalogService {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
       const owners = new Set(candidates.filter((_, index) => summaries[index]).map(item => item.ownerId));
-      const organizers = options.participantId ? new Map<string, PublicOrganizer>() : await this.identity.publicOrganizers([...owners]);
+      const organizers = options.participantId || options.skipOrganizerProfiles
+        ? new Map<string, PublicOrganizer>()
+        : await this.identity.publicOrganizers([...owners]);
       const confirmed = await this.travel.confirm(candidates, options.participantId, options.participantEntry
         ? candidates.map(options.participantEntry)
         : undefined);
@@ -590,6 +593,18 @@ export class CatalogService {
       trip_title: candidate.snapshot.title,
       participant_entry_id: candidate.participant_entry_id,
     }));
+  }
+
+  async applicationDeclineTrips(recipient: string, ids: string[]) {
+    const { visible } = await this.visibleCandidates(
+      () => this.travel.applicationDeclineCandidates(recipient, ids),
+      { skipOrganizerProfiles: true },
+    );
+    return visible.flatMap(({ candidate }) => candidate.application_ids.map(application_id => ({
+      application_id,
+      trip_id: candidate.tripId,
+      trip_title: candidate.snapshot.title,
+    })));
   }
 
   async list(input: CatalogInput) {

@@ -271,6 +271,18 @@ export class PublicCatalog {
     )).rows);
   }
 
+  applicationDeclineCandidates(recipient: string, ids: string[]) {
+    return this.database.transaction(async client => (await client.query<Candidate & { application_ids: string[] }>(
+      candidateQuery('0', ', declined.application_ids', `
+        JOIN (
+          SELECT trip_id, array_agg(id) AS application_ids FROM travel.trip_applications
+          WHERE applicant_user_id = $1 AND id = ANY($2::uuid[]) AND status = 'declined'
+          GROUP BY trip_id
+        ) declined ON declined.trip_id = t.id`),
+      [recipient, ids],
+    )).rows);
+  }
+
   confirm(candidates: Candidate[], participantId?: string, participantEntries?: string[]) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ id: string; ownerId: string; publication_id: string; access_generation: string; current_lifecycle: Candidate['current_lifecycle'] }>(

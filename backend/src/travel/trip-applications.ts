@@ -132,6 +132,21 @@ export class TripApplications {
     });
   }
 
+  applicationDeclineFacts() {
+    return this.database.transaction(async client => (await client.query<ApplicationFact>(
+      `SELECT f.application_id, a.applicant_user_id AS recipient_user_id, a.trip_id, f.occurred_at::text AS occurred_at
+       FROM travel.trip_application_decline_facts f
+       JOIN travel.trip_applications a ON a.id = f.application_id
+       ORDER BY f.occurred_at, f.application_id LIMIT 128`,
+    )).rows);
+  }
+
+  async acknowledgeApplicationDeclineFacts(ids: string[]) {
+    await this.database.transaction(async (client) => {
+      await client.query('DELETE FROM travel.trip_application_decline_facts WHERE application_id = ANY ($1::uuid[])', [ids]);
+    });
+  }
+
   participationConfirmationFacts() {
     return this.database.transaction(async client => (await client.query<ParticipationConfirmationFact>(
       `SELECT f.participant_entry_id, f.recipient_user_id, p.trip_id, f.occurred_at::text AS occurred_at
@@ -234,7 +249,13 @@ export class TripApplications {
           }
           return;
         }
-        await client.query('UPDATE travel.trip_applications SET status = \'declined\', decided_at = clock_timestamp() WHERE id = $1', [entryId]);
+        await client.query(
+          `WITH declined AS (
+             UPDATE travel.trip_applications SET status = 'declined', decided_at = clock_timestamp()
+             WHERE id = $1 AND status = 'pending' RETURNING id, decided_at
+           ) INSERT INTO travel.trip_application_decline_facts (application_id, occurred_at)
+           SELECT id, decided_at FROM declined`, [entryId],
+        );
       }
       await client.query(
         'INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id) VALUES ($1,$2,$3,$4)',

@@ -276,7 +276,8 @@ function createNotificationCenter() {
     if (isResourceId(item.trip_id) && await markRead(item) && active && viewer.value === userId) {
       const tripId = item.trip_id.toLowerCase();
       const currentTripId = route.params.tripId;
-      if (item.kind === 'trip_participant_confirmed' && /^\/catalog\/[^/]+\/?$/i.test(route.path)
+      const updatesParticipation = item.kind === 'trip_participant_confirmed' || item.kind === 'trip_application_declined';
+      if (updatesParticipation && /^\/catalog\/[^/]+\/?$/i.test(route.path)
         && typeof currentTripId === 'string' && currentTripId.toLowerCase() === tripId) {
         void nuxt.hooks.callHook('catalog:participation:refresh', tripId);
         return true;

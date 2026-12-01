@@ -4,7 +4,7 @@ import type { components } from './openapi';
 export type NotificationItem = components['schemas']['NotificationItem'];
 export type NotificationPage = components['schemas']['NotificationPage'];
 
-const notificationKindQuery = 'include_applications=true&include_confirmations=true';
+const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true';
 
 export const notificationsApi = {
   list({ unreadOnly, cursor, limit }: { unreadOnly?: boolean; cursor?: string; limit?: number }, signal: AbortSignal) {

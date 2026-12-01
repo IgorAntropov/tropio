@@ -1408,10 +1408,11 @@ paths:
       operationId: listNotifications
       tags: [Notifications]
       summary: Открыть центр уведомлений
-      description: По умолчанию список и число непрочитанных учитывают напоминания о сборе. При include_applications=true добавляются доступные заявки организатора, при include_confirmations=true добавляются доступные подтверждения участия получателя. Для всех запрошенных типов действует общая сортировка от новых к старым.
+      description: По умолчанию список и число непрочитанных учитывают напоминания о сборе. При include_applications=true добавляются доступные заявки организатора, при include_confirmations=true добавляются доступные подтверждения участия получателя, при include_declines=true добавляются уведомления о его отклонённых заявках. Для всех запрошенных типов действует общая сортировка от новых к старым.
       parameters:
         - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
+        - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -1440,6 +1441,7 @@ paths:
         - $ref: '#/components/parameters/IdentityOrigin'
         - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
+        - $ref: '#/components/parameters/IncludeApplicationDeclines'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -1462,6 +1464,7 @@ paths:
         - $ref: '#/components/parameters/IdentityOrigin'
         - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
+        - $ref: '#/components/parameters/IncludeApplicationDeclines'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -3224,6 +3227,11 @@ components:
       in: query
       description: Включает подтверждения участия для получателя в список, счётчик и операции прочтения. Участие и доступ к опубликованной поездке должны действовать.
       schema: {type: boolean, default: false}
+    IncludeApplicationDeclines:
+      name: include_declines
+      in: query
+      description: Включает отклонённые заявки получателя в список, счётчик и операции прочтения при доступе к опубликованной поездке.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -4982,6 +4990,7 @@ components:
         - $ref: '#/components/schemas/MeetingReminderNotificationItem'
         - $ref: '#/components/schemas/TripApplicationNotificationItem'
         - $ref: '#/components/schemas/TripParticipationConfirmationNotificationItem'
+        - $ref: '#/components/schemas/TripApplicationDeclineNotificationItem'
     MeetingReminderNotificationItem:
       type: object
       additionalProperties: false
@@ -5014,6 +5023,17 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         kind: {const: trip_participant_confirmed}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        trip_title: {type: string}
+        created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    TripApplicationDeclineNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, trip_id, trip_title, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: trip_application_declined}
         trip_id: {$ref: '#/components/schemas/Uuid'}
         trip_title: {type: string}
         created_at: {type: string, format: date-time}

@@ -103,6 +103,15 @@ BEGIN
     THEN
         RAISE EXCEPTION 'Unexpected participation confirmation runtime grants';
     END IF;
+
+    IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_decline_facts', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_decline_facts', 'INSERT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_decline_facts', 'DELETE')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.trip_application_decline_facts', 'UPDATE')
+        OR has_table_privilege('tropio_notification_runtime', 'travel.trip_application_decline_facts', 'SELECT')
+    THEN
+        RAISE EXCEPTION 'Unexpected application decline runtime grants';
+    END IF;
 END;
 $contract$;
 

@@ -32,7 +32,12 @@ function countMigrations(directory, owners = migrationOwners) {
 
 const migrationCount = countMigrations(migrationDirectory);
 const applicationNotificationsMigration = '0004_trip_application_notifications.sql';
-const confirmationMigrations = ['0022_trip_participant_confirmation_facts.sql', '0005_trip_participant_confirmation_notifications.sql'];
+const confirmationMigrations = {
+  travel: '0022_trip_participant_confirmation_facts.sql',
+  notification: '0005_trip_participant_confirmation_notifications.sql',
+};
+const declineMigrations = ['0023_trip_application_decline_facts.sql', '0006_trip_application_decline_notifications.sql'];
+const decisionMigrations = [...Object.values(confirmationMigrations), ...declineMigrations];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
 function inTestDatabase(check) {
@@ -75,7 +80,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => !['0002_web_push.sql', '0003_application_emails.sql', applicationNotificationsMigration, ...confirmationMigrations].includes(basename(entry)),
+      filter: entry => !['0002_web_push.sql', '0003_application_emails.sql', applicationNotificationsMigration, ...decisionMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -99,7 +104,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - 2 - confirmationMigrations.length);
+    checkHistory(sql, migrationCount - 2 - decisionMigrations.length);
     log('Обновление Notifications 0001 → 0002 сохраняет историю и начинает с пустой очередью Web Push.');
   }
   finally {
@@ -114,7 +119,7 @@ inTestDatabase((database, sql) => {
     const factMigration = '0021_trip_application_email_facts.sql';
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![emailMigration, factMigration, applicationNotificationsMigration, ...confirmationMigrations].includes(basename(entry)),
+      filter: entry => ![emailMigration, factMigration, applicationNotificationsMigration, ...decisionMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -155,7 +160,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - 1 - confirmationMigrations.length);
+    checkHistory(sql, migrationCount - 1 - decisionMigrations.length);
     log('Обновление Travel 0020 → 0021 и Notifications 0002 → 0003 сохраняет заявки и уведомления. Очередь email пуста.');
   }
   finally {
@@ -168,7 +173,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![applicationNotificationsMigration, ...confirmationMigrations].includes(basename(entry)),
+      filter: entry => ![applicationNotificationsMigration, ...decisionMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -211,7 +216,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - confirmationMigrations.length);
+    checkHistory(sql, migrationCount - decisionMigrations.length);
     log('Обновление Notifications 0003 → 0004 сохраняет прочтение, Web Push и состояние email.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -233,7 +238,10 @@ INSERT INTO notification.notifications (id, kind, recipient_user_id, trip_id, ap
 VALUES ('00000000-0000-4000-8000-000000000022', 'trip_application_created',
     gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-01 UTC', '2027-01-02 UTC');
 `);
-    applyMigrations({ database });
+    for (const [owner, migration] of Object.entries(confirmationMigrations)) {
+      cpSync(join(migrationDirectory, owner, migration), join(prior, owner, migration));
+    }
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -286,8 +294,72 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount);
+    checkHistory(sql, migrationCount - declineMigrations.length);
     log('Обновление Travel 0021 → 0022 и Notifications 0004 → 0005 сохраняет прежнюю историю и проверяет форму и уникальность подтверждения.');
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+INSERT INTO travel.trip_applications (id, trip_id, applicant_user_id, status, decided_at)
+SELECT '00000000-0000-4000-8000-000000000023', trip_id, gen_random_uuid(), 'declined', '2027-01-02 UTC'
+FROM travel.trip_applications WHERE status = 'pending';
+`);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM travel.trip_applications WHERE id = '00000000-0000-4000-8000-000000000023'
+            AND status = 'declined' AND decided_at = '2027-01-02 UTC'
+    ) OR EXISTS (SELECT FROM travel.trip_application_decline_facts)
+       OR (SELECT count(*) FROM travel.trip_application_email_facts) <> 1 THEN
+        RAISE EXCEPTION 'Decline migration must preserve Travel history without replaying previous decisions';
+    END IF;
+END;
+$fixture$;
+RESET ROLE;
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM notification.notifications) <> 3 OR NOT EXISTS (
+        SELECT FROM notification.notifications n JOIN notification.push_deliveries p ON p.notification_id = n.id
+        WHERE n.kind = 'trip_meeting_reminder' AND n.read_at = '2027-01-01 02:00 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM notification.notifications WHERE id = '00000000-0000-4000-8000-000000000022'
+            AND kind = 'trip_application_created' AND read_at = '2027-01-02 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM notification.notifications WHERE kind = 'trip_participant_confirmed' AND read_at IS NULL
+    ) OR NOT EXISTS (
+        SELECT FROM notification.application_email_deliveries WHERE status = 'sent' AND attempts = 1
+    ) THEN
+        RAISE EXCEPTION 'Decline migration must preserve previous notifications, email and Web Push state';
+    END IF;
+END;
+$fixture$;
+INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, application_id, created_at)
+SELECT 'trip_application_declined', gen_random_uuid(), trip_id, application_id, created_at
+FROM notification.notifications WHERE kind = 'trip_application_created';
+DO $fixture$
+BEGIN
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, application_id, created_at)
+        SELECT kind, recipient_user_id, trip_id, application_id, created_at
+        FROM notification.notifications WHERE kind = 'trip_application_declined';
+        RAISE EXCEPTION 'Duplicate decline accepted';
+    EXCEPTION WHEN unique_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, participant_entry_id, created_at)
+        VALUES ('trip_application_declined', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-01 UTC');
+        RAISE EXCEPTION 'Decline with a participant ID and no application ID accepted';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount);
+    log('Обновление Travel 0022 → 0023 и Notifications 0005 → 0006 сохраняет прежние записи и проверяет форму и уникальность отклонения.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

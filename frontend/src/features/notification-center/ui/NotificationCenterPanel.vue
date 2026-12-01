@@ -14,6 +14,7 @@ import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import {
   PhCheckCircle,
   PhUserPlus,
+  PhXCircle,
 } from '@phosphor-icons/vue';
 import { useNotificationCenter } from '../model/notification-center';
 import ApplicationEmailSetting from './ApplicationEmailSetting.vue';
@@ -28,9 +29,10 @@ const {
 const sectionId = useId();
 const scroll = useTemplateRef<HTMLElement>('scroll');
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
-const notificationTitles = {
-  trip_application_created: 'notificationCenter.newApplication',
-  trip_participant_confirmed: 'notificationCenter.participationConfirmed',
+const notificationPresentation = {
+  trip_application_created: { title: 'notificationCenter.newApplication', icon: PhUserPlus },
+  trip_participant_confirmed: { title: 'notificationCenter.participationConfirmed', icon: PhCheckCircle },
+  trip_application_declined: { title: 'notificationCenter.applicationDeclined', icon: PhXCircle },
 } as const;
 const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
 const tabs = computed(() => [
@@ -121,24 +123,18 @@ onBeforeUnmount(deactivate);
             :data-scroll-anchor="item.id"
           >
             <span class="notifications-item-icon">
-              <PhUserPlus
-                v-if="item.kind === 'trip_application_created'"
+              <UiIcon v-if="item.kind === 'trip_meeting_reminder'" name="mapPin" />
+              <component
+                :is="notificationPresentation[item.kind].icon"
+                v-else
                 aria-hidden="true"
                 focusable="false"
                 size="1em"
                 weight="regular"
               />
-              <PhCheckCircle
-                v-else-if="item.kind === 'trip_participant_confirmed'"
-                aria-hidden="true"
-                focusable="false"
-                size="1em"
-                weight="regular"
-              />
-              <UiIcon v-else name="mapPin" />
             </span>
             <div class="notifications-item-copy">
-              <strong :id="item.id + '-title'">{{ item.kind === 'trip_meeting_reminder' ? item.trip_title : t(notificationTitles[item.kind]) }}</strong>
+              <strong :id="item.id + '-title'">{{ item.kind === 'trip_meeting_reminder' ? item.trip_title : t(notificationPresentation[item.kind].title) }}</strong>
               <span :id="item.id + '-kind'" class="notifications-item-kind">
                 <template v-if="item.kind === 'trip_meeting_reminder'">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</template>
                 <template v-else-if="item.kind === 'trip_application_created' && item.applicant_name">{{ t('notificationCenter.applicationDescription', { name: item.applicant_name, trip: item.trip_title }) }}</template>

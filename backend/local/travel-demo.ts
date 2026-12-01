@@ -123,6 +123,7 @@ interface Journey {
   lifecycle: TripLifecycle;
   stops: DemoStop[];
   confirmed?: string[];
+  declined?: string[];
   pending?: string[];
   favorite?: boolean;
   cover?: string;
@@ -383,13 +384,17 @@ async function seedJourneyRelations(
   const decided = new Set(history.filter(item => item.state === 'finished').map(item => item.user_id));
   const pending = new Map(history.filter(item => item.state === 'pending').map(item => [item.user_id, item.id!]));
   const editor = owner(journey.ownerId);
-  for (const userId of journey.confirmed ?? []) {
+  const decisions = [
+    ...(journey.confirmed ?? []).map(userId => ({ userId, action: 'accept' as const })),
+    ...(journey.declined ?? []).map(userId => ({ userId, action: 'decline' as const })),
+  ];
+  for (const { userId, action } of decisions) {
     if (decided.has(userId)) {
       continue;
     }
     let requestId = pending.get(userId);
     if (!requestId) {
-      const result = await catalog.apply(journey.id, owner(userId), journey.admissionMode);
+      const result = await catalog.apply(journey.id, owner(userId), action === 'decline' ? 'request' : journey.admissionMode);
       if (result.status === 'joined') {
         continue;
       }
@@ -397,7 +402,7 @@ async function seedJourneyRelations(
       requestId = items.find(item => item.user_id === userId && item.status === 'pending')?.id;
     }
     if (requestId) {
-      await catalog.decideRoster(journey.id, editor, requestId, 'accept');
+      await catalog.decideRoster(journey.id, editor, requestId, action);
     }
   }
   for (const userId of journey.pending ?? []) {

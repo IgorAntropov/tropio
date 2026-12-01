@@ -529,7 +529,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -552,6 +552,14 @@ export interface components {
         TripParticipationConfirmationNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_participant_confirmed";
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
+            created_at: string;
+            read_at: string | null;
+        };
+        TripApplicationDeclineNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_application_declined";
             trip_id: components["schemas"]["Uuid"];
             trip_title: string;
             created_at: string;
@@ -1467,6 +1475,7 @@ export interface components {
     parameters: {
         IncludeApplicationNotifications: boolean;
         IncludeParticipationConfirmations: boolean;
+        IncludeApplicationDeclines: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -2800,6 +2809,7 @@ export interface operations {
             query?: {
                 include_applications?: components["parameters"]["IncludeApplicationNotifications"];
                 include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
+                include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -2829,6 +2839,7 @@ export interface operations {
             query?: {
                 include_applications?: components["parameters"]["IncludeApplicationNotifications"];
                 include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
+                include_declines?: components["parameters"]["IncludeApplicationDeclines"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
@@ -2858,6 +2869,7 @@ export interface operations {
             query?: {
                 include_applications?: components["parameters"]["IncludeApplicationNotifications"];
                 include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
+                include_declines?: components["parameters"]["IncludeApplicationDeclines"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
