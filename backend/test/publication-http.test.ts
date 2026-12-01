@@ -253,7 +253,7 @@ describe('Personal trip completion through the BFF', () => {
     const member = await actor();
     const otherMember = await actor();
     const { draft, path, route } = await prepareInvitationTrip('open', publisher, 2);
-    await publish(path, manifest(draft, route), randomUUID(), publisher);
+    const publication = await publish(path, manifest(draft, route), randomUUID(), publisher);
     for (const person of [member, otherMember]) {
       await json(await send('POST', path + '/applications', person, { admission_mode: 'open' }), 200);
     }
@@ -271,22 +271,59 @@ describe('Personal trip completion through the BFF', () => {
     const database = server.app.get(TravelDatabase);
     const readFacts = () => database.transaction(async (client) => {
       const { rows: facts } = await client.query(
-        'SELECT id, participant_id, confirmed_at::text FROM travel.trip_completions WHERE trip_id = $1',
+        `SELECT id, participant_id, confirmed_at::text, source_scope, source_publication_id
+         FROM travel.trip_completions WHERE trip_id = $1`,
         [draft.trip_id],
       );
       const { rows: audit } = await client.query(
-        'SELECT id, actor_user_id FROM travel.trip_audit_events WHERE trip_id = $1 AND action = \'trip.participant.complete\'',
+        'SELECT id, actor_user_id, object_id FROM travel.trip_audit_events WHERE trip_id = $1 AND action = \'trip.participant.complete\'',
         [draft.trip_id],
       );
-      return { facts, audit };
+      const { rows: events } = await client.query(
+        `SELECT e.event_id, e.aggregate_id, e.aggregate_version::int, e.event_type, e.event_version,
+                e.correlation_id, e.occurred_at, convert_from(e.envelope, 'UTF8')::jsonb AS envelope
+         FROM travel.completion_outbox_events e
+         JOIN travel.trip_completions f ON f.id = e.aggregate_id
+         WHERE f.trip_id = $1`,
+        [draft.trip_id],
+      );
+      return { facts, audit, events };
     });
-    expect(await readFacts()).toEqual({ facts: [], audit: [] });
+    expect(await readFacts()).toEqual({ facts: [], audit: [], events: [] });
     const confirmed = { viewer_id: member.id, state: 'confirmed' };
-    expect(await json(await confirm(path, member), 200)).toEqual(confirmed);
+    const firstConfirmations = await Promise.all([confirm(path, member), confirm(path, member)]);
+    for (const response of firstConfirmations) {
+      expect(await json(response, 200)).toEqual(confirmed);
+    }
     const original = await readFacts();
-    expect(original).toEqual({
-      facts: [{ id: expect.any(String), participant_id: member.id, confirmed_at: expect.any(String) }],
-      audit: [{ id: expect.any(String), actor_user_id: member.id }],
+    expect(original.facts).toEqual([{
+      id: expect.any(String),
+      participant_id: member.id,
+      confirmed_at: expect.any(String),
+      source_scope: 'published',
+      source_publication_id: publication.publication_id,
+    }]);
+    const fact = original.facts[0]!;
+    expect(original.audit).toEqual([{ id: expect.any(String), actor_user_id: member.id, object_id: fact.id }]);
+    expect(original.events).toHaveLength(1);
+    const event = original.events[0]!;
+    expect(firstConfirmations.map(response => response.headers.get('x-request-id'))).toContain(event.correlation_id);
+    expect(event).toMatchObject({
+      aggregate_id: fact.id,
+      aggregate_version: 1,
+      event_type: 'trip.completion.confirmed',
+      event_version: 1,
+    });
+    expect(event.envelope).toEqual({
+      event_id: event.event_id,
+      aggregate_id: fact.id,
+      aggregate_version: 1,
+      correlation_id: event.correlation_id,
+      event_type: 'trip.completion.confirmed',
+      event_version: 1,
+      occurred_at: event.occurred_at.toISOString(),
+      producer: 'travel',
+      payload: { trip_id: draft.trip_id, participant_id: member.id, organizer_id: publisher.id },
     });
     const confirmations = await Promise.all([confirm(path, member), confirm(path, member), confirm(path, member)]);
     for (const response of confirmations) {
@@ -302,6 +339,56 @@ describe('Personal trip completion through the BFF', () => {
     await completionState(path, member, 'confirmed');
     expect(await json(await confirm(path, member), 200)).toEqual(confirmed);
     expect(await readFacts()).toEqual(original);
+  }, 30_000);
+
+  it('records a closed source after unpublish and rolls back confirmation when outbox insertion fails', async () => {
+    const publisher = await actor();
+    const { draft, path, route } = await prepareInvitationTrip('open', publisher);
+    const publication = await publish(path, manifest(draft, route), randomUUID(), publisher);
+    const completed = await finish(path, publisher);
+    await json(await send('POST', path + '/unpublish', publisher, {
+      trip_revision_id: completed.trip_revision_id,
+      publication_id: publication.publication_id,
+    }), 200);
+
+    const database = server.app.get(TravelDatabase);
+    const transaction = database.transaction.bind(database);
+    const failOutbox = vi.spyOn(database, 'transaction').mockImplementation(execute => transaction(async (client) => {
+      const query = client.query.bind(client);
+      const failingQuery = vi.spyOn(client, 'query').mockImplementation(((statement: string, values?: unknown[]) =>
+        statement.includes('INSERT INTO travel.completion_outbox_events')
+          ? query('SELECT 1 / 0')
+          : query(statement, values)) as typeof client.query);
+      try {
+        return await execute(client);
+      }
+      finally {
+        failingQuery.mockRestore();
+      }
+    }));
+    try {
+      expect(await json(await confirm(path, publisher), 503)).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    }
+    finally {
+      failOutbox.mockRestore();
+    }
+    await completionState(path, publisher, 'ready');
+    const { rows: [counts] } = await database.transaction(client => client.query(
+      `SELECT (SELECT count(*)::int FROM travel.trip_completions WHERE trip_id = $1) AS facts,
+              (SELECT count(*)::int FROM travel.trip_participants WHERE trip_id = $1) AS participants,
+              (SELECT count(*)::int FROM travel.trip_audit_events WHERE trip_id = $1 AND action = 'trip.participant.complete') AS audit`,
+      [draft.trip_id],
+    ));
+    expect(counts).toEqual({ facts: 0, participants: 0, audit: 0 });
+
+    expect(await json(await confirm(path, publisher), 200)).toEqual({ viewer_id: publisher.id, state: 'confirmed' });
+    const { rows } = await database.transaction(client => client.query(
+      `SELECT f.source_scope, f.source_publication_id, e.event_type
+       FROM travel.trip_completions f JOIN travel.completion_outbox_events e ON e.aggregate_id = f.id
+       WHERE f.trip_id = $1`,
+      [draft.trip_id],
+    ));
+    expect(rows).toEqual([{ source_scope: 'closed', source_publication_id: null, event_type: 'trip.completion.confirmed' }]);
   }, 30_000);
 });
 

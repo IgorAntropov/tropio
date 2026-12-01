@@ -9,6 +9,20 @@ BEGIN
         RAISE EXCEPTION 'PostGIS geometry is unavailable';
     END IF;
 
+    IF NOT has_table_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'INSERT')
+        OR NOT has_column_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'published_at', 'UPDATE')
+        OR NOT has_column_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'attempt_count', 'UPDATE')
+        OR NOT has_column_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'next_attempt_at', 'UPDATE')
+        OR has_column_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'envelope', 'UPDATE')
+        OR has_column_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'expired_at', 'UPDATE')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.completion_outbox_events', 'DELETE')
+        OR NOT has_function_privilege('tropio_travel_runtime', 'travel.prune_completion_outbox()', 'EXECUTE')
+        OR has_function_privilege('tropio_social_runtime', 'travel.prune_completion_outbox()', 'EXECUTE')
+    THEN
+        RAISE EXCEPTION 'Unexpected Travel completion outbox grants';
+    END IF;
+
     FOREACH service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
         runtime := format('tropio_%s_runtime', service);
         domain_table := CASE service

@@ -20,6 +20,8 @@ import {
   pathToFileURL,
   URL,
 } from 'node:url';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import kafkaJs from 'kafkajs';
 import pg from 'pg';
 import { createClickHouseWriter } from '../analytics/clickhouse.mjs';
@@ -30,6 +32,7 @@ import {
 } from '../analytics/worker.mjs';
 import { kafkaConfig } from '../events/kafka.mjs';
 import { relayNext } from '../events/relay.mjs';
+import completionSchema from '../events/trip-completion.schema.json' with { type: 'json' };
 import {
   applyClickHouseMigrations,
   clickHouseSql,
@@ -161,6 +164,38 @@ async function exercise(env, brokers, writerEnv) {
       await close(restarted);
     }
     assert.equal(facts.length, 3);
+
+    const completionTopic = 'tropio.travel.completions';
+    const completions = await pools.travel.query('SELECT envelope FROM travel.completion_outbox_events WHERE published_at IS NULL');
+    assert.equal(completions.rowCount, 1);
+    const completion = JSON.parse(completions.rows[0].envelope);
+    const validator = new Ajv2020({ strict: true });
+    addFormats(validator);
+    const validateCompletion = validator.compile(completionSchema);
+    assert(validateCompletion(completion), JSON.stringify(validateCompletion.errors));
+    const completionProducer = await producerFor('travel');
+    const relayCompletion = () => relayNext({
+      owner: 'travel',
+      stream: 'completions',
+      pool: pools.travel,
+      producer: completionProducer,
+    });
+    assert.equal(await relayCompletion(), true);
+    assert.equal(await relayCompletion(), false);
+    await close(completionProducer);
+    const travelAdmin = kafka.travel.admin();
+    clients.add(travelAdmin);
+    await travelAdmin.connect();
+    const completionOffsets = await travelAdmin.fetchTopicOffsets(completionTopic);
+    assert.equal(completionOffsets.reduce((count, { high, low }) => count + BigInt(high) - BigInt(low), 0n), 1n);
+    await close(travelAdmin);
+    const analyticsAdmin = kafka.analytics.admin({ retry: { retries: 0 } });
+    clients.add(analyticsAdmin);
+    await analyticsAdmin.connect();
+    await assert.rejects(analyticsAdmin.fetchTopicOffsets(completionTopic), { type: 'TOPIC_AUTHORIZATION_FAILED' });
+    await close(analyticsAdmin);
+    log('SOC-01: Travel доставил личное подтверждение в закрытый поток. Analytics не видит топик.');
+
     const stoppedOffsets = new Set();
     const interrupted = await startConsumer(([{ topic, partition, offset }]) => {
       stoppedOffsets.add([topic, partition, offset].join('/'));

@@ -30,7 +30,8 @@ services:
         - >-
           test -f /tmp/tropio-kafka-ready &&
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092
-          --command-config /etc/tropio/kafka/admin.properties --list >/dev/null
+          --command-config /etc/tropio/kafka/admin.properties
+          --describe --topic tropio.travel.completions >/dev/null
       interval: 30s
       timeout: 12s
       retries: 3

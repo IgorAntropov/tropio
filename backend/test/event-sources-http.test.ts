@@ -20,7 +20,7 @@ import type {
   Trip,
 } from './geo-http-fixture.js';
 
-it('creates one Geo split and two Travel publication transitions through the BFF', async () => {
+it('creates the Geo split, Travel publication transitions and private completion through the BFF', async () => {
   const path = '/trips/' + ownerTrip.trip_id;
   const draft = await json<Trip>(await send('PATCH', path, owner, {
     trip_revision_id: ownerTrip.trip_revision_id,
@@ -47,7 +47,16 @@ it('creates one Geo split and two Travel publication transitions through the BFF
   const publication = await json<{ publication_id: string; trip_revision_id: string }>(
     await send('POST', path + '/publish', owner, publishBody, publishKey), 200,
   );
-  const removeBody = { trip_revision_id: publication.trip_revision_id, publication_id: publication.publication_id };
+  const completed = await json<Trip>(await send('POST', path + '/complete', owner, {
+    trip_revision_id: publication.trip_revision_id,
+  }), 200);
+  for (const response of await Promise.all([
+    send('PUT', path + '/completion', owner, undefined, { key: false }),
+    send('PUT', path + '/completion', owner, undefined, { key: false }),
+  ])) {
+    expect(await json(response, 200)).toEqual({ viewer_id: owner.id, state: 'confirmed' });
+  }
+  const removeBody = { trip_revision_id: completed.trip_revision_id, publication_id: publication.publication_id };
   const removeKey = { key: randomUUID() };
   const removed = await json<{ trip_revision_id: string; publication_id: null }>(await send('POST', path + '/unpublish', owner, removeBody, removeKey), 200);
   expect(await json(await send('POST', path + '/unpublish', owner, removeBody, removeKey), 200)).toEqual(removed);

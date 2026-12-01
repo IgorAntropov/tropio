@@ -24,14 +24,20 @@ for attempt in {1..12}; do
   sleep 1
 done
 
+create_topic() {
+  kafka-topics.sh "${admin[@]}" --create --if-not-exists --topic "$1" --partitions 3 --replication-factor 1 \
+    --config min.insync.replicas=1 --config cleanup.policy=delete --config retention.ms=604800000 --config message.timestamp.type=LogAppendTime
+}
+
 for owner in travel geo; do
   topic="tropio.$owner.domain"
-  kafka-topics.sh "${admin[@]}" --create --if-not-exists --topic "$topic" --partitions 3 --replication-factor 1 \
-    --config min.insync.replicas=1 --config cleanup.policy=delete --config retention.ms=604800000 --config message.timestamp.type=LogAppendTime
+  create_topic "$topic"
   kafka-acls.sh "${admin[@]}" --add --allow-principal "User:CN=$owner" --operation Write --topic "$topic"
   kafka-acls.sh "${admin[@]}" --add --allow-principal "User:CN=$owner" --operation IdempotentWrite --cluster
   kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=analytics --operation Read --topic "$topic"
 done
+create_topic tropio.travel.completions
+kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=travel --operation Write --topic tropio.travel.completions --resource-pattern-type literal
 kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=analytics --operation Read --group tropio.analytics.ingestion
 touch /tmp/tropio-kafka-ready
 wait "$broker"

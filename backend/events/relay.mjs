@@ -1,12 +1,34 @@
-function outboxSchema(owner) {
-  if (owner !== 'travel' && owner !== 'geo') {
-    throw new Error('Unknown outbox owner');
+const outboxes = new Map([
+  ['travel/domain', {
+    table: 'travel.outbox_events',
+    role: 'tropio_travel_runtime',
+    topic: 'tropio.travel.domain',
+    pruneFunction: 'travel.prune_outbox',
+  }],
+  ['travel/completions', {
+    table: 'travel.completion_outbox_events',
+    role: 'tropio_travel_runtime',
+    topic: 'tropio.travel.completions',
+    pruneFunction: 'travel.prune_completion_outbox',
+  }],
+  ['geo/domain', {
+    table: 'geo.outbox_events',
+    role: 'tropio_geo_runtime',
+    topic: 'tropio.geo.domain',
+    pruneFunction: 'geo.prune_outbox',
+  }],
+]);
+
+function outboxFor(owner, stream) {
+  const outbox = outboxes.get(`${owner}/${stream}`);
+  if (!outbox) {
+    throw new Error('Unknown outbox stream');
   }
-  return owner;
+  return outbox;
 }
 
-export async function relayNext({ pool, owner, producer, afterAck }) {
-  const table = outboxSchema(owner) + '.outbox_events';
+export async function relayNext({ pool, owner, stream = 'domain', producer, afterAck }) {
+  const { table, role, topic } = outboxFor(owner, stream);
   const client = await pool.connect();
   let discarded = false;
   const disconnected = () => {
@@ -17,7 +39,7 @@ export async function relayNext({ pool, owner, producer, afterAck }) {
   try {
     await client.query('BEGIN');
     transactionOpen = true;
-    await client.query(`SET LOCAL ROLE tropio_${owner}_runtime`);
+    await client.query(`SET LOCAL ROLE ${role}`);
     await client.query('SET LOCAL search_path TO pg_catalog');
     const { rows: [event] } = await client.query(`
       SELECT candidate.event_id, candidate.aggregate_id, candidate.envelope
@@ -39,7 +61,7 @@ export async function relayNext({ pool, owner, producer, afterAck }) {
 
     try {
       await producer.send({
-        topic: `tropio.${owner}.domain`,
+        topic,
         acks: -1,
         messages: [{ key: event.aggregate_id, value: event.envelope }],
       });
@@ -80,7 +102,18 @@ export async function relayNext({ pool, owner, producer, afterAck }) {
   }
 }
 
-export async function pruneOutbox({ pool, owner }) {
-  const { rows: [counts] } = await pool.query(`SELECT * FROM ${outboxSchema(owner)}.prune_outbox()`);
+export async function pruneOutbox({ pool, owner, stream = 'domain' }) {
+  const { pruneFunction } = outboxFor(owner, stream);
+  const { rows: [counts] } = await pool.query(`SELECT * FROM ${pruneFunction}()`);
   return counts;
+}
+
+export async function outboxBacklog({ pool, owner, stream = 'domain' }) {
+  const { table } = outboxFor(owner, stream);
+  const { rows: [backlog] } = await pool.query(`
+    SELECT count(*)::integer AS pending,
+      EXTRACT(epoch FROM now() - min(occurred_at))::integer AS oldest_seconds
+    FROM ${table} WHERE published_at IS NULL AND expired_at IS NULL
+  `);
+  return backlog;
 }

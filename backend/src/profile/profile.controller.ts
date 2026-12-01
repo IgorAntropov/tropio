@@ -6,8 +6,12 @@ import {
   Param,
   Put,
   Req,
+  Res,
 } from '@nestjs/common';
-import type { NodeRequest } from '@nestjs/platform-node';
+import type {
+  NodeRequest,
+  NodeResponse,
+} from '@nestjs/platform-node';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
 import { uuid } from '../identity/identity-input.js';
 import { requireSession } from '../identity/identity-session.js';
@@ -47,9 +51,14 @@ export class ProfileController {
   @Put('trips/:id/completion')
   @Header('Cache-Control', 'private, no-store')
   @Header('Vary', 'Cookie')
-  async confirmCompletion(@Req() request: NodeRequest, @Param('id') rawId: string) {
+  async confirmCompletion(
+    @Req() request: NodeRequest,
+    @Param('id') rawId: string,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
     const actor = await travelActor(request, this.identity, this.identitySettings.browserOrigin);
-    await this.trips.confirmCompletion(actor, uuid(rawId).toLowerCase());
+    const requestId = response.getHeader('x-request-id');
+    await this.trips.confirmCompletion(actor, uuid(rawId).toLowerCase(), typeof requestId === 'string' ? requestId : undefined);
     return { viewer_id: actor.userId, state: 'confirmed' as const };
   }
 

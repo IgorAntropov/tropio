@@ -19,6 +19,7 @@
         <li><a href="#local">Локальный запуск и дневной отчёт</a></li>
         <li><a href="#facts">Кто и когда отправляет</a></li>
         <li><a href="#schemas">Схемы и примеры</a></li>
+        <li><a href="#trip-completion">Личное завершение поездки</a></li>
         <li><a href="#delivery">Доставка и повторы</a></li>
         <li><a href="#failures">Сбои и восстановление</a></li>
         <li><a href="#acceptance">Приёмка AT-19</a></li>
@@ -30,7 +31,7 @@
       <h2 id="local">Локальный запуск и дневной отчёт</h2>
       <p>Из корня проекта при работающем Docker и заполненном <code>.env</code> выполни <code>pnpm dev:all</code>. Для собранного приложения используй <code>pnpm start:all</code>. Обе команды готовят сертификаты через OpenSSL, запускают контейнеры, применяют миграции PostgreSQL и ClickHouse и запускают обработчики при совместимых локальных подключениях. Если приложение уже работает без обработчиков, запусти в отдельном терминале <code>pnpm events:start</code>. <a href="../../package.json">Команды запуска</a> · <a href="postgres-migrations.html#commands">Миграции стенда</a></p>
       <p>Можно оставить адреса подключений по умолчанию. Если указаны URL PostgreSQL для Travel, Geo или Analytics, каждый должен вести на loopback, в базу этого Compose-проекта и на порт <code>TROPIO_POSTGRES_PORT</code> (по умолчанию <code>5432</code>). Если задан <code>TROPIO_KAFKA_BROKERS</code>, его значение должно совпадать с <code>127.0.0.1</code> и портом <code>TROPIO_KAFKA_PORT</code>, по умолчанию <code>127.0.0.1:9094</code>. При расхождении общий запуск поднимает приложения и пишет предупреждение о пропуске обработчиков, а отдельный <code>pnpm events:start</code> завершается с ошибкой. <a href="../../backend/migrations/local-runtime.mjs">Проверка адресов</a> · <a href="../../backend/migrations/run-identity.mjs">Режимы запуска</a></p>
-      <p>Локальный Kafka 4.4.0 совмещает брокер и контроллер KRaft. Адрес для процессов на хосте — <code>127.0.0.1:9094</code>. Брокер проверяет клиентские сертификаты. Travel и Geo имеют права записи каждый в свой топик, а группе <code>tropio.analytics.ingestion</code> разрешено чтение обоих. <a href="../../infra/kafka/start.sh">Топики и права</a> · <a href="../../compose.yaml">Порты и тома</a></p>
+      <p>Локальный Kafka 4.4.0 совмещает брокер и контроллер KRaft. Адрес для процессов на хосте — <code>127.0.0.1:9094</code>. Брокер проверяет клиентские сертификаты. Travel и Geo пишут в свои доменные топики, а <code>tropio.analytics.ingestion</code> читает <code>tropio.travel.domain</code> и <code>tropio.geo.domain</code>. Для события личного завершения у Travel есть <a href="#trip-completion">отдельный закрытый топик</a>. <a href="../../infra/kafka/start.sh">Топики и права</a> · <a href="../../compose.yaml">Порты и тома</a></p>
       <p>Выполни запрос в ClickHouse под учётной записью с правом чтения отчёта. <code>metric</code> показывает количество успешных операций каждого типа за UTC-день. Дни и типы без операций пропускаются. После нового действия строка появляется, когда экспортёр получил подтверждение вставки.</p>
       <pre><code>SELECT day, event_type, metric
 FROM tropio.events_daily
@@ -39,7 +40,7 @@ ORDER BY day DESC, event_type</code></pre>
     </section>
 
     <section aria-labelledby="facts">
-      <h2 id="facts">Кто и когда отправляет</h2>
+      <h2 id="facts">Кто и когда отправляет события для Analytics</h2>
       <div class="table-scroll" tabindex="0" role="region" aria-label="События Travel и Geo">
         <table>
           <thead><tr><th scope="col">Событие v1</th><th scope="col">Владелец, топик и агрегат</th><th scope="col">Факт и содержимое <code>payload</code></th></tr></thead>
@@ -56,7 +57,7 @@ ORDER BY day DESC, event_type</code></pre>
 
     <section aria-labelledby="schemas">
       <h2 id="schemas">Схемы и примеры</h2>
-      <p>Доменное сообщение — UTF-8 JSON. Ключ Kafka байт в байт совпадает с <code>aggregate_id</code>. Доменный конверт и <code>payload</code> закрыты для дополнительных полей. Допустимые поля <code>payload</code> указаны для каждого из трёх событий выше. <a href="../../backend/analytics/events.schema.json">JSON Schema 2020-12 приёмника</a> · <a href="../../.agents/docs/poc-04/events.examples.json">Три пары примеров</a></p>
+      <p>Доменное сообщение — UTF-8 JSON. Ключ Kafka байт в байт совпадает с <code>aggregate_id</code>. Доменный конверт и <code>payload</code> закрыты для дополнительных полей. Здесь описаны три типа событий для Analytics. У события личного завершения <a href="#trip-completion">своя схема</a>. <a href="../../backend/analytics/events.schema.json">JSON Schema 2020-12 приёмника</a> · <a href="../../.agents/docs/poc-04/events.examples.json">Три пары примеров</a></p>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Поля доменного конверта">
         <table>
           <thead><tr><th scope="col">Обязательные поля</th><th scope="col">Формат и смысл</th></tr></thead>
@@ -95,11 +96,41 @@ ORDER BY day DESC, event_type</code></pre>
 }</code></pre>
     </section>
 
+    <section aria-labelledby="trip-completion">
+      <h2 id="trip-completion">Личное завершение поездки</h2>
+      <p>В первом срезе SOC-01 Travel выпускает <code>trip.completion.confirmed</code>. Владелец или подтверждённый участник завершённой поездки может впервые подтвердить своё завершение до архивации. Команда <code>PUT /api/v1/trips/{tripId}/completion</code> (<code>confirmTripCompletion</code>, OpenAPI <code>0.11.0</code>) принимает UUID поездки, сессионную cookie, <code>Origin</code> приложения и <code>X-CSRF-Token</code>. У команды нет тела. Ответ <code>200</code> содержит UUID зрителя и состояние <code>confirmed</code>. <a href="../social/feed.html#api">Права и ответы API</a> · <a href="openapi.yaml">OpenAPI</a></p>
+      <p>Travel одной транзакцией записывает факт, аудит <code>trip.participant.complete</code> и исходное сообщение в <code>travel.completion_outbox_events</code>. Ошибка записи в очередь откатывает факт и аудит. Повтор команды, в том числе после архивации, сохраняет исходные UUID и время факта без дополнительной записи в очередь. Ранее сохранённые факты остаются в Travel как история подтверждений. <a href="../../backend/src/travel/profile-trips.ts">Запись факта</a> · <a href="postgres-migrations.html#completion-events">Миграция Travel 0026</a></p>
+      <p>Relay отправляет сообщение в <code>tropio.travel.completions</code>. Travel имеет право записи, а ACL брокера ограничивает Analytics двумя прежними доменными топиками. При повторе relay отправляет тот же ключ и исходные байты. Через 37 суток с момента события отдельная очистка удаляет доставленные записи и помечает недоставленные как просроченные. Просроченные записи удаляются через 37 суток после отметки. Подключение Social и служебный отзыв относятся к следующим срезам. <a href="../../backend/events/relay.mjs">Relay</a> · <a href="../../infra/kafka/start.sh">ACL Kafka</a> · <a href="../../.agents/docs/soc-01-trip-completion-corrections.md">Решение SOC-01</a></p>
+      <p>Ключ Kafka и <code>aggregate_id</code> — UUID подтверждения. <code>event_version</code> определяет форму сообщения, <code>aggregate_version</code> — версию факта. В первом срезе обе равны <code>1</code>. Для команды BFF <code>correlation_id</code> совпадает с серверным <code>X-Request-Id</code>. Время <code>occurred_at</code> передаётся в UTC с миллисекундами. В <code>payload</code> только UUID поездки, участника и организатора. Контекст видимости остаётся в Travel. <a href="../../backend/events/trip-completion.schema.json">JSON Schema 2020-12 события</a></p>
+      <pre><code id="trip-completion-event-example">{
+  "event_id": "00000000-0000-4000-8000-000000000101",
+  "event_type": "trip.completion.confirmed",
+  "event_version": 1,
+  "occurred_at": "2026-12-01T10:00:00.001Z",
+  "producer": "travel",
+  "aggregate_id": "00000000-0000-4000-8000-000000000001",
+  "aggregate_version": 1,
+  "correlation_id": "00000000-0000-4000-8000-000000000201",
+  "payload": {
+    "trip_id": "00000000-0000-4000-8000-000000000002",
+    "participant_id": "00000000-0000-4000-8000-000000000003",
+    "organizer_id": "00000000-0000-4000-8000-000000000004"
+  }
+}</code></pre>
+      <h3>Обновление и проверка доставки</h3>
+      <ol>
+        <li>Останови прежние экземпляры Travel, которые записывают личные подтверждения. Примени миграцию Travel <code>0026</code> и дождись готовности обновлённого Kafka. При запуске Compose проверяет наличие <code>tropio.travel.completions</code> после настройки топиков и ACL.</li>
+        <li>Запусти обновлённые Travel и relay через <code>pnpm dev:all</code> или <code>pnpm start:all</code>. Отдельно запустить relay для готового приложения можно через <code>pnpm events:start</code>.</li>
+        <li>Если событие ожидает отправки, проверь очередь <code>travel.completion_outbox_events</code> и метрики relay потока <code>completions</code>. После ACK заполняется <code>published_at</code>. При временном отказе Kafka relay обновляет число попыток и время следующей отправки.</li>
+      </ol>
+      <p><code>pnpm db:test:events</code> проверяет доставку подтверждения и ограничение доступа Analytics на отдельном брокере. Проверки AT-19 продолжают сверять три прежних типа в Analytics и ClickHouse. <a href="../../compose.yaml">Готовность Kafka</a> · <a href="../../backend/events/start.mjs">Запуск и метрики</a> · <a href="../../backend/test/at19.mjs">Сквозной сценарий</a></p>
+    </section>
+
     <section aria-labelledby="delivery">
       <h2 id="delivery">Доставка и повторы</h2>
       <ol>
         <li><strong>Outbox владельца.</strong> Travel или Geo фиксирует доменное изменение и неизменяемое сообщение в одной транзакции PostgreSQL. Relay блокирует строку для отправки и проверяет, что у агрегата нет более ранней версии, ожидающей доставки. Отметка доставки ставится после ACK Kafka. При повторе сохраняет исходные байты, ключ, <code>event_id</code> и версию.</li>
-        <li><strong>Kafka.</strong> Проект закрепляет Apache Kafka 4.4.0 в KRaft, <code>acks=all</code>, <code>enable.idempotence=true</code> и <code>max.in.flight.requests.per.connection=1</code>. Travel и Geo пишут свои топики. Analytics Ingestion читает оба в своей группе. Kafka гарантирует порядок внутри партиции. Повтор между сессиями relay возможен.</li>
+        <li><strong>Kafka.</strong> Проект закрепляет Apache Kafka 4.4.0 в KRaft, <code>acks=all</code>, <code>enable.idempotence=true</code> и <code>max.in.flight.requests.per.connection=1</code>. Travel и Geo пишут свои топики. Analytics Ingestion читает два доменных топика в своей группе. Kafka гарантирует порядок внутри партиции. Повтор между сессиями relay возможен.</li>
         <li><strong>Проверка потребителем.</strong> До эффекта или резервирования <code>event_id</code> группа проверяет лимит 64 КиБ, UTF-8 JSON, допустимость топика, производителя, типа и версии, точный ключ и схему. Автокоммит выключен. Offset продвигается только за непрерывный обработанный префикс своей партиции.</li>
         <li><strong>Контракт для потребителя доменной проекции.</strong> Если сервис строит проекцию текущего состояния, он сохраняет локальный эффект и <code>processed_events(consumer, event_id)</code> в одной транзакции. Проекция текущего состояния пропускает старую или равную <code>aggregate_version</code>. Analytics учитывает каждый отдельный валидный факт, в том числе поздний с меньшей версией агрегата.</li>
         <li><strong>Analytics inbox.</strong> PostgreSQL хранит запись по <code>event_id UUID PRIMARY KEY</code>, отпечаток исходного сообщения, первый <code>received_at</code> и состояние <code>pending</code>. Точный повтор получает исходный результат. Kafka offset фиксируется после коммита inbox.</li>

@@ -18,6 +18,7 @@ import {
 import { kafkaConfig } from './kafka.mjs';
 import { outboxProducer } from './producer.mjs';
 import {
+  outboxBacklog,
   pruneOutbox,
   relayNext,
 } from './relay.mjs';
@@ -69,6 +70,7 @@ async function run(owner) {
   const client = analytics
     ? kafka.consumer({ groupId, allowAutoTopicCreation: false })
     : outboxProducer(kafka);
+  const completionProducer = owner === 'travel' ? outboxProducer(kafka) : undefined;
   const admin = analytics ? kafka.admin() : undefined;
   try {
     if (analytics) {
@@ -108,23 +110,27 @@ async function run(owner) {
       ]);
     }
     else {
-      info('Outbox relay ready', { owner });
-      await Promise.all([
-        repeat(owner, () => relayNext({ owner, pool, producer: client }), 500),
-        repeat(`${owner}-metrics`, async () => {
-          const { rows: [backlog] } = await pool.query(`SELECT count(*)::integer AS pending,
-            EXTRACT(epoch FROM now() - min(occurred_at))::integer AS oldest_seconds
-            FROM ${owner}.outbox_events WHERE published_at IS NULL AND expired_at IS NULL`);
-          info('Outbox metrics', { owner, ...backlog });
-        }, 60000),
-        repeat(`${owner}-cleanup`, async () => {
-          await pruneOutbox({ owner, pool });
-        }, 3600000),
-      ]);
+      const streams = owner === 'travel' ? ['domain', 'completions'] : ['domain'];
+      info('Outbox relay ready', { owner, streams });
+      await Promise.all(streams.flatMap((stream) => {
+        const name = stream === 'domain' ? owner : `${owner}-${stream}`;
+        const outbox = { owner, stream, pool };
+        const producer = stream === 'domain' ? client : completionProducer;
+        return [
+          repeat(name, () => relayNext({ ...outbox, producer }), 500),
+          repeat(`${name}-metrics`, async () => {
+            const backlog = await outboxBacklog(outbox);
+            info('Outbox metrics', { owner, stream, ...backlog });
+          }, 60000),
+          repeat(`${name}-cleanup`, async () => {
+            await pruneOutbox(outbox);
+          }, 3600000),
+        ];
+      }));
     }
   }
   finally {
-    await Promise.allSettled([client.disconnect(), admin?.disconnect()]);
+    await Promise.allSettled([client.disconnect(), completionProducer?.disconnect(), admin?.disconnect()]);
     await pool.end();
   }
 }

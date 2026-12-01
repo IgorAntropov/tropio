@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Inject,
   Injectable,
@@ -181,12 +182,14 @@ export class ProfileTrips {
     });
   }
 
-  confirmCompletion(editor: TravelEditor, tripId: string) {
+  confirmCompletion(editor: TravelEditor, tripId: string, correlationId: string = randomUUID()) {
     return this.database.transaction(async (client) => {
       const userId = editor.userId;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended(\'travel.trip_completions:\' || $1, 0))', [userId]);
-      const { rows: [trip] } = await client.query<{ owner_user_id: string; eligible: boolean }>(
-        `SELECT owner_user_id, (lifecycle = 'completed' AND archived_at IS NULL) AS eligible FROM travel.trips WHERE id = $1 FOR UPDATE`,
+      const { rows: [trip] } = await client.query<{ owner_user_id: string; eligible: boolean; source_publication_id: string | null }>(
+        `SELECT owner_user_id, (lifecycle = 'completed' AND archived_at IS NULL) AS eligible,
+                CASE WHEN visibility = 'public' THEN publication_id END AS source_publication_id
+         FROM travel.trips WHERE id = $1 FOR UPDATE`,
         [tripId],
       );
       await editor.confirmSession();
@@ -206,23 +209,45 @@ export class ProfileTrips {
           [tripId, userId],
         );
       }
-      const { rows: [fact] } = await client.query<Completion>(
-        `INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id, confirmed_at)
+      const { rows: [fact] } = await client.query<Completion & { id: string; occurred_at: Date }>(
+        `INSERT INTO travel.trip_completions (
+           trip_id, participant_id, participant_entry_id, organizer_id, confirmed_at, source_scope, source_publication_id
+         )
          SELECT trip_id, user_id, id, $3, greatest(clock_timestamp(), (
            SELECT max(confirmed_at) + interval '1 microsecond' FROM travel.trip_completions WHERE participant_id = $2
-         )) FROM travel.trip_participants
+         )), $4, $5 FROM travel.trip_participants
          WHERE trip_id = $1 AND user_id = $2 AND status = 'confirmed'
-         RETURNING trip_id, participant_id, organizer_id`,
-        [tripId, userId, trip.owner_user_id],
+         RETURNING id, trip_id, participant_id, organizer_id, clock_timestamp() AS occurred_at`,
+        [tripId, userId, trip.owner_user_id, trip.source_publication_id ? 'published' : 'closed', trip.source_publication_id],
       );
       if (!fact) {
         throw new BffProblem('NOT_FOUND');
       }
+      const { id, occurred_at, ...completion } = fact;
       await client.query(
-        'INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action) VALUES ($1, $2, \'trip.participant.complete\')',
-        [tripId, userId],
+        `INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id, occurred_at)
+         VALUES ($1, $2, 'trip.participant.complete', $3, $4)`,
+        [tripId, userId, id, occurred_at],
       );
-      return fact;
+      const envelope = {
+        event_id: randomUUID(),
+        event_type: 'trip.completion.confirmed',
+        event_version: 1,
+        occurred_at: occurred_at.toISOString(),
+        producer: 'travel',
+        aggregate_id: id,
+        aggregate_version: 1,
+        correlation_id: correlationId,
+        payload: completion,
+      };
+      await client.query(
+        `INSERT INTO travel.completion_outbox_events
+           (event_id, aggregate_id, aggregate_version, event_type, event_version, correlation_id, occurred_at, envelope)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [envelope.event_id, id, envelope.aggregate_version, envelope.event_type, envelope.event_version,
+          correlationId, occurred_at, Buffer.from(JSON.stringify(envelope))],
+      );
+      return completion;
     });
   }
 }
