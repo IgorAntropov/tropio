@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { TripMeeting } from '@fsd/entities/public-trip';
+import type { NotificationItem } from '@fsd/shared/api';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
@@ -10,7 +11,10 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
-import { PhUserPlus } from '@phosphor-icons/vue';
+import {
+  PhCheckCircle,
+  PhUserPlus,
+} from '@phosphor-icons/vue';
 import { useNotificationCenter } from '../model/notification-center';
 import ApplicationEmailSetting from './ApplicationEmailSetting.vue';
 import MeetingPushSetting from './MeetingPushSetting.vue';
@@ -24,11 +28,22 @@ const {
 const sectionId = useId();
 const scroll = useTemplateRef<HTMLElement>('scroll');
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
+const notificationTitles = {
+  trip_application_created: 'notificationCenter.newApplication',
+  trip_participant_confirmed: 'notificationCenter.participationConfirmed',
+} as const;
 const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
 const tabs = computed(() => [
   { value: 'all', label: t('notificationCenter.all') },
   { value: 'unread', label: t('notificationCenter.unread') },
 ]);
+
+async function openNotification(item: NotificationItem) {
+  const staysOnTrip = await open(item);
+  if (staysOnTrip) {
+    emit('close');
+  }
+}
 
 onMounted(activate);
 onBeforeUnmount(deactivate);
@@ -113,13 +128,20 @@ onBeforeUnmount(deactivate);
                 size="1em"
                 weight="regular"
               />
+              <PhCheckCircle
+                v-else-if="item.kind === 'trip_participant_confirmed'"
+                aria-hidden="true"
+                focusable="false"
+                size="1em"
+                weight="regular"
+              />
               <UiIcon v-else name="mapPin" />
             </span>
             <div class="notifications-item-copy">
-              <strong :id="item.id + '-title'">{{ item.kind === 'trip_application_created' ? t('notificationCenter.newApplication') : item.trip_title }}</strong>
+              <strong :id="item.id + '-title'">{{ item.kind === 'trip_meeting_reminder' ? item.trip_title : t(notificationTitles[item.kind]) }}</strong>
               <span :id="item.id + '-kind'" class="notifications-item-kind">
                 <template v-if="item.kind === 'trip_meeting_reminder'">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</template>
-                <template v-else-if="item.applicant_name">{{ t('notificationCenter.applicationDescription', { name: item.applicant_name, trip: item.trip_title }) }}</template>
+                <template v-else-if="item.kind === 'trip_application_created' && item.applicant_name">{{ t('notificationCenter.applicationDescription', { name: item.applicant_name, trip: item.trip_title }) }}</template>
                 <template v-else>{{ item.trip_title }}</template>
               </span>
               <TripMeeting v-if="item.kind === 'trip_meeting_reminder'" :meeting="item.meeting" />
@@ -132,7 +154,7 @@ onBeforeUnmount(deactivate);
               :aria-labelledby="`${item.id}-title ${item.id}-kind${item.read_at ? '' : ' ' + item.id + '-unread'}`"
               class="notifications-item-open"
               type="button"
-              @click="open(item)"
+              @click="openNotification(item)"
             />
           </li>
         </ul>

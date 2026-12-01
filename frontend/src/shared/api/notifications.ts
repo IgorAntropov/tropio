@@ -4,11 +4,11 @@ import type { components } from './openapi';
 export type NotificationItem = components['schemas']['NotificationItem'];
 export type NotificationPage = components['schemas']['NotificationPage'];
 
-const includeApplications = 'include_applications=true';
+const notificationKindQuery = 'include_applications=true&include_confirmations=true';
 
 export const notificationsApi = {
   list({ unreadOnly, cursor, limit }: { unreadOnly?: boolean; cursor?: string; limit?: number }, signal: AbortSignal) {
-    const query = new URLSearchParams(includeApplications);
+    const query = new URLSearchParams(notificationKindQuery);
     if (unreadOnly) {
       query.set('unread_only', 'true');
     }
@@ -22,7 +22,7 @@ export const notificationsApi = {
   },
   read(id: string | undefined, csrf: string, signal: AbortSignal) {
     const path = id ? '/notifications/' + encodeURIComponent(id) + '/read' : '/notifications/read';
-    return identityRequest<undefined>(path + '?' + includeApplications, {
+    return identityRequest<undefined>(path + '?' + notificationKindQuery, {
       method: 'PATCH',
       body: {},
       csrf,

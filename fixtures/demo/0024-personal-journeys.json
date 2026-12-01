@@ -1,0 +1,22 @@
+{
+  "version": 24,
+  "journeys": [
+    {
+      "id": "02e372d6-21dd-4067-8da4-a8662ac4cc48",
+      "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+      "title": "От Университетской рощи к Лагерному саду",
+      "description": "Пройдём от Университетской рощи к смотровой площадке над Томью.",
+      "startsInDays": 25,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "request",
+      "lifecycle": "planned",
+      "confirmed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261"],
+      "stops": [
+        { "name": "Университетская роща", "lon": 84.9464, "lat": 56.4706 },
+        { "name": "Лагерный сад", "lon": 84.9507, "lat": 56.4524 }
+      ]
+    }
+  ]
+}

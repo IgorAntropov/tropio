@@ -35,6 +35,7 @@ type LoadedView = { page: NotificationPage; depth: number };
 
 function createNotificationCenter() {
   const route = useRoute();
+  const nuxt = useNuxtApp();
   const recoverSession = useAccountSessionRecovery();
   const viewer = computed(() => browserSession?.profile.value?.id);
   const count = ref<number>();
@@ -273,9 +274,16 @@ function createNotificationCenter() {
   async function open(item: NotificationItem) {
     const userId = viewer.value;
     if (isResourceId(item.trip_id) && await markRead(item) && active && viewer.value === userId) {
+      const tripId = item.trip_id.toLowerCase();
+      const currentTripId = route.params.tripId;
+      if (item.kind === 'trip_participant_confirmed' && /^\/catalog\/[^/]+\/?$/i.test(route.path)
+        && typeof currentTripId === 'string' && currentTripId.toLowerCase() === tripId) {
+        void nuxt.hooks.callHook('catalog:participation:refresh', tripId);
+        return true;
+      }
       await navigateTo(item.kind === 'trip_application_created'
         ? { path: '/trips/' + item.trip_id, hash: '#requests' }
-        : '/catalog/' + item.trip_id);
+        : '/catalog/' + tripId);
     }
   }
 

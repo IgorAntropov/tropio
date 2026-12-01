@@ -13,6 +13,15 @@ export class ApplicationNotificationIntake {
   ) {}
 
   async run() {
+    const results = await Promise.allSettled([this.importApplications(), this.importParticipationConfirmations()]);
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        throw result.reason;
+      }
+    }
+  }
+
+  private async importApplications() {
     const facts = await this.applications.applicationFacts();
     if (!facts.length) {
       return;
@@ -39,5 +48,24 @@ export class ApplicationNotificationIntake {
       );
     });
     await this.applications.acknowledgeApplicationFacts(facts.map(fact => fact.application_id));
+  }
+
+  private async importParticipationConfirmations() {
+    const facts = await this.applications.participationConfirmationFacts();
+    if (!facts.length) {
+      return;
+    }
+    await this.database.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO notification.notifications (kind, participant_entry_id, recipient_user_id, trip_id, created_at)
+         SELECT 'trip_participant_confirmed', participant_entry_id, recipient_user_id, trip_id, date_trunc('milliseconds', occurred_at)
+         FROM jsonb_to_recordset($1::jsonb) AS f
+           (participant_entry_id uuid, recipient_user_id uuid, trip_id uuid, occurred_at timestamptz)
+         ORDER BY occurred_at, participant_entry_id
+         ON CONFLICT (recipient_user_id, participant_entry_id) WHERE kind = 'trip_participant_confirmed' DO NOTHING`,
+        [JSON.stringify(facts)],
+      );
+    });
+    await this.applications.acknowledgeParticipationConfirmationFacts(facts.map(fact => fact.participant_entry_id));
   }
 }

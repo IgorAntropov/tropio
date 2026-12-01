@@ -180,6 +180,135 @@ function intake() {
   return server.app.get(ApplicationNotificationIntake).run();
 }
 
+describe('Trip participation confirmation notifications', () => {
+  it('creates one private confirmation per organizer acceptance from catalog and invitation', async () => {
+    const request = await prepare(meetingIn(72), 'Подтверждённое участие', 'request');
+    const requester = await actor();
+    const invitee = await actor();
+    const { invitation_id } = await json<{ invitation_id: string }>(await send('POST', request.path + '/invitation', owner, {}), 200);
+    await join(request.path, requester, 'pending');
+    await json(await send('POST', `/trip-invitations/${invitation_id}/participation`, invitee, { admission_mode: 'request' }), 200);
+    const applications = (await roster(request.path)).items;
+    for (const application of applications) {
+      const responses = await Promise.all([1, 2].map(() => send('PUT', request.path + '/roster/' + application.id, owner, { action: 'accept' })));
+      expect(responses.map(response => response.status)).toEqual([204, 204]);
+    }
+    const confirmations = '?include_confirmations=true';
+    const travel = server.app.get(TripApplications);
+    const facts = (await travel.participationConfirmationFacts()).filter(fact => fact.trip_id === request.draft.trip_id);
+    expect(facts.map(fact => fact.recipient_user_id).sort()).toEqual([requester.id, invitee.id].sort());
+    const acknowledge = vi.spyOn(travel, 'acknowledgeParticipationConfirmationFacts').mockRejectedValueOnce(new Error('Travel unavailable'));
+    try {
+      await expect(intake()).rejects.toThrow('Travel unavailable');
+      expect(await list(requester, confirmations)).toMatchObject({ unread_count: 1 });
+      expect(await travel.participationConfirmationFacts()).toEqual(facts);
+    }
+    finally {
+      acknowledge.mockRestore();
+    }
+    await Promise.all([intake(), intake()]);
+    expect(await travel.participationConfirmationFacts()).toEqual([]);
+
+    const page = await list(requester, confirmations);
+    expect(page).toEqual({ viewer_id: requester.id, unread_count: 1, next_cursor: null, items: [{
+      id: expect.any(String),
+      kind: 'trip_participant_confirmed',
+      trip_id: request.draft.trip_id,
+      trip_title: 'Подтверждённое участие',
+      created_at: expect.any(String),
+      read_at: null,
+    }] });
+    expect(await list(invitee, confirmations)).toMatchObject({
+      unread_count: 1,
+      items: [{ kind: 'trip_participant_confirmed', trip_id: request.draft.trip_id }],
+    });
+    expect(await inbox(requester)).toMatchObject({ items: [], unread_count: 0 });
+    const readPath = `${notificationsPath}/${page.items[0]!.id}/read`;
+    await json(await send('PATCH', readPath + confirmations, invitee, {}), 404);
+    await json(await send('PATCH', readPath + '?include_confirmations=false', requester, {}), 404);
+    expect((await send('PATCH', readPath + confirmations, requester, {})).status).toBe(204);
+    const readAt = (await list(requester, confirmations)).items[0]!.read_at;
+    expect(readAt).toBeTruthy();
+    expect((await send('PATCH', readPath + confirmations, requester, {})).status).toBe(204);
+    expect((await list(requester, confirmations)).items[0]!.read_at).toBe(readAt);
+
+    const joined = (await roster(request.path)).items.find(item => item.user_id === requester.id)!;
+    expect((await send('PUT', request.path + '/roster/' + joined.id, owner, { action: 'remove' })).status).toBe(204);
+    await json(await send('PATCH', readPath + confirmations, requester, {}), 404);
+    expect(await list(requester, confirmations)).toMatchObject({ items: [], unread_count: 0 });
+    const current = await json<Trip>(await send('GET', request.path + '/draft', owner), 200);
+    await json(await send('POST', request.path + '/unpublish', owner, {
+      trip_revision_id: current.trip_revision_id,
+      publication_id: request.publication.publication_id,
+    }), 200);
+    expect(await list(invitee, confirmations)).toMatchObject({ items: [], unread_count: 0 });
+  }, 24_000);
+
+  it('paginates three kinds with independent filters and keeps legacy read-all scoped to reminders', async () => {
+    const receiver = await actor();
+    const outgoing = await prepare(meetingIn(72), 'Заявка туриста', 'request', undefined, receiver);
+    const incoming = await prepare(meetingIn(72), 'Принятая заявка', 'request');
+    const reminderAt = meetingIn(30);
+    const reminder = await prepare(reminderAt, 'Напоминание о сборе');
+    const declined = await actor();
+    await join(outgoing.path, visitor, 'pending');
+    await join(incoming.path, receiver, 'pending');
+    await join(incoming.path, declined, 'pending');
+    await join(reminder.path, receiver);
+    for (const application of (await roster(incoming.path)).items) {
+      const action = application.user_id === receiver.id ? 'accept' : 'decline';
+      expect((await send('PUT', incoming.path + '/roster/' + application.id, owner, { action })).status).toBe(204);
+    }
+    const travel = server.app.get(TripApplications);
+    const applicationFacts = vi.spyOn(travel, 'applicationFacts').mockRejectedValueOnce(new Error('Application facts unavailable'));
+    try {
+      await expect(intake()).rejects.toThrow('Application facts unavailable');
+      expect(await list(receiver, '?include_confirmations=true')).toMatchObject({ unread_count: 1 });
+    }
+    finally {
+      applicationFacts.mockRestore();
+    }
+    await intake();
+    await tick(reminderAt, 24);
+
+    await json(await send('GET', notificationsPath + '?include_confirmations=1', receiver), 400);
+    await json(await send('PATCH', notificationsPath + '/read?include_confirmations=true&include_confirmations=false', receiver, {}), 400);
+    expect((await list(receiver, '?include_confirmations=true')).items.map(item => item.kind))
+      .toEqual(['trip_meeting_reminder', 'trip_participant_confirmed']);
+    expect((await inbox(receiver)).items.map(item => item.kind))
+      .toEqual(['trip_meeting_reminder', 'trip_application_created']);
+    expect(await list(declined, '?include_confirmations=true')).toMatchObject({ items: [], unread_count: 0 });
+
+    const both = '?include_applications=true&include_confirmations=true';
+    const paged = [];
+    let query = both + '&limit=1';
+    for (let pageNumber = 1; pageNumber <= 3; pageNumber++) {
+      const page = await list(receiver, query);
+      expect(page.unread_count).toBe(3);
+      expect(page.items).toHaveLength(1);
+      paged.push(page.items[0]!.kind);
+      if (pageNumber < 3) {
+        expect(page.next_cursor).toBeTruthy();
+        query = both + `&limit=1&cursor=${page.next_cursor}`;
+      }
+      else {
+        expect(page.next_cursor).toBeNull();
+      }
+    }
+    expect(paged).toEqual(['trip_meeting_reminder', 'trip_participant_confirmed', 'trip_application_created']);
+    expect((await send('PATCH', notificationsPath + '/read', receiver, {})).status).toBe(204);
+    expect(await list(receiver, '?unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
+    expect(await list(receiver, both + '&unread_only=true')).toMatchObject({ unread_count: 2 });
+    expect((await send('PATCH', notificationsPath + '/read?include_confirmations=true', receiver, {})).status).toBe(204);
+    expect(await list(receiver, both + '&unread_only=true')).toMatchObject({
+      items: [{ kind: 'trip_application_created' }],
+      unread_count: 1,
+    });
+    expect((await send('PATCH', notificationsPath + '/read' + both, receiver, {})).status).toBe(204);
+    expect(await list(receiver, both + '&unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
+  }, 24_000);
+});
+
 describe('Trip application notifications', () => {
   it('creates one private center entry for a new application despite replay through catalog and invitation', async () => {
     const request = await prepare(meetingIn(72), 'Поход с заявками', 'request');
@@ -810,11 +939,29 @@ describe('Trip gathering notifications', () => {
     await tick(at, 5);
     expect((await list(receiver)).items.map(item => item.lead_hours)).toEqual([5]);
     expect(await list(pending)).toMatchObject({ items: [], unread_count: 0 });
-    await json(await send('PATCH', `/pois/${poi.poi_id}/visibility`, owner, {
-      poi_revision_id: linkedVersion.poi_revision_id,
-      visibility: 'private',
-    }), 200);
+    await intake();
+    const confirmations = '?include_confirmations=true';
+    const confirmation = (await list(receiver, confirmations)).items.find(item => item.kind === 'trip_participant_confirmed');
+    expect(confirmation?.trip_id).toBe(draft.trip_id);
+    const database = server.app.get(NotificationDatabase);
+    const transaction = database.transaction.bind(database);
+    const revokeAfterPage = vi.spyOn(database, 'transaction')
+      .mockImplementationOnce(transaction)
+      .mockImplementationOnce(async (execute) => {
+        const page = await transaction(execute);
+        await json(await send('PATCH', `/pois/${poi.poi_id}/visibility`, owner, {
+          poi_revision_id: linkedVersion.poi_revision_id,
+          visibility: 'private',
+        }), 200);
+        return page;
+      });
+    try {
+      expect(await list(receiver, confirmations)).toMatchObject({ items: [], unread_count: 0 });
+    }
+    finally {
+      revokeAfterPage.mockRestore();
+    }
     await json(await send('GET', '/catalog/trips/' + draft.trip_id, receiver), 404);
-    expect(await list(receiver)).toMatchObject({ items: [], unread_count: 0 });
+    await json(await send('PATCH', `${notificationsPath}/${confirmation!.id}/read${confirmations}`, receiver, {}), 404);
   }, 20_000);
 });

@@ -39,8 +39,23 @@ function queryFlag(value: unknown) {
   return value === 'true';
 }
 
+export interface NotificationScope {
+  includeApplications: boolean;
+  includeConfirmations: boolean;
+}
+
+const notificationScopeFields = ['include_applications', 'include_confirmations'];
+
+function notificationScope({ include_applications, include_confirmations }: Record<string, unknown>): NotificationScope {
+  return {
+    includeApplications: queryFlag(include_applications),
+    includeConfirmations: queryFlag(include_confirmations),
+  };
+}
+
 export function notificationPageInput(raw: unknown) {
-  const { unread_only, limit, cursor, include_applications } = fields(raw, ['unread_only', 'limit', 'cursor', 'include_applications']);
+  const query = fields(raw, ['unread_only', 'limit', 'cursor', ...notificationScopeFields]);
+  const { unread_only, limit, cursor } = query;
   if (limit !== undefined && (typeof limit !== 'string' || !/^(?:[1-9]|[1-4][0-9]|50)$/.test(limit))) {
     throw new BffProblem('INVALID_REQUEST');
   }
@@ -48,10 +63,10 @@ export function notificationPageInput(raw: unknown) {
     unreadOnly: queryFlag(unread_only),
     limit: limit === undefined ? 20 : Number(limit),
     after: cursor === undefined ? null : parseCursor(cursor),
-    includeApplications: queryFlag(include_applications),
+    ...notificationScope(query),
   };
 }
 
 export function notificationReadInput(raw: unknown) {
-  return queryFlag(fields(raw, ['include_applications']).include_applications);
+  return notificationScope(fields(raw, notificationScopeFields));
 }

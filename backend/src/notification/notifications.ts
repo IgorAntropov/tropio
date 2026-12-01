@@ -17,6 +17,7 @@ import { notificationCursor } from './notification-input.js';
 import type {
   notificationPageInput,
   NotificationPosition,
+  NotificationScope,
 } from './notification-input.js';
 
 interface NotificationEntry extends NotificationPosition {
@@ -36,17 +37,25 @@ interface ApplicationNotification extends NotificationEntry {
   applicant_user_id: string;
 }
 
+interface ParticipationConfirmationNotification extends NotificationEntry {
+  kind: 'trip_participant_confirmed';
+}
+
+type InboxNotification = MeetingNotification | ApplicationNotification | ParticipationConfirmationNotification;
 type ReminderTrip = Awaited<ReturnType<CatalogService['meetingReminderTrips']>>[number];
 type ApplicationTarget = Awaited<ReturnType<TripApplications['applicationNotificationAccess']>>[number];
+type ConfirmationTarget = Awaited<ReturnType<CatalogService['participationConfirmationTrips']>>[number];
 
 interface NotificationTargets {
   trip_ids: string[];
   application_ids: string[];
+  confirmation_ids: string[];
 }
 
 interface NotificationAccess {
   trips: ReminderTrip[];
   applications: ApplicationTarget[];
+  confirmations: ConfirmationTarget[];
 }
 
 const accessibleNotifications = `
@@ -62,7 +71,13 @@ const accessibleNotifications = `
   FROM notification.notifications n JOIN jsonb_to_recordset($3::jsonb) AS application(
     application_id uuid, applicant_user_id uuid, trip_id uuid, trip_title text
   ) ON (n.application_id, n.trip_id) = (application.application_id, application.trip_id)
-  WHERE n.recipient_user_id = $1 AND n.kind = 'trip_application_created'`;
+  WHERE n.recipient_user_id = $1 AND n.kind = 'trip_application_created'
+  UNION ALL
+  SELECT n.id, n.kind, n.trip_id, confirmation.trip_title, n.created_at, n.read_at, NULL, NULL, NULL
+  FROM notification.notifications n JOIN jsonb_to_recordset($4::jsonb) AS confirmation(
+    participant_entry_id uuid, trip_id uuid, trip_title text
+  ) ON (n.participant_entry_id, n.trip_id) = (confirmation.participant_entry_id, confirmation.trip_id)
+  WHERE n.recipient_user_id = $1 AND n.kind = 'trip_participant_confirmed'`;
 
 function matchesTrips(previous: ReminderTrip[], current: ReminderTrip[]) {
   const byId = new Map(current.map(trip => [trip.trip_id, trip]));
@@ -79,6 +94,14 @@ function matchesApplications(previous: ApplicationTarget[], current: Application
     const next = byId.get(application.application_id);
     return next && next.trip_id === application.trip_id && next.trip_title === application.trip_title
       && next.applicant_user_id === application.applicant_user_id;
+  });
+}
+
+function matchesConfirmations(previous: ConfirmationTarget[], current: ConfirmationTarget[]) {
+  const byId = new Map(current.map(confirmation => [confirmation.participant_entry_id, confirmation]));
+  return previous.length === current.length && previous.every((confirmation) => {
+    const next = byId.get(confirmation.participant_entry_id);
+    return next && next.trip_id === confirmation.trip_id && next.trip_title === confirmation.trip_title;
   });
 }
 
@@ -128,27 +151,30 @@ export class Notifications {
     }
   }
 
-  private targets(recipient: string, includeApplications: boolean, id: string | null = null) {
+  private targets(recipient: string, scope: NotificationScope, id: string | null = null) {
     return this.database.transaction(async client => (await client.query<NotificationTargets>(
       `SELECT COALESCE(array_agg(DISTINCT trip_id) FILTER (WHERE kind = 'trip_meeting_reminder'), '{}') AS trip_ids,
-         COALESCE(array_agg(DISTINCT application_id) FILTER (WHERE kind = 'trip_application_created'), '{}') AS application_ids
+         COALESCE(array_agg(DISTINCT application_id) FILTER (WHERE kind = 'trip_application_created'), '{}') AS application_ids,
+         COALESCE(array_agg(DISTINCT participant_entry_id) FILTER (WHERE kind = 'trip_participant_confirmed'), '{}') AS confirmation_ids
        FROM notification.notifications WHERE recipient_user_id = $1 AND ($2::uuid IS NULL OR id = $2)
-         AND ($3::boolean OR kind = 'trip_meeting_reminder')`,
-      [recipient, id, includeApplications],
+         AND (kind = 'trip_meeting_reminder' OR ($3::boolean AND kind = 'trip_application_created')
+           OR ($4::boolean AND kind = 'trip_participant_confirmed'))`,
+      [recipient, id, scope.includeApplications, scope.includeConfirmations],
     )).rows[0]!);
   }
 
-  private async accessible(recipient: string, { trip_ids, application_ids }: NotificationTargets): Promise<NotificationAccess> {
-    const [trips, applications] = await Promise.all([
+  private async accessible(recipient: string, { trip_ids, application_ids, confirmation_ids }: NotificationTargets): Promise<NotificationAccess> {
+    const [trips, applications, confirmations] = await Promise.all([
       trip_ids.length ? this.catalog.meetingReminderTrips(recipient, trip_ids) : [],
       application_ids.length ? this.applications.applicationNotificationAccess(recipient, application_ids) : [],
+      confirmation_ids.length ? this.catalog.participationConfirmationTrips(recipient, confirmation_ids) : [],
     ]);
-    return { trips, applications };
+    return { trips, applications, confirmations };
   }
 
   async list(recipient: string, input: ReturnType<typeof notificationPageInput>) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const targets = await this.targets(recipient, input.includeApplications);
+      const targets = await this.targets(recipient, input);
       const access = await this.accessible(recipient, targets);
       const { items, ...page } = await this.readPage(recipient, input, access);
       if (!items.length && !page.unread_count) {
@@ -156,18 +182,19 @@ export class Notifications {
       }
       const namedItems = await this.withApplicantNames(items);
       const current = await this.accessible(recipient, targets);
-      if (matchesTrips(access.trips, current.trips) && matchesApplications(access.applications, current.applications)) {
+      if (matchesTrips(access.trips, current.trips) && matchesApplications(access.applications, current.applications)
+        && matchesConfirmations(access.confirmations, current.confirmations)) {
         return { items: namedItems, ...page };
       }
     }
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
 
-  private async withApplicantNames(items: (MeetingNotification | ApplicationNotification)[]) {
+  private async withApplicantNames(items: InboxNotification[]) {
     const ids = new Set(items.flatMap(item => item.kind === 'trip_application_created' ? [item.applicant_user_id] : []));
     const profiles = ids.size ? await this.identity.publicOrganizers([...ids]) : undefined;
     return items.map((item) => {
-      if (item.kind === 'trip_meeting_reminder') {
+      if (item.kind !== 'trip_application_created') {
         return item;
       }
       const { applicant_user_id, ...application } = item;
@@ -178,21 +205,23 @@ export class Notifications {
   private async readPage(recipient: string, input: ReturnType<typeof notificationPageInput>, access: NotificationAccess) {
     const { after, unreadOnly, limit } = input;
     const { items, unread_count } = await this.database.transaction(async (client) => {
-      const { rows: [page] } = await client.query<{ items: (MeetingNotification | ApplicationNotification)[]; unread_count: number }>(
+      const { rows: [page] } = await client.query<{ items: InboxNotification[]; unread_count: number }>(
         `WITH accessible AS MATERIALIZED (${accessibleNotifications})
          SELECT (SELECT count(*)::int FROM accessible WHERE read_at IS NULL) AS unread_count,
              COALESCE((SELECT jsonb_agg(item.data ORDER BY item.created_at DESC, item.id DESC) FROM (
                SELECT id, created_at, jsonb_build_object('id', id, 'kind', kind, 'trip_id', trip_id, 'trip_title', trip_title,
                  'created_at', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
                  'read_at', to_char(read_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ||
-                 CASE WHEN kind = 'trip_meeting_reminder' THEN jsonb_build_object('lead_hours', lead_hours, 'meeting', meeting)
-                   ELSE jsonb_build_object('applicant_user_id', applicant_user_id) END AS data
+                 CASE kind WHEN 'trip_meeting_reminder' THEN jsonb_build_object('lead_hours', lead_hours, 'meeting', meeting)
+                   WHEN 'trip_application_created' THEN jsonb_build_object('applicant_user_id', applicant_user_id)
+                   ELSE '{}'::jsonb END AS data
                FROM accessible
-               WHERE (NOT $4::boolean OR read_at IS NULL)
-                 AND ($5::timestamptz IS NULL OR (created_at, id) < ($5::timestamptz, $6::uuid))
-               ORDER BY created_at DESC, id DESC LIMIT $7
+               WHERE (NOT $5::boolean OR read_at IS NULL)
+                 AND ($6::timestamptz IS NULL OR (created_at, id) < ($6::timestamptz, $7::uuid))
+               ORDER BY created_at DESC, id DESC LIMIT $8
              ) item), '[]') AS items`,
-        [recipient, JSON.stringify(access.trips), JSON.stringify(access.applications), unreadOnly, after?.created_at ?? null, after?.id ?? null, limit + 1],
+        [recipient, JSON.stringify(access.trips), JSON.stringify(access.applications), JSON.stringify(access.confirmations),
+          unreadOnly, after?.created_at ?? null, after?.id ?? null, limit + 1],
       );
       return page!;
     });
@@ -200,8 +229,8 @@ export class Notifications {
     return { items: page, unread_count, next_cursor: items.length > limit ? notificationCursor(page.at(-1)!) : null };
   }
 
-  async markRead(recipient: string, id: string | null, includeApplications: boolean, confirmSession: () => Promise<unknown>) {
-    const targets = await this.targets(recipient, includeApplications, id);
+  async markRead(recipient: string, id: string | null, scope: NotificationScope, confirmSession: () => Promise<unknown>) {
+    const targets = await this.targets(recipient, scope, id);
     await confirmSession();
     const access = await this.accessible(recipient, targets);
     await this.database.transaction(async (client) => {
@@ -209,8 +238,8 @@ export class Notifications {
         `WITH accessible AS (${accessibleNotifications})
          UPDATE notification.notifications n SET read_at = COALESCE(n.read_at, greatest(n.created_at, statement_timestamp()))
          FROM accessible WHERE n.id = accessible.id
-           AND (($4::uuid IS NULL AND n.read_at IS NULL) OR n.id = $4::uuid)`,
-        [recipient, JSON.stringify(access.trips), JSON.stringify(access.applications), id],
+           AND (($5::uuid IS NULL AND n.read_at IS NULL) OR n.id = $5::uuid)`,
+        [recipient, JSON.stringify(access.trips), JSON.stringify(access.applications), JSON.stringify(access.confirmations), id],
       );
       if (id !== null && !rowCount) {
         throw new BffProblem('NOT_FOUND');

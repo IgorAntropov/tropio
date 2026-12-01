@@ -184,6 +184,11 @@ function participationContext(tripIds: () => readonly string[], refreshTrips: ()
   }
 
   const visibility = () => document.hidden ? clear() : void refresh();
+  useRuntimeHook('catalog:participation:refresh', (tripId) => {
+    if (ids.value.split(',').includes(tripId)) {
+      return refresh();
+    }
+  });
   watch(ids, () => {
     void refresh();
   });

@@ -580,6 +580,18 @@ export class CatalogService {
     }));
   }
 
+  async participationConfirmationTrips(recipient: string, ids: string[]) {
+    const { visible } = await this.visibleCandidates(
+      () => this.travel.participationConfirmationCandidates(recipient, ids),
+      { participantId: recipient, participantEntry: candidate => candidate.participant_entry_id },
+    );
+    return visible.map(({ candidate }) => ({
+      trip_id: candidate.tripId,
+      trip_title: candidate.snapshot.title,
+      participant_entry_id: candidate.participant_entry_id,
+    }));
+  }
+
   async list(input: CatalogInput) {
     let after = input.after;
     const items: Summary[] = [];

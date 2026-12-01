@@ -91,6 +91,8 @@ const meetingProjection = `, CASE WHEN v.meeting_at IS NOT NULL THEN jsonb_build
   'at', to_char(v.meeting_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'timezone', v.meeting_timezone) END AS meeting`;
 
+const confirmedParticipantJoin = 'JOIN travel.trip_participants p ON p.trip_id = t.id AND p.user_id = $1 AND p.status = \'confirmed\'';
+
 const feedEvents = `CROSS JOIN LATERAL (
   SELECT t.id, v.created_at AS published_at, false AS completed
   UNION ALL
@@ -256,9 +258,15 @@ export class PublicCatalog {
   meetingReminderCandidates(recipient: string, ids: string[]) {
     type MeetingCandidate = Candidate & { participant_entry_id: string; meeting: NonNullable<Candidate['meeting']> };
     return this.database.transaction(async client => (await client.query<MeetingCandidate>(
-      `${candidateQuery('0', meetingProjection + ', p.id AS participant_entry_id',
-        'JOIN travel.trip_participants p ON p.trip_id = t.id AND p.user_id = $1 AND p.status = \'confirmed\'')}
+      `${candidateQuery('0', meetingProjection + ', p.id AS participant_entry_id', confirmedParticipantJoin)}
        AND t.id = ANY($2::uuid[]) AND v.meeting_at IS NOT NULL AND t.lifecycle <> 'cancelled'`,
+      [recipient, ids],
+    )).rows);
+  }
+
+  participationConfirmationCandidates(recipient: string, ids: string[]) {
+    return this.database.transaction(async client => (await client.query<Candidate & { participant_entry_id: string }>(
+      `${candidateQuery('0', ', p.id AS participant_entry_id', confirmedParticipantJoin)} AND p.id = ANY($2::uuid[])`,
       [recipient, ids],
     )).rows);
   }

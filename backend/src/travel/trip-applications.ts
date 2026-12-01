@@ -23,6 +23,13 @@ interface ApplicationFact {
   occurred_at: string;
 }
 
+interface ParticipationConfirmationFact {
+  participant_entry_id: string;
+  recipient_user_id: string;
+  trip_id: string;
+  occurred_at: string;
+}
+
 interface ApplicationNotificationTarget {
   application_id: string;
   applicant_user_id: string;
@@ -69,7 +76,7 @@ async function requestParticipation(client: PoolClient, tripId: string, userId: 
   return Boolean(rowCount);
 }
 
-async function joinTrip(client: PoolClient, tripId: string, userId: string, actor = userId) {
+async function joinTrip(client: PoolClient, tripId: string, userId: string, acceptingOrganizer?: string) {
   const { rowCount } = await client.query(
     `WITH joined AS (
        INSERT INTO travel.trip_participants (trip_id, user_id)
@@ -77,10 +84,13 @@ async function joinTrip(client: PoolClient, tripId: string, userId: string, acto
      ), accepted AS (
        UPDATE travel.trip_applications SET status = 'accepted', decided_at = clock_timestamp()
        WHERE trip_id = $1 AND applicant_user_id = $2 AND status = 'pending' AND EXISTS (SELECT FROM joined) RETURNING id
+     ), confirmation AS (
+       INSERT INTO travel.trip_participant_confirmation_facts (participant_entry_id, recipient_user_id)
+       SELECT id, $2 FROM joined WHERE $3::uuid IS NOT NULL AND EXISTS (SELECT FROM accepted)
      ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
-       SELECT $1, $3::uuid, 'trip.participant.join', id FROM joined
-       UNION ALL SELECT $1, $3, 'trip.application.accept', id FROM accepted`,
-    [tripId, userId, actor],
+       SELECT $1, COALESCE($3::uuid, $2), 'trip.participant.join', id FROM joined
+       UNION ALL SELECT $1, COALESCE($3::uuid, $2), 'trip.application.accept', id FROM accepted`,
+    [tripId, userId, acceptingOrganizer ?? null],
   );
   return Boolean(rowCount);
 }
@@ -119,6 +129,21 @@ export class TripApplications {
   async acknowledgeApplicationFacts(ids: string[]) {
     await this.database.transaction(async (client) => {
       await client.query('DELETE FROM travel.trip_application_email_facts WHERE application_id = ANY ($1::uuid[])', [ids]);
+    });
+  }
+
+  participationConfirmationFacts() {
+    return this.database.transaction(async client => (await client.query<ParticipationConfirmationFact>(
+      `SELECT f.participant_entry_id, f.recipient_user_id, p.trip_id, f.occurred_at::text AS occurred_at
+       FROM travel.trip_participant_confirmation_facts f
+       JOIN travel.trip_participants p ON p.id = f.participant_entry_id
+       ORDER BY f.occurred_at, f.participant_entry_id LIMIT 128`,
+    )).rows);
+  }
+
+  async acknowledgeParticipationConfirmationFacts(ids: string[]) {
+    await this.database.transaction(async (client) => {
+      await client.query('DELETE FROM travel.trip_participant_confirmation_facts WHERE participant_entry_id = ANY ($1::uuid[])', [ids]);
     });
   }
 

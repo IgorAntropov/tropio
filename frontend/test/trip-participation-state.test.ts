@@ -38,11 +38,11 @@ const first = 'a8a0d384-85b4-40fc-b77a-c0db34686a15';
 const second = '0672d20f-93b4-4c8b-8d0d-e94200d97bf2';
 let unmount: (() => void) | undefined;
 
-async function setup() {
+async function setup(initiallyPending = false) {
   let viewer = first;
   const result = () => ({
     viewer_id: viewer,
-    trip_ids: [],
+    trip_ids: initiallyPending ? [tripId] : [],
     joined_trip_ids: [],
     owned_trip_ids: [],
     saved_trip_ids: [],
@@ -57,9 +57,14 @@ async function setup() {
   });
   const me = vi.spyOn(identityApi, 'me').mockImplementation(async () => profile(viewer));
   const send = vi.spyOn(editorApi, 'requestTripParticipation');
+  let onRefreshParticipation: ((id: string) => Promise<void> | undefined) | undefined;
   vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('useNuxtApp', () => ({ runWithContext: (action: () => void) => action() }));
+  vi.stubGlobal('useRuntimeHook', (name: string, handler: typeof onRefreshParticipation) => {
+    expect(name).toBe('catalog:participation:refresh');
+    onRefreshParticipation = handler;
+  });
   const navigate = vi.fn();
   vi.stubGlobal('navigateTo', navigate);
   const refreshTrips = vi.fn();
@@ -89,6 +94,7 @@ async function setup() {
     refreshTrips,
     navigate,
     changeAccount,
+    refreshParticipation: (id: string) => onRefreshParticipation?.(id),
   };
 }
 
@@ -96,6 +102,29 @@ afterEach(() => {
   unmount?.();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('rereads only visible participation on a refresh for the open trip', async () => {
+  const { model, me, read, refreshTrips, refreshParticipation } = await setup(true);
+  expect(model.sent.value.has(tripId)).toBe(true);
+  read.mockClear();
+  read.mockResolvedValueOnce({
+    viewer_id: first,
+    trip_ids: [],
+    joined_trip_ids: [tripId],
+    owned_trip_ids: [],
+    saved_trip_ids: [],
+  });
+
+  await refreshParticipation(second);
+  expect(read).not.toHaveBeenCalled();
+  await refreshParticipation(tripId);
+
+  expect(model.sent.value.has(tripId)).toBe(false);
+  expect(model.joined.value.has(tripId)).toBe(true);
+  expect(read).toHaveBeenCalledExactlyOnceWith([tripId], expect.any(AbortSignal));
+  expect(refreshTrips).not.toHaveBeenCalled();
+  expect(me).not.toHaveBeenCalled();
 });
 
 it.each(['pending', 'joined', 401, 403, 409] as const)('ignores a delayed response from the previous account (%s)', async (outcome) => {

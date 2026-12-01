@@ -529,7 +529,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -546,6 +546,14 @@ export interface components {
             trip_id: components["schemas"]["Uuid"];
             trip_title: string;
             applicant_name: string | null;
+            created_at: string;
+            read_at: string | null;
+        };
+        TripParticipationConfirmationNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_participant_confirmed";
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
             created_at: string;
             read_at: string | null;
         };
@@ -1458,6 +1466,7 @@ export interface components {
     };
     parameters: {
         IncludeApplicationNotifications: boolean;
+        IncludeParticipationConfirmations: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -2790,6 +2799,7 @@ export interface operations {
         parameters: {
             query?: {
                 include_applications?: components["parameters"]["IncludeApplicationNotifications"];
+                include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -2818,6 +2828,7 @@ export interface operations {
         parameters: {
             query?: {
                 include_applications?: components["parameters"]["IncludeApplicationNotifications"];
+                include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
@@ -2846,6 +2857,7 @@ export interface operations {
         parameters: {
             query?: {
                 include_applications?: components["parameters"]["IncludeApplicationNotifications"];
+                include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];

@@ -73,7 +73,7 @@ export class ReminderWorker implements OnApplicationBootstrap, OnModuleDestroy {
 
   private runIntake() {
     return this.intake.run().catch(() => {
-      this.logger.warn('Application notifications unavailable, retrying');
+      this.logger.warn('Trip participation notifications unavailable, retrying');
     });
   }
 

@@ -2,7 +2,10 @@ import {
   expect,
   it,
 } from 'vitest';
-import { notificationPageInput } from '../src/notification/notification-input.js';
+import {
+  notificationPageInput,
+  notificationReadInput,
+} from '../src/notification/notification-input.js';
 
 it('opts in to application records only for the true notification query flag', () => {
   expect(notificationPageInput({})).toMatchObject({ includeApplications: false });
@@ -10,4 +13,16 @@ it('opts in to application records only for the true notification query flag', (
   expect(notificationPageInput({ include_applications: 'true' })).toMatchObject({ includeApplications: true });
   expect(() => notificationPageInput({ include_applications: '1' })).toThrow();
   expect(() => notificationPageInput({ include_applications: ['true', 'false'] })).toThrow();
+});
+
+it.each([notificationPageInput, notificationReadInput])('opts in to confirmations independently from applications', (parse) => {
+  expect(parse({})).toMatchObject({ includeApplications: false, includeConfirmations: false });
+  expect(parse({ include_applications: 'true', include_confirmations: 'false' }))
+    .toMatchObject({ includeApplications: true, includeConfirmations: false });
+  expect(parse({ include_confirmations: 'true' }))
+    .toMatchObject({ includeApplications: false, includeConfirmations: true });
+  expect(parse({ include_applications: 'true', include_confirmations: 'true' }))
+    .toMatchObject({ includeApplications: true, includeConfirmations: true });
+  expect(() => parse({ include_confirmations: '1' })).toThrow();
+  expect(() => parse({ include_confirmations: ['true', 'false'] })).toThrow();
 });
