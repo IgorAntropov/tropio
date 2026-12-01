@@ -46,14 +46,19 @@ const friendInvitationMigrations = {
   notification: '0008_trip_friend_invitation_notifications.sql',
 };
 const tripCompletionEventsMigration = '0026_trip_completion_events.sql';
-const completionReadMigrations = ['0027_trip_completion_revocations.sql', '0010_completion_feed_entries.sql'];
+const completionReadMigrations = {
+  travel: '0027_trip_completion_revocations.sql',
+  social: '0010_completion_feed_entries.sql',
+};
+const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
   ...removalMigrations,
   ...Object.values(friendInvitationMigrations),
   tripCompletionEventsMigration,
-  ...completionReadMigrations,
+  ...Object.values(completionReadMigrations),
+  completionRevocationMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -618,7 +623,10 @@ $fixture$;
     checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0025 → 0026 сохраняет точное время и UUID подтверждения без исторического outbox.');
 
-    applyMigrations({ database });
+    for (const [owner, migration] of Object.entries(completionReadMigrations)) {
+      cpSync(join(migrationDirectory, owner, migration), join(prior, owner, migration));
+    }
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -660,10 +668,58 @@ BEGIN
 END;
 $fixture$;
 `);
+    checkHistory(sql, countMigrations(prior));
+    log('Обновление Travel 0026 → 0027 и Social 0009 → 0010 сохраняет старые факты и закреплённые достижения.');
+
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+INSERT INTO travel.completion_outbox_events
+    (event_id, aggregate_id, aggregate_version, event_type, correlation_id, occurred_at, envelope)
+VALUES (gen_random_uuid(), '00000000-0000-4000-8000-000000000026', 1, 'trip.completion.confirmed',
+        gen_random_uuid(), '2027-01-03 02:03:04.123 UTC', decode('001122', 'hex'));
+`);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+DECLARE
+    completion uuid := '00000000-0000-4000-8000-000000000026';
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM travel.trip_completion_revocations
+        WHERE completion_id = completion AND command_key IS NULL AND reason_code = 'incorrect_confirmation'
+    ) OR NOT EXISTS (
+        SELECT FROM travel.completion_outbox_events WHERE aggregate_id = completion AND aggregate_version = 1
+            AND envelope = decode('001122', 'hex')
+    ) THEN
+        RAISE EXCEPTION 'Revocation command migration changed existing facts or event bytes';
+    END IF;
+    BEGIN
+        INSERT INTO travel.completion_outbox_events
+            (event_id, aggregate_id, aggregate_version, event_type, correlation_id, occurred_at, envelope)
+        VALUES (gen_random_uuid(), completion, 2, 'trip.completion.confirmed', gen_random_uuid(), now(), decode('00', 'hex'));
+        RAISE EXCEPTION 'Outbox accepted the wrong fact version for a confirmation';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.completion_outbox_events
+            (event_id, aggregate_id, aggregate_version, event_type, correlation_id, occurred_at, envelope)
+        VALUES (gen_random_uuid(), completion, 1, 'trip.completion.revoked', gen_random_uuid(), now(), decode('00', 'hex'));
+        RAISE EXCEPTION 'Outbox accepted the wrong fact version for a revocation';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    INSERT INTO travel.completion_outbox_events
+        (event_id, aggregate_id, aggregate_version, event_type, correlation_id, occurred_at, envelope)
+    VALUES (gen_random_uuid(), completion, 2, 'trip.completion.revoked', gen_random_uuid(), now(), decode('00', 'hex'));
+END;
+$fixture$;
+`);
     checkHistory(sql, migrationCount);
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
-    log('Обновление Travel 0026 → 0027 и Social 0009 → 0010 сохраняет старые факты и закреплённые достижения.');
+    log('Обновление Travel 0027 → 0028 сохраняет факт и исходные байты, допускает только согласованные версии событий.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

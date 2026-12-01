@@ -11,6 +11,7 @@ import {
 import { parse } from 'yaml';
 import { createApplication } from '../src/create-application.js';
 import type { NotificationOptions } from '../src/notification/notification.module.js';
+import type { TravelOptions } from '../src/travel/travel.config.js';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Actor = { id: string; cookie: string; csrf: string };
@@ -106,7 +107,8 @@ function encodeShape(points: Position[]): string {
   return result;
 }
 
-async function start(databaseUrl: string, identityUrl: string, travelUrl: string, routing: 'mock' | 'down' | 'pilot' = 'mock') {
+async function start(databaseUrl: string, identityUrl: string, travelUrl: string, routing: 'mock' | 'down' | 'pilot' = 'mock',
+  travelOptions: Omit<TravelOptions, 'databaseUrl'> = {}) {
   const app = await createApplication({ logger: false }, {
     databaseUrl: identityUrl,
     browserOrigin,
@@ -114,7 +116,11 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
     mailer: { send: async (item) => {
       mail.push(item);
     } },
-  }, { databaseUrl: travelUrl, publicationWorker: routing !== 'down' && !travelUrl.includes('127.0.0.1:1/') }, {
+  }, {
+    publicationWorker: routing !== 'down' && !travelUrl.includes('127.0.0.1:1/'),
+    ...travelOptions,
+    databaseUrl: travelUrl,
+  }, {
     databaseUrl,
     providers: routing === 'pilot'
       ? undefined

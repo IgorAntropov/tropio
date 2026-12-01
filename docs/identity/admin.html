@@ -19,6 +19,7 @@
         <li><a href="#access">Вход и права доступа</a></li>
         <li><a href="#users">Список пользователей</a></li>
         <li><a href="#api">Контракт и ошибки</a></li>
+        <li><a href="#trip-completion-revocation">Служебный отзыв завершения</a></li>
         <li><a href="#acceptance">Приёмка</a></li>
       </ul>
     </nav>
@@ -84,6 +85,48 @@
         </tbody>
       </table>
       <p>Ошибки возвращаются в формате <code>application/problem+json</code>. <a href="../contracts/bff-errors.html">Ошибки BFF и восстановление</a></p>
+    </section>
+
+    <section aria-labelledby="trip-completion-revocation">
+      <h2 id="trip-completion-revocation">Служебный отзыв личного завершения</h2>
+      <p>Владелец платформы с ролью <code>super_admin</code> исправляет ошибочное личное подтверждение через BFF, в том числе для архивной или снятой с публикации поездки. Административная панель сохраняет прежнюю навигацию и формы. Identity проверяет действующую сессию и роль перед операцией, а затем повторно проверяет полномочия после чтения или ожидания блокировок перед записью. <a href="../../backend/src/profile/admin-trip-completion.controller.ts">Контроллер BFF</a> · <a href="../../backend/src/identity/identity.service.ts">Права владельца в Identity</a></p>
+      <p>Обе операции описаны в OpenAPI <code>0.11.0</code> и требуют cookie <code>tropio_session</code>. Успешные ответы содержат <code>Cache-Control: private, no-store</code>, <code>Vary: Cookie</code> и <code>X-Request-Id</code>. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Операции служебного отзыва">
+        <table>
+          <thead><tr><th scope="col">Операция</th><th scope="col">Вход и результат</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>GET /api/v1/admin/trips/{tripId}/participants/{participantId}/completion</code><br><code>getAdminTripCompletion</code></th><td>Передай UUID поездки и участника. Ответ <code>200</code> содержит <code>completion_id</code>, <code>fact_version</code> и <code>status</code>. Версия <code>1</code> соответствует <code>confirmed</code>, версия <code>2</code> — <code>revoked</code>.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/admin/trip-completions/{completionId}/revoke</code><br><code>revokeAdminTripCompletion</code></th><td>Передай UUID подтверждения из служебного чтения, <code>Origin</code> приложения, <code>X-CSRF-Token</code>, UUID в <code>Idempotency-Key</code> и тело <code>application/json</code>. Обязательны <code>expected_fact_version</code> и <code>reason_code</code>. Допустимые причины — <code>incorrect_confirmation</code> и <code>invalid_eligibility</code>. Отзыв версии <code>1</code> возвращает <code>200</code> с версией <code>2</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Тело команды и пример успешного ответа.</p>
+      <pre><code id="trip-completion-revocation-request" class="language-json">{
+  "expected_fact_version": 1,
+  "reason_code": "incorrect_confirmation"
+}</code></pre>
+      <pre><code id="trip-completion-revocation-response" class="language-json">{
+  "completion_id": "00000000-0000-4000-8000-000000000001",
+  "fact_version": 2,
+  "status": "revoked"
+}</code></pre>
+      <p>Повтор той же команды от того же исполнителя с тем же ключом и параметрами возвращает сохранённый результат. Первый успешный отзыв фиксирует причину, исполнителя, аудит и <code>trip.completion.revoked</code> одной транзакцией Travel. Отозванное подтверждение выпадает из действующего зачёта, а его исходный UUID, время и история сохраняются. <a href="../contracts/events-deduplication.html#trip-completion">События завершения</a> · <a href="../social/feed.html#progress">Прогресс и карточки</a></p>
+      <p>Новые отзывы выключены по умолчанию. После обновления всех BFF, применения миграций, проверки готовности Kafka и повторного заполнения индекса включи <code>TROPIO_TRAVEL_COMPLETION_REVOCATION_ENABLED=true</code>. При выключенном флаге владельцу доступны чтение и повтор уже выполненной команды. <a href="../contracts/postgres-migrations.html#completion-feed-backfill">Порядок включения</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Ошибки служебного отзыва">
+        <table>
+          <thead><tr><th scope="col">Ответ</th><th scope="col">Причина</th><th scope="col">Что сделать</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Неверный UUID, ключ, формат тела, версия или код причины.</td><td>Проверь параметры по контракту.</td></tr>
+            <tr><th scope="row"><code>401 SESSION_REQUIRED</code></th><td>Отсутствует действующая сессия.</td><td>Войди в учётную запись владельца платформы.</td></tr>
+            <tr><th scope="row"><code>403 CSRF_REJECTED</code></th><td>Отклонён <code>Origin</code> или токен защиты запроса.</td><td>Используй адрес приложения и токен действующей сессии.</td></tr>
+            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Подтверждение отсутствует, полномочия недостаточны или новый отзыв выключен.</td><td>Проверь служебный доступ, точные UUID и готовность операции.</td></tr>
+            <tr><th scope="row"><code>409 TRIP_COMPLETION_VERSION_CONFLICT</code></th><td>Ожидаемая версия устарела или факт уже отозван, в том числе при переданной версии <code>2</code>.</td><td>Повтори чтение состояния.</td></tr>
+            <tr><th scope="row"><code>409 IDEMPOTENCY_KEY_REUSED</code></th><td>Тот же исполнитель применил ключ к другой цели, версии или причине.</td><td>Для новой команды используй новый ключ.</td></tr>
+            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Временный сбой при чтении или записи.</td><td>Повтори чтение либо отправь ту же команду с прежним ключом и телом.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>При приёмке сверь доступ обычного аккаунта и владельца, отзыв архивного подтверждения, одинаковый ответ при повторе и отсутствие дополнительного аудита или события. Затем проверь, что личное чтение возвращает <code>unavailable</code>, а повторное подтверждение — <code>404</code>. <a href="../../backend/test/publication-http.test.ts">Проверки BFF</a> · <a href="../../.agents/docs/soc-01-trip-completion-corrections.md#служебное-исправление">Согласованный сценарий SOC-01</a></p>
     </section>
 
     <section aria-labelledby="acceptance">

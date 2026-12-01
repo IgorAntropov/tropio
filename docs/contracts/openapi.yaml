@@ -413,6 +413,64 @@ paths:
           $ref: '#/components/responses/IdentityNotFound'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /admin/trips/{tripId}/participants/{participantId}/completion:
+    get:
+      operationId: getAdminTripCompletion
+      tags: [TripCompletion]
+      summary: Получить состояние личного подтверждения для исправления
+      description: Доступно владельцу платформы с действующей сессией. Возвращает текущее состояние, в том числе для архивной поездки и после отзыва.
+      parameters:
+        - $ref: '#/components/parameters/TripId'
+        - {in: path, name: participantId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Текущее состояние подтверждения.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AdminTripCompletionConfirmed'
+                  - $ref: '#/components/schemas/AdminTripCompletionRevoked'
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/AdminTripCompletionNotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /admin/trip-completions/{completionId}/revoke:
+    post:
+      operationId: revokeAdminTripCompletion
+      tags: [TripCompletion]
+      summary: Отозвать ошибочное личное подтверждение
+      description: Доступно владельцу платформы. Для нового отзыва требуется включённая служебная операция. Повтор с тем же ключом и параметрами возвращает сохранённый результат.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {in: path, name: completionId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminTripCompletionRevokeRequest'}
+      responses:
+        '200':
+          description: Подтверждение отозвано.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminTripCompletionRevoked'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/AdminTripCompletionNotFound'}
+        '409': {$ref: '#/components/responses/AdminTripCompletionRevokeConflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /auth/registration-documents:
     get:
       operationId: readIdentityRegistrationDocuments
@@ -4106,6 +4164,28 @@ components:
                 properties:
                   status: {const: 404}
                   code: {const: NOT_FOUND}
+    AdminTripCompletionNotFound:
+      description: Подтверждение отсутствует, полномочия недостаточны или новый отзыв выключен.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 404}
+                  code: {const: NOT_FOUND}
+    AdminTripCompletionRevokeConflict:
+      description: Версия изменилась, подтверждение уже отозвано или ключ использован для другой команды.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [TRIP_COMPLETION_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
     FriendRequestNotFound:
       description: Запрос отсутствует или действие недоступно текущему пользователю.
       content:
@@ -5615,6 +5695,29 @@ components:
       properties:
         viewer_id: {$ref: '#/components/schemas/Uuid'}
         state: {type: string, enum: [unavailable, ready, confirmed]}
+    AdminTripCompletionConfirmed:
+      type: object
+      additionalProperties: false
+      required: [completion_id, fact_version, status]
+      properties:
+        completion_id: {$ref: '#/components/schemas/Uuid'}
+        fact_version: {type: integer, const: 1}
+        status: {type: string, const: confirmed}
+    AdminTripCompletionRevoked:
+      type: object
+      additionalProperties: false
+      required: [completion_id, fact_version, status]
+      properties:
+        completion_id: {$ref: '#/components/schemas/Uuid'}
+        fact_version: {type: integer, const: 2}
+        status: {type: string, const: revoked}
+    AdminTripCompletionRevokeRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_fact_version, reason_code]
+      properties:
+        expected_fact_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+        reason_code: {type: string, enum: [incorrect_confirmation, invalid_eligibility]}
     FeedAudience:
       type: string
       enum: [friends, world]

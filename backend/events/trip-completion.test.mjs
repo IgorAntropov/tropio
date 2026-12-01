@@ -35,6 +35,20 @@ it('accepts the first completion event and rejects other stream and fact version
   expect(validate({ ...completion, producer: 'analytics' })).toBe(false);
 });
 
+it('accepts revocation as the second fact version with the same envelope version and minimal payload', () => {
+  const revoked = {
+    ...completion,
+    event_id: '00000000-0000-4000-8000-000000000102',
+    event_type: 'trip.completion.revoked',
+    occurred_at: '2026-12-01T10:05:00.002Z',
+    aggregate_version: 2,
+  };
+  expect(validate(revoked)).toBe(true);
+  expect(validate({ ...revoked, event_version: 2 })).toBe(false);
+  expect(validate({ ...revoked, aggregate_version: 3 })).toBe(false);
+  expect(validate({ ...revoked, payload: { ...revoked.payload, reason_code: 'incorrect_confirmation' } })).toBe(false);
+});
+
 it('limits completion messages to UUIDs and a valid UTC time without disclosing source access or audit', () => {
   expect(validate({ ...completion, aggregate_id: 'completion' })).toBe(false);
   expect(validate({ ...completion, occurred_at: '2026-02-31T10:00:00.001Z' })).toBe(false);

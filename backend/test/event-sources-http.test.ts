@@ -7,6 +7,7 @@ import { TravelDatabase } from '../src/travel/travel-database.js';
 import {
   draftBody,
   geoPool,
+  identityPool,
   json,
   owner,
   ownerTrip,
@@ -20,7 +21,7 @@ import type {
   Trip,
 } from './geo-http-fixture.js';
 
-it('creates the Geo split, Travel publication transitions and private completion through the BFF', async () => {
+it('creates the Geo split, Travel publication transitions and private completion lifecycle through the BFF', async () => {
   const path = '/trips/' + ownerTrip.trip_id;
   const draft = await json<Trip>(await send('PATCH', path, owner, {
     trip_revision_id: ownerTrip.trip_revision_id,
@@ -61,6 +62,20 @@ it('creates the Geo split, Travel publication transitions and private completion
   const removed = await json<{ trip_revision_id: string; publication_id: null }>(await send('POST', path + '/unpublish', owner, removeBody, removeKey), 200);
   expect(await json(await send('POST', path + '/unpublish', owner, removeBody, removeKey), 200)).toEqual(removed);
   expect(await json(await send('POST', path + '/unpublish', owner, removed), 200)).toEqual(removed);
+
+  await identityPool.query('INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, $2)', [owner.id, 'super_admin']);
+  const statePath = '/admin' + path + '/participants/' + owner.id + '/completion';
+  const completion = await json<{ completion_id: string; fact_version: number; status: string }>(
+    await send('GET', statePath, owner), 200,
+  );
+  expect(completion).toMatchObject({ fact_version: 1, status: 'confirmed' });
+  const revokePath = '/admin/trip-completions/' + completion.completion_id + '/revoke';
+  const revoke = { expected_fact_version: completion.fact_version, reason_code: 'incorrect_confirmation' };
+  const revokeKey = { key: randomUUID() };
+  const revoked = { completion_id: completion.completion_id, fact_version: 2, status: 'revoked' };
+  expect(await json(await send('POST', revokePath, owner, revoke, revokeKey), 200)).toEqual(revoked);
+  expect(await json(await send('POST', revokePath, owner, revoke, revokeKey), 200)).toEqual(revoked);
+  expect(await json(await send('GET', statePath, owner), 200)).toEqual(revoked);
 
   const { rows: geo } = await geoPool.query<{ envelope: Buffer }>('SELECT envelope FROM geo.outbox_events');
   const { rows: travel } = await server.app.get(TravelDatabase).transaction(client => client.query<{ envelope: Buffer }>(

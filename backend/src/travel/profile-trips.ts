@@ -10,6 +10,7 @@ import type {
 } from './public-catalog.js';
 import { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
+import { publishCompletionEvent } from './trip-completion-events.js';
 
 export interface Completion {
   trip_id: string;
@@ -314,24 +315,7 @@ export class ProfileTrips {
          VALUES ($1, $2, 'trip.participant.complete', $3, $4)`,
         [tripId, userId, id, occurred_at],
       );
-      const envelope = {
-        event_id: randomUUID(),
-        event_type: 'trip.completion.confirmed',
-        event_version: 1,
-        occurred_at: occurred_at.toISOString(),
-        producer: 'travel',
-        aggregate_id: id,
-        aggregate_version: 1,
-        correlation_id: correlationId,
-        payload: completion,
-      };
-      await client.query(
-        `INSERT INTO travel.completion_outbox_events
-           (event_id, aggregate_id, aggregate_version, event_type, event_version, correlation_id, occurred_at, envelope)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [envelope.event_id, id, envelope.aggregate_version, envelope.event_type, envelope.event_version,
-          correlationId, occurred_at, Buffer.from(JSON.stringify(envelope))],
-      );
+      await publishCompletionEvent(client, id, completion, 'trip.completion.confirmed', occurred_at, correlationId);
       return completion;
     });
   }

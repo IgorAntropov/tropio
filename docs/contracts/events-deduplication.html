@@ -31,7 +31,7 @@
       <h2 id="local">Локальный запуск и дневной отчёт</h2>
       <p>Из корня проекта при работающем Docker и заполненном <code>.env</code> выполни <code>pnpm dev:all</code>. Для собранного приложения используй <code>pnpm start:all</code>. Обе команды готовят сертификаты через OpenSSL, запускают контейнеры, применяют миграции PostgreSQL и ClickHouse и запускают обработчики при совместимых локальных подключениях. Если приложение уже работает без обработчиков, запусти в отдельном терминале <code>pnpm events:start</code>. <a href="../../package.json">Команды запуска</a> · <a href="postgres-migrations.html#commands">Миграции стенда</a></p>
       <p>Можно оставить адреса подключений по умолчанию. Если указаны URL PostgreSQL для Travel, Geo или Analytics, каждый должен вести на loopback, в базу этого Compose-проекта и на порт <code>TROPIO_POSTGRES_PORT</code> (по умолчанию <code>5432</code>). Если задан <code>TROPIO_KAFKA_BROKERS</code>, его значение должно совпадать с <code>127.0.0.1</code> и портом <code>TROPIO_KAFKA_PORT</code>, по умолчанию <code>127.0.0.1:9094</code>. При расхождении общий запуск поднимает приложения и пишет предупреждение о пропуске обработчиков, а отдельный <code>pnpm events:start</code> завершается с ошибкой. <a href="../../backend/migrations/local-runtime.mjs">Проверка адресов</a> · <a href="../../backend/migrations/run-identity.mjs">Режимы запуска</a></p>
-      <p>Локальный Kafka 4.4.0 совмещает брокер и контроллер KRaft. Адрес для процессов на хосте — <code>127.0.0.1:9094</code>. Брокер проверяет клиентские сертификаты. Travel и Geo пишут в свои доменные топики, а <code>tropio.analytics.ingestion</code> читает <code>tropio.travel.domain</code> и <code>tropio.geo.domain</code>. Для события личного завершения у Travel есть <a href="#trip-completion">отдельный закрытый топик</a>. <a href="../../infra/kafka/start.sh">Топики и права</a> · <a href="../../compose.yaml">Порты и тома</a></p>
+      <p>Локальный Kafka 4.4.0 совмещает брокер и контроллер KRaft. Адрес для процессов на хосте — <code>127.0.0.1:9094</code>. Брокер проверяет клиентские сертификаты. Travel и Geo пишут в свои доменные топики, а <code>tropio.analytics.ingestion</code> читает <code>tropio.travel.domain</code> и <code>tropio.geo.domain</code>. Для событий личного завершения у Travel есть <a href="#trip-completion">отдельный закрытый топик</a>. <a href="../../infra/kafka/start.sh">Топики и права</a> · <a href="../../compose.yaml">Порты и тома</a></p>
       <p>Выполни запрос в ClickHouse под учётной записью с правом чтения отчёта. <code>metric</code> показывает количество успешных операций каждого типа за UTC-день. Дни и типы без операций пропускаются. После нового действия строка появляется, когда экспортёр получил подтверждение вставки.</p>
       <pre><code>SELECT day, event_type, metric
 FROM tropio.events_daily
@@ -57,7 +57,7 @@ ORDER BY day DESC, event_type</code></pre>
 
     <section aria-labelledby="schemas">
       <h2 id="schemas">Схемы и примеры</h2>
-      <p>Доменное сообщение — UTF-8 JSON. Ключ Kafka байт в байт совпадает с <code>aggregate_id</code>. Доменный конверт и <code>payload</code> закрыты для дополнительных полей. Здесь описаны три типа событий для Analytics. У события личного завершения <a href="#trip-completion">своя схема</a>. <a href="../../backend/analytics/events.schema.json">JSON Schema 2020-12 приёмника</a> · <a href="../../.agents/docs/poc-04/events.examples.json">Три пары примеров</a></p>
+      <p>Доменное сообщение — UTF-8 JSON. Ключ Kafka байт в байт совпадает с <code>aggregate_id</code>. Доменный конверт и <code>payload</code> закрыты для дополнительных полей. Здесь описаны три типа событий для Analytics. У событий личного завершения <a href="#trip-completion">своя схема</a>. <a href="../../backend/analytics/events.schema.json">JSON Schema 2020-12 приёмника</a> · <a href="../../.agents/docs/poc-04/events.examples.json">Три пары примеров</a></p>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Поля доменного конверта">
         <table>
           <thead><tr><th scope="col">Обязательные поля</th><th scope="col">Формат и смысл</th></tr></thead>
@@ -98,10 +98,12 @@ ORDER BY day DESC, event_type</code></pre>
 
     <section aria-labelledby="trip-completion">
       <h2 id="trip-completion">Личное завершение поездки</h2>
-      <p>В первом срезе SOC-01 Travel выпускает <code>trip.completion.confirmed</code>. Владелец или подтверждённый участник завершённой поездки может впервые подтвердить своё завершение до архивации. Команда <code>PUT /api/v1/trips/{tripId}/completion</code> (<code>confirmTripCompletion</code>, OpenAPI <code>0.11.0</code>) принимает UUID поездки, сессионную cookie, <code>Origin</code> приложения и <code>X-CSRF-Token</code>. У команды нет тела. Ответ <code>200</code> содержит UUID зрителя и состояние <code>confirmed</code>. <a href="../social/feed.html#api">Права и ответы API</a> · <a href="openapi.yaml">OpenAPI</a></p>
+      <p>Travel выпускает <code>trip.completion.confirmed</code> при первом подтверждении владельца или подтверждённого участника завершённой неархивной поездки. Команда <code>PUT /api/v1/trips/{tripId}/completion</code> (<code>confirmTripCompletion</code>, OpenAPI <code>0.11.0</code>) принимает UUID поездки, сессионную cookie, <code>Origin</code> приложения и <code>X-CSRF-Token</code>. У команды нет тела. Ответ <code>200</code> содержит UUID зрителя и состояние <code>confirmed</code>. <a href="../social/feed.html#api">Права и ответы API</a> · <a href="openapi.yaml">OpenAPI</a></p>
       <p>Travel одной транзакцией записывает факт, аудит <code>trip.participant.complete</code> и исходное сообщение в <code>travel.completion_outbox_events</code>. Ошибка записи в очередь откатывает факт и аудит. Повтор команды, в том числе после архивации, сохраняет исходные UUID и время факта без дополнительной записи в очередь. Ранее сохранённые факты остаются в Travel как история подтверждений. <a href="../../backend/src/travel/profile-trips.ts">Запись факта</a> · <a href="postgres-migrations.html#completion-events">Миграция Travel 0026</a></p>
-      <p>Relay отправляет сообщение в <code>tropio.travel.completions</code>. Travel имеет право записи, а ACL брокера ограничивает Analytics двумя прежними доменными топиками. При повторе relay отправляет тот же ключ и исходные байты. Через 37 суток с момента события отдельная очистка удаляет доставленные записи и помечает недоставленные как просроченные. Просроченные записи удаляются через 37 суток после отметки. Подключение Social и служебный отзыв относятся к следующим срезам. <a href="../../backend/events/relay.mjs">Relay</a> · <a href="../../infra/kafka/start.sh">ACL Kafka</a> · <a href="../../.agents/docs/soc-01-trip-completion-corrections.md">Решение SOC-01</a></p>
-      <p>Ключ Kafka и <code>aggregate_id</code> — UUID подтверждения. <code>event_version</code> определяет форму сообщения, <code>aggregate_version</code> — версию факта. В первом срезе обе равны <code>1</code>. Для команды BFF <code>correlation_id</code> совпадает с серверным <code>X-Request-Id</code>. Время <code>occurred_at</code> передаётся в UTC с миллисекундами. В <code>payload</code> только UUID поездки, участника и организатора. Контекст видимости остаётся в Travel. <a href="../../backend/events/trip-completion.schema.json">JSON Schema 2020-12 события</a></p>
+      <p>Успешная служебная команда владельца платформы выпускает <code>trip.completion.revoked</code>. Travel записывает отзыв, причину, аудит <code>trip.participant.completion.revoke</code>, ключ команды и сообщение outbox в одной транзакции. При повторе с тем же ключом и параметрами BFF возвращает сохранённый результат. Для исторического подтверждения, которое появилось до выпуска событий, отзыв может стать первым сообщением с этим UUID. <a href="../identity/admin.html#trip-completion-revocation">Служебное чтение и отзыв</a> · <a href="../../backend/src/travel/trip-completion-revocations.ts">Запись отзыва</a></p>
+      <p>Relay отправляет оба типа в <code>tropio.travel.completions</code>. Travel имеет право записи, а ACL брокера ограничивает Analytics двумя прежними доменными топиками. При повторе relay отправляет тот же ключ и исходные байты. Через 37 суток с момента события отдельная очистка удаляет доставленные записи и помечает недоставленные как просроченные. Просроченные записи удаляются через 37 суток после отметки. Подключение потребителя Social относится к следующему срезу. <a href="../../backend/events/relay.mjs">Relay</a> · <a href="../../infra/kafka/start.sh">ACL Kafka</a> · <a href="../../.agents/docs/soc-01-trip-completion-corrections.md">Решение SOC-01</a></p>
+      <p>Ключ Kafka и <code>aggregate_id</code> равны UUID подтверждения для обоих переходов. Форма сообщения остаётся <code>event_version: 1</code>. <code>aggregate_version</code> равна <code>1</code> у подтверждения и <code>2</code> у отзыва. Для команды BFF <code>correlation_id</code> совпадает с серверным <code>X-Request-Id</code>. Время <code>occurred_at</code> передаётся в UTC с миллисекундами. В <code>payload</code> только UUID поездки, участника и организатора. Причина, исполнитель и контекст видимости остаются в Travel. <a href="../../backend/events/trip-completion.schema.json">JSON Schema 2020-12 событий</a></p>
+      <h3>Подтверждение</h3>
       <pre><code id="trip-completion-event-example">{
   "event_id": "00000000-0000-4000-8000-000000000101",
   "event_type": "trip.completion.confirmed",
@@ -117,13 +119,29 @@ ORDER BY day DESC, event_type</code></pre>
     "organizer_id": "00000000-0000-4000-8000-000000000004"
   }
 }</code></pre>
+      <h3>Отзыв</h3>
+      <pre><code id="trip-completion-revoked-event-example">{
+  "event_id": "00000000-0000-4000-8000-000000000102",
+  "event_type": "trip.completion.revoked",
+  "event_version": 1,
+  "occurred_at": "2026-12-01T10:05:00.002Z",
+  "producer": "travel",
+  "aggregate_id": "00000000-0000-4000-8000-000000000001",
+  "aggregate_version": 2,
+  "correlation_id": "00000000-0000-4000-8000-000000000202",
+  "payload": {
+    "trip_id": "00000000-0000-4000-8000-000000000002",
+    "participant_id": "00000000-0000-4000-8000-000000000003",
+    "organizer_id": "00000000-0000-4000-8000-000000000004"
+  }
+}</code></pre>
       <h3>Обновление и проверка доставки</h3>
       <ol>
-        <li>Останови прежние экземпляры Travel, которые записывают личные подтверждения. Примени миграцию Travel <code>0026</code> и дождись готовности обновлённого Kafka. При запуске Compose проверяет наличие <code>tropio.travel.completions</code> после настройки топиков и ACL.</li>
+        <li>Останови прежние экземпляры Travel, которые записывают личные подтверждения. Примени актуальные миграции Travel и Social и дождись готовности Kafka. При запуске Compose проверяет наличие <code>tropio.travel.completions</code> после настройки топиков и ACL. <a href="postgres-migrations.html#completion-feed-backfill">Порядок включения отзыва</a></li>
         <li>Запусти обновлённые Travel и relay через <code>pnpm dev:all</code> или <code>pnpm start:all</code>. Отдельно запустить relay для готового приложения можно через <code>pnpm events:start</code>.</li>
         <li>Если событие ожидает отправки, проверь очередь <code>travel.completion_outbox_events</code> и метрики relay потока <code>completions</code>. После ACK заполняется <code>published_at</code>. При временном отказе Kafka relay обновляет число попыток и время следующей отправки.</li>
       </ol>
-      <p><code>pnpm db:test:events</code> проверяет доставку подтверждения и ограничение доступа Analytics на отдельном брокере. Проверки AT-19 продолжают сверять три прежних типа в Analytics и ClickHouse. <a href="../../compose.yaml">Готовность Kafka</a> · <a href="../../backend/events/start.mjs">Запуск и метрики</a> · <a href="../../backend/test/at19.mjs">Сквозной сценарий</a></p>
+      <p><code>pnpm db:test:events</code> проверяет порядок подтверждения и отзыва для одного UUID в закрытом топике и ограничение доступа Analytics на отдельном брокере. Проверки AT-19 продолжают сверять три прежних типа в Analytics и ClickHouse. <a href="../../compose.yaml">Готовность Kafka</a> · <a href="../../backend/events/start.mjs">Запуск и метрики</a> · <a href="../../backend/test/at19.mjs">Сквозной сценарий</a></p>
     </section>
 
     <section aria-labelledby="delivery">

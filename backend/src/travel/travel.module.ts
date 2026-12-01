@@ -9,12 +9,15 @@ import { PublicationService } from './publication.service.js';
 import { TravelDatabase } from './travel-database.js';
 import { TravelController } from './travel.controller.js';
 import {
+  COMPLETION_REVOCATION_ENABLED,
+  completionRevocationEnabled,
   TRAVEL_DATABASE_URL,
   travelDatabaseUrl,
 } from './travel.config.js';
 import type { TravelOptions } from './travel.config.js';
 import { TravelService } from './travel.service.js';
 import { TripApplications } from './trip-applications.js';
+import { TripCompletionRevocations } from './trip-completion-revocations.js';
 import { TripFriendInvitations } from './trip-friend-invitations.js';
 import { TripInvitations } from './trip-invitations.js';
 import {
@@ -33,6 +36,7 @@ export class TravelModule {
       controllers: [TravelController, EquipmentLibraryController],
       providers: [
         { provide: TRAVEL_DATABASE_URL, useValue: databaseUrl },
+        { provide: COMPLETION_REVOCATION_ENABLED, useValue: completionRevocationEnabled(options) },
         { provide: TRIP_LIFECYCLE_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.tripLifecycleWorker !== false },
         TravelDatabase,
         AccountTrips,
@@ -42,12 +46,13 @@ export class TravelModule {
         ProfileTrips,
         PublicCatalog,
         TripApplications,
+        TripCompletionRevocations,
         TripFriendInvitations,
         TripInvitations,
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import pg from 'pg';
 import {
+  beforeAll,
   describe,
   expect,
   it,
@@ -186,6 +187,342 @@ describe('Personal trip completion through the BFF', () => {
       trip_revision_id: current.trip_revision_id,
     }), 200);
   }
+
+  describe('Administrative trip completion revocation through the BFF', () => {
+    const command = { expected_fact_version: 1, reason_code: 'incorrect_confirmation' };
+    const lookup = (tripId: string, participantId: string) => `/admin/trips/${tripId}/participants/${participantId}/completion`;
+    const revokePath = (completionId: string) => `/admin/trip-completions/${completionId}/revoke`;
+    let operator: Actor;
+    let enabled: Awaited<ReturnType<typeof start>>;
+    let disabled: Awaited<ReturnType<typeof start>>;
+
+    beforeAll(async () => {
+      operator = await actor();
+      await identityPool.query('INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, \'super_admin\')', [operator.id]);
+      const startAdministrativeBff = (completionRevocationEnabled: boolean) => start(
+        process.env.TROPIO_GEO_TEST_DATABASE_URL!, process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
+        process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!, 'mock', {
+          publicationWorker: false,
+          tripLifecycleWorker: false,
+          completionRevocationEnabled,
+        },
+      );
+      [enabled, disabled] = await Promise.all([startAdministrativeBff(true), startAdministrativeBff(false)]);
+    });
+
+    const deniedRequest = async (response: Response, status: number, code: string) => {
+      expect(await json(response, status)).toMatchObject({ code });
+    };
+
+    async function prepareCompletion(visibility: 'public' | 'archived' | 'legacy') {
+      const publisher = await actor();
+      const traveler = await actor();
+      const { draft, path, route } = await prepareInvitationTrip('open', publisher);
+      const publication = await publish(path, manifest(draft, route), randomUUID(), publisher);
+      await json(await send('POST', path + '/applications', traveler, { admission_mode: 'open' }), 200);
+      const completed = await finish(path, publisher);
+      if (visibility === 'legacy') {
+        await json(await send('POST', path + '/unpublish', publisher, {
+          trip_revision_id: completed.trip_revision_id,
+          publication_id: publication.publication_id,
+        }), 200);
+        const { rowCount } = await server.app.get(TravelDatabase).transaction(client => client.query(
+          `INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id)
+           SELECT trip_id, user_id, id, $3 FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $2`,
+          [draft.trip_id, traveler.id, publisher.id],
+        ));
+        expect(rowCount).toBe(1);
+      }
+      else {
+        expect(await json(await confirm(path, traveler), 200)).toEqual({ viewer_id: traveler.id, state: 'confirmed' });
+        if (visibility === 'archived') {
+          await json(await send('POST', path + '/archive', publisher, { trip_revision_id: completed.trip_revision_id }), 200);
+        }
+      }
+      const readPath = lookup(draft.trip_id, traveler.id);
+      const response = await send('GET', readPath, operator);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(response.headers.get('vary')).toBe('Cookie');
+      const fact = await json<{ completion_id: string }>(response, 200);
+      expect(fact).toEqual({ completion_id: expect.any(String), fact_version: 1, status: 'confirmed' });
+      return {
+        id: fact.completion_id,
+        tripId: draft.trip_id,
+        path,
+        readPath,
+        publisher,
+        traveler,
+      };
+    }
+
+    function records(completionId: string) {
+      return server.app.get(TravelDatabase).transaction(async (client) => {
+        const { rows: facts } = await client.query(
+          `SELECT f.participant_entry_id, f.organizer_id, f.source_scope, f.confirmed_at::text,
+                  t.lifecycle, t.publication_id, t.archived_at::text, p.status AS participation
+           FROM travel.trip_completions f JOIN travel.trips t ON t.id = f.trip_id
+           JOIN travel.trip_participants p ON p.id = f.participant_entry_id WHERE f.id = $1`, [completionId],
+        );
+        const { rows: revocations } = await client.query(
+          `SELECT r.completion_id, r.reason_code, r.actor_user_id, r.revoked_at, r.command_key, audit.id AS audit_id,
+                  audit.trip_id, audit.object_id, audit.actor_user_id AS audit_actor, audit.occurred_at AS audit_time,
+                  audit.action, audit.command_key AS audit_command_key
+           FROM travel.trip_completion_revocations r JOIN travel.trip_audit_events audit ON audit.id = r.audit_event_id
+           WHERE r.completion_id = $1`, [completionId],
+        );
+        const { rows: events } = await client.query(
+          `SELECT event_id, aggregate_id, aggregate_version::int, event_type, event_version, correlation_id,
+                  occurred_at, convert_from(envelope, 'UTF8')::jsonb AS envelope
+           FROM travel.completion_outbox_events WHERE aggregate_id = $1 ORDER BY aggregate_version`, [completionId],
+        );
+        const { rows: [audit] } = await client.query<{ count: number }>(
+          'SELECT count(*)::int AS count FROM travel.trip_audit_events WHERE object_id = $1 AND action <> \'trip.participant.complete\'',
+          [completionId],
+        );
+        return {
+          facts,
+          revocations,
+          events,
+          audit: audit!.count,
+        };
+      });
+    }
+
+    async function level(traveler: Actor, completed: number) {
+      expect(await json(await send('GET', '/me/overview', traveler), 200)).toMatchObject({ level: { completed } });
+    }
+
+    it('requires platform ownership and a protected JSON command for administrative trip completion revocation', async () => {
+      const fact = await prepareCompletion('public');
+      const administrator = await actor();
+      await identityPool.query('INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, \'admin\')', [administrator.id]);
+      const endpoint = revokePath(fact.id);
+      const target = { server: enabled };
+      await deniedRequest(await send('GET', fact.readPath), 401, 'SESSION_REQUIRED');
+      await deniedRequest(await send('POST', endpoint, undefined, command, target), 401, 'SESSION_REQUIRED');
+      for (const person of [fact.publisher, fact.traveler, visitor, moderator, administrator]) {
+        await deniedRequest(await send('GET', fact.readPath, person, undefined, target), 404, 'NOT_FOUND');
+        await deniedRequest(await send('POST', endpoint, person, command, target), 404, 'NOT_FOUND');
+      }
+      await deniedRequest(await send('GET', lookup(fact.tripId, randomUUID()), operator, undefined, target), 404, 'NOT_FOUND');
+      await deniedRequest(await send('GET', lookup(fact.tripId, 'bad-id'), operator, undefined, target), 400, 'INVALID_REQUEST');
+      await deniedRequest(await send('POST', revokePath(randomUUID()), operator, command, target), 404, 'NOT_FOUND');
+      await deniedRequest(await send('POST', revokePath('bad-id'), operator, command, target), 400, 'INVALID_REQUEST');
+      await deniedRequest(await send('POST', endpoint, operator, command, { ...target, origin: 'https://other.example.test' }), 403, 'CSRF_REJECTED');
+      await deniedRequest(await send('POST', endpoint, operator, command, { ...target, csrf: 'invalid' }), 403, 'CSRF_REJECTED');
+      for (const missing of ['origin', 'x-csrf-token']) {
+        const headers = new Headers({
+          'cookie': operator.cookie,
+          'origin': browserOrigin,
+          'x-csrf-token': operator.csrf,
+          'content-type': 'application/json',
+          'idempotency-key': randomUUID(),
+        });
+        headers.delete(missing);
+        const response = await fetch(enabled.origin + '/api/v1' + endpoint, { method: 'POST', headers, body: JSON.stringify(command) });
+        await deniedRequest(response, 403, 'CSRF_REJECTED');
+      }
+      await deniedRequest(await send('POST', endpoint, operator, command, { ...target, key: false }), 400, 'INVALID_REQUEST');
+      await deniedRequest(await send('POST', endpoint, operator, command, { ...target, key: 'bad-id' }), 400, 'INVALID_REQUEST');
+      for (const body of [undefined, {}, { expected_fact_version: 1 }, { ...command, expected_fact_version: 0 },
+        { ...command, expected_fact_version: 1.5 }, { ...command, expected_fact_version: Number.MAX_SAFE_INTEGER + 1 },
+        { ...command, reason_code: 'other' }, { ...command, notes: 'unexpected' }]) {
+        await deniedRequest(await send('POST', endpoint, operator, body, target), 400, 'INVALID_REQUEST');
+      }
+      await deniedRequest(await send('POST', endpoint, operator, command, { server: disabled }), 404, 'NOT_FOUND');
+      expect(await records(fact.id)).toMatchObject({ revocations: [], audit: 0, events: [{ aggregate_version: 1 }] });
+      await level(fact.traveler, 1);
+    }, 30_000);
+
+    it('revokes an archived completion once and replays its original response across instances', async () => {
+      const fact = await prepareCompletion('archived');
+      const endpoint = revokePath(fact.id);
+      const key = randomUUID();
+      const target = { server: enabled, key };
+      const revoked = { completion_id: fact.id, fact_version: 2, status: 'revoked' };
+      const before = await records(fact.id);
+      await level(fact.traveler, 1);
+      const responses = await Promise.all([
+        send('POST', endpoint, operator, command, target),
+        send('POST', endpoint, operator, command, target),
+      ]);
+      for (const response of responses) {
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        expect(response.headers.get('vary')).toBe('Cookie');
+        expect(await json(response, 200)).toEqual(revoked);
+      }
+      expect(await json(await send('GET', fact.readPath, operator, undefined, { server: disabled }), 200)).toEqual(revoked);
+      expect(await json(await send('POST', endpoint, operator, command, { server: disabled, key }), 200)).toEqual(revoked);
+      await deniedRequest(await send('POST', endpoint, fact.publisher, command, { server: disabled, key }), 404, 'NOT_FOUND');
+      const current = await records(fact.id);
+      expect(current.facts).toEqual(before.facts);
+      expect(current.audit).toBe(1);
+      expect(current.revocations).toMatchObject([{
+        completion_id: fact.id,
+        reason_code: command.reason_code,
+        actor_user_id: operator.id,
+        audit_actor: operator.id,
+        object_id: fact.id,
+        trip_id: fact.tripId,
+        audit_id: expect.any(String),
+        action: 'trip.participant.completion.revoke',
+        command_key: key,
+        audit_command_key: key,
+      }]);
+      expect(current.revocations[0]!.audit_time).toEqual(current.revocations[0]!.revoked_at);
+      expect(current.events).toHaveLength(2);
+      expect(current.events[0]).toEqual(before.events[0]);
+      const event = current.events[1]!;
+      expect(responses.map(response => response.headers.get('x-request-id'))).toContain(event.correlation_id);
+      expect(event).toMatchObject({
+        aggregate_id: fact.id,
+        aggregate_version: 2,
+        event_type: 'trip.completion.revoked',
+        event_version: 1,
+        occurred_at: current.revocations[0]!.revoked_at,
+      });
+      expect(event.envelope).toEqual({
+        event_id: event.event_id,
+        event_type: 'trip.completion.revoked',
+        event_version: 1,
+        occurred_at: event.occurred_at.toISOString(),
+        producer: 'travel',
+        aggregate_id: fact.id,
+        aggregate_version: 2,
+        correlation_id: event.correlation_id,
+        payload: { trip_id: fact.tripId, participant_id: fact.traveler.id, organizer_id: fact.publisher.id },
+      });
+      await deniedRequest(await send('POST', endpoint, operator, { ...command, reason_code: 'invalid_eligibility' }, target), 409, 'IDEMPOTENCY_KEY_REUSED');
+      await deniedRequest(await send('POST', endpoint, operator, { ...command, expected_fact_version: 2 }, target), 409, 'IDEMPOTENCY_KEY_REUSED');
+      const other = await prepareCompletion('public');
+      await deniedRequest(await send('POST', revokePath(other.id), operator, command, target), 409, 'IDEMPOTENCY_KEY_REUSED');
+      for (const version of [1, 2]) {
+        await deniedRequest(await send('POST', endpoint, operator, { ...command, expected_fact_version: version }, { server: enabled }),
+          409, 'TRIP_COMPLETION_VERSION_CONFLICT');
+      }
+      expect(await records(fact.id)).toEqual(current);
+      expect(await records(other.id)).toMatchObject({ revocations: [], audit: 0, events: [{ aggregate_version: 1 }] });
+      await denied(fact.path, fact.traveler);
+      await level(fact.traveler, 0);
+    }, 30_000);
+
+    it('rolls back a legacy completion revocation when its first outbox event fails', async () => {
+      const fact = await prepareCompletion('legacy');
+      const endpoint = revokePath(fact.id);
+      const target = { server: enabled, key: randomUUID() };
+      const historicalCommand = { ...command, reason_code: 'invalid_eligibility' };
+      const before = await records(fact.id);
+      expect(before).toMatchObject({ revocations: [], events: [], audit: 0 });
+      await deniedRequest(await send('POST', endpoint, operator, { ...command, expected_fact_version: 2 }, { server: enabled }),
+        409, 'TRIP_COMPLETION_VERSION_CONFLICT');
+      const database = enabled.app.get(TravelDatabase);
+      const transaction = database.transaction.bind(database);
+      const failure = vi.spyOn(database, 'transaction').mockImplementation(execute => transaction(async (client) => {
+        const query = client.query.bind(client);
+        const failingQuery = vi.spyOn(client, 'query').mockImplementation(((statement: string, values?: unknown[]) =>
+          statement.includes('INSERT INTO travel.completion_outbox_events')
+            ? query('SELECT 1 / 0')
+            : query(statement, values)) as typeof client.query);
+        try {
+          return await execute(client);
+        }
+        finally {
+          failingQuery.mockRestore();
+        }
+      }));
+      try {
+        await deniedRequest(await send('POST', endpoint, operator, historicalCommand, target), 503, 'DEPENDENCY_UNAVAILABLE');
+      }
+      finally {
+        failure.mockRestore();
+      }
+      expect(await records(fact.id)).toEqual(before);
+      await completionState(fact.path, fact.traveler, 'confirmed');
+      await level(fact.traveler, 1);
+      expect(await json(await send('POST', endpoint, operator, historicalCommand, target), 200))
+        .toEqual({ completion_id: fact.id, fact_version: 2, status: 'revoked' });
+      expect(await records(fact.id)).toMatchObject({
+        facts: before.facts,
+        revocations: [{ completion_id: fact.id, reason_code: historicalCommand.reason_code }],
+        audit: 1,
+        events: [{ aggregate_version: 2, event_type: 'trip.completion.revoked' }],
+      });
+      await denied(fact.path, fact.traveler);
+      await level(fact.traveler, 0);
+    }, 30_000);
+
+    it('rechecks the administrative role after waiting for the participant advisory lock', async () => {
+      const fact = await prepareCompletion('public');
+      const endpoint = revokePath(fact.id);
+      const target = { server: enabled, key: randomUUID() };
+      const before = await records(fact.id);
+      const database = server.app.get(TravelDatabase);
+      let markEntered!: (pid: number) => void;
+      let releaseLock!: () => void;
+      const entered = new Promise<number>((resolve) => {
+        markEntered = resolve;
+      });
+      const release = new Promise<void>((resolve) => {
+        releaseLock = resolve;
+      });
+      const locked = database.transaction(async (client) => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended(\'travel.trip_completions:\' || $1, 0))', [fact.traveler.id]);
+        const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        markEntered(rows[0]!.pid);
+        await release;
+      });
+      let request: Promise<Response> | undefined;
+      let roleRemoved = false;
+      try {
+        const blocker = await Promise.race([entered, locked.then(() => {
+          throw new Error('The participant lock was released before the request');
+        })]);
+        request = send('POST', endpoint, operator, command, target);
+        await expect.poll(() => database.transaction(async (client) => {
+          const { rows } = await client.query<{ waiting: boolean }>(
+            `SELECT EXISTS (SELECT FROM pg_stat_activity activity
+            WHERE activity.datname = current_database() AND $1 = ANY(pg_blocking_pids(activity.pid))) AS waiting`,
+            [blocker],
+          );
+          return rows[0]!.waiting;
+        }), { timeout: 3_000, interval: 40 }).toBe(true);
+        const removed = await identityPool.query('DELETE FROM identity.user_roles WHERE user_id = $1 AND role_code = \'super_admin\'', [operator.id]);
+        roleRemoved = removed.rowCount === 1;
+        expect(roleRemoved).toBe(true);
+        releaseLock();
+        await locked;
+        await deniedRequest(await request, 404, 'NOT_FOUND');
+        expect(await records(fact.id)).toEqual(before);
+        await completionState(fact.path, fact.traveler, 'confirmed');
+      }
+      finally {
+        releaseLock();
+        await Promise.allSettled([locked, request]);
+        if (roleRemoved) {
+          await identityPool.query('INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, \'super_admin\')', [operator.id]);
+        }
+      }
+      expect(await json(await send('POST', endpoint, operator, command, target), 200))
+        .toEqual({ completion_id: fact.id, fact_version: 2, status: 'revoked' });
+    }, 30_000);
+
+    it('serializes competing administrative revocations using one key for two facts', async () => {
+      const facts = await Promise.all([prepareCompletion('public'), prepareCompletion('public')]);
+      const target = { server: enabled, key: randomUUID() };
+      const responses = await Promise.all(facts.map(fact => send('POST', revokePath(fact.id), operator, command, target)));
+      const winner = responses.findIndex(response => response.status === 200);
+      expect(winner).toBeGreaterThanOrEqual(0);
+      const loser = 1 - winner;
+      expect(await json(responses[winner]!, 200)).toEqual({ completion_id: facts[winner]!.id, fact_version: 2, status: 'revoked' });
+      await deniedRequest(responses[loser]!, 409, 'IDEMPOTENCY_KEY_REUSED');
+      expect(await records(facts[winner]!.id)).toMatchObject({
+        audit: 1,
+        revocations: [{ completion_id: facts[winner]!.id }],
+        events: [{ aggregate_version: 1 }, { aggregate_version: 2 }],
+      });
+      expect(await records(facts[loser]!.id)).toMatchObject({ audit: 0, revocations: [], events: [{ aggregate_version: 1 }] });
+    }, 30_000);
+  });
 
   it('declares the session, CSRF token and required browser origin in OpenAPI', () => {
     const { paths, components } = parse(readFileSync(new URL('../../docs/contracts/openapi.yaml', import.meta.url), 'utf8')) as {

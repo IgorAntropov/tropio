@@ -407,14 +407,21 @@ export class IdentityService {
     });
   }
 
-  async requireOwner(token: string): Promise<void> {
-    const authorized = await this.database.transaction(async (client) => {
-      const session = await loadSession(client, token);
-      return ownerAccess(client, session.id);
+  requireOwner(token: string): Promise<string> {
+    return this.database.transaction(async (client) => {
+      const { rows: [session] } = await client.query<{ id: string; allowed: boolean }>(
+        `SELECT u.id, (${ownerProfile}) AS allowed
+         FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id WHERE ${validSession}`,
+        [tokenHash(token)],
+      );
+      if (!session) {
+        throw new BffProblem('SESSION_REQUIRED');
+      }
+      if (!session.allowed) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return session.id;
     });
-    if (!authorized) {
-      throw new BffProblem('NOT_FOUND');
-    }
   }
 
   async listAdminUsers(token: string, query: unknown) {

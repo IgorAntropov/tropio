@@ -166,13 +166,22 @@ async function exercise(env, brokers, writerEnv) {
     assert.equal(facts.length, 3);
 
     const completionTopic = 'tropio.travel.completions';
-    const completions = await pools.travel.query('SELECT envelope FROM travel.completion_outbox_events WHERE published_at IS NULL');
-    assert.equal(completions.rowCount, 1);
-    const completion = JSON.parse(completions.rows[0].envelope);
+    const completions = await pools.travel.query(
+      'SELECT envelope FROM travel.completion_outbox_events WHERE published_at IS NULL ORDER BY aggregate_version',
+    );
+    assert.equal(completions.rowCount, 2);
+    const completionEvents = completions.rows.map(row => JSON.parse(row.envelope));
+    const [confirmed, revoked] = completionEvents;
     const validator = new Ajv2020({ strict: true });
     addFormats(validator);
     const validateCompletion = validator.compile(completionSchema);
-    assert(validateCompletion(completion), JSON.stringify(validateCompletion.errors));
+    for (const event of completionEvents) {
+      assert(validateCompletion(event), JSON.stringify(validateCompletion.errors));
+    }
+    assert.equal(confirmed.event_type, 'trip.completion.confirmed');
+    assert.equal(revoked.event_type, 'trip.completion.revoked');
+    assert.equal(confirmed.aggregate_id, revoked.aggregate_id);
+    assert.deepEqual(confirmed.payload, revoked.payload);
     const completionProducer = await producerFor('travel');
     const relayCompletion = () => relayNext({
       owner: 'travel',
@@ -180,21 +189,29 @@ async function exercise(env, brokers, writerEnv) {
       pool: pools.travel,
       producer: completionProducer,
     });
-    assert.equal(await relayCompletion(), true);
+    for (const [index, event] of completionEvents.entries()) {
+      assert.equal(await relayCompletion(), true);
+      const { rows } = await pools.travel.query(
+        'SELECT event_id FROM travel.completion_outbox_events WHERE published_at IS NOT NULL ORDER BY aggregate_version',
+      );
+      assert.equal(rows.length, index + 1);
+      assert.equal(rows[index].event_id, event.event_id);
+    }
     assert.equal(await relayCompletion(), false);
     await close(completionProducer);
     const travelAdmin = kafka.travel.admin();
     clients.add(travelAdmin);
     await travelAdmin.connect();
     const completionOffsets = await travelAdmin.fetchTopicOffsets(completionTopic);
-    assert.equal(completionOffsets.reduce((count, { high, low }) => count + BigInt(high) - BigInt(low), 0n), 1n);
+    const populatedPartitions = completionOffsets.map(({ high, low }) => BigInt(high) - BigInt(low)).filter(count => count > 0n);
+    assert.deepEqual(populatedPartitions, [2n]);
     await close(travelAdmin);
     const analyticsAdmin = kafka.analytics.admin({ retry: { retries: 0 } });
     clients.add(analyticsAdmin);
     await analyticsAdmin.connect();
     await assert.rejects(analyticsAdmin.fetchTopicOffsets(completionTopic), { type: 'TOPIC_AUTHORIZATION_FAILED' });
     await close(analyticsAdmin);
-    log('SOC-01: Travel доставил личное подтверждение в закрытый поток. Analytics не видит топик.');
+    log('SOC-01: Travel доставил подтверждение и отзыв по порядку в закрытый поток. Analytics не видит топик.');
 
     const stoppedOffsets = new Set();
     const interrupted = await startConsumer(([{ topic, partition, offset }]) => {
@@ -268,7 +285,7 @@ await withBroker(async (brokers) => {
       await verifyClickHouseUpgrade();
       await withDatabaseRoles(database, ['identity', 'travel', 'geo', 'social', 'analytics'], true, async (env) => {
         execFileSync('pnpm', ['--filter', '@tropio/backend', 'exec', 'vitest', 'run', 'test/event-sources-http.test.ts'], {
-          env: { ...process.env, ...env },
+          env: { ...process.env, ...env, TROPIO_TRAVEL_COMPLETION_REVOCATION_ENABLED: 'true' },
           stdio: 'inherit',
         });
         await withClickHouseWriter(database, writer => exercise(env, brokers, writer));

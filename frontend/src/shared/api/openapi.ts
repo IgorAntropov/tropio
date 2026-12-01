@@ -716,6 +716,20 @@ export interface components {
             viewer_id: components["schemas"]["Uuid"];
             state: "unavailable" | "ready" | "confirmed";
         };
+        AdminTripCompletionConfirmed: {
+            completion_id: components["schemas"]["Uuid"];
+            fact_version: 1;
+            status: "confirmed";
+        };
+        AdminTripCompletionRevoked: {
+            completion_id: components["schemas"]["Uuid"];
+            fact_version: 2;
+            status: "revoked";
+        };
+        AdminTripCompletionRevokeRequest: {
+            expected_fact_version: number;
+            reason_code: "incorrect_confirmation" | "invalid_eligibility";
+        };
         FeedAudience: "friends" | "world";
         FeedEntryKind: "post" | "trip" | "progress";
         FeedPage: {
@@ -1541,6 +1555,28 @@ export interface components {
                 };
             };
         };
+        AdminTripCompletionNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 404;
+                    code?: "NOT_FOUND";
+                };
+            };
+        };
+        AdminTripCompletionRevokeConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "TRIP_COMPLETION_VERSION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
         FriendRequestNotFound: {
             headers: {
                 [name: string]: unknown;
@@ -1939,6 +1975,70 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenRequest"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminTripCompletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+                participantId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTripCompletionConfirmed"] | components["schemas"]["AdminTripCompletionRevoked"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["AdminTripCompletionNotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeAdminTripCompletion: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                completionId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminTripCompletionRevokeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTripCompletionRevoked"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["AdminTripCompletionNotFound"];
+            409: components["responses"]["AdminTripCompletionRevokeConflict"];
             503: components["responses"]["Unavailable"];
         };
     };
