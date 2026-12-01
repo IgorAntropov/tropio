@@ -16,6 +16,7 @@ import type {
 } from '../publication/publication-input.js';
 import {
   checkRevision,
+  closeActiveTripInvitations,
   failPending,
   manifestColumns,
   publicationEvent,
@@ -344,14 +345,14 @@ export class PublicationService {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [publicationId, trip.trip_id, state!.version, job.id, snapshot, draft.cover_id, meeting?.at ?? null, meeting?.timezone ?? null],
       );
-      await client.query(
-        `UPDATE travel.trip_invitations SET revoked_at = greatest(created_at, clock_timestamp())
-         WHERE trip_id = $1 AND revoked_at IS NULL AND 2 <> (
-           SELECT count(*) FROM travel.trips t JOIN travel.trip_versions v
-             ON v.trip_id = t.id AND v.publication_id IN (t.publication_id, $2)
-           WHERE t.id = $1 AND ${enrollmentOpenSql}
-         )`, [trip.trip_id, publicationId],
+      const { rows: [enrollment] } = await client.query<{ remains_open: boolean }>(
+        `SELECT count(*) = 2 AS remains_open FROM travel.trips t JOIN travel.trip_versions v
+         ON v.trip_id = t.id AND v.publication_id IN (t.publication_id, $2)
+         WHERE t.id = $1 AND ${enrollmentOpenSql}`, [trip.trip_id, publicationId],
       );
+      if (!enrollment!.remains_open) {
+        await closeActiveTripInvitations(client, trip.trip_id);
+      }
       await client.query(
         `UPDATE travel.trips SET publication_id = $2, trip_revision_id = $3, version = version + 1,
          access_generation = access_generation + 1, updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,

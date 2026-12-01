@@ -140,9 +140,9 @@ async function publish(path: string, body: ReturnType<typeof manifest>, key = ra
   return terminal;
 }
 
-async function prepareInvitationTrip(admissionMode: 'open' | 'request') {
-  const { draft, path, route } = await prepareTrip();
-  const configured = await json<Draft>(await send('PATCH', path, owner, {
+async function prepareInvitationTrip(admissionMode: 'open' | 'request', publisher = owner) {
+  const { draft, path, route } = await prepareTrip(undefined, positions[0], undefined, 'Легко', 'foot', publisher);
+  const configured = await json<Draft>(await send('PATCH', path, publisher, {
     trip_revision_id: draft.trip_revision_id,
     admission_mode: admissionMode,
     start_date: '2200-01-01',
@@ -1790,9 +1790,9 @@ describe('SOC-01 Travel friend invitation send', () => {
     return rows[0]!;
   }
 
-  async function published(admissionMode: 'open' | 'request' = 'open') {
-    const prepared = await prepareInvitationTrip(admissionMode);
-    await publish(prepared.path, manifest(prepared.draft, prepared.route));
+  async function published(admissionMode: 'open' | 'request' = 'open', publisher = owner) {
+    const prepared = await prepareInvitationTrip(admissionMode, publisher);
+    await publish(prepared.path, manifest(prepared.draft, prepared.route), randomUUID(), publisher);
     return prepared;
   }
 
@@ -1816,6 +1816,421 @@ describe('SOC-01 Travel friend invitation send', () => {
   async function factsFor(tripId: string) {
     return (await invitations().pendingFacts()).filter(fact => fact.trip_id === tripId);
   }
+
+  function recipientChecks(recipient: Actor) {
+    return {
+      confirmPublicRoute: (publicationId: string, tripId: string) => checks(tripId).confirmPublicRoute(publicationId),
+      activeFriendshipId: (organizerId: string) => friendships().activeFriendshipId(recipient.id, organizerId),
+    };
+  }
+
+  async function invite(tripId: string) {
+    const recipient = await actor();
+    const friendshipId = await befriend(recipient);
+    const row = await candidate(tripId, recipient, friendshipId);
+    const sendCommand = command(row);
+    const sent = await invitations().send(tripId, editor(), sendCommand, checks(tripId));
+    return {
+      recipient,
+      friendshipId,
+      invitationId: sent.invitation_id,
+      sendCommand,
+    };
+  }
+
+  type SentInvitation = Awaited<ReturnType<typeof invite>>;
+  type ReplyAction = 'apply' | 'accept' | 'decline';
+
+  function view({ invitationId, recipient }: SentInvitation) {
+    return invitations().recipientState(invitationId, editor(recipient), recipientChecks(recipient));
+  }
+
+  function reply({ invitationId, recipient }: SentInvitation, action: ReplyAction, key = randomUUID(),
+    confirm = recipientChecks(recipient)) {
+    return invitations().respond(invitationId, editor(recipient), { action, key }, confirm);
+  }
+
+  function enrollment(path: string, recipient: Actor, mode: 'open' | 'request') {
+    return send('POST', path + '/applications', recipient, { admission_mode: mode }).then(response => json(response, 200));
+  }
+
+  function roster(path: string) {
+    return send('GET', path + '/roster', owner).then(response => json<{
+      occupied_slots: number;
+      items: { id: string; user_id: string; status: string }[];
+    }>(response, 200));
+  }
+
+  async function reviseAdmission(path: string, route: Route, mode: 'open' | 'request') {
+    const current = await json<Draft>(await send('GET', path + '/draft', owner), 200);
+    const edited = await json<Draft>(await send('PATCH', path, owner, {
+      trip_revision_id: current.trip_revision_id,
+      admission_mode: mode,
+    }), 200);
+    return manifest(edited, route);
+  }
+
+  async function applicationFactsFor(tripId: string) {
+    return (await server.app.get(TripApplications).applicationFacts()).filter(fact => fact.trip_id === tripId);
+  }
+
+  function barrier<T>() {
+    let arrive!: (value: T) => void;
+    let release!: () => void;
+    const entered = new Promise<T>((resolve) => {
+      arrive = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      entered,
+      release,
+      hold(value: T) {
+        arrive(value);
+        return released;
+      },
+    };
+  }
+
+  async function waitForTripLock(blocker: number) {
+    const database = server.app.get(TravelDatabase);
+    await expect.poll(() => database.transaction(async (client) => {
+      const { rows } = await client.query<{ blocked: boolean }>(
+        `SELECT EXISTS (
+           SELECT FROM pg_stat_activity activity
+           WHERE activity.datname = current_database() AND $1 = ANY(pg_blocking_pids(activity.pid))
+         ) AS blocked`,
+        [blocker],
+      );
+      return rows[0]!.blocked;
+    }), { timeout: 3_000, interval: 40 }).toBe(true);
+  }
+
+  it('serializes friend invitation responses for the last seat', async () => {
+    const { draft, path } = await published();
+    const first = await invite(draft.trip_id);
+    const second = await invite(draft.trip_id);
+    const invited = [first, second];
+    for (const { invitationId, recipient } of invited) {
+      const state = await invitations().recipientState(invitationId, editor(recipient), recipientChecks(recipient));
+      expect(state).toMatchObject({
+        invitation_id: invitationId,
+        trip_id: draft.trip_id,
+        organizer_user_id: owner.id,
+        status: 'sent',
+        admission_mode: 'open',
+        available_seats: 1,
+        result_status: null,
+        participation_status: null,
+        allowed_actions: expect.arrayContaining(['accept', 'decline']),
+      });
+    }
+
+    const keys = [randomUUID(), randomUUID()];
+    const attempts = await Promise.allSettled(invited.map((invitation, index) => reply(invitation, 'accept', keys[index]!)));
+    const winner = attempts.findIndex(attempt => attempt.status === 'fulfilled');
+    expect(winner).toBeGreaterThanOrEqual(0);
+    const loser = 1 - winner;
+    expect(attempts[winner]).toEqual({
+      status: 'fulfilled',
+      value: { invitation_id: invited[winner]!.invitationId, status: 'accepted', result_status: 'joined' },
+    });
+    expect(attempts[loser]).toMatchObject({ status: 'rejected', reason: { code: 'TRIP_INVITATION_FULL' } });
+    const full = await roster(path);
+    expect(full).toMatchObject({
+      occupied_slots: 1,
+      items: [expect.objectContaining({ user_id: invited[winner]!.recipient.id, status: 'joined' })],
+    });
+    const { invitationId, recipient } = invited[loser]!;
+    expect(await invitations().recipientState(invitationId, editor(recipient), recipientChecks(recipient))).toMatchObject({
+      status: 'sent',
+      available_seats: 0,
+      allowed_actions: ['decline'],
+      result_status: null,
+      participation_status: null,
+    });
+    expect((await send('PUT', path + '/roster/' + full.items[0]!.id, owner, { action: 'remove' })).status).toBe(204);
+    expect(await view(invited[loser]!)).toMatchObject({ status: 'sent', available_seats: 1, allowed_actions: ['accept', 'decline'] });
+    expect(await reply(invited[loser]!, 'accept', keys[loser]!)).toEqual({ invitation_id: invitationId, status: 'accepted', result_status: 'joined' });
+    expect(await roster(path)).toMatchObject({ occupied_slots: 1, items: [{ user_id: recipient.id, status: 'joined' }] });
+  }, 30_000);
+
+  it('lets the addressed friend decline while the only request-mode seat is occupied', async () => {
+    const { draft, path } = await published('request');
+    const invited = await invite(draft.trip_id);
+    expect(await enrollment(path, visitor, 'request')).toEqual({ status: 'pending' });
+    const original = (await roster(path)).items[0]!;
+    expect((await send('PUT', path + '/roster/' + original.id, owner, { action: 'accept' })).status).toBe(204);
+    const full = await roster(path);
+
+    expect(await view(invited)).toMatchObject({ status: 'sent', available_seats: 0, allowed_actions: ['decline'] });
+    await expect(reply(invited, 'apply')).rejects.toMatchObject({ code: 'TRIP_INVITATION_FULL' });
+    await expect(invitations().recipientState(invited.invitationId, editor(visitor), recipientChecks(visitor)))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(invitations().respond(invited.invitationId, editor(visitor), { action: 'decline', key: randomUUID() }, recipientChecks(visitor)))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(invitations().revoke(draft.trip_id, invited.invitationId, editor(visitor), checks(draft.trip_id, visitor).activeFriendshipId))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const key = randomUUID();
+    const result = await reply(invited, 'decline', key);
+    expect(result).toEqual({ invitation_id: invited.invitationId, status: 'declined', result_status: null });
+    expect(await reply(invited, 'decline', key)).toEqual(result);
+    await expect(reply(invited, 'apply')).rejects.toMatchObject({ code: 'TRIP_INVITATION_ALREADY_ANSWERED' });
+    expect(await view(invited)).toMatchObject({ status: 'declined', result_status: null, allowed_actions: [] });
+    expect(await roster(path)).toEqual(full);
+    expect(await factsFor(draft.trip_id)).toHaveLength(1);
+  }, 30_000);
+
+  it('reuses an existing application and keeps its historical result after later roster changes', async () => {
+    const { draft, path } = await published('request');
+    const invited = await invite(draft.trip_id);
+    expect(await enrollment(path, invited.recipient, 'request')).toEqual({ status: 'pending' });
+    const pending = await roster(path);
+    expect(pending.items).toMatchObject([{ user_id: invited.recipient.id, status: 'pending' }]);
+    const application = pending.items[0]!;
+    const initialFacts = await applicationFactsFor(draft.trip_id);
+    expect(initialFacts).toEqual([expect.objectContaining({ application_id: application.id })]);
+    expect(await view(invited)).toMatchObject({
+      status: 'sent',
+      result_status: null,
+      participation_status: 'pending',
+      allowed_actions: [],
+    });
+    await expect(reply(invited, 'decline')).rejects.toMatchObject({ code: 'TRIP_INVITATION_PARTICIPATION_EXISTS' });
+
+    const key = randomUUID();
+    const accepted = await reply(invited, 'apply', key);
+    expect(accepted).toEqual({ invitation_id: invited.invitationId, status: 'accepted', result_status: 'pending' });
+    expect(await roster(path)).toEqual(pending);
+    expect(await applicationFactsFor(draft.trip_id)).toEqual(initialFacts);
+    expect((await send('PUT', path + '/roster/' + application.id, owner, { action: 'accept' })).status).toBe(204);
+    expect(await view(invited)).toMatchObject({
+      status: 'accepted',
+      result_status: 'pending',
+      participation_status: 'joined',
+      allowed_actions: [],
+    });
+
+    const participant = (await roster(path)).items[0]!;
+    expect((await send('PUT', path + '/roster/' + participant.id, owner, { action: 'remove' })).status).toBe(204);
+    expect(await view(invited)).toMatchObject({
+      status: 'accepted',
+      result_status: 'pending',
+      participation_status: null,
+      allowed_actions: [],
+    });
+    expect(await reply(invited, 'apply', key)).toEqual(accepted);
+    await expect(reply(invited, 'decline', key)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    expect(await roster(path)).toMatchObject({ occupied_slots: 0, items: [] });
+  }, 30_000);
+
+  it('reuses an ordinary open enrollment and rejects a late decline', async () => {
+    const { draft, path } = await published();
+    const invited = await invite(draft.trip_id);
+    expect(await enrollment(path, invited.recipient, 'open')).toEqual({ status: 'joined' });
+    const joined = await roster(path);
+    expect(joined.items).toMatchObject([{ user_id: invited.recipient.id, status: 'joined' }]);
+    expect(await view(invited)).toMatchObject({
+      status: 'sent',
+      result_status: null,
+      participation_status: 'joined',
+      allowed_actions: [],
+    });
+    await expect(reply(invited, 'decline')).rejects.toMatchObject({ code: 'TRIP_INVITATION_PARTICIPATION_EXISTS' });
+    expect(await reply(invited, 'accept')).toEqual({ invitation_id: invited.invitationId, status: 'accepted', result_status: 'joined' });
+    expect(await roster(path)).toEqual(joined);
+    expect(await applicationFactsFor(draft.trip_id)).toEqual([]);
+    expect(await factsFor(draft.trip_id)).toHaveLength(1);
+  }, 30_000);
+
+  it('requires an explicit action after changing the published admission mode', async () => {
+    const { draft, path, route } = await published();
+    const invited = await invite(draft.trip_id);
+    const updated = await reviseAdmission(path, route, 'request');
+    expect(await view(invited)).toMatchObject({ status: 'sent', admission_mode: 'open' });
+    await publish(path, updated);
+    await expect(reply(invited, 'accept')).rejects.toMatchObject({ code: 'TRIP_INVITATION_ADMISSION_CHANGED' });
+    expect(await roster(path)).toMatchObject({ occupied_slots: 0, items: [] });
+    expect(await applicationFactsFor(draft.trip_id)).toEqual([]);
+    expect(await view(invited)).toMatchObject({ status: 'sent', admission_mode: 'request', allowed_actions: expect.arrayContaining(['apply', 'decline']) });
+    const key = randomUUID();
+    const result = await reply(invited, 'apply', key);
+    expect(result).toEqual({ invitation_id: invited.invitationId, status: 'accepted', result_status: 'pending' });
+    const state = await roster(path);
+    expect(state).toMatchObject({ occupied_slots: 0, items: [{ user_id: invited.recipient.id, status: 'pending' }] });
+    expect(await reply(invited, 'apply', key)).toEqual(result);
+    expect(await applicationFactsFor(draft.trip_id)).toEqual([expect.objectContaining({ application_id: state.items[0]!.id })]);
+  }, 30_000);
+
+  it('keeps an existing request pending instead of upgrading it when the trip switches to open', async () => {
+    const { draft, path, route } = await published('request');
+    const invited = await invite(draft.trip_id);
+    expect(await enrollment(path, invited.recipient, 'request')).toEqual({ status: 'pending' });
+    const pending = await roster(path);
+    await publish(path, await reviseAdmission(path, route, 'open'));
+    expect(await view(invited)).toMatchObject({
+      status: 'sent',
+      admission_mode: 'open',
+      participation_status: 'pending',
+      allowed_actions: [],
+    });
+    await expect(reply(invited, 'accept')).rejects.toMatchObject({ code: 'TRIP_INVITATION_PARTICIPATION_EXISTS' });
+    const after = await roster(path);
+    expect(after.occupied_slots).toBe(0);
+    expect(after.items).toEqual(pending.items);
+    expect(await applicationFactsFor(draft.trip_id)).toEqual([expect.objectContaining({ application_id: pending.items[0]!.id })]);
+  }, 30_000);
+
+  it('retries the same command after an unavailable Social check without writing participation or an answer', async () => {
+    const { draft, path } = await published();
+    const invited = await invite(draft.trip_id);
+    const key = randomUUID();
+    const original = await view(invited);
+    const failed = {
+      ...recipientChecks(invited.recipient),
+      activeFriendshipId: () => Promise.reject(dependencyUnavailable),
+    };
+    await expect(reply(invited, 'accept', key, failed)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(await view(invited)).toEqual(original);
+    expect(await roster(path)).toMatchObject({ occupied_slots: 0, items: [] });
+    expect(await applicationFactsFor(draft.trip_id)).toEqual([]);
+    await server.app.get(TravelDatabase).transaction(async (client) => {
+      const { rowCount } = await client.query(
+        'SELECT FROM travel.trip_friend_invitation_commands WHERE actor_user_id = $1 AND idempotency_key = $2',
+        [invited.recipient.id, key],
+      );
+      expect(rowCount).toBe(0);
+    });
+    expect(await reply(invited, 'accept', key)).toEqual({ invitation_id: invited.invitationId, status: 'accepted', result_status: 'joined' });
+    expect(await roster(path)).toMatchObject({ occupied_slots: 1, items: [{ user_id: invited.recipient.id, status: 'joined' }] });
+    expect(await factsFor(draft.trip_id)).toHaveLength(1);
+  }, 30_000);
+
+  it('rejects a response key already used by the same actor for sending to another trip', async () => {
+    const { draft, path } = await published();
+    const invited = await invite(draft.trip_id);
+    const { recipient, friendshipId } = invited;
+    const { draft: other } = await published('open', recipient);
+    const forOwner = await candidate(other.trip_id, owner, friendshipId, recipient);
+    const key = randomUUID();
+    const input = command(forOwner, key);
+    const sent = await invitations().send(other.trip_id, editor(recipient), input, checks(other.trip_id, recipient));
+    const before = await view(invited);
+
+    await expect(reply(invited, 'accept', key)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    expect(await view(invited)).toEqual(before);
+    expect(await roster(path)).toMatchObject({ occupied_slots: 0, items: [] });
+    expect(await invitations().send(other.trip_id, editor(recipient), input, checks(other.trip_id, recipient))).toEqual(sent);
+    expect(await factsFor(other.trip_id)).toEqual([expect.objectContaining({ invitation_id: sent.invitation_id })]);
+  }, 30_000);
+
+  it.each(['revoke', 'respond'] as const)('serializes revocation and response when %s holds the trip lock first', async (firstAction) => {
+    const { draft, path } = await published();
+    const invited = await invite(draft.trip_id);
+    const answerKey = randomUUID();
+    const revoke = () => invitations().revoke(draft.trip_id, invited.invitationId, editor(), checks(draft.trip_id).activeFriendshipId);
+    const accept = () => reply(invited, 'accept', answerKey);
+    const revokeFirst = firstAction === 'revoke';
+
+    const database = server.app.get(TravelDatabase);
+    const transaction = database.transaction.bind(database);
+    const commit = barrier<number>();
+    const pause = vi.spyOn(database, 'transaction').mockImplementationOnce(execute => transaction(async (client) => {
+      const response = await execute(client);
+      const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      await commit.hold(rows[0]!.pid);
+      return response;
+    }));
+
+    const first = revokeFirst ? revoke() : accept();
+    let completion: Promise<PromiseSettledResult<Awaited<typeof first>>[]> = Promise.allSettled([first]);
+    try {
+      const blocker = await Promise.race([commit.entered, first.then(() => {
+        throw new Error('First operation did not stop before commit');
+      })]);
+      const second = revokeFirst ? accept() : revoke();
+      completion = Promise.allSettled([first, second]);
+      await waitForTripLock(blocker);
+      commit.release();
+      const [earlier, later] = await completion;
+      if (revokeFirst) {
+        expect(earlier).toEqual({ status: 'fulfilled', value: undefined });
+        expect(later).toMatchObject({ status: 'rejected', reason: { code: 'NOT_FOUND' } });
+        await expect(view(invited)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+        expect(await roster(path)).toMatchObject({ occupied_slots: 0, items: [] });
+        await expect(revoke()).resolves.toBeUndefined();
+      }
+      else {
+        const joined = { invitation_id: invited.invitationId, status: 'accepted', result_status: 'joined' };
+        expect(earlier).toEqual({ status: 'fulfilled', value: joined });
+        expect(later).toMatchObject({ status: 'rejected', reason: { code: 'TRIP_INVITATION_ALREADY_ANSWERED' } });
+        expect(await view(invited)).toMatchObject({ status: 'accepted', result_status: 'joined', participation_status: 'joined' });
+        expect(await roster(path)).toMatchObject({ occupied_slots: 1, items: [{ user_id: invited.recipient.id, status: 'joined' }] });
+        expect(await accept()).toEqual(joined);
+      }
+      expect(await factsFor(draft.trip_id)).toHaveLength(1);
+    }
+    finally {
+      commit.release();
+      pause.mockRestore();
+      await completion;
+    }
+  }, 30_000);
+
+  it.each(['before', 'after'] as const)('matches a friendship ending %s the authoritative Social check', async (order) => {
+    const { draft, path } = await published();
+    const invited = await invite(draft.trip_id);
+    const inspect = recipientChecks(invited.recipient);
+    const cutoff = barrier<void>();
+    const readFriendship = vi.fn(async (organizerId: string) => {
+      if (order === 'before') {
+        await cutoff.hold(undefined);
+      }
+      const observed = await inspect.activeFriendshipId(organizerId);
+      expect(observed).toBe(order === 'before' ? null : invited.friendshipId);
+      if (order === 'after') {
+        await cutoff.hold(undefined);
+      }
+      return observed;
+    });
+    const key = randomUUID();
+    const response = reply(invited, 'accept', key, { ...inspect, activeFriendshipId: readFriendship });
+    const completion = Promise.allSettled([response]);
+    try {
+      await Promise.race([cutoff.entered, response.then(() => {
+        throw new Error('Response did not reach the Social check');
+      })]);
+      await friendships().endFriendship(invited.recipient.id, invited.friendshipId);
+      expect(await friendships().activeFriendshipId(owner.id, invited.recipient.id)).toBeNull();
+      cutoff.release();
+      const [result] = await completion;
+      expect(readFriendship).toHaveBeenCalledExactlyOnceWith(owner.id);
+      if (order === 'before') {
+        expect(result).toMatchObject({ status: 'rejected', reason: { code: 'NOT_FOUND' } });
+        expect(await roster(path)).toMatchObject({ occupied_slots: 0, items: [] });
+        const confirm = checks(draft.trip_id);
+        const closed = { invitation_id: invited.invitationId, status: 'closed' };
+        expect(await invitations().send(draft.trip_id, editor(), invited.sendCommand, confirm)).toEqual(closed);
+        await expect(invitations().revoke(draft.trip_id, invited.invitationId, editor(), confirm.activeFriendshipId)).resolves.toBeUndefined();
+        expect(await invitations().send(draft.trip_id, editor(), invited.sendCommand, confirm)).toEqual(closed);
+      }
+      else {
+        expect(result).toEqual({
+          status: 'fulfilled',
+          value: { invitation_id: invited.invitationId, status: 'accepted', result_status: 'joined' },
+        });
+        expect(await roster(path)).toMatchObject({ occupied_slots: 1, items: [{ user_id: invited.recipient.id, status: 'joined' }] });
+      }
+      await expect(view(invited)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      await expect(reply(invited, 'accept', key)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(await factsFor(draft.trip_id)).toHaveLength(1);
+    }
+    finally {
+      cutoff.release();
+      await completion;
+    }
+  }, 30_000);
 
   it('creates one invitation and one durable fact for concurrent sends from the same candidate', async () => {
     const { draft } = await published();

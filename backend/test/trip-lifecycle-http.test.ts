@@ -38,6 +38,7 @@ type Bounds = { starts_at: Date; ends_at: Date };
 type Schedule = Bounds & { publication_id: string };
 type Feed = { items: { id: string; trip?: { trip_id: string; completed: boolean } }[] };
 type LifecycleEvent = { id: string; action: string; actor_user_id: string | null };
+type FriendInvitation = { id: string; status: string; resolved_at: Date | null };
 
 const hour = 60 * 60 * 1000;
 
@@ -94,6 +95,35 @@ function lifecycleEvents(tripId: string) {
       [tripId],
     );
     return rows;
+  });
+}
+
+function seedFriendInvitation(tripId: string, status: 'sent' | 'accepted' | 'declined' | 'revoked' = 'sent') {
+  return database().transaction(async (client) => {
+    const { rows: [invitation] } = await client.query<FriendInvitation>(
+      `INSERT INTO travel.trip_friend_invitations
+         (trip_id, organizer_user_id, recipient_user_id, friendship_id, candidate_version, status,
+          created_at, resolved_at, resolved_action, result_status, result_entry_id)
+       VALUES ($1, $2, $3, gen_random_uuid(), repeat('a', 64), $4, statement_timestamp(),
+         CASE WHEN $4 <> 'sent' THEN statement_timestamp() END,
+         CASE $4 WHEN 'declined' THEN 'decline' WHEN 'accepted' THEN 'accept' END,
+         CASE WHEN $4 = 'accepted' THEN 'joined' END,
+         CASE WHEN $4 = 'accepted' THEN (
+           SELECT id FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $3 AND status = 'confirmed'
+         ) END)
+       RETURNING id, status, resolved_at`,
+      [tripId, owner.id, visitor.id, status],
+    );
+    return invitation!;
+  });
+}
+
+function friendInvitation(id: string) {
+  return database().transaction(async (client) => {
+    const { rows: [invitation] } = await client.query<FriendInvitation>(
+      'SELECT id, status, resolved_at FROM travel.trip_friend_invitations WHERE id = $1', [id],
+    );
+    return invitation!;
   });
 }
 
@@ -195,13 +225,19 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     const publicationId = await publish(path, draft, route);
     expect(await schedule(id)).toEqual({ starts_at: start, ends_at: end, publication_id: publicationId });
     expect(await readCard(id)).toMatchObject({ lifecycle: 'planned', applications_open: true, start_date: dateOnly(day) });
+    const addressed = await seedFriendInvitation(id);
     await json(await send('POST', path + '/applications', visitor, { admission_mode: 'open' }), 200);
+    const accepted = await seedFriendInvitation(id, 'accepted');
     expect(await runTripLifecycleTick(database(), immediatelyBefore(start))).toBe(0);
     expect(await readCard(id)).toMatchObject({ lifecycle: 'planned' });
+    expect(await friendInvitation(addressed.id)).toEqual(addressed);
 
     const starts = await Promise.all([runTripLifecycleTick(database(), start), runTripLifecycleTick(database(), start)]);
     expect(starts.sort()).toEqual([0, 1]);
     expect(await readCard(id)).toMatchObject({ lifecycle: 'in_progress', publication_id: publicationId, applications_open: false });
+    const closed = await friendInvitation(addressed.id);
+    expect(closed).toMatchObject({ status: 'closed', resolved_at: expect.any(Date) });
+    expect(await friendInvitation(accepted.id)).toEqual(accepted);
     const accounts = await json<{ items: { trip_id: string }[] }>(await send('GET', '/me/trips?status=in_progress&collection=created', owner), 200);
     expect(accounts.items.map(item => item.trip_id)).toContain(id);
     expect(await runTripLifecycleTick(database(), immediatelyBefore(end))).toBe(0);
@@ -211,6 +247,8 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     expect(finishes.sort()).toEqual([0, 1]);
     expect(await runTripLifecycleTick(database(), end)).toBe(0);
     expect(await readCard(id)).toMatchObject({ lifecycle: 'completed', publication_id: publicationId, applications_open: false });
+    expect(await friendInvitation(addressed.id)).toEqual(closed);
+    expect(await friendInvitation(accepted.id)).toEqual(accepted);
     expect(await json(await send('GET', path + '/completion', visitor), 200)).toEqual({ viewer_id: visitor.id, state: 'ready' });
     const events = await lifecycleEvents(id);
     expect(events).toMatchObject([
@@ -233,6 +271,7 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     const first = await json<{ invitation_id: string }>(await send('POST', path + '/invitation', owner, {}), 200);
     const invitePath = `/trip-invitations/${first.invitation_id}`;
     expect((await send('GET', invitePath, visitor)).status).toBe(200);
+    const addressed = await seedFriendInvitation(id);
 
     const revised = await moveTrip(path, { start_date: calendar.start_date, end_date: calendar.end_date });
     expect(await readCard(id)).toMatchObject({ lifecycle: 'planned', applications_open: true });
@@ -247,6 +286,7 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
       return item;
     });
     expect(invitation?.revoked_at).toBeInstanceOf(Date);
+    expect(await friendInvitation(addressed.id)).toMatchObject({ status: 'closed', resolved_at: expect.any(Date) });
     await problem(await send('POST', path + '/applications', visitor, { admission_mode: 'open' }),
       'POST', '/trips/{tripId}/applications', 409, 'TRIP_APPLICATION_UNAVAILABLE');
     expect(await lifecycleEvents(id)).toEqual([]);
@@ -254,6 +294,35 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     expect(await readCard(id)).toMatchObject({ lifecycle: 'in_progress', applications_open: false });
     const movedSchedule = await schedule(id);
     expect(await runTripLifecycleTick(database(), movedSchedule!.ends_at)).toBe(1);
+  }, 30_000);
+
+  it.each(['unpublish', 'private'] as const)('closes addressed invitations on %s and keeps them closed after republication', async (change) => {
+    const { future_date, end_date, timezone } = await currentCalendar();
+    const { draft, path, route } = await prepareTrip({ start_date: future_date, end_date, timezone });
+    const id = draft.trip_id;
+    const publicationId = await publish(path, draft, route);
+    const addressed = await seedFriendInvitation(id);
+    const declined = await seedFriendInvitation(id, 'declined');
+    const revoked = await seedFriendInvitation(id, 'revoked');
+    const revision = (await readDraft(path)).trip_revision_id;
+    if (change === 'unpublish') {
+      await json(await send('POST', path + '/unpublish', owner, { trip_revision_id: revision, publication_id: publicationId }), 200);
+    }
+    else {
+      await json(await send('PATCH', path, owner, { trip_revision_id: revision, visibility: 'private' }), 200);
+    }
+    const closed = await friendInvitation(addressed.id);
+    expect(closed).toMatchObject({ status: 'closed', resolved_at: expect.any(Date) });
+    expect(await friendInvitation(declined.id)).toEqual(declined);
+    expect(await friendInvitation(revoked.id)).toEqual(revoked);
+
+    let updated = await readDraft(path);
+    if (change === 'private') {
+      updated = await json<Draft>(await send('PATCH', path, owner, { trip_revision_id: updated.trip_revision_id, visibility: 'public' }), 200);
+    }
+    expect(await publish(path, updated, route)).not.toBe(publicationId);
+    expect(await readCard(id)).toMatchObject({ applications_open: true });
+    expect(await friendInvitation(addressed.id)).toEqual(closed);
   }, 30_000);
 
   it('preserves legacy, unzoned, archived and unpublished trips on a later tick', async () => {
@@ -267,8 +336,10 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     for (const { path, draft, route } of [legacy, unzoned, archived]) {
       await publish(path, draft, route);
     }
+    const addressed = await seedFriendInvitation(archived.draft.trip_id);
     const oldDraft = await readDraft(archived.path);
     await json(await send('POST', archived.path + '/archive', owner, { trip_revision_id: oldDraft.trip_revision_id }), 200);
+    expect(await friendInvitation(addressed.id)).toMatchObject({ status: 'closed', resolved_at: expect.any(Date) });
 
     await runTripLifecycleTick(database(), new Date(enabledAt.getTime() + 168 * hour));
     for (const { draft } of [legacy, unzoned, archived, unpublished]) {
@@ -288,9 +359,11 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     const { draft, path, route } = await prepareTrip({ start_date: dateOnly(start), timezone: 'UTC' });
     const id = draft.trip_id;
     const originalId = await publish(path, draft, route);
+    const addressed = await seedFriendInvitation(id);
     const revised = await moveTrip(path, { start_date: dateOnly(nextStart) });
     expect(await schedule(id)).toMatchObject({ starts_at: start, publication_id: originalId });
     const nextId = await publish(path, revised, route);
+    expect(await friendInvitation(addressed.id)).toEqual(addressed);
     expect(await schedule(id)).toEqual({ starts_at: nextStart, ends_at: finalEnd, publication_id: nextId });
     await runTripLifecycleTick(database(), start);
     expect(await readCard(id)).toMatchObject({ lifecycle: 'planned', publication_id: nextId });
@@ -302,6 +375,7 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     ]);
     expect([200, 409]).toContain(completion.status);
     expect(await readCard(id)).toMatchObject({ lifecycle: 'completed', publication_id: nextId });
+    expect(await friendInvitation(addressed.id)).toMatchObject({ status: 'closed', resolved_at: expect.any(Date) });
     await runTripLifecycleTick(database(), finalEnd);
     const events = await lifecycleEvents(id);
     expect(events).toMatchObject([{ action: 'trip.lifecycle.completed', actor_user_id: completion.ok ? owner.id : null }]);

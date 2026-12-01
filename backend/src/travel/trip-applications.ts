@@ -61,23 +61,25 @@ const openTripForEnrollmentSql = `SELECT t.id FROM travel.trips t
   JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
   ${participantCountSql} WHERE t.id = $1 AND ${applicationsOpenSql}`;
 
-async function requestParticipation(client: PoolClient, tripId: string, userId: string) {
-  const { rowCount } = await client.query(
+export async function requestParticipation(client: PoolClient, tripId: string, userId: string) {
+  const { rows: [application] } = await client.query<{ id: string }>(
     `WITH submitted AS (
        INSERT INTO travel.trip_applications (trip_id, applicant_user_id)
        SELECT id, $2 FROM (${openTripForEnrollmentSql}) open_trip RETURNING id, trip_id
      ), audited AS (
        INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
        SELECT $1, $2, 'trip.application.submit', id FROM submitted
-     ) INSERT INTO travel.trip_application_email_facts (application_id, recipient_user_id)
-       SELECT a.id, t.owner_user_id FROM submitted a JOIN travel.trips t ON t.id = a.trip_id`,
+     ), fact AS (
+       INSERT INTO travel.trip_application_email_facts (application_id, recipient_user_id)
+       SELECT a.id, t.owner_user_id FROM submitted a JOIN travel.trips t ON t.id = a.trip_id
+     ) SELECT id FROM submitted`,
     [tripId, userId],
   );
-  return Boolean(rowCount);
+  return application?.id ?? null;
 }
 
-async function joinTrip(client: PoolClient, tripId: string, userId: string, acceptingOrganizer?: string) {
-  const { rowCount } = await client.query(
+export async function joinTrip(client: PoolClient, tripId: string, userId: string, acceptingOrganizer?: string) {
+  const { rows: [participant] } = await client.query<{ id: string }>(
     `WITH joined AS (
        INSERT INTO travel.trip_participants (trip_id, user_id)
        SELECT id, $2 FROM (${openTripForEnrollmentSql}) open_trip RETURNING id
@@ -87,12 +89,14 @@ async function joinTrip(client: PoolClient, tripId: string, userId: string, acce
      ), confirmation AS (
        INSERT INTO travel.trip_participant_confirmation_facts (participant_entry_id, recipient_user_id)
        SELECT id, $2 FROM joined WHERE $3::uuid IS NOT NULL AND EXISTS (SELECT FROM accepted)
-     ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+     ), audited AS (
+       INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
        SELECT $1, COALESCE($3::uuid, $2), 'trip.participant.join', id FROM joined
-       UNION ALL SELECT $1, COALESCE($3::uuid, $2), 'trip.application.accept', id FROM accepted`,
+       UNION ALL SELECT $1, COALESCE($3::uuid, $2), 'trip.application.accept', id FROM accepted
+     ) SELECT id FROM joined`,
     [tripId, userId, acceptingOrganizer ?? null],
   );
-  return Boolean(rowCount);
+  return participant?.id ?? null;
 }
 
 async function ownedRosterState(client: PoolClient, tripId: string, owner: string, write = false) {

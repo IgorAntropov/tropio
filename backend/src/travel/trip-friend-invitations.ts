@@ -7,8 +7,14 @@ import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import { publicationTrip } from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
+import type { AdmissionMode } from './travel-input.js';
 import type { TravelEditor } from './travel.service.js';
-import { enrollmentOpenSql } from './trip-applications.js';
+import {
+  enrollmentOpenSql,
+  joinTrip,
+  participantCountSql,
+  requestParticipation,
+} from './trip-applications.js';
 
 type InvitationStatus = 'sent' | 'accepted' | 'declined' | 'revoked' | 'closed';
 type CandidateStatus = 'available' | 'sent' | 'declined' | 'pending' | 'joined';
@@ -27,6 +33,33 @@ type SendChecks = {
   confirmPublicRoute(publicationId: string): Promise<boolean>;
   confirmRecipient(recipientId: string): Promise<void>;
   activeFriendshipId(recipientId: string): Promise<string | null>;
+};
+type ResponseAction = 'apply' | 'accept' | 'decline';
+type ResponseCommand = { action: ResponseAction; key: string };
+type RecipientChecks = {
+  confirmPublicRoute(publicationId: string, tripId: string): Promise<boolean>;
+  activeFriendshipId(organizerId: string): Promise<string | null>;
+};
+type CommandIdentity = {
+  actorId: string;
+  key: string;
+  operation: 'send' | 'respond';
+  tripId: string;
+  targetId: string;
+  input: { candidate_version: string } | { action: ResponseAction };
+};
+type Participation = 'pending' | 'joined';
+type RecipientInvitation = InvitationRow & {
+  status: 'sent' | 'accepted' | 'declined';
+  trip_id: string;
+  publication_id: string;
+  organizer_user_id: string;
+  admission_mode: AdmissionMode;
+  available_seats: number | null;
+  result_status: Participation | null;
+  resolved_action: ResponseAction | null;
+  pending_id: string | null;
+  joined_id: string | null;
 };
 type InvitationFact = {
   event_id: string;
@@ -100,14 +133,13 @@ function candidateState(tripId: string, ownerId: string, row: CandidateRow) {
   };
 }
 
-async function priorSend(client: PoolClient, tripId: string, actorId: string, command: SendCommand) {
+async function savedInvitation(client: PoolClient, command: CommandIdentity) {
   const { rows: [prior] } = await client.query<InvitationRow & { matches: boolean }>(
     `SELECT i.id AS invitation_id, i.friendship_id, i.status,
-       (c.action, c.trip_id, c.target_id, c.input) =
-         ('send', $3::uuid, $4::uuid, jsonb_build_object('candidate_version', $5::text)) AS matches
+       (c.action, c.trip_id, c.target_id, c.input) = ($3::text, $4::uuid, $5::uuid, $6::jsonb) AS matches
      FROM travel.trip_friend_invitation_commands c JOIN travel.trip_friend_invitations i ON i.id = c.invitation_id
      WHERE c.actor_user_id = $1 AND c.idempotency_key = $2`,
-    [actorId, command.key, tripId, command.recipient_user_id, command.candidate_version],
+    [command.actorId, command.key, command.operation, command.tripId, command.targetId, command.input],
   );
   if (prior && !prior.matches) {
     throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
@@ -115,13 +147,12 @@ async function priorSend(client: PoolClient, tripId: string, actorId: string, co
   return prior;
 }
 
-async function recordSend(client: PoolClient, tripId: string, actorId: string, command: SendCommand, invitationId: string) {
+async function recordCommand(client: PoolClient, command: CommandIdentity, invitationId: string) {
   await client.query(
     `INSERT INTO travel.trip_friend_invitation_commands (actor_user_id, idempotency_key, action, trip_id, target_id, input, invitation_id)
-     VALUES ($1, $2, 'send', $3, $4, jsonb_build_object('candidate_version', $5::text), $6)`,
-    [actorId, command.key, tripId, command.recipient_user_id, command.candidate_version, invitationId],
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [command.actorId, command.key, command.operation, command.tripId, command.targetId, command.input, invitationId],
   );
-  return { invitation_id: invitationId, status: 'sent' as const };
 }
 
 async function confirmRecipient(checks: SendChecks, recipientId: string) {
@@ -148,6 +179,80 @@ async function unavailableSend(
   throw new BffProblem(rowCount ? 'TRIP_INVITATION_CANDIDATE_CHANGED' : reason);
 }
 
+async function recipientInvitation(client: PoolClient, invitationId: string, recipientId: string) {
+  const { rows: [invitation] } = await client.query<RecipientInvitation>(
+    `SELECT i.id AS invitation_id, i.trip_id, i.organizer_user_id, i.friendship_id, i.status, i.result_status, i.resolved_action,
+       t.publication_id, COALESCE(v.snapshot->>'admission_mode', 'request') AS admission_mode,
+       CASE WHEN v.snapshot->>'free_capacity' IS NOT NULL
+         THEN greatest(0, (v.snapshot->>'free_capacity')::int - seats.confirmed_participants) END AS available_seats,
+       (SELECT a.id FROM travel.trip_applications a
+         WHERE a.trip_id = i.trip_id AND a.applicant_user_id = i.recipient_user_id AND a.status = 'pending') AS pending_id,
+       (SELECT p.id FROM travel.trip_participants p
+         WHERE p.trip_id = i.trip_id AND p.user_id = i.recipient_user_id AND p.status = 'confirmed') AS joined_id
+     FROM travel.trip_friend_invitations i JOIN travel.trips t ON t.id = i.trip_id AND t.owner_user_id = i.organizer_user_id
+     JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
+     ${participantCountSql}
+     WHERE i.id = $1 AND i.recipient_user_id = $2 AND t.visibility = 'public' AND t.archived_at IS NULL
+       AND (i.status IN ('accepted', 'declined') OR (i.status = 'sent' AND ${enrollmentOpenSql}))`,
+    [invitationId, recipientId],
+  );
+  if (!invitation) {
+    throw new BffProblem('NOT_FOUND');
+  }
+  return invitation;
+}
+
+async function confirmRecipientAccess(invitation: RecipientInvitation, recipient: TravelEditor, checks: RecipientChecks) {
+  if (!await checks.confirmPublicRoute(invitation.publication_id, invitation.trip_id)) {
+    throw new BffProblem('NOT_FOUND');
+  }
+  await recipient.confirmSession();
+  if (await checks.activeFriendshipId(invitation.organizer_user_id) !== invitation.friendship_id) {
+    throw new BffProblem('NOT_FOUND');
+  }
+}
+
+function allowedActions(invitation: RecipientInvitation): ResponseAction[] {
+  if (invitation.status !== 'sent' || invitation.pending_id || invitation.joined_id) {
+    return [];
+  }
+  const participation = invitation.admission_mode === 'open' ? 'accept' : 'apply';
+  return invitation.available_seats === 0 ? ['decline'] : [participation, 'decline'];
+}
+
+async function responseParticipation(client: PoolClient, invitation: RecipientInvitation, recipientId: string, action: ResponseAction) {
+  if (action === 'decline') {
+    if (invitation.joined_id || invitation.pending_id) {
+      throw new BffProblem('TRIP_INVITATION_PARTICIPATION_EXISTS');
+    }
+    return null;
+  }
+  const joins = action === 'accept';
+  if (invitation.admission_mode !== (joins ? 'open' : 'request')) {
+    throw new BffProblem('TRIP_INVITATION_ADMISSION_CHANGED');
+  }
+  if (invitation.joined_id) {
+    return { status: 'joined' as const, id: invitation.joined_id };
+  }
+  if (invitation.pending_id) {
+    if (joins) {
+      throw new BffProblem('TRIP_INVITATION_PARTICIPATION_EXISTS');
+    }
+    return { status: 'pending' as const, id: invitation.pending_id };
+  }
+  if (invitation.available_seats === 0) {
+    throw new BffProblem('TRIP_INVITATION_FULL');
+  }
+  const id = joins
+    ? await joinTrip(client, invitation.trip_id, recipientId)
+    : await requestParticipation(client, invitation.trip_id, recipientId);
+  if (!id) {
+    throw new BffProblem('NOT_FOUND');
+  }
+  const status: Participation = joins ? 'joined' : 'pending';
+  return { status, id };
+}
+
 @Injectable()
 export class TripFriendInvitations {
   constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
@@ -161,12 +266,20 @@ export class TripFriendInvitations {
 
   send(tripId: string, editor: TravelEditor, command: SendCommand, checks: SendChecks): Promise<Pick<InvitationRow, 'invitation_id' | 'status'>> {
     return this.database.transaction(async (client) => {
+      const identity: CommandIdentity = {
+        actorId: editor.userId,
+        key: command.key,
+        operation: 'send',
+        tripId,
+        targetId: command.recipient_user_id,
+        input: { candidate_version: command.candidate_version },
+      };
       await editor.confirmSession();
       await assertOwner(client, tripId, editor.userId);
       await lockInvitationCommand(client, editor.userId, command.key);
       const trip = await publicationTrip(client, tripId, editor.userId);
       await editor.confirmSession();
-      const prior = await priorSend(client, tripId, editor.userId, command);
+      const prior = await savedInvitation(client, identity);
       const open = await enrollmentOpen(client, tripId);
       if (prior) {
         const closed = prior.status === 'sent'
@@ -192,7 +305,8 @@ export class TripFriendInvitations {
       const row = (await candidateRows(client, tripId, [{ recipient_user_id: command.recipient_user_id, friendship_id: friendshipId }]))[0]!;
       const state = candidateState(tripId, editor.userId, row);
       if (row.invitation_status === 'sent' && state.invitation_id && row.sent_from_version === command.candidate_version) {
-        return recordSend(client, tripId, editor.userId, command, state.invitation_id);
+        await recordCommand(client, identity, state.invitation_id);
+        return { invitation_id: state.invitation_id, status: 'sent' };
       }
       if (state.candidate_version !== command.candidate_version) {
         throw new BffProblem('TRIP_INVITATION_CANDIDATE_CHANGED');
@@ -222,7 +336,114 @@ export class TripFriendInvitations {
       if (!invitation) {
         throw new BffProblem('TRIP_INVITATION_ENROLLMENT_CLOSED');
       }
-      return recordSend(client, tripId, editor.userId, command, invitation.id);
+      await recordCommand(client, identity, invitation.id);
+      return { invitation_id: invitation.id, status: 'sent' };
+    });
+  }
+
+  async recipientState(invitationId: string, recipient: TravelEditor, checks: RecipientChecks) {
+    await recipient.confirmSession();
+    const read = (client: PoolClient) => recipientInvitation(client, invitationId, recipient.userId);
+    const initial = await this.database.transaction(read);
+    await confirmRecipientAccess(initial, recipient, checks);
+    const invitation = await this.database.transaction(read);
+    if (invitation.publication_id !== initial.publication_id) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return {
+      invitation_id: invitation.invitation_id,
+      trip_id: invitation.trip_id,
+      publication_id: invitation.publication_id,
+      organizer_user_id: invitation.organizer_user_id,
+      status: invitation.status,
+      admission_mode: invitation.admission_mode,
+      available_seats: invitation.available_seats,
+      result_status: invitation.result_status,
+      participation_status: invitation.joined_id ? 'joined' as const : invitation.pending_id ? 'pending' as const : null,
+      allowed_actions: allowedActions(invitation),
+    };
+  }
+
+  respond(invitationId: string, recipient: TravelEditor, command: ResponseCommand, checks: RecipientChecks) {
+    return this.database.transaction(async (client) => {
+      await recipient.confirmSession();
+      const initial = await recipientInvitation(client, invitationId, recipient.userId);
+      await lockInvitationCommand(client, recipient.userId, command.key);
+      await publicationTrip(client, initial.trip_id);
+      const invitation = await recipientInvitation(client, invitationId, recipient.userId);
+      await confirmRecipientAccess(invitation, recipient, checks);
+      if (invitation.status === 'sent' && !await enrollmentOpen(client, invitation.trip_id)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const identity: CommandIdentity = {
+        actorId: recipient.userId,
+        key: command.key,
+        operation: 'respond',
+        tripId: invitation.trip_id,
+        targetId: invitation.invitation_id,
+        input: { action: command.action },
+      };
+      const prior = await savedInvitation(client, identity);
+
+      if (invitation.status !== 'sent') {
+        if (invitation.resolved_action !== command.action) {
+          throw new BffProblem('TRIP_INVITATION_ALREADY_ANSWERED');
+        }
+        if (!prior) {
+          await recordCommand(client, identity, invitation.invitation_id);
+        }
+        return { invitation_id: invitation.invitation_id, status: invitation.status, result_status: invitation.result_status };
+      }
+
+      const participation = await responseParticipation(client, invitation, recipient.userId, command.action);
+      const status = participation ? 'accepted' as const : 'declined' as const;
+      const resultStatus = participation?.status ?? null;
+      const { rowCount } = await client.query(
+        `WITH answered AS (
+           UPDATE travel.trip_friend_invitations SET status = $4, resolved_action = $5, result_status = $6,
+             result_entry_id = $7, resolved_at = greatest(created_at, clock_timestamp())
+           WHERE id = $2 AND status = 'sent' AND EXISTS (SELECT ${openInvitationTripSql}) RETURNING id
+         ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+           SELECT $1, $3, 'trip.friend_invitation.respond', id FROM answered`,
+        [invitation.trip_id, invitation.invitation_id, recipient.userId, status, command.action, resultStatus, participation?.id ?? null],
+      );
+      if (!rowCount) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      await recordCommand(client, identity, invitation.invitation_id);
+      return { invitation_id: invitation.invitation_id, status, result_status: resultStatus };
+    });
+  }
+
+  revoke(tripId: string, invitationId: string, editor: TravelEditor, activeFriendshipId: SendChecks['activeFriendshipId']): Promise<void> {
+    return this.database.transaction(async (client) => {
+      await publicationTrip(client, tripId, editor.userId);
+      await editor.confirmSession();
+      const { rows: [invitation] } = await client.query<{ status: InvitationStatus; recipient_user_id: string; friendship_id: string }>(
+        'SELECT status, recipient_user_id, friendship_id FROM travel.trip_friend_invitations WHERE trip_id = $1 AND id = $2',
+        [tripId, invitationId],
+      );
+      if (!invitation) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (invitation.status === 'accepted' || invitation.status === 'declined') {
+        throw new BffProblem('TRIP_INVITATION_ALREADY_ANSWERED');
+      }
+      if (invitation.status !== 'sent') {
+        return;
+      }
+
+      const samePeriod = await enrollmentOpen(client, tripId)
+        && await activeFriendshipId(invitation.recipient_user_id) === invitation.friendship_id;
+      await client.query(
+        `WITH updated AS (
+           UPDATE travel.trip_friend_invitations SET status = CASE WHEN $4::boolean AND EXISTS (SELECT ${openInvitationTripSql})
+             THEN 'revoked' ELSE 'closed' END, resolved_at = greatest(created_at, clock_timestamp())
+           WHERE trip_id = $1 AND id = $2 AND status = 'sent' RETURNING id, status
+         ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+           SELECT $1, $3, 'trip.friend_invitation.revoke', id FROM updated WHERE status = 'revoked'`,
+        [tripId, invitationId, editor.userId, samePeriod],
+      );
     });
   }
 

@@ -2,8 +2,8 @@ import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import {
   checkRevision,
+  closeActiveTripInvitations,
   publicationTrip,
-  revokeActiveTripInvitation,
 } from './publication-state.js';
 import type { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
@@ -31,7 +31,7 @@ async function applyLifecycle(
      updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,
     [tripId, lifecycle],
   );
-  await revokeActiveTripInvitation(client, tripId);
+  await closeActiveTripInvitations(client, tripId);
   await client.query(
     'INSERT INTO travel.trip_audit_events (command_key, trip_id, actor_user_id, action, object_id, occurred_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())',
     [key, tripId, actor, 'trip.lifecycle.' + lifecycle, revision],
