@@ -60,6 +60,14 @@ const decline = {
   created_at: '2026-12-01T10:45:00Z',
   read_at: null,
 } satisfies NotificationItem;
+const removal = {
+  id: 'a0a4ad21-2001-49f6-bdcc-4cfd67059abf',
+  kind: 'trip_participant_removed',
+  trip_id: '055923ca-a387-42a8-9320-3fc54ad213aa',
+  trip_title: 'Из Томска к скалам',
+  created_at: '2026-12-01T11:00:00Z',
+  read_at: null,
+} satisfies NotificationItem;
 const reminder = {
   id: 'd2a61105-e07d-4c89-87e3-f1dbb30151d3',
   kind: 'trip_meeting_reminder',
@@ -70,8 +78,8 @@ const reminder = {
   meeting: { at: '2026-12-02T09:00:00Z', timezone: 'Asia/Tomsk' },
   lead_hours: 24,
 } satisfies NotificationItem;
-const decisions = [confirmation, decline];
-const mixedInbox = [decline, confirmation, application, reminder];
+const decisions = [confirmation, decline, removal];
+const mixedInbox = [removal, decline, confirmation, application, reminder];
 
 const renderer = createRenderer<object, object>({
   createElement: () => ({}),
@@ -146,7 +154,7 @@ afterEach(() => {
 });
 
 it('requests the mixed notification contract for list, read and read all', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ items: mixedInbox }))
     .mockResolvedValue(new Response(null, { status: 204 }));
@@ -154,12 +162,12 @@ it('requests the mixed notification contract for list, read and read all', async
   const { signal } = new AbortController();
 
   await notificationsApi.list({ unreadOnly: true, cursor: 'next', limit: 20 }, signal);
-  await notificationsApi.read(decline.id, 'csrf', signal);
+  await notificationsApi.read(removal.id, 'csrf', signal);
   await notificationsApi.read(undefined, 'csrf', signal);
 
   expect(request.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([
     [`/api/v1/notifications?${kinds}&unread_only=true&cursor=next&limit=20`, 'GET'],
-    [`/api/v1/notifications/${decline.id}/read?${kinds}`, 'PATCH'],
+    [`/api/v1/notifications/${removal.id}/read?${kinds}`, 'PATCH'],
     [`/api/v1/notifications/read?${kinds}`, 'PATCH'],
   ]);
 });
@@ -193,12 +201,12 @@ it.each(destinations)('opens the destination only after marking $item.kind read 
 
   await vi.waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(item.id));
   expect(navigate).not.toHaveBeenCalled();
-  expect(center.count.value).toBe(4);
+  expect(center.count.value).toBe(5);
 
   pending.resolve(undefined);
   await opening;
   expect(navigate).toHaveBeenCalledExactlyOnceWith(target);
-  expect(center.count.value).toBe(3);
+  expect(center.count.value).toBe(4);
   expect(center.items.value).toEqual(mixedInbox.map(row => row.id === item.id ? { ...row, read_at: expect.any(String) } : row));
 });
 
@@ -247,6 +255,23 @@ it.each(decisions)('keeps the popover open when access to the current trip is re
   expect(await center.open(item)).toBeFalsy();
   expect(center.writeError.value).toBe('outdated');
   expect(refreshParticipation).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it('retries opening a removal after a temporary read failure on the current trip', async () => {
+  const { center, navigate, write, refreshParticipation } = await setup([removal, reminder], '/catalog/' + removal.trip_id, removal.trip_id);
+  write.mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }));
+
+  expect(await center.open(removal)).toBeFalsy();
+  expect(center.writeError.value).toBe('unavailable');
+  expect(center.count.value).toBe(2);
+  expect(refreshParticipation).not.toHaveBeenCalled();
+
+  expect(await center.open(removal)).toBe(true);
+  expect(center.writeError.value).toBeUndefined();
+  expect(center.count.value).toBe(1);
+  expect(write.mock.calls).toEqual([[removal.id], [removal.id]]);
+  expect(refreshParticipation).toHaveBeenCalledExactlyOnceWith('catalog:participation:refresh', removal.trip_id);
   expect(navigate).not.toHaveBeenCalled();
 });
 

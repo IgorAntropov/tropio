@@ -532,6 +532,7 @@
     "applicationDescription": "{name} хочет присоединиться к поездке «{trip}».",
     "participationConfirmed": "Участие подтверждено",
     "applicationDeclined": "Заявка отклонена",
+    "participationRemoved": "Участие отменено организатором",
     "lead24": "Напоминание о сборе за сутки",
     "lead5": "Напоминание о сборе за 5 часов",
     "lead1": "Напоминание о сборе за час",

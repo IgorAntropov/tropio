@@ -43,15 +43,17 @@ export interface NotificationScope {
   includeApplications: boolean;
   includeConfirmations: boolean;
   includeDeclines: boolean;
+  includeRemovals: boolean;
 }
 
-const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines'];
+const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines', 'include_removals'];
 
-function notificationScope({ include_applications, include_confirmations, include_declines }: Record<string, unknown>): NotificationScope {
+function notificationScope({ include_applications, include_confirmations, include_declines, include_removals }: Record<string, unknown>): NotificationScope {
   return {
     includeApplications: queryFlag(include_applications),
     includeConfirmations: queryFlag(include_confirmations),
     includeDeclines: queryFlag(include_declines),
+    includeRemovals: queryFlag(include_removals),
   };
 }
 

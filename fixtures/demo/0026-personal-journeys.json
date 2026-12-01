@@ -1,0 +1,22 @@
+{
+  "version": 26,
+  "journeys": [
+    {
+      "id": "eb4f98bb-d788-46d5-8dd9-99c8b48bd2fa",
+      "ownerId": "408ebed2-9c44-557a-a019-e227cb9f0d47",
+      "title": "От Лагерного сада к Университетской роще",
+      "description": "Начнём у Лагерного сада и закончим прогулку в Университетской роще.",
+      "startsInDays": 27,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "removed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261"],
+      "stops": [
+        { "name": "Лагерный сад", "lon": 84.9507, "lat": 56.4524 },
+        { "name": "Университетская роща", "lon": 84.9464, "lat": 56.4706 }
+      ]
+    }
+  ]
+}

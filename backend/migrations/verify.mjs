@@ -36,8 +36,12 @@ const confirmationMigrations = {
   travel: '0022_trip_participant_confirmation_facts.sql',
   notification: '0005_trip_participant_confirmation_notifications.sql',
 };
-const declineMigrations = ['0023_trip_application_decline_facts.sql', '0006_trip_application_decline_notifications.sql'];
-const decisionMigrations = [...Object.values(confirmationMigrations), ...declineMigrations];
+const declineMigrations = {
+  travel: '0023_trip_application_decline_facts.sql',
+  notification: '0006_trip_application_decline_notifications.sql',
+};
+const removalMigrations = ['0024_trip_participant_removal_facts.sql', '0007_trip_participant_removal_notifications.sql'];
+const decisionMigrations = [...Object.values(confirmationMigrations), ...Object.values(declineMigrations), ...removalMigrations];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
 function inTestDatabase(check) {
@@ -294,7 +298,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - declineMigrations.length);
+    checkHistory(sql, migrationCount - Object.keys(declineMigrations).length - removalMigrations.length);
     log('Обновление Travel 0021 → 0022 и Notifications 0004 → 0005 сохраняет прежнюю историю и проверяет форму и уникальность подтверждения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -302,7 +306,10 @@ INSERT INTO travel.trip_applications (id, trip_id, applicant_user_id, status, de
 SELECT '00000000-0000-4000-8000-000000000023', trip_id, gen_random_uuid(), 'declined', '2027-01-02 UTC'
 FROM travel.trip_applications WHERE status = 'pending';
 `);
-    applyMigrations({ database });
+    for (const [owner, migration] of Object.entries(declineMigrations)) {
+      cpSync(join(migrationDirectory, owner, migration), join(prior, owner, migration));
+    }
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -358,8 +365,74 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount);
+    checkHistory(sql, migrationCount - removalMigrations.length);
     log('Обновление Travel 0022 → 0023 и Notifications 0005 → 0006 сохраняет прежние записи и проверяет форму и уникальность отклонения.');
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+INSERT INTO travel.trip_participants (id, trip_id, user_id, status)
+SELECT '00000000-0000-4000-8000-000000000024', trip_id, gen_random_uuid(), 'removed'
+FROM travel.trip_participants WHERE status = 'confirmed';
+`);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM travel.trip_participants WHERE id = '00000000-0000-4000-8000-000000000024' AND status = 'removed'
+    ) OR (SELECT count(*) FROM travel.trip_participants WHERE status = 'confirmed') <> 1
+       OR EXISTS (SELECT FROM travel.trip_participant_removal_facts) THEN
+        RAISE EXCEPTION 'Removal migration must preserve Travel participation history without replaying previous removals';
+    END IF;
+END;
+$fixture$;
+RESET ROLE;
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM notification.notifications) <> 4 OR NOT EXISTS (
+        SELECT FROM notification.notifications n JOIN notification.push_deliveries p ON p.notification_id = n.id
+        WHERE n.kind = 'trip_meeting_reminder' AND n.read_at = '2027-01-01 02:00 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM notification.notifications WHERE id = '00000000-0000-4000-8000-000000000022'
+            AND kind = 'trip_application_created' AND read_at = '2027-01-02 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM notification.notifications WHERE kind = 'trip_participant_confirmed' AND read_at IS NULL
+    ) OR NOT EXISTS (
+        SELECT FROM notification.notifications WHERE kind = 'trip_application_declined' AND read_at IS NULL
+    ) OR NOT EXISTS (
+        SELECT FROM notification.application_email_deliveries WHERE status = 'sent' AND attempts = 1
+    ) THEN
+        RAISE EXCEPTION 'Removal migration must preserve previous notifications, email and Web Push state';
+    END IF;
+END;
+$fixture$;
+INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, participant_entry_id, created_at)
+SELECT 'trip_participant_removed', recipient_user_id, trip_id, participant_entry_id, created_at
+FROM notification.notifications WHERE kind = 'trip_participant_confirmed';
+DO $fixture$
+BEGIN
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, participant_entry_id, created_at)
+        SELECT kind, recipient_user_id, trip_id, participant_entry_id, created_at
+        FROM notification.notifications WHERE kind = 'trip_participant_removed';
+        RAISE EXCEPTION 'Duplicate removal accepted';
+    EXCEPTION WHEN unique_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, created_at)
+        SELECT 'trip_participant_removed', recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, created_at
+        FROM notification.notifications WHERE kind = 'trip_meeting_reminder';
+        RAISE EXCEPTION 'Removal with meeting details accepted';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount);
+    log('Обновление Travel 0023 → 0024 и Notifications 0006 → 0007 сохраняет историю и отдельные ключи подтверждения и исключения.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

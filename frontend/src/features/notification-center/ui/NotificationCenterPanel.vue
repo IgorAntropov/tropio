@@ -13,6 +13,7 @@ import {
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import {
   PhCheckCircle,
+  PhUserMinus,
   PhUserPlus,
   PhXCircle,
 } from '@phosphor-icons/vue';
@@ -33,6 +34,7 @@ const notificationPresentation = {
   trip_application_created: { title: 'notificationCenter.newApplication', icon: PhUserPlus },
   trip_participant_confirmed: { title: 'notificationCenter.participationConfirmed', icon: PhCheckCircle },
   trip_application_declined: { title: 'notificationCenter.applicationDeclined', icon: PhXCircle },
+  trip_participant_removed: { title: 'notificationCenter.participationRemoved', icon: PhUserMinus },
 } as const;
 const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
 const tabs = computed(() => [

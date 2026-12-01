@@ -180,6 +180,115 @@ function intake() {
   return server.app.get(ApplicationNotificationIntake).run();
 }
 
+describe('Trip participant removal notifications', () => {
+  it('creates one private notification per removed participation and preserves it after a new enrollment', async () => {
+    const at = meetingIn(72);
+    const trip = await prepare(at, 'Поездка с отменой участия', 'request');
+    const receiver = await actor();
+    const other = await actor();
+    const removals = '?include_removals=true';
+    const confirmations = '?include_confirmations=true';
+    await emailPreference(true, receiver);
+    const device = pushDevice();
+    expect((await send('PUT', device.path, receiver, device.subscription)).status).toBe(204);
+    await join(trip.path, receiver, 'pending');
+    const [application] = (await roster(trip.path)).items;
+    expect((await send('PUT', trip.path + '/roster/' + application!.id, owner, { action: 'accept' })).status).toBe(204);
+    await intake();
+    await tick(at, 24);
+    const previous = await list(receiver, confirmations);
+    expect(previous.items.map(item => item.kind)).toEqual(['trip_meeting_reminder', 'trip_participant_confirmed']);
+    const [participant] = (await roster(trip.path)).items;
+    const decisionPath = trip.path + '/roster/' + participant!.id;
+    await json(await send('PUT', decisionPath, other, { action: 'remove' }), 404);
+    const decisions = await Promise.all([1, 2].map(() => send('PUT', decisionPath, owner, { action: 'remove' })));
+    expect(decisions.map(response => response.status)).toEqual([204, 204]);
+    const travel = server.app.get(TripApplications);
+    const facts = await travel.participantRemovalFacts();
+    expect(facts).toMatchObject([{ participant_entry_id: participant!.id, recipient_user_id: receiver.id, trip_id: trip.draft.trip_id }]);
+    const acknowledge = vi.spyOn(travel, 'acknowledgeParticipantRemovalFacts').mockRejectedValueOnce(new Error('Removal acknowledgement unavailable'));
+    try {
+      await expect(intake()).rejects.toThrow('Removal acknowledgement unavailable');
+      expect(await list(receiver, removals)).toMatchObject({ unread_count: 1 });
+      expect(await travel.participantRemovalFacts()).toEqual(facts);
+    }
+    finally {
+      acknowledge.mockRestore();
+    }
+    await Promise.all([intake(), intake()]);
+    expect(await travel.participantRemovalFacts()).toEqual([]);
+    const page = await list(receiver, removals);
+    expect(page).toEqual({ viewer_id: receiver.id, unread_count: 1, next_cursor: null, items: [{
+      id: expect.any(String),
+      kind: 'trip_participant_removed',
+      trip_id: trip.draft.trip_id,
+      trip_title: 'Поездка с отменой участия',
+      created_at: expect.any(String),
+      read_at: null,
+    }] });
+    expect(await list(other, removals)).toMatchObject({ items: [], unread_count: 0 });
+    expect(await list(owner, removals)).toMatchObject({ items: [], unread_count: 0 });
+    expect(await list(receiver, '?include_applications=true&include_confirmations=true&include_declines=true'))
+      .toMatchObject({ items: [], unread_count: 0 });
+    const database = server.app.get(NotificationDatabase);
+    expect((await database.transaction(client => client.query(
+      `SELECT EXISTS (SELECT FROM notification.application_email_deliveries WHERE recipient_user_id = $1) AS email,
+         EXISTS (SELECT FROM notification.push_deliveries WHERE notification_id = $2) AS push,
+         (SELECT count(*)::int FROM notification.notifications WHERE recipient_user_id = $1
+           AND participant_entry_id = $3 AND kind IN ('trip_participant_confirmed', 'trip_participant_removed')) AS decisions`,
+      [receiver.id, page.items[0]!.id, participant!.id],
+    ))).rows).toEqual([{ email: false, push: false, decisions: 2 }]);
+    expect((await send('DELETE', device.path, receiver)).status).toBe(204);
+    const readPath = `${notificationsPath}/${page.items[0]!.id}/read`;
+    await json(await send('PATCH', readPath + removals, other, {}), 404);
+    await json(await send('PATCH', readPath + '?include_removals=false', receiver, {}), 404);
+    expect((await send('PATCH', readPath + removals, receiver, {})).status).toBe(204);
+    const first = (await list(receiver, removals)).items[0]!;
+    expect(first.read_at).toBeTruthy();
+
+    await join(trip.path, receiver, 'pending');
+    expect((await list(receiver, removals)).items).toEqual([first]);
+    const [newApplication] = (await roster(trip.path)).items;
+    expect((await send('PUT', trip.path + '/roster/' + newApplication!.id, owner, { action: 'accept' })).status).toBe(204);
+    await intake();
+    const [newParticipant] = (await roster(trip.path)).items;
+    expect(newParticipant?.id).not.toBe(participant!.id);
+    expect((await list(receiver, removals)).items).toEqual([first]);
+    expect((await list(receiver, confirmations)).items).toMatchObject([{ kind: 'trip_participant_confirmed' }]);
+    for (const item of previous.items) {
+      await json(await send('PATCH', `${notificationsPath}/${item.id}/read${confirmations}`, receiver, {}), 404);
+    }
+    expect((await send('PATCH', readPath + removals, receiver, {})).status).toBe(204);
+    expect((await list(receiver, removals)).items).toEqual([first]);
+
+    expect((await send('PUT', trip.path + '/roster/' + newParticipant!.id, owner, { action: 'remove' })).status).toBe(204);
+    await intake();
+    expect(await list(receiver, removals)).toMatchObject({
+      items: [{ kind: 'trip_participant_removed', read_at: null }, first],
+      unread_count: 1,
+    });
+    const transaction = database.transaction.bind(database);
+    const unpublishAfterPage = vi.spyOn(database, 'transaction')
+      .mockImplementationOnce(transaction)
+      .mockImplementationOnce(async (execute) => {
+        const result = await transaction(execute);
+        const current = await json<Trip>(await send('GET', trip.path + '/draft', owner), 200);
+        await json(await send('POST', trip.path + '/unpublish', owner, {
+          trip_revision_id: current.trip_revision_id,
+          publication_id: trip.publication.publication_id,
+        }), 200);
+        return result;
+      });
+    try {
+      expect(await list(receiver, removals)).toMatchObject({ items: [], unread_count: 0 });
+    }
+    finally {
+      unpublishAfterPage.mockRestore();
+    }
+    await json(await send('PATCH', readPath + removals, receiver, {}), 404);
+  }, 24_000);
+});
+
 describe('Trip application decline notifications', () => {
   it('creates one private decline for each declined application and preserves history across reapplication', async () => {
     const request = await prepare(meetingIn(72), 'Поездка с отклонённой заявкой', 'request');
@@ -333,11 +442,12 @@ describe('Trip participation confirmation notifications', () => {
     expect(await list(invitee, confirmations)).toMatchObject({ items: [], unread_count: 0 });
   }, 24_000);
 
-  it('paginates four kinds with independent filters and keeps legacy read-all scoped to reminders', async () => {
+  it('paginates five kinds with independent filters and keeps legacy read-all scoped to reminders', async () => {
     const receiver = await actor();
     const outgoing = await prepare(meetingIn(72), 'Заявка туриста', 'request', undefined, receiver);
     const incoming = await prepare(meetingIn(72), 'Принятая заявка', 'request');
     const denial = await prepare(meetingIn(72), 'Отклонённая заявка', 'request');
+    const removal = await prepare(meetingIn(72), 'Отменённое участие');
     const reminderAt = meetingIn(30);
     const reminder = await prepare(reminderAt, 'Напоминание о сборе');
     const declined = await actor();
@@ -345,6 +455,7 @@ describe('Trip participation confirmation notifications', () => {
     await join(incoming.path, receiver, 'pending');
     await join(incoming.path, declined, 'pending');
     await join(reminder.path, receiver);
+    await join(removal.path, receiver);
     for (const application of (await roster(incoming.path)).items) {
       const action = application.user_id === receiver.id ? 'accept' : 'decline';
       expect((await send('PUT', incoming.path + '/roster/' + application.id, owner, { action })).status).toBe(204);
@@ -352,12 +463,15 @@ describe('Trip participation confirmation notifications', () => {
     await join(denial.path, receiver, 'pending');
     const [denied] = (await roster(denial.path)).items;
     expect((await send('PUT', denial.path + '/roster/' + denied!.id, owner, { action: 'decline' })).status).toBe(204);
+    const [removed] = (await roster(removal.path)).items;
+    expect((await send('PUT', removal.path + '/roster/' + removed!.id, owner, { action: 'remove' })).status).toBe(204);
     const travel = server.app.get(TripApplications);
     const applicationFacts = vi.spyOn(travel, 'applicationFacts').mockRejectedValueOnce(new Error('Application facts unavailable'));
     try {
       await expect(intake()).rejects.toThrow('Application facts unavailable');
       expect(await list(receiver, '?include_confirmations=true')).toMatchObject({ unread_count: 1 });
       expect(await list(receiver, '?include_declines=true')).toMatchObject({ unread_count: 1 });
+      expect(await list(receiver, '?include_removals=true')).toMatchObject({ unread_count: 1 });
     }
     finally {
       applicationFacts.mockRestore();
@@ -369,23 +483,28 @@ describe('Trip participation confirmation notifications', () => {
     await json(await send('PATCH', notificationsPath + '/read?include_confirmations=true&include_confirmations=false', receiver, {}), 400);
     await json(await send('GET', notificationsPath + '?include_declines=1', receiver), 400);
     await json(await send('PATCH', notificationsPath + '/read?include_declines=true&include_declines=false', receiver, {}), 400);
+    await json(await send('GET', notificationsPath + '?include_removals=1', receiver), 400);
+    await json(await send('PATCH', notificationsPath + '/read?include_removals=true&include_removals=false', receiver, {}), 400);
     expect((await list(receiver, '?include_confirmations=true')).items.map(item => item.kind))
       .toEqual(['trip_meeting_reminder', 'trip_participant_confirmed']);
     expect((await inbox(receiver)).items.map(item => item.kind))
       .toEqual(['trip_meeting_reminder', 'trip_application_created']);
     expect((await list(receiver, '?include_declines=true')).items.map(item => item.kind))
       .toEqual(['trip_meeting_reminder', 'trip_application_declined']);
+    expect((await list(receiver, '?include_removals=true')).items.map(item => item.kind))
+      .toEqual(['trip_meeting_reminder', 'trip_participant_removed']);
     expect(await list(declined, '?include_confirmations=true')).toMatchObject({ items: [], unread_count: 0 });
 
-    const all = '?include_applications=true&include_confirmations=true&include_declines=true';
+    const previousKinds = '?include_applications=true&include_confirmations=true&include_declines=true';
+    const all = previousKinds + '&include_removals=true';
     const paged = [];
     let query = all + '&limit=1';
-    for (let pageNumber = 1; pageNumber <= 4; pageNumber++) {
+    for (let pageNumber = 1; pageNumber <= 5; pageNumber++) {
       const page = await list(receiver, query);
-      expect(page.unread_count).toBe(4);
+      expect(page.unread_count).toBe(5);
       expect(page.items).toHaveLength(1);
       paged.push(page.items[0]!.kind);
-      if (pageNumber < 4) {
+      if (pageNumber < 5) {
         expect(page.next_cursor).toBeTruthy();
         query = all + `&limit=1&cursor=${page.next_cursor}`;
       }
@@ -393,16 +512,19 @@ describe('Trip participation confirmation notifications', () => {
         expect(page.next_cursor).toBeNull();
       }
     }
-    expect(paged).toEqual(['trip_meeting_reminder', 'trip_application_declined', 'trip_participant_confirmed', 'trip_application_created']);
+    expect(paged).toEqual(['trip_meeting_reminder', 'trip_participant_removed', 'trip_application_declined',
+      'trip_participant_confirmed', 'trip_application_created']);
     expect((await send('PATCH', notificationsPath + '/read', receiver, {})).status).toBe(204);
     expect(await list(receiver, '?unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
-    expect(await list(receiver, all + '&unread_only=true')).toMatchObject({ unread_count: 3 });
+    expect(await list(receiver, all + '&unread_only=true')).toMatchObject({ unread_count: 4 });
     expect((await send('PATCH', notificationsPath + '/read?include_declines=true', receiver, {})).status).toBe(204);
     expect((await send('PATCH', notificationsPath + '/read?include_confirmations=true', receiver, {})).status).toBe(204);
     expect(await list(receiver, all + '&unread_only=true')).toMatchObject({
-      items: [{ kind: 'trip_application_created' }],
-      unread_count: 1,
+      items: [{ kind: 'trip_participant_removed' }, { kind: 'trip_application_created' }],
+      unread_count: 2,
     });
+    expect((await send('PATCH', notificationsPath + '/read' + previousKinds, receiver, {})).status).toBe(204);
+    expect(await list(receiver, all + '&unread_only=true')).toMatchObject({ items: [{ kind: 'trip_participant_removed' }], unread_count: 1 });
     expect((await send('PATCH', notificationsPath + '/read' + all, receiver, {})).status).toBe(204);
     expect(await list(receiver, all + '&unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
   }, 24_000);
@@ -1026,15 +1148,21 @@ describe('Trip gathering notifications', () => {
     const at = meetingIn(7);
     const receiver = await actor();
     const pending = await actor();
+    const former = await actor();
     const poi = await createPoi(owner, 'global');
     const linkedVersion = await approve(poi);
     const { draft, path } = await prepare(at, 'Сбор у открытой точки', 'request', poi.poi_id);
     await join(path, receiver, 'pending');
     await join(path, pending, 'pending');
+    await join(path, former, 'pending');
     const member = (await roster(path)).items.find(item => item.user_id === receiver.id)!;
     expect((await send('PUT', path + '/roster/' + member.id, owner, { action: 'accept' })).status).toBe(204);
     const refused = (await roster(path)).items.find(item => item.user_id === pending.id)!;
     expect((await send('PUT', path + '/roster/' + refused.id, owner, { action: 'decline' })).status).toBe(204);
+    const formerApplication = (await roster(path)).items.find(item => item.user_id === former.id)!;
+    expect((await send('PUT', path + '/roster/' + formerApplication.id, owner, { action: 'accept' })).status).toBe(204);
+    const formerParticipant = (await roster(path)).items.find(item => item.user_id === former.id)!;
+    expect((await send('PUT', path + '/roster/' + formerParticipant.id, owner, { action: 'remove' })).status).toBe(204);
     await tick(at, 24);
     expect(await list(receiver)).toMatchObject({ items: [], unread_count: 0 });
     await tick(at, 5);
@@ -1047,6 +1175,9 @@ describe('Trip gathering notifications', () => {
     const declines = '?include_declines=true';
     const decline = (await list(pending, declines)).items[0]!;
     expect(decline).toMatchObject({ kind: 'trip_application_declined', trip_id: draft.trip_id });
+    const removals = '?include_removals=true';
+    const removal = (await list(former, removals)).items[0]!;
+    expect(removal).toMatchObject({ kind: 'trip_participant_removed', trip_id: draft.trip_id });
     const database = server.app.get(NotificationDatabase);
     const transaction = database.transaction.bind(database);
     const revokeAfterPage = vi.spyOn(database, 'transaction')
@@ -1069,5 +1200,7 @@ describe('Trip gathering notifications', () => {
     await json(await send('PATCH', `${notificationsPath}/${confirmation!.id}/read${confirmations}`, receiver, {}), 404);
     expect(await list(pending, declines)).toMatchObject({ items: [], unread_count: 0 });
     await json(await send('PATCH', `${notificationsPath}/${decline.id}/read${declines}`, pending, {}), 404);
+    expect(await list(former, removals)).toMatchObject({ items: [], unread_count: 0 });
+    await json(await send('PATCH', `${notificationsPath}/${removal.id}/read${removals}`, former, {}), 404);
   }, 20_000);
 });

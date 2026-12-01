@@ -283,6 +283,18 @@ export class PublicCatalog {
     )).rows);
   }
 
+  participantRemovalCandidates(recipient: string, ids: string[]) {
+    return this.database.transaction(async client => (await client.query<Candidate & { participant_entry_ids: string[] }>(
+      candidateQuery('0', ', removed.participant_entry_ids', `
+        JOIN (
+          SELECT trip_id, array_agg(id) AS participant_entry_ids FROM travel.trip_participants
+          WHERE user_id = $1 AND id = ANY($2::uuid[]) AND status = 'removed'
+          GROUP BY trip_id
+        ) removed ON removed.trip_id = t.id`),
+      [recipient, ids],
+    )).rows);
+  }
+
   confirm(candidates: Candidate[], participantId?: string, participantEntries?: string[]) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ id: string; ownerId: string; publication_id: string; access_generation: string; current_lifecycle: Candidate['current_lifecycle'] }>(

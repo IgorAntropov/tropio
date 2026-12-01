@@ -607,6 +607,18 @@ export class CatalogService {
     })));
   }
 
+  async participantRemovalTrips(recipient: string, ids: string[]) {
+    const { visible } = await this.visibleCandidates(
+      () => this.travel.participantRemovalCandidates(recipient, ids),
+      { skipOrganizerProfiles: true },
+    );
+    return visible.flatMap(({ candidate }) => candidate.participant_entry_ids.map(participant_entry_id => ({
+      participant_entry_id,
+      trip_id: candidate.tripId,
+      trip_title: candidate.snapshot.title,
+    })));
+  }
+
   async list(input: CatalogInput) {
     let after = input.after;
     const items: Summary[] = [];

@@ -23,7 +23,7 @@ interface ApplicationFact {
   occurred_at: string;
 }
 
-interface ParticipationConfirmationFact {
+interface ParticipationFact {
   participant_entry_id: string;
   recipient_user_id: string;
   trip_id: string;
@@ -148,7 +148,7 @@ export class TripApplications {
   }
 
   participationConfirmationFacts() {
-    return this.database.transaction(async client => (await client.query<ParticipationConfirmationFact>(
+    return this.database.transaction(async client => (await client.query<ParticipationFact>(
       `SELECT f.participant_entry_id, f.recipient_user_id, p.trip_id, f.occurred_at::text AS occurred_at
        FROM travel.trip_participant_confirmation_facts f
        JOIN travel.trip_participants p ON p.id = f.participant_entry_id
@@ -159,6 +159,21 @@ export class TripApplications {
   async acknowledgeParticipationConfirmationFacts(ids: string[]) {
     await this.database.transaction(async (client) => {
       await client.query('DELETE FROM travel.trip_participant_confirmation_facts WHERE participant_entry_id = ANY ($1::uuid[])', [ids]);
+    });
+  }
+
+  participantRemovalFacts() {
+    return this.database.transaction(async client => (await client.query<ParticipationFact>(
+      `SELECT f.participant_entry_id, p.user_id AS recipient_user_id, p.trip_id, f.occurred_at::text AS occurred_at
+       FROM travel.trip_participant_removal_facts f
+       JOIN travel.trip_participants p ON p.id = f.participant_entry_id
+       ORDER BY f.occurred_at, f.participant_entry_id LIMIT 128`,
+    )).rows);
+  }
+
+  async acknowledgeParticipantRemovalFacts(ids: string[]) {
+    await this.database.transaction(async (client) => {
+      await client.query('DELETE FROM travel.trip_participant_removal_facts WHERE participant_entry_id = ANY ($1::uuid[])', [ids]);
     });
   }
 
@@ -223,7 +238,13 @@ export class TripApplications {
         if (!state.can_manage) {
           throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
         }
-        await client.query('UPDATE travel.trip_participants SET status = \'removed\' WHERE id = $1', [entryId]);
+        await client.query(
+          `WITH removed AS (
+             UPDATE travel.trip_participants SET status = 'removed'
+             WHERE id = $1 AND status = 'confirmed' RETURNING id
+           ) INSERT INTO travel.trip_participant_removal_facts (participant_entry_id)
+           SELECT id FROM removed`, [entryId],
+        );
       }
       else {
         const { rows: [application] } = await client.query<{ status: string; applicant_user_id: string }>(

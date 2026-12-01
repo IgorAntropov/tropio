@@ -17,6 +17,7 @@ export class ApplicationNotificationIntake {
       this.importApplications(),
       this.importParticipationConfirmations(),
       this.importApplicationDeclines(),
+      this.importParticipantRemovals(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') {
@@ -90,5 +91,24 @@ export class ApplicationNotificationIntake {
       );
     });
     await this.applications.acknowledgeApplicationDeclineFacts(facts.map(fact => fact.application_id));
+  }
+
+  private async importParticipantRemovals() {
+    const facts = await this.applications.participantRemovalFacts();
+    if (!facts.length) {
+      return;
+    }
+    await this.database.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO notification.notifications (kind, participant_entry_id, recipient_user_id, trip_id, created_at)
+         SELECT 'trip_participant_removed', participant_entry_id, recipient_user_id, trip_id, date_trunc('milliseconds', occurred_at)
+         FROM jsonb_to_recordset($1::jsonb) AS f
+           (participant_entry_id uuid, recipient_user_id uuid, trip_id uuid, occurred_at timestamptz)
+         ORDER BY occurred_at, participant_entry_id
+         ON CONFLICT (recipient_user_id, participant_entry_id) WHERE kind = 'trip_participant_removed' DO NOTHING`,
+        [JSON.stringify(facts)],
+      );
+    });
+    await this.applications.acknowledgeParticipantRemovalFacts(facts.map(fact => fact.participant_entry_id));
   }
 }

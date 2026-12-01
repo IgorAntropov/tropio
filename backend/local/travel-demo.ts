@@ -124,6 +124,7 @@ interface Journey {
   stops: DemoStop[];
   confirmed?: string[];
   declined?: string[];
+  removed?: string[];
   pending?: string[];
   favorite?: boolean;
   cover?: string;
@@ -370,8 +371,9 @@ async function seedJourneyRelations(
   database: TravelDatabase, catalog: CatalogService, journey: Journey, travelerId: string, owner: (id: string) => TravelEditor,
 ) {
   const history = await database.transaction(async (client) => {
-    const { rows } = await client.query<{ user_id: string; state: 'finished' | 'pending' | 'favorite'; id: string | null }>(
-      `SELECT user_id, 'finished' AS state, id FROM travel.trip_participants WHERE trip_id = $1
+    const { rows } = await client.query<{ user_id: string; state: 'finished' | 'removed' | 'pending' | 'favorite'; id: string | null }>(
+      `SELECT user_id, CASE WHEN status = 'removed' THEN 'removed' ELSE 'finished' END AS state, id
+       FROM travel.trip_participants WHERE trip_id = $1
        UNION ALL SELECT applicant_user_id, CASE WHEN status = 'pending' THEN 'pending' ELSE 'finished' END, id
          FROM travel.trip_applications WHERE trip_id = $1
        UNION ALL SELECT user_id, 'favorite', NULL FROM travel.trip_favorites WHERE trip_id = $1 AND user_id = $2
@@ -381,7 +383,8 @@ async function seedJourneyRelations(
     );
     return rows;
   });
-  const decided = new Set(history.filter(item => item.state === 'finished').map(item => item.user_id));
+  const decided = new Set(history.filter(item => item.state === 'finished' || item.state === 'removed').map(item => item.user_id));
+  const removed = new Set(history.filter(item => item.state === 'removed').map(item => item.user_id));
   const pending = new Map(history.filter(item => item.state === 'pending').map(item => [item.user_id, item.id!]));
   const editor = owner(journey.ownerId);
   const decisions = [
@@ -408,6 +411,17 @@ async function seedJourneyRelations(
   for (const userId of journey.pending ?? []) {
     if (!decided.has(userId) && !pending.has(userId)) {
       await catalog.apply(journey.id, owner(userId), 'request');
+    }
+  }
+  for (const userId of journey.removed ?? []) {
+    if (removed.has(userId)) {
+      continue;
+    }
+    await catalog.apply(journey.id, owner(userId), 'open');
+    const { items } = await catalog.roster(journey.id, editor.userId);
+    const participant = items.find(item => item.user_id === userId && item.status === 'joined');
+    if (participant) {
+      await catalog.decideRoster(journey.id, editor, participant.id, 'remove');
     }
   }
   if (journey.favorite && !history.some(item => item.state === 'favorite')) {

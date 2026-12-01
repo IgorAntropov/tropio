@@ -1300,7 +1300,7 @@ it.each([
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
   const list = `/api/v1/notifications?${kinds}&unread_only=true&limit=20`;
   const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
   const read = await fetch(list, { headers });

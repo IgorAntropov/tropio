@@ -123,6 +123,11 @@ export function useCatalogData() {
   const detailStatus = computed(() => routeIssue.value ?? detail.status.value);
   const routeView = computed(() => !routeIssue.value && detail.value.value?.trip.trip_id === expandedId.value ? detail.value.value : null);
   const expandedTrip = computed(() => routeView.value?.trip ?? null);
+  useRuntimeHook('catalog:participation:refresh', (tripId) => {
+    if (expandedId.value === tripId) {
+      detail.refresh();
+    }
+  });
 
   watch(detail.status, (status) => {
     if (status !== undefined) {
