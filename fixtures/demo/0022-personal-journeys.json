@@ -1,0 +1,21 @@
+{
+  "version": 22,
+  "journeys": [
+    {
+      "id": "311b6e95-b405-4f7a-865e-5a4e81788981",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "Прогулка от Белого озера к Воскресенской горе",
+      "description": "Начнём у Белого озера и поднимемся на Воскресенскую гору. Чтобы попасть в группу, подай заявку.",
+      "startsInDays": 21,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "request",
+      "lifecycle": "planned",
+      "stops": [
+        { "name": "Белое озеро", "lon": 84.974, "lat": 56.5001 },
+        { "name": "Воскресенская гора", "lon": 84.9618, "lat": 56.4933 }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { GeoModule } from './geo/geo.module.js';
 import { HealthController } from './health/health.controller.js';
 import type { IdentityOptions } from './identity/identity.config.js';
 import { IdentityModule } from './identity/identity.module.js';
+import { configuredApplicationEmailSender } from './mail/application-request-mail.js';
 import { NotificationModule } from './notification/notification.module.js';
 import type { NotificationOptions } from './notification/notification.module.js';
 import { ProfileModule } from './profile/profile.module.js';
@@ -31,6 +32,7 @@ export class AppModule {
         subject: process.env.TROPIO_WEB_PUSH_SUBJECT,
       },
       pushSender: notification.pushSender,
+      emailSender: notification.emailSender ?? configuredApplicationEmailSender(identity.browserOrigin),
     });
     return {
       module: AppModule,

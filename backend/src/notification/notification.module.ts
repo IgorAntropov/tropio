@@ -1,5 +1,10 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import type { ApplicationEmailSender } from '../mail/application-request-mail.js';
+import {
+  APPLICATION_EMAIL_SENDER,
+  ApplicationEmails,
+} from './application-emails.js';
 import {
   NOTIFICATION_DATABASE_URL,
   NotificationDatabase,
@@ -26,6 +31,7 @@ export interface NotificationOptions {
   worker?: boolean;
   push?: Partial<WebPushConfiguration>;
   pushSender?: PushSender;
+  emailSender?: ApplicationEmailSender;
 }
 
 @Module({})
@@ -40,6 +46,8 @@ export class NotificationModule {
         { provide: REMINDER_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && options.worker !== false },
         { provide: WEB_PUSH_CONFIGURATION, useValue: pushConfiguration(options.push) },
         { provide: WEB_PUSH_SENDER, useValue: options.pushSender },
+        { provide: APPLICATION_EMAIL_SENDER, useValue: options.emailSender },
+        ApplicationEmails,
         NotificationDatabase,
         NotificationPush,
         Notifications,

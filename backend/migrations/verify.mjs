@@ -73,7 +73,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => basename(entry) !== '0002_web_push.sql',
+      filter: entry => !['0002_web_push.sql', '0003_application_emails.sql'].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -82,7 +82,9 @@ INSERT INTO notification.notifications (recipient_user_id, trip_id, participant_
 VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-02 UTC', 24, '2027-01-01 UTC');
 UPDATE notification.notifications SET read_at = '2027-01-01 12:00 UTC';
 `);
-    applyMigrations({ database });
+    const webPush = '0002_web_push.sql';
+    cpSync(join(migrationDirectory, 'notification', webPush), join(prior, 'notification', webPush));
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_notification_runtime;
 DO $fixture$
@@ -95,8 +97,60 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount);
+    checkHistory(sql, migrationCount - 1);
     log('Обновление Notifications 0001 → 0002 сохраняет историю и начинает с пустой очередью Web Push.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-application-email-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => !['0003_application_emails.sql', '0021_trip_application_email_facts.sql'].includes(basename(entry)),
+    });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+WITH trip AS (
+    INSERT INTO travel.trips (owner_user_id, created_by_user_id, title)
+    VALUES (gen_random_uuid(), gen_random_uuid(), 'Application email upgrade') RETURNING id
+)
+INSERT INTO travel.trip_applications (trip_id, applicant_user_id)
+SELECT id, gen_random_uuid() FROM trip;
+RESET ROLE;
+SET LOCAL ROLE tropio_notification_runtime;
+INSERT INTO notification.notifications (recipient_user_id, trip_id, participant_entry_id, meeting_at, lead_hours, created_at)
+VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-02 UTC', 24, '2027-01-01 UTC');
+`);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM travel.trip_applications WHERE status = 'pending') <> 1
+       OR EXISTS (SELECT FROM travel.trip_application_email_facts) THEN
+        RAISE EXCEPTION 'The email upgrade must preserve applications without replaying older applications';
+    END IF;
+END;
+$fixture$;
+RESET ROLE;
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM notification.notifications) <> 1
+       OR EXISTS (SELECT FROM notification.application_email_preferences)
+       OR EXISTS (SELECT FROM notification.application_email_deliveries) THEN
+        RAISE EXCEPTION 'The email upgrade must preserve reminders and start with empty preferences and deliveries';
+    END IF;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount);
+    log('Обновление Travel 0020 → 0021 и Notifications 0002 → 0003 сохраняет заявки и уведомления. Очередь email пуста.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

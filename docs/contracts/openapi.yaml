@@ -1464,6 +1464,44 @@ paths:
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/email/preferences:
+    get:
+      operationId: getApplicationEmailPreferences
+      tags: [Notifications]
+      summary: Получить настройки писем о заявках текущего аккаунта
+      responses:
+        '200':
+          description: Доступность канала и настройка писем о новых заявках. По умолчанию письма отключены.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApplicationEmailPreferences'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: updateApplicationEmailPreferences
+      tags: [Notifications]
+      summary: Включить или отключить письма о новых заявках
+      description: Настройка действует для аккаунта. При недоступном канале отключение доступно, включение возвращает 503.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateApplicationEmailPreferences'}
+      responses:
+        '200':
+          description: Сохранённая настройка.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApplicationEmailPreferences'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /notifications/push:
     get:
       operationId: getNotificationPushConfiguration
@@ -4881,6 +4919,19 @@ components:
       properties:
         at: {type: string, format: date-time, description: Однозначный момент сбора в UTC.}
         timezone: {type: string, minLength: 1, maxLength: 100, description: Идентификатор часового пояса IANA места сбора.}
+    ApplicationEmailPreferences:
+      type: object
+      additionalProperties: false
+      required: [available, application_requests]
+      properties:
+        available: {type: boolean}
+        application_requests: {type: boolean}
+    UpdateApplicationEmailPreferences:
+      type: object
+      additionalProperties: false
+      required: [application_requests]
+      properties:
+        application_requests: {type: boolean}
     NotificationPushConfiguration:
       type: object
       additionalProperties: false

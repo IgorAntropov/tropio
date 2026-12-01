@@ -73,6 +73,8 @@ const editorOperations = [
   'listNotifications',
   'readNotification',
   'readAllNotifications',
+  'getApplicationEmailPreferences',
+  'updateApplicationEmailPreferences',
   'getNotificationPushConfiguration',
   'getNotificationPushSubscription',
   'enableNotificationPushSubscription',

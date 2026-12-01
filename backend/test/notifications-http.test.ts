@@ -6,6 +6,7 @@ import {
 } from 'node:crypto';
 import {
   afterAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -13,17 +14,22 @@ import {
 } from 'vitest';
 import webPush from 'web-push';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
+import { IdentityService } from '../src/identity/identity.service.js';
+import type { ApplicationEmailSender } from '../src/mail/application-request-mail.js';
+import { ApplicationEmails } from '../src/notification/application-emails.js';
 import { NotificationDatabase } from '../src/notification/notification-database.js';
 import { NotificationPush } from '../src/notification/notification-push.js';
 import { Notifications } from '../src/notification/notifications.js';
 import { ReminderWorker } from '../src/notification/reminder-worker.js';
 import type { PushSender } from '../src/notification/web-push.js';
+import { TripApplications } from '../src/travel/trip-applications.js';
 import {
   actor,
   approve,
   configureNotificationFixture,
   createPoi,
   draftBody,
+  identityPool,
   json,
   owner,
   positions,
@@ -43,15 +49,18 @@ afterAll(() => workerBootstrap.mockRestore());
 
 const vapid = webPush.generateVAPIDKeys();
 const pushSender = vi.fn<PushSender>(async () => ({ statusCode: 201 }));
+const emailSender = vi.fn<ApplicationEmailSender>(async () => 'accepted');
 configureNotificationFixture({
   push: {
     ...vapid,
     subject: 'mailto:push@example.test',
   },
   pushSender,
+  emailSender,
 });
 
 const notificationsPath = '/notifications';
+const emailPreferencesPath = notificationsPath + '/email/preferences';
 const hour = 60 * 60 * 1000;
 const minute = 60 * 1000;
 
@@ -105,8 +114,12 @@ async function publish(draft: Trip, route: Route) {
     }],
   }), 202);
   const operation = `/trips/${draft.trip_id}/publication-operations/${publication.operation_id}`;
-  await expect.poll(async () => (await json<Publication>(await send('GET', operation, owner), 200)).status,
-    { timeout: 10_000, interval: 40 }).toBe('succeeded');
+  let published: Publication | undefined;
+  await expect.poll(async () => {
+    published = await json<Publication>(await send('GET', operation, owner), 200);
+    return published.status;
+  }, { timeout: 10_000, interval: 40 }).toBe('succeeded');
+  return published!;
 }
 
 async function prepare(at: Date, title: string, admissionMode: 'open' | 'request' = 'open', linkedPoi?: string) {
@@ -133,12 +146,13 @@ async function prepare(at: Date, title: string, admissionMode: 'open' | 'request
     ...body,
     points: [{ ...body.points[0], ...(linkedPoi ? { poi_id: linkedPoi } : {}), schedule: schedule(at) }, body.points[1]],
   }), 200);
-  await publish(draft, route);
+  const publication = await publish(draft, route);
   return {
     draft,
     path,
     routeUrl,
     route,
+    publication,
   };
 }
 
@@ -151,6 +165,181 @@ function roster(path: string) {
   return send('GET', path + '/roster', owner)
     .then(response => json<{ items: { id: string; user_id: string; status: string }[] }>(response, 200));
 }
+
+function emailPreference(application_requests: boolean, organizer: Actor = owner) {
+  return send('PUT', emailPreferencesPath, organizer, { application_requests })
+    .then(response => json(response, 200));
+}
+
+describe('Trip application email preferences', () => {
+  it('requires explicit account consent and protects changes with Origin and CSRF', async () => {
+    const organizer = await actor();
+    expect(await json(await send('GET', emailPreferencesPath), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await json(await send('GET', emailPreferencesPath, organizer), 200)).toEqual({ available: true, application_requests: false });
+    const options = { application_requests: true };
+    expect(await json(await send('PUT', emailPreferencesPath, organizer, options, { csrf: 'invalid' }), 403)).toMatchObject({ code: 'CSRF_REJECTED' });
+    expect(await json(await send('PUT', emailPreferencesPath, organizer, options, { origin: 'https://other.example.test' }), 403)).toMatchObject({ code: 'CSRF_REJECTED' });
+    expect(await json(await send('PUT', emailPreferencesPath, organizer, { application_requests: 'true' }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await send('PUT', emailPreferencesPath, organizer, {}), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await send('PUT', emailPreferencesPath, organizer, { ...options, user_id: visitor.id }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await emailPreference(true, organizer)).toEqual({ available: true, application_requests: true });
+    expect(await emailPreference(true, organizer)).toEqual({ available: true, application_requests: true });
+    expect(await json(await send('GET', emailPreferencesPath, visitor), 200)).toEqual({ available: true, application_requests: false });
+    expect(await emailPreference(false, organizer)).toEqual({ available: true, application_requests: false });
+  }, 20_000);
+
+  it('lets an authenticated account without a verified address only turn email off', async () => {
+    const organizer = await actor();
+    expect(await emailPreference(true, organizer)).toEqual({ available: true, application_requests: true });
+    const address = vi.spyOn(server.app.get(IdentityService), 'applicationEmailAddress').mockResolvedValue(null);
+    try {
+      expect(await json(await send('GET', emailPreferencesPath, organizer), 200)).toEqual({ available: false, application_requests: true });
+      expect(await json(await send('PUT', emailPreferencesPath, organizer, { application_requests: true }), 503)).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(await emailPreference(false, organizer)).toEqual({ available: false, application_requests: false });
+    }
+    finally {
+      address.mockRestore();
+    }
+  }, 20_000);
+});
+
+describe('Trip application email delivery', () => {
+  const deliver = (delay = 10) => server.app.get(ApplicationEmails).run(new Date(Date.now() + delay));
+  beforeEach(async () => {
+    emailSender.mockReset().mockResolvedValue('accepted');
+    await emailPreference(false);
+  });
+
+  it('sends one email for a new application through parallel workers and command replay', async () => {
+    const request = await prepare(meetingIn(72), 'Заявка на пеший поход', 'request');
+    const walk = await prepare(meetingIn(72), 'Свободное вступление');
+    await join(request.path, visitor, 'pending');
+    await emailPreference(true);
+    await emailPreference(true);
+    const traveler = await actor();
+    const { invitation_id } = await json<{ invitation_id: string }>(await send('POST', request.path + '/invitation', owner, {}), 200);
+    const accept = async () => expect(await json(
+      await send('POST', `/trip-invitations/${invitation_id}/participation`, traveler, { admission_mode: 'request' }), 200,
+    )).toEqual({ status: 'pending' });
+    await Promise.all([accept(), accept()]);
+    await join(walk.path, traveler);
+    const { rows: [organizer] } = await identityPool.query<{ email_normalized: string }>(
+      'SELECT email_normalized FROM identity.users WHERE id = $1', [owner.id],
+    );
+
+    await Promise.all([deliver(), deliver()]);
+    await deliver();
+    expect(emailSender.mock.calls).toEqual([[{ email: organizer!.email_normalized, tripId: request.draft.trip_id }]]);
+    await emailPreference(false);
+  }, 20_000);
+
+  it('imports opted-in requests without claiming delivery when the sender is unavailable', async () => {
+    const request = await prepare(meetingIn(72), 'Заявка на поход по тропе', 'request');
+    const applications = server.app.get(TripApplications);
+    const database = server.app.get(NotificationDatabase);
+    const unconfigured = new ApplicationEmails(database, server.app.get(IdentityService), applications);
+    await emailPreference(false);
+    await join(request.path, visitor, 'pending');
+    await emailPreference(true);
+    await join(request.path, await actor(), 'pending');
+
+    await unconfigured.run();
+
+    expect(await unconfigured.preferences(owner.id)).toEqual({ available: false, application_requests: true });
+    expect((await applications.applicationEmailFacts()).filter(fact => fact.trip_id === request.draft.trip_id)).toEqual([]);
+    const { rows } = await database.transaction(client => client.query(
+      `SELECT status, attempts FROM notification.application_email_deliveries
+       WHERE trip_id = $1`, [request.draft.trip_id],
+    ));
+    expect(rows).toEqual([{ status: 'pending', attempts: 0 }]);
+    expect(emailSender).not.toHaveBeenCalled();
+    await deliver();
+    expect(emailSender).toHaveBeenCalledTimes(1);
+    await emailPreference(false);
+  }, 20_000);
+
+  it('cancels retries when the category is disabled, including after re-enabling', async () => {
+    const request = await prepare(meetingIn(72), 'Заявка на лесной маршрут', 'request');
+    await emailPreference(true);
+    await join(request.path, visitor, 'pending');
+    let releaseProvider!: () => void;
+    const outcome = new Promise<'retry'>((resolve) => {
+      releaseProvider = () => resolve('retry');
+    });
+    emailSender.mockImplementationOnce(() => outcome);
+    const running = deliver();
+    let disable: ReturnType<typeof emailPreference> | undefined;
+    try {
+      await expect.poll(() => emailSender.mock.calls.length).toBe(1);
+      disable = emailPreference(false);
+      await expect.poll(() => server.app.get(NotificationDatabase).transaction(async client => (await client.query(
+        `SELECT DISTINCT waiting.pid FROM pg_locks waiting
+         JOIN pg_locks holding ON holding.pid = ANY(pg_blocking_pids(waiting.pid))
+         WHERE NOT waiting.granted AND holding.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND holding.relation = 'notification.application_email_preferences'::regclass AND holding.mode = 'RowShareLock'`,
+      )).rowCount)).toBe(1);
+    }
+    finally {
+      releaseProvider();
+      await Promise.allSettled([running, disable]);
+    }
+    await running;
+    expect(await disable).toEqual({ available: true, application_requests: false });
+    expect(emailSender).toHaveBeenCalledTimes(1);
+    emailSender.mockClear();
+    await join(request.path, await actor(), 'pending');
+    await emailPreference(true);
+    await deliver(minute);
+    expect(emailSender).not.toHaveBeenCalled();
+
+    await join(request.path, await actor(), 'pending');
+    await deliver();
+    expect(emailSender).toHaveBeenCalledTimes(1);
+    await emailPreference(false);
+  }, 20_000);
+
+  it('retries known temporary errors and records uncertain submissions without retrying', async () => {
+    const request = await prepare(meetingIn(72), 'Заявка на маршрут вдоль реки', 'request');
+    await emailPreference(true);
+    await join(request.path, visitor, 'pending');
+    emailSender.mockResolvedValueOnce('retry').mockResolvedValueOnce('unknown');
+    await deliver();
+    await deliver();
+    expect(emailSender).toHaveBeenCalledTimes(1);
+    await deliver(minute);
+    expect(emailSender).toHaveBeenCalledTimes(2);
+    await deliver(hour);
+    expect(emailSender).toHaveBeenCalledTimes(2);
+    const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query(
+      `SELECT status, attempts FROM notification.application_email_deliveries
+       WHERE trip_id = $1`, [request.draft.trip_id],
+    ));
+    expect(rows).toEqual([{ status: 'unknown', attempts: 2 }]);
+    await emailPreference(false);
+  }, 20_000);
+
+  it('skips decided applications and trips withdrawn from publication before another attempt', async () => {
+    const request = await prepare(meetingIn(72), 'Заявка на маршрут вдоль озера', 'request');
+    await emailPreference(true);
+    await join(request.path, visitor, 'pending');
+    const { items } = await roster(request.path);
+    expect((await send('PUT', request.path + '/roster/' + items[0]!.id, owner, { action: 'decline' })).status).toBe(204);
+    await deliver();
+    expect(emailSender).not.toHaveBeenCalled();
+    await join(request.path, visitor, 'pending');
+    emailSender.mockResolvedValueOnce('retry');
+    await deliver();
+    expect(emailSender).toHaveBeenCalledTimes(1);
+    const current = await json<Trip>(await send('GET', request.path + '/draft', owner), 200);
+    await json(await send('POST', request.path + '/unpublish', owner, {
+      trip_revision_id: current.trip_revision_id,
+      publication_id: request.publication.publication_id,
+    }), 200);
+    await deliver(minute);
+    expect(emailSender).toHaveBeenCalledTimes(1);
+    await emailPreference(false);
+  }, 20_000);
+});
 
 describe('Trip gathering notifications', () => {
   it('binds consent to the current session and secures subscription commands', async () => {

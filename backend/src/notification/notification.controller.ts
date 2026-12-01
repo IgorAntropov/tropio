@@ -13,6 +13,7 @@ import {
   Req,
 } from '@nestjs/common';
 import type { NodeRequest } from '@nestjs/platform-node';
+import { BffProblem } from '../http/bff-problem.js';
 import { uuid } from '../identity/identity-input.js';
 import {
   mutationSession,
@@ -22,6 +23,7 @@ import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
 import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
+import { ApplicationEmails } from './application-emails.js';
 import { notificationPageInput } from './notification-input.js';
 import { NotificationPush } from './notification-push.js';
 import { Notifications } from './notifications.js';
@@ -34,6 +36,7 @@ export class NotificationController {
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(Notifications) private readonly notifications: Notifications,
     @Inject(NotificationPush) private readonly push: NotificationPush,
+    @Inject(ApplicationEmails) private readonly email: ApplicationEmails,
   ) {}
 
   @Get()
@@ -45,6 +48,30 @@ export class NotificationController {
     const list = await this.notifications.list(viewer_id, notificationPageInput(query));
     await this.identity.authenticate(token);
     return { viewer_id, ...list };
+  }
+
+  @Get('email/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async emailPreferences(@Req() request: NodeRequest) {
+    const token = requireSession(request);
+    const userId = await this.identity.authenticate(token);
+    const preferences = await this.email.preferences(userId);
+    await this.identity.authenticate(token);
+    return preferences;
+  }
+
+  @Put('email/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async updateEmailPreferences(@Req() request: NodeRequest, @Body() body: unknown) {
+    const token = mutationSession(request, this.settings.browserOrigin);
+    const userId = await this.identity.authenticate(token);
+    const { application_requests } = fields(body, ['application_requests']);
+    if (typeof application_requests !== 'boolean') {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return this.email.updatePreferences(userId, application_requests, () => this.identity.authenticate(token));
   }
 
   @Get('push')

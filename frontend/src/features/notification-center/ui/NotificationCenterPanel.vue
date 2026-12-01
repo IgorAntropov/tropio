@@ -13,9 +13,10 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { useNotificationCenter } from '../model/notification-center';
+import ApplicationEmailSetting from './ApplicationEmailSetting.vue';
 import MeetingPushSetting from './MeetingPushSetting.vue';
 
-defineProps<{ backTo?: string }>();
+defineProps<{ backTo?: string; emailTarget?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const {
@@ -64,6 +65,7 @@ async function open(item: NotificationItem) {
       </UiButton>
     </header>
     <MeetingPushSetting />
+    <ApplicationEmailSetting :anchor="!!backTo" :linked="emailTarget" />
     <div class="notifications-controls">
       <UiSegmented
         v-model="filter"

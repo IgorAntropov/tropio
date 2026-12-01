@@ -83,6 +83,16 @@ BEGIN
     THEN
         RAISE EXCEPTION 'Unexpected notification runtime grants';
     END IF;
+
+    IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'INSERT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'DELETE')
+        OR NOT has_column_privilege('tropio_notification_runtime', 'notification.application_email_preferences', 'enabled_at', 'UPDATE')
+        OR NOT has_column_privilege('tropio_notification_runtime', 'notification.application_email_deliveries', 'status', 'UPDATE')
+        OR has_column_privilege('tropio_notification_runtime', 'notification.application_email_deliveries', 'recipient_user_id', 'UPDATE')
+    THEN
+        RAISE EXCEPTION 'Unexpected application email runtime grants';
+    END IF;
 END;
 $contract$;
 

@@ -379,6 +379,16 @@ export class IdentityService {
     return this.database.transaction(async client => (await loadSession(client, token)).id);
   }
 
+  async applicationEmailAddress(userId: string): Promise<string | null> {
+    return this.database.transaction(async (client) => {
+      const { rows: [user] } = await client.query<{ email_normalized: string | null }>(
+        `SELECT email_normalized FROM identity.users
+         WHERE id = $1 AND status = 'active' AND email_verified_at IS NOT NULL`, [userId],
+      );
+      return user?.email_normalized ?? null;
+    });
+  }
+
   async authenticatePushSession(token: string): Promise<{ userId: string; sessionId: string }> {
     return this.database.transaction(async (client) => {
       const session = await loadSession(client, token);

@@ -2,7 +2,16 @@
 import { NotificationCenterPanel } from '@fsd/features/notification-center';
 
 const router = useRouter();
+const route = useRoute();
+const page = useTemplateRef<HTMLElement>('page');
 const backTo = ref('/feed');
+const emailTarget = computed(() => route.hash === '#email');
+
+watch([emailTarget, page], ([targeted, element]) => {
+  if (targeted) {
+    element?.querySelector<HTMLElement>('#email')?.focus();
+  }
+}, { flush: 'post' });
 
 onMounted(() => {
   const previous = router.options.history.state.back;
@@ -16,8 +25,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="workspace-frame notifications-page">
-    <NotificationCenterPanel :back-to="backTo" />
+  <main ref="page" class="workspace-frame notifications-page">
+    <NotificationCenterPanel :back-to="backTo" :email-target="emailTarget" />
   </main>
 </template>
 

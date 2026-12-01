@@ -86,6 +86,8 @@ export {
   identityErrorMessage,
   IdentityResponseError,
 } from './identity';
+export { applicationEmailApi } from './application-email';
+export type { ApplicationEmailPreferences } from './application-email';
 export { notificationsApi } from './notifications';
 export { meetingPushApi } from './meeting-push';
 export type {

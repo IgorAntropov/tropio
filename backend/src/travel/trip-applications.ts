@@ -16,6 +16,13 @@ interface RosterEntry {
   status: 'pending' | 'joined';
 }
 
+interface ApplicationEmailFact {
+  application_id: string;
+  recipient_user_id: string;
+  trip_id: string;
+  occurred_at: string;
+}
+
 export const participantCountSql = `CROSS JOIN LATERAL (
   SELECT count(*)::int AS confirmed_participants FROM travel.trip_participants p
   WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> t.owner_user_id
@@ -42,9 +49,12 @@ async function requestParticipation(client: PoolClient, tripId: string, userId: 
   const { rowCount } = await client.query(
     `WITH submitted AS (
        INSERT INTO travel.trip_applications (trip_id, applicant_user_id)
-       SELECT id, $2 FROM (${openTripForEnrollmentSql}) open_trip RETURNING id
-     ) INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
-       SELECT $1, $2, 'trip.application.submit', id FROM submitted`,
+       SELECT id, $2 FROM (${openTripForEnrollmentSql}) open_trip RETURNING id, trip_id
+     ), audited AS (
+       INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+       SELECT $1, $2, 'trip.application.submit', id FROM submitted
+     ) INSERT INTO travel.trip_application_email_facts (application_id, recipient_user_id)
+       SELECT a.id, t.owner_user_id FROM submitted a JOIN travel.trips t ON t.id = a.trip_id`,
     [tripId, userId],
   );
   return Boolean(rowCount);
@@ -87,6 +97,35 @@ async function ownedRosterState(client: PoolClient, tripId: string, owner: strin
 @Injectable()
 export class TripApplications {
   constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+
+  applicationEmailFacts() {
+    return this.database.transaction(async client => (await client.query<ApplicationEmailFact>(
+      `SELECT f.application_id, f.recipient_user_id, a.trip_id, f.occurred_at::text AS occurred_at
+       FROM travel.trip_application_email_facts f
+       JOIN travel.trip_applications a ON a.id = f.application_id
+       ORDER BY f.occurred_at, f.application_id LIMIT 128`,
+    )).rows);
+  }
+
+  async acknowledgeApplicationEmailFacts(ids: string[]) {
+    await this.database.transaction(async (client) => {
+      await client.query('DELETE FROM travel.trip_application_email_facts WHERE application_id = ANY ($1::uuid[])', [ids]);
+    });
+  }
+
+  canSendApplicationEmail(applicationId: string, tripId: string, recipientId: string) {
+    return this.database.transaction(async (client) => {
+      const { rowCount } = await client.query(
+        `SELECT 1 FROM travel.trip_applications a
+         JOIN travel.trips t ON t.id = a.trip_id
+         JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
+         WHERE a.id = $1 AND t.id = $2 AND t.owner_user_id = $3 AND a.status = 'pending'
+           AND t.visibility = 'public' AND t.archived_at IS NULL AND ${enrollmentOpenSql}`,
+        [applicationId, tripId, recipientId],
+      );
+      return rowCount === 1;
+    });
+  }
 
   roster(userId: string, tripId: string) {
     return this.database.transaction(async (client) => {

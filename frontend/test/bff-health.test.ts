@@ -31,6 +31,7 @@ const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
+const applicationEmailPath = '/api/v1/notifications/email/preferences';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
 const catalogTripPath = `/api/v1/catalog/trips/${routeId}`;
@@ -139,7 +140,11 @@ const upstream = createServer(async (request, response) => {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
-    if (request.method === 'PATCH' || request.method === 'PUT' || request.method === 'DELETE') {
+    if (request.url === applicationEmailPath) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ available: true, application_requests: request.method === 'PUT' }));
+    }
+    else if (request.method === 'PATCH' || request.method === 'PUT' || request.method === 'DELETE') {
       response.writeHead(204).end();
     }
     else if (request.url === pushConfigPath || request.url === pushSubscriptionPath) {
@@ -1355,6 +1360,43 @@ it('proxies device push configuration, subscription, and unsubscribe with privat
   }
   expect((await fetch(`${pushConfigPath}/subscriptions`)).status).toBe(404);
   expect((await fetch(pushSubscriptionPath, { method: 'POST' })).status).toBe(404);
+});
+
+it('proxies application email preferences as private and forwards session and write credentials', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  const read = await fetch(applicationEmailPath, { headers });
+  expect(read.status).toBe(200);
+  expect(read.headers.get('cache-control')).toContain('private, no-store');
+  expect(read.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(read.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+  expect(await read.json()).toEqual({ available: true, application_requests: false });
+  expect(forwardedRouteView).toBe(applicationEmailPath);
+  expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+  expect(forwarded.origin).toBeUndefined();
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+
+  const body = '{"application_requests":true}';
+  const write = await fetch(applicationEmailPath, {
+    method: 'PUT',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body,
+  });
+  expect(write.status).toBe(200);
+  expect(write.headers.get('cache-control')).toContain('private, no-store');
+  expect(await write.json()).toEqual({ available: true, application_requests: true });
+  expect(forwardedBody).toBe(body);
+  expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=workspace-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+  expect((await fetch(applicationEmailPath, { method: 'PATCH' })).status).toBe(404);
+  expect((await fetch('/api/v1/notifications/email')).status).toBe(404);
+});
+
+it.each(['/notifications#email', `/trips/${routeId}#requests`])('keeps the emailed destination %s when already signed in', async (destination) => {
+  const response = await fetch('/login?' + new URLSearchParams({ returnTo: destination }), {
+    headers: { cookie: 'tropio_session=workspace-active' },
+    redirect: 'manual',
+  });
+  expect(response.status).toBe(302);
+  expect(response.headers.get('location')).toBe(destination);
 });
 
 it('proxies invitation management and acceptance with session, origin and CSRF while keeping adjacent routes closed', async () => {
