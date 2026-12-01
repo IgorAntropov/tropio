@@ -22,6 +22,13 @@ import {
   pruneOutbox,
   relayNext,
 } from './relay.mjs';
+import { createSocialCompletionStore } from './social-completion-store.mjs';
+import {
+  completionConsumerGroup,
+  runSocialCompletionConsumer,
+  SocialCompletionConsumerBlocked,
+} from './social-completion-worker.mjs';
+import { createTravelCompletionSnapshot } from './travel-completion-snapshot.mjs';
 
 const groupId = 'tropio.analytics.ingestion';
 const stop = new globalThis.AbortController();
@@ -38,6 +45,15 @@ async function repeat(name, operation, interval) {
       }
     }
     catch (failure) {
+      if (failure instanceof SocialCompletionConsumerBlocked) {
+        error('Social completion stream blocked', {
+          worker: name,
+          partition: failure.partition,
+          offset: failure.offset,
+          reason: failure.reason,
+        });
+        return;
+      }
       warn('Event worker will retry', { worker: name, reason: failure.code || failure.name });
       delay = Math.max(1000, interval);
     }
@@ -135,7 +151,40 @@ async function run(owner) {
   }
 }
 
+async function runSocialCompletions() {
+  const travelUrl = required('TROPIO_TRAVEL_DATABASE_URL');
+  const socialUrl = required('TROPIO_SOCIAL_DATABASE_URL');
+  const kafka = new kafkaJs.Kafka(await kafkaConfig('social'));
+  const travel = new pg.Pool({ connectionString: travelUrl, connectionTimeoutMillis: 5000, application_name: 'events-completion-snapshot' });
+  const social = new pg.Pool({ connectionString: socialUrl, connectionTimeoutMillis: 5000, application_name: 'events-social-completions' });
+  for (const pool of [travel, social]) {
+    pool.on('error', failure => warn('Completion worker idle database connection failed', { reason: failure.code }));
+  }
+  try {
+    const source = createTravelCompletionSnapshot(travel);
+    const store = createSocialCompletionStore(social);
+    await repeat('social-completions', () => runSocialCompletionConsumer({
+      consumer: kafka.consumer({
+        groupId: completionConsumerGroup,
+        allowAutoTopicCreation: false,
+        retry: { restartOnFailure: async () => false },
+      }),
+      admin: kafka.admin(),
+      pool: social,
+      source,
+      store,
+      signal: stop.signal,
+    }), 2500);
+  }
+  finally {
+    await Promise.all([travel.end(), social.end()]);
+  }
+}
+
 const jobs = ['travel', 'geo', 'analytics'].map(run);
+if (process.env.TROPIO_SOCIAL_COMPLETION_CONSUMER_ENABLED === 'true') {
+  jobs.push(runSocialCompletions());
+}
 try {
   await Promise.all(jobs);
 }

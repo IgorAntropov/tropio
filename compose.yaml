@@ -28,7 +28,7 @@ services:
       test:
         - CMD-SHELL
         - >-
-          test -f /tmp/tropio-kafka-ready &&
+          test -f /tmp/tropio-kafka-completion-acls-ready &&
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092
           --command-config /etc/tropio/kafka/admin.properties
           --describe --topic tropio.travel.completions >/dev/null

@@ -190,7 +190,8 @@ else if (command === 'events') {
   if (!localEventConfiguration(database)) {
     throw new Error('Для локального запуска обработчиков укажи PostgreSQL и Kafka этого Compose-проекта');
   }
-  process.exitCode = await withDatabaseRoles(database, ['travel', 'geo'], false, env =>
+  const owners = process.env.TROPIO_SOCIAL_COMPLETION_CONSUMER_ENABLED === 'true' ? ['travel', 'geo', 'social'] : ['travel', 'geo'];
+  process.exitCode = await withDatabaseRoles(database, owners, false, env =>
     runWithEventWorkers(database, env, workerEnv => runPnpm(['--filter', '@tropio/backend', 'events:start'], workerEnv)));
 }
 else if (Object.hasOwn(testCommands, command)) {

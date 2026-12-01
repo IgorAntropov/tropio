@@ -18,10 +18,15 @@ import {
 import { fileURLToPath } from 'node:url';
 
 const directory = resolve(fileURLToPath(new URL('../../', import.meta.url)), process.env.TROPIO_KAFKA_TLS_DIR || '.local/kafka');
-const principals = ['kafka', 'travel', 'geo', 'analytics'];
-const files = ['ca.crt', 'broker.pem', ...principals.slice(1).flatMap(name => [name + '.key', name + '.crt'])];
+const principalFiles = name => [name + '.key', name + '.crt'];
+const basePrincipals = ['travel', 'geo', 'analytics'];
+const principals = ['kafka', ...basePrincipals, 'social'];
+const baseFiles = ['ca.crt', 'broker.pem', ...basePrincipals.flatMap(principalFiles)];
+const requiredFiles = process.env.TROPIO_SOCIAL_COMPLETION_CONSUMER_ENABLED === 'true'
+  ? [...baseFiles, ...principalFiles('social')]
+  : baseFiles;
 
-async function ready() {
+async function ready(files) {
   try {
     await Promise.all(files.map(file => access(join(directory, file))));
     return true;
@@ -35,8 +40,11 @@ async function ready() {
 }
 
 async function prepare() {
-  if (await ready()) {
+  if (await ready(requiredFiles)) {
     return;
+  }
+  if (await ready(baseFiles)) {
+    throw new Error('В текущем комплекте Kafka отсутствует сертификат Social. Для локального запуска укажи новый TROPIO_KAFKA_TLS_DIR');
   }
   await mkdir(dirname(directory), { recursive: true });
   const staging = await mkdtemp(directory + '-');
@@ -67,7 +75,7 @@ async function prepare() {
       await rename(staging, directory);
     }
     catch (error) {
-      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code) || !(await ready())) {
+      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code) || !(await ready(requiredFiles))) {
         throw error;
       }
     }

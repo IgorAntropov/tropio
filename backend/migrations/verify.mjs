@@ -51,6 +51,7 @@ const completionReadMigrations = {
   social: '0010_completion_feed_entries.sql',
 };
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
+const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -59,6 +60,7 @@ const decisionMigrations = [
   tripCompletionEventsMigration,
   ...Object.values(completionReadMigrations),
   completionRevocationMigration,
+  completionProjectionMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -677,6 +679,11 @@ INSERT INTO travel.completion_outbox_events
     (event_id, aggregate_id, aggregate_version, event_type, correlation_id, occurred_at, envelope)
 VALUES (gen_random_uuid(), '00000000-0000-4000-8000-000000000026', 1, 'trip.completion.confirmed',
         gen_random_uuid(), '2027-01-03 02:03:04.123 UTC', decode('001122', 'hex'));
+RESET ROLE;
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.completion_feed_entries (id, participant_id, completed, published_at, source_ids)
+VALUES ('00000000-0000-4000-8000-000000000038', '00000000-0000-4000-8000-000000000034', 1,
+        '2027-01-03 02:03:04.123456 UTC', ARRAY['00000000-0000-4000-8000-000000000035'::uuid]);
 `);
     applyMigrations({ database });
     sql(`
@@ -715,11 +722,27 @@ BEGIN
     VALUES (gen_random_uuid(), completion, 2, 'trip.completion.revoked', gen_random_uuid(), now(), decode('00', 'hex'));
 END;
 $fixture$;
+RESET ROLE;
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM social.completion_feed_entries WHERE id = '00000000-0000-4000-8000-000000000038'
+            AND published_at = '2027-01-03 02:03:04.123456 UTC' AND completed = 1
+    ) OR EXISTS (SELECT FROM social.trip_completion_facts)
+      OR EXISTS (SELECT FROM social.trip_completion_progress)
+      OR EXISTS (SELECT FROM social.trip_completion_inbox)
+      OR EXISTS (SELECT FROM social.trip_completion_conflicts) THEN
+        RAISE EXCEPTION 'Social projection migration changed feed anchors or seeded facts';
+    END IF;
+END;
+$fixture$;
 `);
     checkHistory(sql, migrationCount);
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Обновление Travel 0027 → 0028 сохраняет факт и исходные байты, допускает только согласованные версии событий.');
+    log('Обновление Social 0010 → 0011 сохраняет UUID и время карточки и начинает с пустой проекции.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

@@ -156,6 +156,21 @@ BEGIN
         RAISE EXCEPTION 'Unexpected completion read-model runtime grants';
     END IF;
 
+    IF NOT has_table_privilege('tropio_social_runtime', 'social.trip_completion_facts', 'SELECT')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.trip_completion_facts', 'INSERT')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_completion_facts', 'fact_version', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.trip_completion_facts', 'participant_id', 'UPDATE')
+        OR has_table_privilege('tropio_social_runtime', 'social.trip_completion_facts', 'DELETE,TRUNCATE')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_completion_progress', 'organizing_count', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.trip_completion_progress', 'user_id', 'UPDATE')
+        OR has_table_privilege('tropio_social_runtime', 'social.trip_completion_inbox', 'UPDATE,DELETE,TRUNCATE')
+        OR has_table_privilege('tropio_social_runtime', 'social.trip_completion_conflicts', 'UPDATE,DELETE,TRUNCATE')
+        OR has_table_privilege('tropio_travel_runtime', 'social.trip_completion_facts', 'SELECT')
+        OR has_table_privilege('tropio_social_runtime', 'travel.trip_completions', 'SELECT')
+    THEN
+        RAISE EXCEPTION 'Unexpected Social completion projection grants';
+    END IF;
+
     IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'SELECT')
         OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'INSERT')
         OR has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

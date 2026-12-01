@@ -24,8 +24,12 @@ function postgresEndpoint() {
 export function localEventConfiguration(database, env = process.env) {
   const port = Number(env.TROPIO_POSTGRES_PORT || 5432);
   const broker = '127.0.0.1:' + (env.TROPIO_KAFKA_PORT || 9094);
+  const owners = ['travel', 'geo', 'analytics'];
+  if (env.TROPIO_SOCIAL_COMPLETION_CONSUMER_ENABLED === 'true') {
+    owners.push('social');
+  }
   return (!env.TROPIO_KAFKA_BROKERS || env.TROPIO_KAFKA_BROKERS === broker)
-    && ['travel', 'geo', 'analytics'].every((owner) => {
+    && owners.every((owner) => {
       const configured = env[`TROPIO_${owner.toUpperCase()}_DATABASE_URL`];
       if (!configured) {
         return true;

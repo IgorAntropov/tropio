@@ -10,7 +10,7 @@ import {
 } from 'node:url';
 
 export async function kafkaConfig(principal, env = process.env) {
-  if (!['travel', 'geo', 'analytics'].includes(principal)) {
+  if (!['travel', 'geo', 'analytics', 'social'].includes(principal)) {
     throw new TypeError('Unknown Kafka principal');
   }
   const directory = resolve(fileURLToPath(new URL('../../', import.meta.url)), env.TROPIO_KAFKA_TLS_DIR || '.local/kafka');

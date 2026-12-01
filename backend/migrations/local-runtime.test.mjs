@@ -25,4 +25,19 @@ describe('local event worker configuration', () => {
   ])('keeps separate deployments out of local relay %#', (env) => {
     expect(localEventConfiguration('tropio', env)).toBe(false);
   });
+
+  it('checks the Social database when the completion consumer is enabled', () => {
+    const enabled = { TROPIO_SOCIAL_COMPLETION_CONSUMER_ENABLED: 'true' };
+    expect(localEventConfiguration('tropio', {
+      ...enabled,
+      TROPIO_SOCIAL_DATABASE_URL: 'postgres://social@127.0.0.1/tropio',
+    })).toBe(true);
+    expect(localEventConfiguration('tropio', {
+      ...enabled,
+      TROPIO_SOCIAL_DATABASE_URL: 'postgres://social@stage.example/tropio',
+    })).toBe(false);
+    expect(localEventConfiguration('tropio', {
+      TROPIO_SOCIAL_DATABASE_URL: 'postgres://social@stage.example/tropio',
+    })).toBe(true);
+  });
 });

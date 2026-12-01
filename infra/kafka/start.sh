@@ -2,6 +2,7 @@ set -euo pipefail
 
 export PATH="/opt/kafka/bin:$PATH"
 config=/tmp/tropio-kafka.properties
+ready=/tmp/tropio-kafka-completion-acls-ready
 admin=(--bootstrap-server kafka:9092 --command-config /etc/tropio/kafka/admin.properties)
 cat /etc/tropio/kafka/broker.properties > "$config"
 printf 'advertised.listeners=INTERNAL://kafka:9092,HOST://127.0.0.1:%s,CONTROLLER://kafka:9093\n' "$TROPIO_KAFKA_PORT" >> "$config"
@@ -10,7 +11,7 @@ if [[ ! -f /var/lib/kafka/data/meta.properties ]]; then
   kafka-storage.sh format --cluster-id "$(kafka-storage.sh random-uuid)" --standalone --config "$config"
 fi
 
-rm -f /tmp/tropio-kafka-ready
+rm -f "$ready"
 kafka-server-start.sh "$config" &
 broker=$!
 trap 'kill -TERM "$broker" 2>/dev/null || true; wait "$broker" || true' EXIT
@@ -38,6 +39,8 @@ for owner in travel geo; do
 done
 create_topic tropio.travel.completions
 kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=travel --operation Write --topic tropio.travel.completions --resource-pattern-type literal
+kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=social --operation Read --topic tropio.travel.completions --resource-pattern-type literal
+kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=social --operation Read --group tropio.social.completions --resource-pattern-type literal
 kafka-acls.sh "${admin[@]}" --add --allow-principal User:CN=analytics --operation Read --group tropio.analytics.ingestion
-touch /tmp/tropio-kafka-ready
+touch "$ready"
 wait "$broker"

@@ -19,6 +19,7 @@
         <li><a href="#demo-data">Данные демостенда и их обновление</a></li>
         <li><a href="#owners">Миграции и роли по владельцам</a></li>
         <li><a href="#completion-feed-backfill">Заполнение индекса личного прогресса</a></li>
+        <li><a href="#completion-projection">Проекция завершений Social</a></li>
         <li><a href="#catalog">Справочники каталога и участие</a></li>
         <li><a href="#history">История, транзакция и сбои</a></li>
         <li><a href="#checks">Проверочные базы</a></li>
@@ -112,6 +113,13 @@
         <li>После успешной сверки включи <code>TROPIO_TRAVEL_COMPLETION_REVOCATION_ENABLED=true</code> в настройках обновлённого BFF. Значение по умолчанию — <code>false</code>. При выключении сохраняются чтение и повтор уже выполненной команды у владельца платформы. После первого отзыва сохраняй схему и обновлённые читатели при откате команды, чтобы отозванный факт оставался исключённым из зачёта. <a href="../../.env.example">Переменная окружения</a> · <a href="../identity/admin.html#trip-completion-revocation">Служебные операции и ответы</a></li>
       </ol>
       <p><a href="../../backend/src/profile/completion-feed-backfill.ts">Заполнение и сверка</a> · <a href="../../backend/migrations/run-identity.mjs">Подключение к базам Travel и Social</a> · <a href="../../backend/migrations/verify.mjs">Проверки обновления баз</a></p>
+    </section>
+
+    <section aria-labelledby="completion-projection">
+      <h2 id="completion-projection">Проекция завершений Social</h2>
+      <p>Social <code>0011</code> создаёт таблицы последних версий фактов, счётчиков, принятых событий и конфликтов. UUID и время карточек в индексе Social <code>0010</code> сохраняются. Новые таблицы при обновлении пусты. Обработчик загружает активные и отозванные факты из снимка Travel после включения. <a href="../../backend/migrations/social/0011_trip_completion_projection.sql">Миграция Social 0011</a> · <a href="events-deduplication.html#completion-consumer">Включение и загрузка снимка</a></p>
+      <p>Прикладная роль Social обновляет только версию уже сохранённого факта и значения счётчиков. UUID факта, исходное время и публикационный контекст фиксируются при первой записи. Личный счётчик учитывает действующие подтверждения участника. Организатор получает один зачёт на поездку, пока в ней остаётся хотя бы одно действующее подтверждение другого участника. При обработке события Social записывает версию, значения счётчиков и отпечаток доставки одной транзакцией. <a href="../../backend/events/social-completion-store.mjs">Запись состояния и счётчиков</a></p>
+      <p><code>pnpm db:test:migrations</code> проверяет права Social на чистой базе и обновление с <code>0010</code> с сохранением UUID и времени прежней карточки. <a href="../../backend/migrations/verify.mjs">Проверка обновления</a> · <a href="../../backend/migrations/verify.sql">Контрактные проверки SQL</a></p>
     </section>
 
     <section aria-labelledby="catalog">
