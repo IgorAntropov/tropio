@@ -123,6 +123,20 @@ export class SocialFriendships {
     });
   }
 
+  activeFriendshipIds(userId: string, peers: string[]) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ user_id: string; id: string }>(
+        `SELECT second_user_id AS user_id, id FROM social.friendships
+           WHERE first_user_id = $1 AND second_user_id = ANY($2::uuid[]) AND ended_at IS NULL
+         UNION ALL
+         SELECT first_user_id AS user_id, id FROM social.friendships
+           WHERE second_user_id = $1 AND first_user_id = ANY($2::uuid[]) AND ended_at IS NULL`,
+        [userId, peers],
+      );
+      return new Map(rows.map(({ user_id, id }) => [user_id, id]));
+    });
+  }
+
   endFriendship(actorId: string, friendshipId: string): Promise<void> {
     return this.database.transaction(async (client) => {
       const { rows: [friendship] } = await client.query<{ first_user_id: string; second_user_id: string }>(

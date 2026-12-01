@@ -1408,12 +1408,15 @@ paths:
       operationId: listNotifications
       tags: [Notifications]
       summary: Открыть центр уведомлений
-      description: По умолчанию список и число непрочитанных учитывают напоминания о сборе. Параметры include_applications, include_confirmations, include_declines и include_removals независимо добавляют доступные заявки организатора, подтверждения участия, отклонения заявок и исключения из поездок. Для всех запрошенных типов действует общая сортировка от новых к старым.
+      description: |
+        По умолчанию список и число непрочитанных учитывают напоминания о сборе. Параметры include_applications, include_confirmations, include_declines и include_removals независимо добавляют доступные заявки организатора, подтверждения участия, отклонения заявок и исключения из поездок.
+        Параметр include_friend_invitations добавляет доступные адресные приглашения текущего получателя. Доступ проверяется до подсчёта и пагинации и повторно перед ответом. Для всех включённых видов действуют общий фильтр unread_only и порядок от новых к старым по времени создания и UUID. Число непрочитанных учитывает все доступные страницы.
       parameters:
         - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
         - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
+        - $ref: '#/components/parameters/IncludeFriendInvitations'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -1433,7 +1436,9 @@ paths:
       operationId: readNotification
       tags: [Notifications]
       summary: Отметить уведомление прочитанным
-      description: Повтор сохраняет первоначальное время прочтения. Недоступная запись возвращает 404.
+      description: |
+        Повтор сохраняет первоначальное время прочтения. Недоступная запись возвращает 404.
+        Для адресного приглашения нужны include_friend_invitations=true и expected_invitation_id, совпадающий с UUID приглашения в записи текущего получателя. Без ожидаемого UUID для этого вида, при несовпадении UUID или попытке применить его к другому виду сервер возвращает 404 без отметки.
       security:
         - session: []
           csrf: []
@@ -1444,6 +1449,11 @@ paths:
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
         - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
+        - $ref: '#/components/parameters/IncludeFriendInvitations'
+        - in: query
+          name: expected_invitation_id
+          description: UUID приглашения для одиночной отметки доступной записи вида trip_friend_invitation.
+          schema: {$ref: '#/components/schemas/Uuid'}
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -1458,7 +1468,7 @@ paths:
       operationId: readAllNotifications
       tags: [Notifications]
       summary: Прочитать все уведомления
-      description: Команда отмечает доступные уведомления выбранных типов, включая записи за пределами загруженной страницы.
+      description: Команда отмечает доступные уведомления выбранных типов, включая записи за пределами загруженной страницы. При include_friend_invitations=true отмечает и доступные адресные приглашения текущего получателя. Время первого прочтения сохраняется.
       security:
         - session: []
           csrf: []
@@ -1468,6 +1478,7 @@ paths:
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
         - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
+        - $ref: '#/components/parameters/IncludeFriendInvitations'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -3399,6 +3410,11 @@ components:
       in: query
       description: Включает уведомления об исключении получателя из состава в список, счётчик и операции прочтения при доступе к опубликованной поездке.
       schema: {type: boolean, default: false}
+    IncludeFriendInvitations:
+      name: include_friend_invitations
+      in: query
+      description: Включает адресные приглашения получателя в список, счётчик и операции прочтения при действующем доступе к приглашению.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -5273,6 +5289,7 @@ components:
         - $ref: '#/components/schemas/TripParticipationConfirmationNotificationItem'
         - $ref: '#/components/schemas/TripApplicationDeclineNotificationItem'
         - $ref: '#/components/schemas/TripParticipationRemovalNotificationItem'
+        - $ref: '#/components/schemas/TripFriendInvitationNotificationItem'
     MeetingReminderNotificationItem:
       type: object
       additionalProperties: false
@@ -5329,6 +5346,19 @@ components:
         kind: {const: trip_participant_removed}
         trip_id: {$ref: '#/components/schemas/Uuid'}
         trip_title: {type: string}
+        created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    TripFriendInvitationNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, invitation_id, trip_id, trip_title, organizer_name, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: trip_friend_invitation}
+        invitation_id: {$ref: '#/components/schemas/Uuid'}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        trip_title: {type: string}
+        organizer_name: {type: [string, 'null'], description: Доступное имя организатора.}
         created_at: {type: string, format: date-time}
         read_at: {type: [string, 'null'], format: date-time}
     NotificationPage:

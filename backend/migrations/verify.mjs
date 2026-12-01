@@ -41,8 +41,16 @@ const declineMigrations = {
   notification: '0006_trip_application_decline_notifications.sql',
 };
 const removalMigrations = ['0024_trip_participant_removal_facts.sql', '0007_trip_participant_removal_notifications.sql'];
-const friendInvitationMigration = '0025_trip_friend_invitations.sql';
-const decisionMigrations = [...Object.values(confirmationMigrations), ...Object.values(declineMigrations), ...removalMigrations, friendInvitationMigration];
+const friendInvitationMigrations = {
+  travel: '0025_trip_friend_invitations.sql',
+  notification: '0008_trip_friend_invitation_notifications.sql',
+};
+const decisionMigrations = [
+  ...Object.values(confirmationMigrations),
+  ...Object.values(declineMigrations),
+  ...removalMigrations,
+  ...Object.values(friendInvitationMigrations),
+];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
 function inTestDatabase(check) {
@@ -68,9 +76,66 @@ $fixture$;
 `);
 }
 
+function checkFriendInvitationNotifications(sql) {
+  sql(`
+SET LOCAL ROLE tropio_notification_runtime;
+INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, invitation_id, organizer_user_id, created_at, read_at)
+VALUES ('trip_friend_invitation', '00000000-0000-4000-8000-000000000031', '00000000-0000-4000-8000-000000000032',
+        '00000000-0000-4000-8000-000000000033', '00000000-0000-4000-8000-000000000034', '2027-01-03 UTC', '2027-01-04 UTC');
+
+INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, invitation_id, organizer_user_id, created_at)
+SELECT kind, recipient_user_id, trip_id, invitation_id, organizer_user_id, '2027-01-05 UTC'
+FROM notification.notifications WHERE kind = 'trip_friend_invitation'
+ON CONFLICT (recipient_user_id, invitation_id) WHERE kind = 'trip_friend_invitation' DO NOTHING;
+
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM notification.notifications WHERE kind = 'trip_friend_invitation') <> 1
+       OR NOT EXISTS (
+           SELECT FROM notification.notifications WHERE kind = 'trip_friend_invitation'
+             AND created_at = '2027-01-03 UTC' AND read_at = '2027-01-04 UTC'
+       ) THEN
+        RAISE EXCEPTION 'Friend invitation replay must preserve the first row and read time';
+    END IF;
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, invitation_id, created_at)
+        VALUES ('trip_friend_invitation', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-03 UTC');
+        RAISE EXCEPTION 'Friend invitation without organizer accepted';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, organizer_user_id, created_at)
+        VALUES ('trip_friend_invitation', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '2027-01-03 UTC');
+        RAISE EXCEPTION 'Friend invitation without invitation ID accepted';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, application_id, invitation_id, organizer_user_id, created_at)
+        VALUES ('trip_application_created', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
+                gen_random_uuid(), gen_random_uuid(), '2027-01-03 UTC');
+        RAISE EXCEPTION 'Application notification with friend invitation fields accepted';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO notification.notifications (kind, recipient_user_id, trip_id, application_id, invitation_id, organizer_user_id, created_at)
+        VALUES ('trip_friend_invitation', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(),
+                gen_random_uuid(), gen_random_uuid(), '2027-01-03 UTC');
+        RAISE EXCEPTION 'Friend invitation with application ID accepted';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
+  checkFriendInvitationNotifications(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -299,7 +364,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - Object.keys(declineMigrations).length - removalMigrations.length - 1);
+    checkHistory(sql, migrationCount - Object.keys(declineMigrations).length - removalMigrations.length - Object.keys(friendInvitationMigrations).length);
     log('Обновление Travel 0021 → 0022 и Notifications 0004 → 0005 сохраняет прежнюю историю и проверяет форму и уникальность подтверждения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -366,7 +431,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - removalMigrations.length - 1);
+    checkHistory(sql, migrationCount - removalMigrations.length - Object.keys(friendInvitationMigrations).length);
     log('Обновление Travel 0022 → 0023 и Notifications 0005 → 0006 сохраняет прежние записи и проверяет форму и уникальность отклонения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -435,7 +500,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - 1);
+    checkHistory(sql, migrationCount - Object.keys(friendInvitationMigrations).length);
     log('Обновление Travel 0023 → 0024 и Notifications 0006 → 0007 сохраняет историю и отдельные ключи подтверждения и исключения.');
 
     sql(`
@@ -448,6 +513,9 @@ INSERT INTO travel.trip_application_decline_facts (application_id, occurred_at)
 SELECT id, decided_at FROM travel.trip_applications WHERE status = 'declined';
 INSERT INTO travel.trip_participant_removal_facts (participant_entry_id, occurred_at)
 SELECT id, '2027-01-04 UTC' FROM travel.trip_participants WHERE status = 'removed';
+RESET ROLE;
+SET LOCAL ROLE tropio_notification_runtime;
+UPDATE notification.notifications SET read_at = '2027-01-06 UTC' WHERE kind = 'trip_participant_removed';
 `);
     applyMigrations({ database });
     sql(`
@@ -478,11 +546,31 @@ BEGIN
     END IF;
 END;
 $fixture$;
+RESET ROLE;
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM notification.notifications) <> 5 OR EXISTS (
+        SELECT kind, read_at FROM (VALUES
+            ('trip_meeting_reminder', '2027-01-01 02:00 UTC'::timestamptz),
+            ('trip_application_created', '2027-01-02 UTC'::timestamptz),
+            ('trip_participant_confirmed', NULL::timestamptz),
+            ('trip_application_declined', NULL::timestamptz),
+            ('trip_participant_removed', '2027-01-06 UTC'::timestamptz)
+        ) AS previous(kind, read_at)
+        EXCEPT
+        SELECT kind, read_at FROM notification.notifications WHERE invitation_id IS NULL AND organizer_user_id IS NULL
+    ) THEN
+        RAISE EXCEPTION 'Friend invitation migration must preserve read times of all previous notification kinds';
+    END IF;
+END;
+$fixture$;
 `);
+    checkFriendInvitationNotifications(sql);
     checkHistory(sql, migrationCount);
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
-    log('Обновление Travel 0024 → 0025 сохраняет ссылку, состав и прежние факты, адресные приглашения начинают с пустой истории.');
+    log('Обновление Travel 0024 → 0025 и Notifications 0007 → 0008 сохраняет прежнюю историю, время прочтения и проверяет повтор доставки приглашения.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

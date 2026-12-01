@@ -15,7 +15,7 @@ export class PublicationModule {
     return {
       module: PublicationModule,
       imports: [identity, travel, geo, social],
-      exports: [CatalogService],
+      exports: [CatalogService, FriendInvitationCatalog],
       controllers: [PublicationController, FriendInvitationsController],
       providers: [CatalogService, FriendInvitationCatalog, PublicationWorker, { provide: PUBLICATION_WORKER_ENABLED, useValue: workerEnabled }],
     };

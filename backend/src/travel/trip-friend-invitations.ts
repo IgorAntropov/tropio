@@ -179,6 +179,8 @@ async function unavailableSend(
   throw new BffProblem(rowCount ? 'TRIP_INVITATION_CANDIDATE_CHANGED' : reason);
 }
 
+export const recipientInvitationStatusSql = `(i.status IN ('accepted', 'declined') OR (i.status = 'sent' AND ${enrollmentOpenSql}))`;
+
 async function recipientInvitation(client: PoolClient, invitationId: string, recipientId: string) {
   const { rows: [invitation] } = await client.query<RecipientInvitation>(
     `SELECT i.id AS invitation_id, i.trip_id, i.organizer_user_id, i.friendship_id, i.status, i.result_status, i.resolved_action,
@@ -193,7 +195,7 @@ async function recipientInvitation(client: PoolClient, invitationId: string, rec
      JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
      ${participantCountSql}
      WHERE i.id = $1 AND i.recipient_user_id = $2 AND t.visibility = 'public' AND t.archived_at IS NULL
-       AND (i.status IN ('accepted', 'declined') OR (i.status = 'sent' AND ${enrollmentOpenSql}))`,
+       AND ${recipientInvitationStatusSql}`,
     [invitationId, recipientId],
   );
   if (!invitation) {

@@ -7,6 +7,8 @@ import {
   notificationReadInput,
 } from '../src/notification/notification-input.js';
 
+const parseReadAll = (query: unknown) => notificationReadInput(query, false);
+
 it('opts in to application records only for the true notification query flag', () => {
   expect(notificationPageInput({})).toMatchObject({ includeApplications: false });
   expect(notificationPageInput({ include_applications: 'false' })).toMatchObject({ includeApplications: false });
@@ -15,7 +17,7 @@ it('opts in to application records only for the true notification query flag', (
   expect(() => notificationPageInput({ include_applications: ['true', 'false'] })).toThrow();
 });
 
-it.each([notificationPageInput, notificationReadInput])('opts in to confirmations independently from applications', (parse) => {
+it.each([notificationPageInput, parseReadAll])('opts in to confirmations independently from applications', (parse) => {
   expect(parse({})).toMatchObject({ includeApplications: false, includeConfirmations: false });
   expect(parse({ include_applications: 'true', include_confirmations: 'false' }))
     .toMatchObject({ includeApplications: true, includeConfirmations: false });
@@ -27,7 +29,7 @@ it.each([notificationPageInput, notificationReadInput])('opts in to confirmation
   expect(() => parse({ include_confirmations: ['true', 'false'] })).toThrow();
 });
 
-it.each([notificationPageInput, notificationReadInput])('opts in to declines independently from previous notification kinds', (parse) => {
+it.each([notificationPageInput, parseReadAll])('opts in to declines independently from previous notification kinds', (parse) => {
   expect(parse({})).toMatchObject({ includeDeclines: false });
   expect(parse({ include_applications: 'true', include_confirmations: 'true', include_declines: 'false' }))
     .toMatchObject({ includeApplications: true, includeConfirmations: true, includeDeclines: false });
@@ -37,7 +39,7 @@ it.each([notificationPageInput, notificationReadInput])('opts in to declines ind
   expect(() => parse({ include_declines: ['true', 'false'] })).toThrow();
 });
 
-it.each([notificationPageInput, notificationReadInput])('opts in to removals independently from previous notification kinds', (parse) => {
+it.each([notificationPageInput, parseReadAll])('opts in to removals independently from previous notification kinds', (parse) => {
   expect(parse({})).toMatchObject({ includeRemovals: false });
   expect(parse({
     include_applications: 'true',

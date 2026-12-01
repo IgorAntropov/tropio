@@ -20,6 +20,7 @@ import {
   enrollmentOpenSql,
   participantCountSql,
 } from './trip-applications.js';
+import { recipientInvitationStatusSql } from './trip-friend-invitations.js';
 
 interface Snapshot {
   equipment?: EquipmentItem[];
@@ -291,6 +292,15 @@ export class PublicCatalog {
           WHERE user_id = $1 AND id = ANY($2::uuid[]) AND status = 'removed'
           GROUP BY trip_id
         ) removed ON removed.trip_id = t.id`),
+      [recipient, ids],
+    )).rows);
+  }
+
+  friendInvitationCandidates(recipient: string, ids: string[]) {
+    return this.database.transaction(async client => (await client.query<Candidate & { invitation_id: string; friendship_id: string }>(
+      `${candidateQuery('0', ', i.id AS invitation_id, i.friendship_id', `
+         JOIN travel.trip_friend_invitations i ON i.trip_id = t.id AND i.organizer_user_id = t.owner_user_id
+           AND i.recipient_user_id = $1 AND i.id = ANY($2::uuid[])`)} AND ${recipientInvitationStatusSql}`,
       [recipient, ids],
     )).rows);
   }

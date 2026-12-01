@@ -19,6 +19,7 @@ import {
 
 type Search = { q: string; cursor?: string; limit: number };
 type FriendProfile = { user: PublicOrganizer; friendshipId: string };
+type NotificationCandidate = Awaited<ReturnType<PublicCatalog['friendInvitationCandidates']>>[number];
 type CheckPublication = (publicationId: string, tripId?: string) => Promise<boolean>;
 type SendCommand = Parameters<TripFriendInvitations['send']>[2];
 type ResponseCommand = Parameters<TripFriendInvitations['respond']>[2];
@@ -45,6 +46,15 @@ function decodeCursor(signature: string, cursor?: string) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return id;
+}
+
+function matchesNotificationCandidates(previous: NotificationCandidate[], current: NotificationCandidate[]) {
+  const byId = new Map(current.map(invitation => [invitation.invitation_id, invitation]));
+  return previous.length === current.length && previous.every((invitation) => {
+    const next = byId.get(invitation.invitation_id);
+    return next && next.publication_id === invitation.publication_id
+      && next.access_generation === invitation.access_generation && next.friendship_id === invitation.friendship_id;
+  });
 }
 
 @Injectable()
@@ -104,6 +114,65 @@ export class FriendInvitationCatalog {
 
   revoke(tripId: string, invitationId: string, editor: TravelEditor) {
     return this.invitations.revoke(tripId, invitationId, editor, recipientId => this.social.activeFriendshipId(editor.userId, recipientId));
+  }
+
+  async notificationTrips(recipient: string, ids: string[]) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const candidates = await this.notificationCandidates(recipient, ids);
+      if (!candidates.length) {
+        return [];
+      }
+      const trips = [...new Map(candidates.map(candidate => [candidate.tripId, candidate])).values()];
+      const visibleTrips = new Set<string>();
+      let geoIssue: BffProblem | undefined;
+      try {
+        const summaries = await this.geo.readSummaries(trips.map(({ tripId, operationId, routes, poiIds }) => ({
+          tripId,
+          operationId,
+          routes,
+          poiIds,
+        })));
+        if (summaries.length !== trips.length) {
+          throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+        }
+        for (const [index, trip] of trips.entries()) {
+          if (summaries[index]) {
+            visibleTrips.add(trip.tripId);
+          }
+        }
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'DEPENDENCY_UNAVAILABLE') {
+          throw error;
+        }
+        geoIssue = error;
+      }
+      const current = await this.notificationCandidates(recipient, ids);
+      if (!matchesNotificationCandidates(candidates, current)) {
+        continue;
+      }
+      if (geoIssue) {
+        throw geoIssue;
+      }
+      return current.filter(candidate => visibleTrips.has(candidate.tripId)).map(candidate => ({
+        invitation_id: candidate.invitation_id,
+        organizer_user_id: candidate.ownerId,
+        trip_id: candidate.tripId,
+        trip_title: candidate.snapshot.title,
+        publication_id: candidate.publication_id,
+        access_generation: candidate.access_generation,
+      }));
+    }
+    throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+
+  private async notificationCandidates(recipient: string, ids: string[]) {
+    const candidates = await this.travel.friendInvitationCandidates(recipient, ids);
+    if (!candidates.length) {
+      return candidates;
+    }
+    const periods = await this.social.activeFriendshipIds(recipient, [...new Set(candidates.map(candidate => candidate.ownerId))]);
+    return candidates.filter(candidate => periods.get(candidate.ownerId) === candidate.friendship_id);
   }
 
   async recipientState(invitationId: string, viewer: TravelEditor) {

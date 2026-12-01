@@ -3,6 +3,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { TripApplications } from '../travel/trip-applications.js';
+import { TripFriendInvitations } from '../travel/trip-friend-invitations.js';
 import { NotificationDatabase } from './notification-database.js';
 
 @Injectable()
@@ -10,6 +11,7 @@ export class ApplicationNotificationIntake {
   constructor(
     @Inject(NotificationDatabase) private readonly database: NotificationDatabase,
     @Inject(TripApplications) private readonly applications: TripApplications,
+    @Inject(TripFriendInvitations) private readonly friendInvitations: TripFriendInvitations,
   ) {}
 
   async run() {
@@ -18,6 +20,7 @@ export class ApplicationNotificationIntake {
       this.importParticipationConfirmations(),
       this.importApplicationDeclines(),
       this.importParticipantRemovals(),
+      this.importFriendInvitations(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') {
@@ -110,5 +113,24 @@ export class ApplicationNotificationIntake {
       );
     });
     await this.applications.acknowledgeParticipantRemovalFacts(facts.map(fact => fact.participant_entry_id));
+  }
+
+  private async importFriendInvitations() {
+    const facts = await this.friendInvitations.pendingFacts();
+    if (!facts.length) {
+      return;
+    }
+    await this.database.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO notification.notifications (kind, invitation_id, recipient_user_id, trip_id, organizer_user_id, created_at)
+         SELECT 'trip_friend_invitation', invitation_id, recipient_user_id, trip_id, organizer_user_id, date_trunc('milliseconds', occurred_at)
+         FROM jsonb_to_recordset($1::jsonb) AS f
+           (invitation_id uuid, recipient_user_id uuid, trip_id uuid, organizer_user_id uuid, occurred_at timestamptz)
+         ORDER BY occurred_at, invitation_id
+         ON CONFLICT (recipient_user_id, invitation_id) WHERE kind = 'trip_friend_invitation' DO NOTHING`,
+        [JSON.stringify(facts)],
+      );
+    });
+    await this.friendInvitations.acknowledgeFacts(facts.map(fact => fact.event_id));
   }
 }

@@ -529,7 +529,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -570,6 +570,16 @@ export interface components {
             kind: "trip_participant_removed";
             trip_id: components["schemas"]["Uuid"];
             trip_title: string;
+            created_at: string;
+            read_at: string | null;
+        };
+        TripFriendInvitationNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_friend_invitation";
+            invitation_id: components["schemas"]["Uuid"];
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
+            organizer_name: string | null;
             created_at: string;
             read_at: string | null;
         };
@@ -1637,6 +1647,7 @@ export interface components {
         IncludeParticipationConfirmations: boolean;
         IncludeApplicationDeclines: boolean;
         IncludeParticipationRemovals: boolean;
+        IncludeFriendInvitations: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -3136,6 +3147,7 @@ export interface operations {
                 include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
                 include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
+                include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -3167,6 +3179,8 @@ export interface operations {
                 include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
                 include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
+                include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
+                expected_invitation_id?: components["schemas"]["Uuid"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
@@ -3198,6 +3212,7 @@ export interface operations {
                 include_confirmations?: components["parameters"]["IncludeParticipationConfirmations"];
                 include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
+                include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];

@@ -123,6 +123,6 @@ export class NotificationController {
     const token = mutationSession(request, this.settings.browserOrigin);
     const viewerId = await this.identity.authenticate(token);
     fields(body, []);
-    await this.notifications.markRead(viewerId, id === null ? null : uuid(id), notificationReadInput(query), () => this.identity.authenticate(token));
+    await this.notifications.markRead(viewerId, id === null ? null : uuid(id), notificationReadInput(query, id !== null), () => this.identity.authenticate(token));
   }
 }

@@ -44,16 +44,18 @@ export interface NotificationScope {
   includeConfirmations: boolean;
   includeDeclines: boolean;
   includeRemovals: boolean;
+  includeFriendInvitations: boolean;
 }
 
-const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines', 'include_removals'];
+const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines', 'include_removals', 'include_friend_invitations'];
 
-function notificationScope({ include_applications, include_confirmations, include_declines, include_removals }: Record<string, unknown>): NotificationScope {
+function notificationScope({ include_applications, include_confirmations, include_declines, include_removals, include_friend_invitations }: Record<string, unknown>): NotificationScope {
   return {
     includeApplications: queryFlag(include_applications),
     includeConfirmations: queryFlag(include_confirmations),
     includeDeclines: queryFlag(include_declines),
     includeRemovals: queryFlag(include_removals),
+    includeFriendInvitations: queryFlag(include_friend_invitations),
   };
 }
 
@@ -71,6 +73,11 @@ export function notificationPageInput(raw: unknown) {
   };
 }
 
-export function notificationReadInput(raw: unknown) {
-  return notificationScope(fields(raw, notificationScopeFields));
+export function notificationReadInput(raw: unknown, single: boolean) {
+  const query = fields(raw, single ? [...notificationScopeFields, 'expected_invitation_id'] : notificationScopeFields);
+  const { expected_invitation_id } = query;
+  return {
+    ...notificationScope(query),
+    expectedInvitationId: expected_invitation_id === undefined ? null : uuid(expected_invitation_id),
+  };
 }

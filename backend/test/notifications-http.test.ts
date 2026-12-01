@@ -23,7 +23,9 @@ import { NotificationPush } from '../src/notification/notification-push.js';
 import { Notifications } from '../src/notification/notifications.js';
 import { ReminderWorker } from '../src/notification/reminder-worker.js';
 import type { PushSender } from '../src/notification/web-push.js';
+import { SocialFriendships } from '../src/social/friendships.js';
 import { TripApplications } from '../src/travel/trip-applications.js';
+import { TripFriendInvitations } from '../src/travel/trip-friend-invitations.js';
 import {
   actor,
   approve,
@@ -179,6 +181,288 @@ function emailPreference(application_requests: boolean, organizer: Actor = owner
 function intake() {
   return server.app.get(ApplicationNotificationIntake).run();
 }
+
+describe('Trip friend invitation notifications', () => {
+  const scope = '?include_friend_invitations=true';
+
+  async function befriend(organizer: Actor, recipient: Actor) {
+    await json(await send('PUT', `/me/friend-requests/with/${recipient.id}`, organizer), 200);
+    const incoming = await json<{ items: { request_id: string }[] }>(await send('GET', '/me/friends?kind=incoming', recipient), 200);
+    expect(incoming.items).toHaveLength(1);
+    expect((await send('POST', `/me/friend-requests/${incoming.items[0]!.request_id}/accept`, recipient)).status).toBe(204);
+  }
+
+  async function invite(path: string, organizer: Actor, recipient: Actor) {
+    const candidates = await json<{ items: { user: { id: string }; candidate_version: string }[] }>(
+      await send('GET', path + '/friend-invitation-candidates', organizer), 200,
+    );
+    const candidate = candidates.items.find(item => item.user.id === recipient.id);
+    expect(candidate).toBeDefined();
+    const result = await json<{ invitation_id: string }>(await send('POST', path + '/friend-invitations', organizer, {
+      recipient_user_id: recipient.id,
+      candidate_version: candidate!.candidate_version,
+    }), 200);
+    return result.invitation_id;
+  }
+
+  function readPath(notificationId: string, invitationId: string) {
+    return `${notificationsPath}/${notificationId}/read${scope}&expected_invitation_id=${invitationId}`;
+  }
+
+  it('accepts the addressed invitation scope when the inbox is empty', async () => {
+    const recipient = await actor();
+    expect(await list(recipient, '?include_friend_invitations=true')).toEqual({
+      viewer_id: recipient.id,
+      items: [],
+      unread_count: 0,
+      next_cursor: null,
+    });
+    await json(await send('GET', notificationsPath + '?include_friend_invitations=1', recipient), 400);
+    await json(await send('PATCH', notificationsPath + '/read' + scope + '&include_friend_invitations=false', recipient, {}), 400);
+    await json(await send('PATCH', notificationsPath + '/read' + scope + '&expected_invitation_id=' + randomUUID(), recipient, {}), 400);
+    await json(await send('PATCH', readPath(randomUUID(), 'invalid'), recipient, {}), 400);
+  });
+
+  it('commits before acknowledging delivery and preserves the first read across duplicate facts', async () => {
+    const organizer = await actor();
+    const recipient = await actor();
+    await befriend(organizer, recipient);
+    const trip = await prepare(meetingIn(72), 'Поездка с адресным приглашением', 'request', undefined, organizer);
+    const invitationId = await invite(trip.path, organizer, recipient);
+    const travel = server.app.get(TripFriendInvitations);
+    const applications = server.app.get(TripApplications);
+    const facts = await travel.pendingFacts();
+    expect(facts).toMatchObject([{
+      event_id: expect.any(String),
+      event_type: 'trip.friend_invitation.created',
+      event_version: 1,
+      invitation_id: invitationId,
+      trip_id: trip.draft.trip_id,
+      organizer_user_id: organizer.id,
+      recipient_user_id: recipient.id,
+    }]);
+    expect(await applications.applicationFacts()).toEqual([]);
+    expect(await list(recipient, scope)).toMatchObject({ items: [], unread_count: 0 });
+
+    const acknowledge = vi.spyOn(travel, 'acknowledgeFacts').mockRejectedValueOnce(new Error('Invitation acknowledgement unavailable'));
+    let firstRead: string | null;
+    let notificationId: string;
+    try {
+      await expect(intake()).rejects.toThrow('Invitation acknowledgement unavailable');
+      expect(acknowledge).toHaveBeenCalledWith([facts[0]!.event_id]);
+      expect(await travel.pendingFacts()).toEqual(facts);
+      const identity = server.app.get(IdentityService);
+      const publicProfile = (await identity.publicOrganizers([organizer.id])).get(organizer.id)!;
+      const received = await send('GET', notificationsPath + scope, recipient);
+      expect(received.headers.get('cache-control')).toBe('private, no-store');
+      expect(received.headers.get('vary')).toBe('Cookie');
+      const page = await json<Page>(received, 200);
+      expect(page).toEqual({ viewer_id: recipient.id, unread_count: 1, next_cursor: null, items: [{
+        id: expect.any(String),
+        kind: 'trip_friend_invitation',
+        invitation_id: invitationId,
+        trip_id: trip.draft.trip_id,
+        trip_title: 'Поездка с адресным приглашением',
+        organizer_name: publicProfile.display_name,
+        created_at: facts[0]!.occurred_at,
+        read_at: null,
+      }] });
+      notificationId = page.items[0]!.id;
+      const missingProfile = vi.spyOn(identity, 'publicOrganizers').mockResolvedValue(new Map());
+      try {
+        expect(await list(recipient, scope)).toMatchObject({ items: [{ organizer_name: null }], unread_count: 1 });
+      }
+      finally {
+        missingProfile.mockRestore();
+      }
+
+      expect(await list(organizer, scope)).toMatchObject({ items: [], unread_count: 0 });
+      expect(await list(recipient)).toMatchObject({ items: [], unread_count: 0 });
+      expect(await list(recipient, '?include_friend_invitations=false')).toMatchObject({ items: [], unread_count: 0 });
+      await json(await send('PATCH', readPath(notificationId, invitationId), organizer, {}), 404);
+      await json(await send('PATCH', readPath(notificationId, randomUUID()), recipient, {}), 404);
+      await json(await send('PATCH', `${notificationsPath}/${notificationId}/read${scope}`, recipient, {}), 404);
+      await json(await send('PATCH', `${notificationsPath}/${notificationId}/read`, recipient, {}), 404);
+      await json(await send('GET', `/trip-friend-invitations/${invitationId}`, recipient), 200);
+      expect(await list(recipient, scope + '&unread_only=true')).toEqual(page);
+      expect(await applications.applicationFacts()).toEqual([]);
+
+      expect((await send('PATCH', readPath(notificationId, invitationId), recipient, {})).status).toBe(204);
+      firstRead = (await list(recipient, scope)).items[0]!.read_at;
+      expect(firstRead).toEqual(expect.any(String));
+      expect(await list(recipient, scope + '&unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
+    }
+    finally {
+      acknowledge.mockRestore();
+    }
+
+    const pending = travel.pendingFacts.bind(travel);
+    let releaseReaders!: () => void;
+    const bothReaders = new Promise<void>((release) => {
+      releaseReaders = release;
+    });
+    let readers = 0;
+    const reads = vi.spyOn(travel, 'pendingFacts').mockImplementation(async (limit) => {
+      const batch = await pending(limit);
+      if (++readers === 2) {
+        releaseReaders();
+      }
+      await bothReaders;
+      expect(batch).toEqual(facts);
+      return batch;
+    });
+    try {
+      await Promise.all([intake(), intake()]);
+    }
+    finally {
+      reads.mockRestore();
+    }
+    expect(await travel.pendingFacts()).toEqual([]);
+    const replay = vi.spyOn(travel, 'pendingFacts').mockResolvedValueOnce(facts);
+    try {
+      await intake();
+    }
+    finally {
+      replay.mockRestore();
+    }
+    expect((await send('PATCH', readPath(notificationId, invitationId), recipient, {})).status).toBe(204);
+    expect(await list(recipient, scope)).toMatchObject({ unread_count: 0, items: [{ id: notificationId, read_at: firstRead }] });
+    expect(await travel.pendingFacts()).toEqual([]);
+  }, 24_000);
+
+  it('creates a separate application fact only when the recipient explicitly applies', async () => {
+    const organizer = await actor();
+    const recipient = await actor();
+    await befriend(organizer, recipient);
+    const trip = await prepare(meetingIn(72), 'Поездка с заявкой по приглашению', 'request', undefined, organizer);
+    const invitationId = await invite(trip.path, organizer, recipient);
+    await intake();
+    const travel = server.app.get(TripFriendInvitations);
+    const applications = server.app.get(TripApplications);
+    const [notice] = (await list(recipient, scope)).items;
+    expect(notice).toMatchObject({ invitation_id: invitationId, read_at: null });
+    expect((await send('PATCH', readPath(notice!.id, invitationId), recipient, {})).status).toBe(204);
+    expect(await applications.applicationFacts()).toEqual([]);
+
+    const reply = `/trip-friend-invitations/${invitationId}/response`;
+    const replyKey = { key: randomUUID() };
+    const apply = () => send('POST', reply, recipient, { action: 'apply' }, replyKey).then(response => json(response, 200));
+    const applied = await apply();
+    expect(applied).toMatchObject({ result_status: 'pending' });
+    expect(await apply()).toEqual(applied);
+    expect(await applications.applicationFacts()).toMatchObject([{
+      application_id: expect.any(String),
+      trip_id: trip.draft.trip_id,
+      recipient_user_id: organizer.id,
+    }]);
+    expect(await travel.pendingFacts()).toEqual([]);
+    await intake();
+    expect(await inbox(organizer)).toMatchObject({ items: [{ kind: 'trip_application_created', trip_id: trip.draft.trip_id }], unread_count: 1 });
+    expect(await list(recipient, scope)).toMatchObject({ unread_count: 0, items: [{ id: notice!.id, read_at: expect.any(String) }] });
+  }, 24_000);
+
+  it('excludes a late revoked invitation before paginating, counting and marking all kinds', async () => {
+    const recipient = await actor();
+    const organizer = await actor();
+    await befriend(organizer, recipient);
+    const visible = await prepare(meetingIn(72), 'Доступное приглашение', 'open', undefined, organizer);
+    const visibleId = await invite(visible.path, organizer, recipient);
+    const hidden = await prepare(meetingIn(72), 'Отозванное приглашение', 'open', undefined, organizer);
+    const hiddenId = await invite(hidden.path, organizer, recipient);
+    expect((await send('DELETE', `${hidden.path}/friend-invitations/${hiddenId}`, organizer)).status).toBe(204);
+    const at = meetingIn(30);
+    const reminder = await prepare(at, 'Напоминание среди приглашений', 'open', undefined, organizer);
+    await join(reminder.path, recipient);
+    await tick(at, 24);
+    await intake();
+
+    const legacy = await list(recipient, '?limit=1&unread_only=true');
+    expect(legacy).toMatchObject({ items: [{ kind: 'trip_meeting_reminder', trip_id: reminder.draft.trip_id }], unread_count: 1, next_cursor: null });
+    const top = await list(recipient, scope + '&limit=1&unread_only=true');
+    expect(top.items).toEqual(legacy.items);
+    expect(top.unread_count).toBe(2);
+    expect(top.next_cursor).toEqual(expect.any(String));
+    const next = await list(recipient, scope + `&limit=1&unread_only=true&cursor=${top.next_cursor}`);
+    expect(next).toMatchObject({
+      items: [{ kind: 'trip_friend_invitation', invitation_id: visibleId }],
+      unread_count: 2,
+      next_cursor: null,
+    });
+    expect(next.items).toHaveLength(1);
+    const database = server.app.get(NotificationDatabase);
+    const getHidden = () => database.transaction(async client => (await client.query<{ id: string; read_at: Date | null }>(
+      'SELECT id, read_at FROM notification.notifications WHERE recipient_user_id = $1 AND invitation_id = $2', [recipient.id, hiddenId],
+    )).rows);
+    const [closed] = await getHidden();
+    expect(closed).toMatchObject({ id: expect.any(String), read_at: null });
+    await json(await send('PATCH', readPath(closed!.id, hiddenId), recipient, {}), 404);
+    expect((await send('PATCH', notificationsPath + '/read', recipient, {})).status).toBe(204);
+    expect(await list(recipient, scope + '&unread_only=true')).toMatchObject({
+      items: [{ kind: 'trip_friend_invitation', invitation_id: visibleId }],
+      unread_count: 1,
+    });
+    expect((await send('PATCH', notificationsPath + '/read' + scope, recipient, {})).status).toBe(204);
+    expect(await list(recipient, scope + '&unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
+    expect(await getHidden()).toEqual([closed]);
+  }, 24_000);
+
+  it('rechecks the exact friendship period before returning an enriched invitation', async () => {
+    const organizer = await actor();
+    const recipient = await actor();
+    await befriend(organizer, recipient);
+    const trip = await prepare(meetingIn(72), 'Приглашение из прежнего периода дружбы', 'open', undefined, organizer);
+    const invitationId = await invite(trip.path, organizer, recipient);
+    await intake();
+    const [notice] = (await list(recipient, scope)).items;
+    expect(notice).toMatchObject({ invitation_id: invitationId });
+    const social = server.app.get(SocialFriendships);
+    const previous = await social.activeFriendshipId(organizer.id, recipient.id);
+    expect(previous).toEqual(expect.any(String));
+    const identity = server.app.get(IdentityService);
+    const profiles = identity.publicOrganizers.bind(identity);
+    const endOnEnrichment = vi.spyOn(identity, 'publicOrganizers').mockImplementationOnce(async (ids) => {
+      const result = await profiles(ids);
+      await social.endFriendship(organizer.id, previous!);
+      return result;
+    });
+    try {
+      expect(await list(recipient, scope)).toMatchObject({ items: [], unread_count: 0, next_cursor: null });
+    }
+    finally {
+      endOnEnrichment.mockRestore();
+    }
+    await befriend(organizer, recipient);
+    expect(await social.activeFriendshipId(organizer.id, recipient.id)).not.toBe(previous);
+    expect(await list(recipient, scope)).toMatchObject({ items: [], unread_count: 0 });
+    await json(await send('PATCH', readPath(notice!.id, invitationId), recipient, {}), 404);
+    const replacementId = await invite(trip.path, organizer, recipient);
+    expect(replacementId).not.toBe(invitationId);
+    await intake();
+    const replacement = await list(recipient, scope);
+    expect(replacement.unread_count).toBe(1);
+    expect(replacement.items).toMatchObject([{ invitation_id: replacementId, read_at: null }]);
+  }, 24_000);
+
+  it('hides an invitation when its current route loses public Geo access', async () => {
+    const organizer = await actor();
+    const recipient = await actor();
+    await befriend(organizer, recipient);
+    const poi = await createPoi(organizer, 'global');
+    const revision = await approve(poi);
+    const trip = await prepare(meetingIn(72), 'Приглашение к открытой точке', 'open', poi.poi_id, organizer);
+    const invitationId = await invite(trip.path, organizer, recipient);
+    await intake();
+    const [notice] = (await list(recipient, scope)).items;
+    expect(notice).toMatchObject({ invitation_id: invitationId, read_at: null });
+    await json(await send('PATCH', `/pois/${poi.poi_id}/visibility`, organizer, {
+      poi_revision_id: revision.poi_revision_id,
+      visibility: 'private',
+    }), 200);
+    await json(await send('GET', `/trip-friend-invitations/${invitationId}`, recipient), 404);
+    expect(await list(recipient, scope)).toMatchObject({ items: [], unread_count: 0, next_cursor: null });
+    await json(await send('PATCH', readPath(notice!.id, invitationId), recipient, {}), 404);
+  }, 24_000);
+});
 
 describe('Trip participant removal notifications', () => {
   it('creates one private notification per removed participation and preserves it after a new enrollment', async () => {

@@ -1,8 +1,8 @@
 import { identityRequest } from './identity';
 import type { components } from './openapi';
 
-export type NotificationItem = components['schemas']['NotificationItem'];
-export type NotificationPage = components['schemas']['NotificationPage'];
+export type NotificationItem = Exclude<components['schemas']['NotificationItem'], { kind: 'trip_friend_invitation' }>;
+export type NotificationPage = Omit<components['schemas']['NotificationPage'], 'items'> & { items: NotificationItem[] };
 
 const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
 
