@@ -111,6 +111,38 @@ export class SocialFriendships {
     return this.database.transaction(client => relationship(client, userId, otherId));
   }
 
+  activeFriendshipId(firstUserId: string, secondUserId: string): Promise<string | null> {
+    return this.database.transaction(async (client) => {
+      const { rows: [friendship] } = await client.query<{ id: string }>(
+        `SELECT id FROM social.friendships
+         WHERE (first_user_id, second_user_id) = (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))
+           AND ended_at IS NULL`,
+        [firstUserId, secondUserId],
+      );
+      return friendship?.id ?? null;
+    });
+  }
+
+  endFriendship(actorId: string, friendshipId: string): Promise<void> {
+    return this.database.transaction(async (client) => {
+      const { rows: [friendship] } = await client.query<{ first_user_id: string; second_user_id: string }>(
+        `SELECT first_user_id, second_user_id FROM social.friendships
+         WHERE id = $1 AND $2::uuid IN (first_user_id, second_user_id)`,
+        [friendshipId, actorId],
+      );
+      if (!friendship) {
+        throw new BffProblem('NOT_FOUND');
+      }
+
+      await lockPair(client, friendship.first_user_id, friendship.second_user_id);
+      await client.query(
+        `UPDATE social.friendships SET ended_at = greatest(confirmed_at, clock_timestamp())
+         WHERE id = $1 AND ended_at IS NULL`,
+        [friendshipId],
+      );
+    });
+  }
+
   states(viewerId: string, ids: string[]) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ id: string; state: FriendshipState }>(

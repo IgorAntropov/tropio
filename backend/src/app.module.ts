@@ -11,6 +11,7 @@ import { NotificationModule } from './notification/notification.module.js';
 import type { NotificationOptions } from './notification/notification.module.js';
 import { ProfileModule } from './profile/profile.module.js';
 import { PublicationModule } from './publication/publication.module.js';
+import { SocialModule } from './social/social.module.js';
 import { travelDatabaseUrl } from './travel/travel.config.js';
 import type { TravelOptions } from './travel/travel.config.js';
 import { TravelModule } from './travel/travel.module.js';
@@ -21,6 +22,7 @@ export class AppModule {
     const identityModule = IdentityModule.configure(identity);
     const travelModule = TravelModule.configure(travel, identityModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
+    const socialModule = SocialModule.configure(socialUrl);
     const workerEnabled = Boolean(travelDatabaseUrl(travel)) && travel.publicationWorker !== false;
     const publication = PublicationModule.configure(identityModule, travelModule, geoModule, workerEnabled);
     const notifications = NotificationModule.configure(identityModule, travelModule, publication, {
@@ -36,7 +38,7 @@ export class AppModule {
     });
     return {
       module: AppModule,
-      imports: [ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialUrl), notifications],
+      imports: [ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule), notifications],
     };
   }
 }

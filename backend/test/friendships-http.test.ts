@@ -12,6 +12,7 @@ import {
 import { createApplication } from '../src/create-application.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { SocialFriendships } from '../src/social/friendships.js';
 import {
   ProfileSocial,
   SocialDatabase,
@@ -246,6 +247,42 @@ describe('Friends and requests', () => {
     await problem(acceptance.status === 409 ? acceptance : revocation, 409, 'FRIEND_REQUEST_ALREADY_HANDLED');
     expect(await state(lev, boris)).toBe(acceptance.status === 204 ? 'friends' : 'none');
     expect(await count(boris)).toBe(0);
+  });
+
+  it('ends only the authorized friendship period and preserves the restored period on replay', async () => {
+    const [sender, recipient] = await Promise.all([register(), register()]);
+    const friendships = app!.get(SocialFriendships);
+    expect(await friendships.activeFriendshipId(sender.id, recipient.id)).toBeNull();
+    expect(await state(sender, recipient, 'PUT')).toBe('sent');
+    const firstRequest = (await entries(recipient, 'incoming'))[0]!.request_id!;
+    expect((await respond(recipient, firstRequest, 'accept')).status).toBe(204);
+    const first = (await friendships.activeFriendshipId(sender.id, recipient.id))!;
+    expect(first).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(await friendships.activeFriendshipId(recipient.id, sender.id)).toBe(first);
+    await expect(friendships.endFriendship(lev.id, first)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(friendships.endFriendship(sender.id, randomUUID())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await friendships.activeFriendshipId(sender.id, recipient.id)).toBe(first);
+
+    await Promise.all([
+      friendships.endFriendship(sender.id, first),
+      friendships.endFriendship(recipient.id, first),
+    ]);
+    expect(await friendships.activeFriendshipId(sender.id, recipient.id)).toBeNull();
+    expect(await entries(sender, 'friends')).toEqual([]);
+    expect(await app!.get(ProfileSocial).areFriends(sender.id, recipient.id)).toBe(false);
+
+    expect(await state(recipient, sender, 'PUT')).toBe('sent');
+    const secondRequest = (await entries(sender, 'incoming'))[0]!.request_id!;
+    expect((await respond(sender, secondRequest, 'accept')).status).toBe(204);
+    const restored = await friendships.activeFriendshipId(sender.id, recipient.id);
+    expect(restored).toMatch(/^[a-f0-9-]{36}$/u);
+    expect(restored).not.toBe(first);
+    await friendships.endFriendship(sender.id, first);
+    expect(await friendships.activeFriendshipId(sender.id, recipient.id)).toBe(restored);
+    expect(await state(recipient, sender)).toBe('friends');
+    expect(await entries(sender, 'friends')).toEqual([
+      { user: { id: recipient.id, display_name: recipient.name, avatar: expect.any(Object) }, request_id: null },
+    ]);
   });
 
   it('rejects a send when the session is revoked while waiting for the pair', async () => {
