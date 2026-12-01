@@ -61,6 +61,13 @@ export type {
   TripListQuery,
 } from './editor';
 export { friendshipApi } from './friendship';
+export { friendInvitationsApi } from './friend-invitations';
+export type {
+  TripFriendInvitation,
+  TripFriendInvitationAction,
+  TripFriendInvitationCandidate,
+  TripFriendInvitationResponseResult,
+} from './friend-invitations';
 export { feedApi } from './feed';
 export type {
   FeedAudience,

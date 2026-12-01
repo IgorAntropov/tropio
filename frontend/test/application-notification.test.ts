@@ -13,6 +13,7 @@ import {
   createRenderer,
   defineComponent,
   h,
+  ref,
 } from 'vue';
 import {
   provideNotificationCenter,
@@ -27,6 +28,7 @@ vi.mock('@fsd/shared/api', async () => ({
   browserSession: (await import('../src/shared/api/session-store')).createSessionStore(),
 }));
 vi.mock('@fsd/shared/navigation', () => ({ readListDepth: () => 1, writeListDepth: vi.fn() }));
+vi.mock('@fsd/shared/session', () => import('../src/shared/session'));
 
 const viewer = {
   id: '49794653-e2a7-4147-8fa5-c48c79cbb41a',
@@ -78,6 +80,16 @@ const reminder = {
   meeting: { at: '2026-12-02T09:00:00Z', timezone: 'Asia/Tomsk' },
   lead_hours: 24,
 } satisfies NotificationItem;
+const invitation = {
+  id: '36a29208-5727-4a47-a6fd-1ae6425f5390',
+  kind: 'trip_friend_invitation',
+  invitation_id: 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428',
+  trip_id: '055923ca-a387-42a8-9320-3fc54ad213aa',
+  trip_title: 'Из Томска к скалам',
+  organizer_name: 'Мария Белова',
+  created_at: '2026-12-01T11:15:00Z',
+  read_at: null,
+} satisfies NotificationItem;
 const decisions = [confirmation, decline, removal];
 const mixedInbox = [removal, decline, confirmation, application, reminder];
 
@@ -102,6 +114,8 @@ async function setup(items: NotificationItem[], fullPath = '/notifications', tri
   });
   const navigate = vi.fn();
   const refreshParticipation = vi.fn();
+  const origin = ref<unknown>(null);
+  const hooks = new Map<string, (id: string) => void | Promise<void>>();
   vi.stubGlobal('navigateTo', navigate);
   vi.stubGlobal('useRoute', () => ({
     fullPath,
@@ -109,6 +123,8 @@ async function setup(items: NotificationItem[], fullPath = '/notifications', tri
     params: tripId ? { tripId } : {},
   }));
   vi.stubGlobal('useNuxtApp', () => ({ hooks: { callHook: refreshParticipation } }));
+  vi.stubGlobal('useState', () => origin);
+  vi.stubGlobal('useRuntimeHook', (name: string, handler: (id: string) => void | Promise<void>) => hooks.set(name, handler));
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, options) => {
@@ -143,6 +159,8 @@ async function setup(items: NotificationItem[], fullPath = '/notifications', tri
     center,
     navigate,
     write,
+    origin,
+    hooks,
     refreshParticipation,
   };
 }
@@ -154,14 +172,14 @@ afterEach(() => {
 });
 
 it('requests the mixed notification contract for list, read and read all', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true';
   const request = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ items: mixedInbox }))
+    .mockResolvedValueOnce(Response.json({ items: [invitation, ...mixedInbox] }))
     .mockResolvedValue(new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', request);
   const { signal } = new AbortController();
 
-  await notificationsApi.list({ unreadOnly: true, cursor: 'next', limit: 20 }, signal);
+  expect((await notificationsApi.list({ unreadOnly: true, cursor: 'next', limit: 20 }, signal)).items[0]).toEqual(invitation);
   await notificationsApi.read(removal.id, 'csrf', signal);
   await notificationsApi.read(undefined, 'csrf', signal);
 
@@ -170,6 +188,70 @@ it('requests the mixed notification contract for list, read and read all', async
     [`/api/v1/notifications/${removal.id}/read?${kinds}`, 'PATCH'],
     [`/api/v1/notifications/read?${kinds}`, 'PATCH'],
   ]);
+});
+
+it('sends both notification and invitation UUIDs for the paired read', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal('fetch', request);
+  const { signal } = new AbortController();
+
+  await notificationsApi.readInvitation(invitation.id, invitation.invitation_id, viewer.csrf_token, signal);
+
+  expect(request).toHaveBeenCalledTimes(1);
+  const [address, options] = request.mock.calls[0]!;
+  const { pathname, searchParams } = new URL(String(address), 'https://tropio.invalid');
+  expect(pathname).toBe(`/api/v1/notifications/${invitation.id}/read`);
+  expect(searchParams.get('include_friend_invitations')).toBe('true');
+  expect(searchParams.getAll('expected_invitation_id')).toEqual([invitation.invitation_id]);
+  expect(options).toMatchObject({
+    method: 'PATCH',
+    body: '{}',
+    signal,
+    credentials: 'same-origin',
+  });
+  expect(new Headers(options?.headers).get('x-csrf-token')).toBe(viewer.csrf_token);
+});
+
+it.each([null, '2026-12-01T11:30:00Z'])('opens a friend invitation for paired validation without marking it read in the center (%s)', async (read_at) => {
+  const item = { ...invitation, read_at };
+  const { center, navigate, write, origin } = await setup([item, reminder]);
+
+  await center.open(item);
+
+  expect(navigate).toHaveBeenCalledExactlyOnceWith(`/trip-friend-invitations/${invitation.invitation_id}?notificationId=${invitation.id}`);
+  expect(origin.value).toEqual({
+    viewerId: viewer.id,
+    invitationId: invitation.invitation_id,
+    notificationId: invitation.id,
+    path: '/notifications',
+  });
+  expect(write).not.toHaveBeenCalled();
+  expect(center.count.value).toBe(read_at ? 1 : 2);
+});
+
+it('keeps the other unread notification when the invitation page confirms the same read twice', async () => {
+  const { center, hooks, write } = await setup([invitation, reminder]);
+  const confirmRead = hooks.get('notifications:invitation:read');
+  expect(confirmRead).toBeTypeOf('function');
+  await write(invitation.id);
+
+  await confirmRead!(invitation.id);
+  await vi.waitFor(() => expect(center.count.value).toBe(1));
+  await confirmRead!(invitation.id);
+
+  expect(center.count.value).toBe(1);
+  await vi.waitFor(() => expect(center.items.value).toMatchObject([{ id: invitation.id, read_at: expect.any(String) }, reminder]));
+});
+
+it.each(['id', 'invitation_id'] as const)('rejects a friend invitation with an invalid %s before touching the API or router', async (field) => {
+  const item = { ...invitation, [field]: 'not-a-uuid' };
+  const { center, navigate, write } = await setup([item, reminder]);
+
+  await center.open(item);
+
+  expect(write).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(center.count.value).toBe(2);
 });
 
 it.each([application, ...decisions])('rechecks access when opening a previously read $kind', async (item) => {

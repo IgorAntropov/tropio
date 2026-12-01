@@ -25,6 +25,8 @@ import {
   readListDepth,
   writeListDepth,
 } from '@fsd/shared/navigation';
+import { notificationInvitationOriginKey } from '@fsd/shared/session';
+import type { NotificationInvitationOrigin } from '@fsd/shared/session';
 
 const centerKey: InjectionKey<ReturnType<typeof createNotificationCenter>> = Symbol('notification center');
 const timeout = 10_000;
@@ -36,6 +38,7 @@ type LoadedView = { page: NotificationPage; depth: number };
 function createNotificationCenter() {
   const route = useRoute();
   const nuxt = useNuxtApp();
+  const invitationOrigin = useState<NotificationInvitationOrigin | null>(notificationInvitationOriginKey, () => null);
   const recoverSession = useAccountSessionRecovery();
   const viewer = computed(() => browserSession?.profile.value?.id);
   const count = ref<number>();
@@ -228,7 +231,7 @@ function createNotificationCenter() {
 
   async function markRead(item?: NotificationItem) {
     const userId = viewer.value;
-    if (!userId || writeRequest || !active || (item && !isResourceId(item.id))) {
+    if (!userId || writeRequest || !active || item?.kind === 'trip_friend_invitation' || (item && !isResourceId(item.id))) {
       return false;
     }
     if (item?.read_at && item.kind === 'trip_meeting_reminder') {
@@ -273,6 +276,21 @@ function createNotificationCenter() {
 
   async function open(item: NotificationItem) {
     const userId = viewer.value;
+    if (item.kind === 'trip_friend_invitation') {
+      if (!userId || !active || writeRequest || !isResourceId(item.id) || !isResourceId(item.invitation_id)) {
+        return;
+      }
+      const invitationId = item.invitation_id.toLowerCase();
+      const notificationId = item.id.toLowerCase();
+      invitationOrigin.value = {
+        viewerId: userId,
+        invitationId,
+        notificationId,
+        path: route.fullPath,
+      };
+      await navigateTo(`/trip-friend-invitations/${invitationId}?notificationId=${notificationId}`);
+      return;
+    }
     if (isResourceId(item.trip_id) && await markRead(item) && active && viewer.value === userId) {
       const tripId = item.trip_id.toLowerCase();
       const currentTripId = route.params.tripId;
@@ -301,6 +319,17 @@ function createNotificationCenter() {
       void refreshCount();
     }
   }
+
+  useRuntimeHook('notifications:invitation:read', () => {
+    countRequest?.abort();
+    countRequest = undefined;
+    if (active) {
+      void load();
+    }
+    else {
+      void refreshCount();
+    }
+  });
 
   onMounted(() => {
     watch(viewer, () => {

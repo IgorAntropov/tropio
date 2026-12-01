@@ -31,6 +31,9 @@ const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
+const friendInvitationCandidates = `/api/v1/trips/${routeId}/friend-invitation-candidates`;
+const friendInvitationManagement = `/api/v1/trips/${routeId}/friend-invitations`;
+const friendInvitationRead = `/api/v1/trip-friend-invitations/${invitationId}`;
 const applicationEmailPath = '/api/v1/notifications/email/preferences';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
@@ -159,6 +162,18 @@ const upstream = createServer(async (request, response) => {
           next_cursor: null,
           unread_count: 0,
         }));
+    }
+    return;
+  }
+  if ([friendInvitationCandidates, friendInvitationManagement, friendInvitationRead].some(path => request.url?.startsWith(path))) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    if (request.method === 'DELETE') {
+      response.writeHead(204).end();
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ viewer_id: dayId }));
     }
     return;
   }
@@ -1297,6 +1312,40 @@ it.each([
     expect(forwarded[name]).toBeUndefined();
   }
   expect(forwardedBody).toBe('');
+});
+
+it('keeps all five addressed invitation operations private through the BFF proxy', async () => {
+  const headers = {
+    'cookie': 'tropio_session=current; tropio_registration=ignored',
+    'origin': 'https://trulala.test',
+    'content-type': 'application/json',
+    'idempotency-key': revision,
+    'x-csrf-token': 'workspace-csrf-fixture',
+  };
+  const send = { recipient_user_id: dayId, candidate_version: 'a'.repeat(64) };
+  const respond = { action: 'decline' };
+  for (const [method, path, status, body] of [
+    ['GET', `${friendInvitationCandidates}?q=%D0%9C%D0%B0%D1%80%D0%B8%D1%8F&limit=2`, 200, undefined],
+    ['POST', friendInvitationManagement, 200, send],
+    ['DELETE', `${friendInvitationManagement}/${invitationId}`, 204, undefined],
+    ['GET', friendInvitationRead, 200, undefined],
+    ['POST', `${friendInvitationRead}/response`, 200, respond],
+  ] as const) {
+    const response = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(response.headers.get('vary')?.toLowerCase()).toContain('cookie');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe('tropio_session=current');
+    expect(forwarded['x-csrf-token']).toBe(method === 'GET' ? undefined : headers['x-csrf-token']);
+    expect(forwarded.origin).toBe(method === 'GET' ? undefined : headers.origin);
+    expect(forwardedBody).toBe(body ? JSON.stringify(body) : '');
+    if (method === 'POST') {
+      expect(forwarded['idempotency-key']).toBe(revision);
+    }
+  }
+  expect((await fetch(`${friendInvitationRead}/response`, { headers })).status).toBe(404);
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {

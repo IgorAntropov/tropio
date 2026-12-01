@@ -1,4 +1,7 @@
 import type { IdentityProfile } from '@fsd/shared/api';
+import { friendInvitationReturnPath } from './friend-invitation-return';
+
+export { friendInvitationReturnPath } from './friend-invitation-return';
 
 export {
   forgetMeetingPushDevice,
@@ -26,9 +29,11 @@ export const workspaceReloadNoticeKey = 'workspace-reload-notice';
 export const workspaceMemberKey = 'workspace-member';
 export const loginReadyKey = 'workspace-login-ready';
 export const invitationFocusKey = 'invitation-focus-after-login';
+export const notificationInvitationOriginKey = 'notification-invitation-origin';
 
 export type WorkspaceSession = 'authenticated' | 'guest' | 'unavailable';
 export type WorkspaceMember = Pick<IdentityProfile, 'id' | 'avatar' | 'display_name'>;
+export type NotificationInvitationOrigin = { viewerId: string; invitationId: string; notificationId: string; path: string; focusPending?: boolean };
 
 export function workspaceMemberOf({ id, avatar, display_name }: WorkspaceMember): WorkspaceMember {
   return { id, avatar, display_name };
@@ -54,7 +59,7 @@ export function participationReturnPath(value: unknown): string | undefined {
   if (typeof value === 'string' && participationTarget.test(value)) {
     return value;
   }
-  return invitationReturnPath(value);
+  return invitationReturnPath(value) ?? friendInvitationReturnPath(value);
 }
 
 export function invitationReturnPath(value: unknown): string | undefined {

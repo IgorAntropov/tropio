@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
+import { friendInvitationReturnPath } from '../../../src/shared/session/friend-invitation-return';
 
 const identityRoutes = new Set([
   'POST auth/login',
@@ -50,7 +51,15 @@ const editorRoutes = new Set([
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
+const friendInvitationPaths = [
+  /^GET trips\/[^/]+\/friend-invitation-candidates$/,
+  /^POST trips\/[^/]+\/friend-invitations$/,
+  /^DELETE trips\/[^/]+\/friend-invitations\/[^/]+$/,
+  /^GET trip-friend-invitations\/[^/]+$/,
+  /^POST trip-friend-invitations\/[^/]+\/response$/,
+];
 const editorPaths = [
+  ...friendInvitationPaths,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
   /^GET feed\/media\/[^/]+$/,
   /^GET feed\/travel-media\/[^/]+\/[^/]+$/,
@@ -171,8 +180,9 @@ function safePath(path: string): string | null {
 
 function safeOAuthLocation(location: string, choice: string, action: string) {
   if (action === 'callback') {
-    return /^\/(?:login|register|feed|chats|map|profile|trips|catalog|invite|notifications)(?:[/?#]|$)/.test(location)
-      && !/[\\\s]/.test(location);
+    return !!friendInvitationReturnPath(location)
+      || (/^\/(?:login|register|feed|chats|map|profile|trips|catalog|invite|notifications)(?:[/?#]|$)/.test(location)
+        && !/[\\\s]/.test(location));
   }
   const url = new URL(location);
   return url.origin === (choice === 'yandex' ? 'https://oauth.yandex.ru' : 'https://id.vk.ru')
@@ -192,7 +202,8 @@ export default defineEventHandler(async (event) => {
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
   const adminUsers = methodPath === 'GET admin/users';
-  const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/');
+  const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
+    || friendInvitationPaths.some(pattern => pattern.test(methodPath));
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
   const routeMedia = /^routes\/[^/]+\/media(?:\/|$)/.test(path);
   const feed = path === 'feed' || path.startsWith('feed/');

@@ -120,7 +120,7 @@ const adminEntry = {
 const entries = computed(() => canAccessAdmin.value ? [...mainEntries, adminEntry] : mainEntries);
 
 const active = computed(() => {
-  if (route.path.replace(/\/$/, '') === '/map') {
+  if (route.path.replace(/\/$/, '') === '/map' || route.path.startsWith('/trip-friend-invitations/')) {
     return 'trips';
   }
   return entries.value.find(entry => route.path === entry.path || route.path.startsWith(entry.path + '/'))?.id;

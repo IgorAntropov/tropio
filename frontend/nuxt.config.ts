@@ -55,6 +55,7 @@ export default defineNuxtConfig({
     '/organizers/**': { headers: { 'cache-control': 'no-store' } },
     '/feed': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/invite/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
+    '/trip-friend-invitations/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
     '/map': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/login': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/register': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },

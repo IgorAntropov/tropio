@@ -41,6 +41,15 @@ describe('OAuth launch settings', () => {
 });
 
 describe('OAuth return path', () => {
+  it('retains the invitation and notification pair through OAuth sign-in', () => {
+    const invitation = '/trip-friend-invitations/00000000-0000-4000-8000-000000000001';
+    const notification = '00000000-0000-4000-8000-000000000002';
+    expect(oauthReturnPath(invitation)).toBe(invitation);
+    expect(oauthReturnPath(`${invitation}?notificationId=${notification}`)).toBe(`${invitation}?notificationId=${notification}`);
+    expect(oauthReturnPath(`${invitation}?notificationId=${notification}&notificationId=${notification}`)).toBe('/feed');
+    expect(oauthReturnPath(`${invitation}?next=//bad.invalid`)).toBe('/feed');
+  });
+
   it('retains a workspace path and rejects external and non-workspace destinations', () => {
     expect(oauthReturnPath('/profile/friends?filter=new#recent')).toBe('/profile/friends?filter=new#recent');
     for (const value of ['//bad.invalid', '/\\bad.invalid', 'https://bad.invalid', '/api/v1/auth/logout', '/trips/../../admin', ['/', '/feed']]) {

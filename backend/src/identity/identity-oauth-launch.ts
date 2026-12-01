@@ -73,10 +73,15 @@ export function oauthLaunch(env: Record<string, string | undefined>, browserOrig
 
 const localOrigin = 'https://tropio.invalid';
 const workspacePage = /^\/(?:feed|chats|map|profile|trips|catalog|invite|notifications)(?:\/|$)/;
+const uuid = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+const friendInvitationPage = new RegExp(`^/trip-friend-invitations/${uuid}(?:\\?notificationId=${uuid})?$`, 'u');
 
 export function oauthReturnPath(value: unknown): string {
   if (typeof value === 'string' && value.length <= 2048 && value.startsWith('/')
     && !value.startsWith('//') && !/[\\\s]/.test(value)) {
+    if (friendInvitationPage.test(value)) {
+      return value;
+    }
     const url = new URL(value, localOrigin);
     if (url.origin === localOrigin && workspacePage.test(url.pathname)) {
       return url.pathname + url.search + url.hash;

@@ -17,6 +17,7 @@ import {
 import {
   getWorkspaceSessionStatus,
   mayCheckWorkspaceSession,
+  participationReturnPath,
   workspaceReturnPath,
 } from '../src/shared/session';
 
@@ -69,6 +70,46 @@ describe('workspace sessions', () => {
     expect(mayCheckWorkspaceSession('tropio_registration=present')).toBe(false);
     expect(mayCheckWorkspaceSession('old_tropio_session=present')).toBe(false);
     expect(mayCheckWorkspaceSession(undefined)).toBe(false);
+  });
+
+  it('preserves both addressed invitation UUIDs when returning from sign in', () => {
+    const invitation = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
+    const notification = 'b98ac081-4faf-49d2-b072-11c62ae6a292';
+    const card = `/trip-friend-invitations/${invitation}`;
+    const fromNotification = `${card}?notificationId=${notification}`;
+
+    expect(workspaceReturnPath(card)).toBe(card);
+    expect(workspaceReturnPath(fromNotification)).toBe(fromNotification);
+    expect(participationReturnPath(card)).toBe(card);
+    expect(participationReturnPath(fromNotification)).toBe(fromNotification);
+
+    const upperCaseIds = `/trip-friend-invitations/${invitation.toUpperCase()}?notificationId=${notification.toUpperCase()}`;
+    expect(workspaceReturnPath(upperCaseIds)).toBe(upperCaseIds);
+    expect(participationReturnPath(upperCaseIds)).toBe(upperCaseIds);
+  });
+
+  it('only accepts an exact local invitation path and one valid notification UUID', () => {
+    const invitation = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
+    const notification = 'b98ac081-4faf-49d2-b072-11c62ae6a292';
+    const card = `/trip-friend-invitations/${invitation}`;
+
+    for (const invalid of [
+      `/trip-friend-invitations/invalid?notificationId=${notification}`,
+      `${card}?notificationId=invalid`,
+      `${card}?notificationId=`,
+      `${card}?notificationid=${notification}`,
+      `${card}?notificationId=${notification}&notificationId=${notification}`,
+      `${card}?notificationId=${notification}&next=/catalog`,
+      `${card}?notificationId=${notification}#notification`,
+      `${card}?notificationId=${notification}\n`,
+      `${card}/extra?notificationId=${notification}`,
+      `//other.test${card}?notificationId=${notification}`,
+      `https://other.test${card}?notificationId=${notification}`,
+      [`${card}?notificationId=${notification}`],
+    ]) {
+      expect(workspaceReturnPath(invalid)).toBeUndefined();
+      expect(participationReturnPath(invalid)).toBeUndefined();
+    }
   });
 
   it('retains only an implemented, local workspace destination', () => {

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { TripMeeting } from '@fsd/entities/public-trip';
+import { browserSession } from '@fsd/shared/api';
 import type { NotificationItem } from '@fsd/shared/api';
+import { notificationInvitationOriginKey } from '@fsd/shared/session';
+import type { NotificationInvitationOrigin } from '@fsd/shared/session';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
@@ -13,6 +16,7 @@ import {
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import {
   PhCheckCircle,
+  PhEnvelopeSimple,
   PhUserMinus,
   PhUserPlus,
   PhXCircle,
@@ -24,6 +28,9 @@ import MeetingPushSetting from './MeetingPushSetting.vue';
 defineProps<{ backTo?: string; emailTarget?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
+const route = useRoute();
+const heading = useTemplateRef<HTMLElement>('heading');
+const invitationOrigin = useState<NotificationInvitationOrigin | null>(notificationInvitationOriginKey, () => null);
 const {
   activate, deactivate, load, markRead, open, count, page, items, filter, loading, initialLoading, loadingMore, readError, writeError, writing,
 } = useNotificationCenter();
@@ -35,6 +42,7 @@ const notificationPresentation = {
   trip_participant_confirmed: { title: 'notificationCenter.participationConfirmed', icon: PhCheckCircle },
   trip_application_declined: { title: 'notificationCenter.applicationDeclined', icon: PhXCircle },
   trip_participant_removed: { title: 'notificationCenter.participationRemoved', icon: PhUserMinus },
+  trip_friend_invitation: { title: 'tripFriendInvitation.title', icon: PhEnvelopeSimple },
 } as const;
 const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
 const tabs = computed(() => [
@@ -49,6 +57,16 @@ async function openNotification(item: NotificationItem) {
   }
 }
 
+watch([() => route.fullPath, items, loading, scroll], ([path, , pending, element]) => {
+  const origin = invitationOrigin.value;
+  if (!origin?.focusPending || origin.path !== path || origin.viewerId !== browserSession?.profile.value?.id || pending || !element) {
+    return;
+  }
+  const button = element.querySelector<HTMLElement>(`[data-scroll-anchor="${CSS.escape(origin.notificationId)}"] button`);
+  (button ?? heading.value)?.focus({ preventScroll: true });
+  invitationOrigin.value = null;
+}, { flush: 'post' });
+
 onMounted(activate);
 onBeforeUnmount(deactivate);
 </script>
@@ -56,7 +74,12 @@ onBeforeUnmount(deactivate);
 <template>
   <section :aria-labelledby="sectionId" class="notifications-panel" :data-page="!!backTo">
     <header class="notifications-header">
-      <component :is="backTo ? 'h1' : 'h2'" :id="sectionId">{{ t('notificationCenter.title') }}</component>
+      <component
+        :is="backTo ? 'h1' : 'h2'"
+        :id="sectionId"
+        ref="heading"
+        tabindex="-1"
+      >{{ t('notificationCenter.title') }}</component>
       <UiBackLink
         v-if="backTo"
         :aria-label="t('notificationCenter.close')"
@@ -140,6 +163,7 @@ onBeforeUnmount(deactivate);
               <span :id="item.id + '-kind'" class="notifications-item-kind">
                 <template v-if="item.kind === 'trip_meeting_reminder'">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</template>
                 <template v-else-if="item.kind === 'trip_application_created' && item.applicant_name">{{ t('notificationCenter.applicationDescription', { name: item.applicant_name, trip: item.trip_title }) }}</template>
+                <template v-else-if="item.kind === 'trip_friend_invitation' && item.organizer_name">{{ t('notificationCenter.friendInvitationDescription', { name: item.organizer_name, trip: item.trip_title }) }}</template>
                 <template v-else>{{ item.trip_title }}</template>
               </span>
               <TripMeeting v-if="item.kind === 'trip_meeting_reminder'" :meeting="item.meeting" />

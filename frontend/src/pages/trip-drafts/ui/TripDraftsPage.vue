@@ -191,6 +191,7 @@ onBeforeUnmount(() => request.abort());
           <TripRoster
             :published="draft.publication_id !== null && draft.visibility === 'public'"
             :revision="draft.trip_revision_id"
+            :title="draft.title"
             :trip-id="draft.trip_id"
           />
           <TripCompletionAction v-if="draft.lifecycle === 'completed'" :trip-id="draft.trip_id" />

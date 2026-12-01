@@ -21,13 +21,14 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import TripFriendInvitationDialog from './TripFriendInvitationDialog.vue';
 import TripInvitationLinkDialog from './TripInvitationLinkDialog.vue';
 
 type Roster = Awaited<ReturnType<typeof editorApi.getTripRoster>>;
 type Entry = Roster['items'][number];
 type Action = Parameters<typeof editorApi.updateTripRoster>[2]['action'];
 type Rating = PublicProfileOverview['rating'];
-const props = defineProps<{ tripId: string; revision: string; published?: boolean }>();
+const props = defineProps<{ tripId: string; title: string; revision: string; published?: boolean }>();
 const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
@@ -52,6 +53,8 @@ const tabs = computed(() => [
 const confirmation = shallowRef<{ entry: Entry; action: 'decline' | 'remove' }>();
 const dialogOpen = ref(false);
 const invitationOpen = ref(false);
+const friendInvitationOpen = ref(false);
+const canInviteFriend = ref(false);
 const readError = ref<number>();
 const message = ref('');
 const saving = ref(false);
@@ -94,9 +97,28 @@ function sessionChanged() {
   confirmation.value = undefined;
   dialogOpen.value = false;
   invitationOpen.value = false;
+  friendInvitationOpen.value = false;
+  canInviteFriend.value = false;
   message.value = '';
   reloadNotice.value = t('tripDrafts.accountChanged');
   window.location.reload();
+}
+
+async function readFriendInvitationAccess(viewerId: string, signal: AbortSignal) {
+  try {
+    const state = await editorApi.getTripInvitationLink(props.tripId, signal);
+    signal.throwIfAborted();
+    if (state.viewer_id !== viewerId || viewerId !== member.value?.id) {
+      sessionChanged();
+      return;
+    }
+    canInviteFriend.value = state.can_create;
+  }
+  catch (error) {
+    if (!signal.aborted && readFailureStatus(error) === 401) {
+      sessionChanged();
+    }
+  }
 }
 
 async function read(signal: AbortSignal) {
@@ -109,6 +131,10 @@ async function read(signal: AbortSignal) {
   }
   roster.value = result;
   readError.value = undefined;
+  canInviteFriend.value = false;
+  if (result.can_manage && props.published) {
+    void readFriendInvitationAccess(result.viewer_id, signal);
+  }
 }
 
 function failedRead(error: unknown) {
@@ -127,6 +153,8 @@ async function load() {
   saving.value = false;
   dialogOpen.value = false;
   invitationOpen.value = false;
+  friendInvitationOpen.value = false;
+  canInviteFriend.value = false;
   message.value = '';
   try {
     await read(signal);
@@ -206,6 +234,8 @@ function visibilityChanged() {
     confirmation.value = undefined;
     dialogOpen.value = false;
     invitationOpen.value = false;
+    friendInvitationOpen.value = false;
+    canInviteFriend.value = false;
     message.value = '';
     return;
   }
@@ -217,7 +247,7 @@ onMounted(() => {
   void load();
 });
 watch(() => route.hash, () => locateTab());
-watch(() => [props.tripId, props.revision, member.value?.id], load);
+watch(() => [props.tripId, props.revision, props.published, member.value?.id], load);
 onBeforeUnmount(() => {
   current?.abort();
   if (import.meta.client) {
@@ -243,12 +273,26 @@ onBeforeUnmount(() => {
       <template v-if="roster?.can_manage && published">
         <div class="trip-roster-invitation">
           <UiButton
+            v-if="canInviteFriend"
+            aria-haspopup="dialog"
+            variant="primary"
+            @click="friendInvitationOpen = true"
+          >{{ t('tripFriendInvitation.manage.title') }}</UiButton>
+          <UiButton
             aria-haspopup="dialog"
             :aria-label="t('tripInvitation.manage.open')"
-            variant="primary"
+            :variant="canInviteFriend ? 'secondary' : 'primary'"
             @click="invitationOpen = true"
-          >{{ t('tripInvitation.manage.openShort') }}</UiButton>
+          >{{ t(canInviteFriend ? 'tripInvitation.manage.open' : 'tripInvitation.manage.openShort') }}</UiButton>
         </div>
+        <TripFriendInvitationDialog
+          v-if="canInviteFriend"
+          v-model="friendInvitationOpen"
+          :title="title"
+          :trip-id="tripId"
+          :viewer-id="roster.viewer_id"
+          @session-mismatch="sessionChanged"
+        />
         <TripInvitationLinkDialog
           v-model="invitationOpen"
           :revision="revision"
@@ -353,6 +397,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .trip-roster { display: grid; gap: var(--tk-space-3); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); scroll-margin-block-start: var(--tk-space-4); }
 .trip-roster-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--tk-space-2); }
+.trip-roster-invitation { display: grid; justify-items: end; gap: var(--tk-space-2); }
 .trip-roster-list li, .trip-roster-person { display: flex; align-items: center; gap: var(--tk-space-2); }
 .trip-roster-list li { justify-content: space-between; flex-wrap: wrap; }
 .trip-roster-heading h2, .trip-roster p { margin: 0; }
@@ -376,6 +421,8 @@ onBeforeUnmount(() => {
 .trip-roster-loading { display: grid; gap: var(--tk-space-2); }
 .trip-roster-loading > span { block-size: var(--tk-target); }
 @media (max-width: 35rem) {
+  .trip-roster-heading:has(.trip-roster-invitation .tk-button + .tk-button) { grid-template-columns: minmax(0, 1fr); }
+  .trip-roster-invitation { display: flex; flex-wrap: wrap; }
   .trip-roster-list li { align-items: start; flex-direction: column; }
   .trip-roster-actions { grid-auto-columns: minmax(0, max-content); max-width: 100%; }
 }
