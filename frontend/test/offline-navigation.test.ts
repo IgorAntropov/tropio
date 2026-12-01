@@ -80,7 +80,7 @@ it('reads the current package size and integrity using HEAD without opening its 
   const signal = new AbortController().signal;
   const resource = offlineTripResource('/tropio/', offlineTripId, offlineTripMaxBytes);
 
-  expect(await readOfflineTripMetadata(resource, publication, signal)).toEqual({ bytes: 1202239, integrity: metadataIntegrity });
+  expect(await readOfflineTripMetadata(resource, publication, signal)).toEqual({ bytes: 1202239, integrity: metadataIntegrity, formatVersion: 1 });
   expect(network).toHaveBeenCalledExactlyOnceWith('/tropio/' + offlineTripPath + '?publication_id=' + publication, {
     cache: 'no-store',
     credentials: 'omit',
@@ -230,6 +230,36 @@ it('stores a verified explicit package under the app-scoped offline navigation U
   expect(put.mock.calls[0]?.[1].headers.get('x-tropio-offline-sha256')).toHaveLength(64);
   expect(saved).toMatchObject({ publicationId: publication, bytes: new TextEncoder().encode(body).byteLength });
   expect(progress).toHaveBeenCalled();
+});
+
+it('upgrades a legacy package in the same publication after measuring and verifying the new format', async () => {
+  const legacy = await packageResponse('old package');
+  legacy.headers.set('x-tropio-offline-bytes', '11');
+  legacy.headers.set('x-tropio-offline-saved-at', '2026-11-27T00:00:00Z');
+  const replacement = await packageResponse('navigation package');
+  replacement.headers.set('x-tropio-offline-bytes', '18');
+  replacement.headers.set('x-tropio-offline-format', '2');
+
+  let cached = legacy;
+  const put = vi.fn((_href: string, entry: Response) => {
+    cached = entry;
+  });
+  const signal = new AbortController().signal;
+  const resource = offlineTripResource('/tropio/', offlineTripId, offlineTripMaxBytes);
+  vi.stubGlobal('caches', { match: async () => cached.clone(), open: async () => ({ put }) });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { headers: replacement.headers }))
+    .mockResolvedValueOnce(await packageResponse('mismatched content'))
+    .mockResolvedValueOnce(replacement));
+
+  expect(await readOfflineTrip(resource)).toMatchObject({ publicationId: publication, formatVersion: 1 });
+  const next = await readOfflineTripMetadata(resource, publication, signal);
+  expect(next).toMatchObject({ formatVersion: 2 });
+  await expect(downloadOfflineTrip(resource, publication, signal, vi.fn(), next.integrity)).rejects.toMatchObject({ status: 412 });
+  expect(await cached.clone().text()).toBe('old package');
+  expect(put).not.toHaveBeenCalled();
+  await expect(downloadOfflineTrip(resource, publication, signal, vi.fn(), next.integrity)).resolves.toMatchObject({ formatVersion: 2 });
+  expect(await readOfflineTrip(resource)).toMatchObject({ publicationId: publication, formatVersion: 2 });
+  expect(await cached.clone().text()).toBe('navigation package');
 });
 
 it('leaves an existing package in place if the update is damaged, stale or aborted', async () => {

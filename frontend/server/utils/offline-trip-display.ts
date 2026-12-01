@@ -51,30 +51,57 @@ figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap
 .panel img { width: 100%; max-height: 12rem; object-fit: cover; border-radius: .5rem; margin-top: .5rem; }
 .saved { margin-top: .9rem; font-size: .8rem; }
 @media (min-width: 48rem) { .workspace { grid-template-columns: minmax(0, 1.9fr) minmax(14rem, 1fr); align-items: start; } }
-`;
-
-export const offlineMapControls = `
-const map = document.querySelector('[data-offline-map]');
-const controls = document.querySelector('[data-map-controls]');
-const initial = map.viewBox.baseVal;
-const width = initial.width;
-const height = initial.height;
-let zoom = 1;
-const buttons = [...controls.querySelectorAll('button')];
-function render() {
-  const viewedWidth = width / zoom;
-  const viewedHeight = height / zoom;
-  map.setAttribute('viewBox', [(width - viewedWidth) / 2, (height - viewedHeight) / 2, viewedWidth, viewedHeight].join(' '));
-  buttons[0].disabled = zoom <= 1;
-  buttons[1].disabled = zoom >= 3;
-  buttons[2].disabled = zoom === 1;
+[data-offline-trip]:not([data-navigation-active]) .navigation-only, [data-navigation-active] .offline-overview { display: none; }
+[data-navigation-active] .workspace { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+[data-navigation-active] .map > figure > figcaption { justify-content: flex-end; padding-block: .4rem; }
+[data-navigation-active] .map svg { height: clamp(17rem, 49svh, 36rem); aspect-ratio: auto; }
+[data-navigation-active] .map-controls { top: .65rem; bottom: auto; }
+.navigation-button { min-height: 2.75rem; border: 1px solid #b7cdc2; border-radius: .65rem; padding: .5rem .85rem; background: #fff; color: #075b62; font-weight: 650; line-height: 1.25; }
+.navigation-button:hover:not(:disabled) { background: #e8f1eb; }
+.navigation-button:disabled { opacity: .63; cursor: default; }
+.navigation-start { margin-top: .9rem; background: #075b62; color: #fff; }
+.navigation-start:hover:not(:disabled) { background: #06464d; }
+.navigation-heading { padding: .9rem 1rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem .85rem; }
+.navigation-heading h1 { font-size: clamp(1.2rem, 2.3vw, 1.75rem); line-height: 1.18; letter-spacing: -.025em; }
+.navigation-heading p { margin-top: .3rem; line-height: 1.25; }
+.navigation-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; }
+.navigation-heading-actions > span { padding: .23rem .65rem; border-radius: 2rem; background: #e5efe8; color: #235a48; font-size: .82rem; font-weight: 650; }
+.navigation-map-overlay { position: absolute; inset: auto .65rem .65rem; display: flex; justify-content: space-between; align-items: end; gap: .45rem; pointer-events: none; }
+.navigation-map-overlay > * { pointer-events: auto; }
+.navigation-map-overlay button { max-width: 53%; }
+.navigation-legend { display: flex; flex-wrap: wrap; gap: .2rem .65rem; padding: .45rem .55rem; background: #f9fbf5; color: #38564d; border: 1px solid #cfddd4; border-radius: .65rem; font-size: .78rem; }
+.navigation-legend span { display: flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.navigation-legend span::before { content: ''; width: 1rem; border-top: 3px solid #176a53; }
+.navigation-legend span + span::before { border-color: #3c6782; border-top-style: dashed; }
+.navigation-completed, .navigation-remaining { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 4; vector-effect: non-scaling-stroke; }
+.navigation-completed { stroke: #176a53; }
+.navigation-remaining { stroke: #3c6782; stroke-dasharray: 6 6; }
+.navigation-waypoints circle, .navigation-waypoints rect { fill: #fff; stroke: #3c6782; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.navigation-waypoints text { fill: #18312b; font: 650 20px system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: #f3f5ee; stroke-width: 4; stroke-linejoin: round; }
+.navigation-location { display: none; }
+.navigation-location[data-position-visible] { display: inline; }
+.navigation-location-ring { fill: #176a53; opacity: .18; }
+.navigation-location-marker { fill: #176a53; stroke: #fff; stroke-width: 2; }
+.navigation-location-arrow { display: none; fill: #176a53; stroke: #fff; stroke-width: 1.8; stroke-linejoin: round; }
+.navigation-location-arrow[data-direction-visible] { display: inline; }
+.navigation-location-marker[data-direction-visible] { display: none; }
+[data-position-old] .navigation-location-ring { fill: #f7fbf8; opacity: .9; stroke: #4a655c; stroke-width: 2; stroke-dasharray: 3 3; }
+[data-position-old] .navigation-location-marker { fill: #4a655c; }
+.navigation-details { padding: .75rem 1rem 1rem; border-top: 1px solid #e3ebe2; }
+.navigation-metrics { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .65rem; }
+.navigation-metrics > div + div { border-inline-start: 1px solid #cfddd4; padding-inline-start: .65rem; }
+.navigation-metrics p { font-size: .82rem; line-height: 1.25; }
+.navigation-metrics strong { display: block; font-size: clamp(1.02rem, 1.8vw, 1.3rem); overflow-wrap: anywhere; }
+.navigation-metrics .navigation-next-distance { color: #176a53; font-weight: 600; }
+.navigation-status { margin-top: .7rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .45rem; padding: .55rem .65rem; background: #edf4ee; border-radius: .65rem; font-size: .9rem; }
+.navigation-status[data-navigation-warning] { background: #f7ebdc; color: #764725; }
+.navigation-status[data-navigation-warning] p { color: #764725; }
+.navigation-status[hidden] { display: none; }
+@media (max-width: 31rem) {
+  [data-offline-trip] { width: calc(100% - 1rem); }
+  [data-navigation-active] { padding-block: .6rem; }
+  [data-navigation-active] .map svg { height: clamp(16rem, 43svh, 29rem); }
+  .navigation-heading, .navigation-details { padding-inline: .75rem; }
+  .navigation-legend { flex-direction: column; }
 }
-controls.addEventListener('click', (event) => {
-  const action = event.target.closest('button')?.value;
-  if (action === 'out') zoom = Math.max(1, zoom / 1.5);
-  if (action === 'in') zoom = Math.min(3, zoom * 1.5);
-  if (action === 'reset') zoom = 1;
-  render();
-});
-render();
 `;

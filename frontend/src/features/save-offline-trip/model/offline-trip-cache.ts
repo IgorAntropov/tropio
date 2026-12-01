@@ -2,12 +2,13 @@ const publicationHeader = 'x-tropio-offline-publication';
 const checksumHeader = 'x-tropio-offline-sha256';
 const savedAtHeader = 'x-tropio-offline-saved-at';
 const bytesHeader = 'x-tropio-offline-bytes';
+const formatHeader = 'x-tropio-offline-format';
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const sha256 = /^[a-f0-9]{64}$/;
 
-export type SavedOfflineTrip = { publicationId: string; bytes: number; savedAt: Date };
+export type SavedOfflineTrip = { publicationId: string; bytes: number; savedAt: Date; formatVersion: number };
 export type OfflineTripProgress = { loaded: number; total?: number; saving: boolean };
-export type OfflineTripMetadata = { bytes: number; integrity: string };
+export type OfflineTripMetadata = { bytes: number; integrity: string; formatVersion: number };
 type OfflineTripResource = { href: string; scope: string; cacheName: string; maxBytes: number };
 
 export class OfflineTripResponseError extends Error {
@@ -74,6 +75,14 @@ async function packageChecksum(body: BufferSource) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function packageFormat(headers: Headers) {
+  const value = headers.get(formatHeader) ?? '1';
+  const version = Number(value);
+  if (/^[1-9]\d*$/.test(value) && Number.isSafeInteger(version)) {
+    return version;
+  }
+}
+
 async function requestOfflineTrip(
   resource: OfflineTripResource,
   publicationId: string,
@@ -109,25 +118,36 @@ export async function readOfflineTripMetadata(
   const response = await requestOfflineTrip(resource, publicationId, signal, { method: 'HEAD' });
   const bytes = Number(response.headers.get(bytesHeader));
   const integrity = response.headers.get(checksumHeader) ?? '';
-  if (!Number.isSafeInteger(bytes) || bytes <= 0 || !sha256.test(integrity)) {
+  const formatVersion = packageFormat(response.headers);
+  if (!Number.isSafeInteger(bytes) || bytes <= 0 || !sha256.test(integrity) || formatVersion === undefined) {
     throw new Error('Invalid offline package metadata');
   }
   if (bytes > resource.maxBytes) {
     throw new OfflineTripResponseError(413);
   }
-  return { bytes, integrity };
+  return { bytes, integrity, formatVersion };
 }
 
 export async function readOfflineTrip(resource: OfflineTripResource): Promise<SavedOfflineTrip | undefined> {
   const entry = await caches.match(resource.href, { cacheName: resource.cacheName });
-  const publicationId = entry?.headers.get(publicationHeader) ?? '';
-  const checksum = entry?.headers.get(checksumHeader) ?? '';
-  const bytes = Number(entry?.headers.get(bytesHeader));
-  const savedAt = new Date(entry?.headers.get(savedAtHeader) ?? '');
-  if (entry?.ok && uuid.test(publicationId) && sha256.test(checksum) && bytes > 0 && bytes <= resource.maxBytes && Number.isFinite(savedAt.valueOf())) {
+  if (!entry?.ok) {
+    return;
+  }
+  const publicationId = entry.headers.get(publicationHeader) ?? '';
+  const checksum = entry.headers.get(checksumHeader) ?? '';
+  const bytes = Number(entry.headers.get(bytesHeader));
+  const savedAt = new Date(entry.headers.get(savedAtHeader) ?? '');
+  const formatVersion = packageFormat(entry.headers);
+  if (uuid.test(publicationId) && sha256.test(checksum) && bytes > 0 && bytes <= resource.maxBytes
+    && Number.isFinite(savedAt.valueOf()) && formatVersion !== undefined) {
     const body = await entry.arrayBuffer();
     if (body.byteLength === bytes && await packageChecksum(body) === checksum) {
-      return { publicationId, bytes, savedAt };
+      return {
+        publicationId,
+        bytes,
+        savedAt,
+        formatVersion,
+      };
     }
   }
 }
@@ -195,12 +215,13 @@ export async function downloadOfflineTrip(
       : undefined);
     const contentType = response.headers.get('content-type');
     const checksum = response.headers.get(checksumHeader) ?? '';
+    const formatVersion = packageFormat(response.headers);
     if (integrity && checksum !== integrity) {
       void response.body?.cancel().catch(() => {});
       throw new OfflineTripResponseError(412);
     }
     if (contentType?.split(';')[0] !== 'text/html'
-      || !sha256.test(checksum)) {
+      || !sha256.test(checksum) || formatVersion === undefined) {
       void response.body?.cancel().catch(() => {});
       throw new Error('Invalid offline package');
     }
@@ -220,7 +241,12 @@ export async function downloadOfflineTrip(
     advance({ loaded: bytes.byteLength, total: bytes.byteLength, saving: true });
     signal.throwIfAborted();
     await cache.put(resource.href, new Response(bytes, { headers }));
-    return { publicationId, bytes: bytes.byteLength, savedAt };
+    return {
+      publicationId,
+      bytes: bytes.byteLength,
+      savedAt,
+      formatVersion,
+    };
   }
 
   const locks = globalThis.navigator?.locks;

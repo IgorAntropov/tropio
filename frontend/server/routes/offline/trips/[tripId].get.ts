@@ -1,5 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 import {
+  offlineTripFormatVersion,
   offlineTripId,
   offlineTripMaxBytes,
 } from '#shared/offline-trip';
@@ -67,6 +68,7 @@ export default defineEventHandler(async (event) => {
     'x-tropio-offline-publication': query.publication_id,
     'x-tropio-offline-sha256': integrity,
     'x-tropio-offline-bytes': String(bytes),
+    'x-tropio-offline-format': String(offlineTripFormatVersion),
   });
   return event.method === 'HEAD' ? '' : html;
 });

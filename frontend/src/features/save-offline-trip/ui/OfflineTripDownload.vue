@@ -69,11 +69,13 @@ const supported = ref(true);
 const saved = shallowRef<SavedOfflineTrip>();
 const progress = shallowRef<OfflineTripProgress>();
 const expected = shallowRef<OfflineTripMetadata>();
+const serverFormatVersion = ref(1);
 const measuring = ref(true);
 const actions = ref<HTMLElement>();
 const issue = ref<DownloadIssue>();
 const cancelled = ref(false);
-const outdated = computed(() => !!saved.value && saved.value.publicationId !== props.publicationId);
+const outdated = computed(() => !!saved.value
+  && (saved.value.publicationId !== props.publicationId || saved.value.formatVersion < serverFormatVersion.value));
 const currentBytes = computed(() => progress.value?.total ?? (outdated.value ? undefined : saved.value?.bytes) ?? expected.value?.bytes);
 const measuringRequest = new AbortController();
 let request: AbortController | undefined;
@@ -91,7 +93,9 @@ function formatSize(bytes: number) {
 async function measureSize() {
   measuring.value = true;
   try {
-    expected.value = await readOfflineTripMetadata(resource, props.publicationId, measuringRequest.signal);
+    const metadata = await readOfflineTripMetadata(resource, props.publicationId, measuringRequest.signal);
+    expected.value = metadata;
+    serverFormatVersion.value = metadata.formatVersion;
   }
   catch {
     expected.value = undefined;
