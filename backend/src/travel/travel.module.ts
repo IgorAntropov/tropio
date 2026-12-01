@@ -15,6 +15,7 @@ import {
 import type { TravelOptions } from './travel.config.js';
 import { TravelService } from './travel.service.js';
 import { TripApplications } from './trip-applications.js';
+import { TripFriendInvitations } from './trip-friend-invitations.js';
 import { TripInvitations } from './trip-invitations.js';
 import {
   TRIP_LIFECYCLE_WORKER_ENABLED,
@@ -41,11 +42,12 @@ export class TravelModule {
         ProfileTrips,
         PublicCatalog,
         TripApplications,
+        TripFriendInvitations,
         TripInvitations,
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

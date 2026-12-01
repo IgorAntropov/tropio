@@ -41,7 +41,8 @@ const declineMigrations = {
   notification: '0006_trip_application_decline_notifications.sql',
 };
 const removalMigrations = ['0024_trip_participant_removal_facts.sql', '0007_trip_participant_removal_notifications.sql'];
-const decisionMigrations = [...Object.values(confirmationMigrations), ...Object.values(declineMigrations), ...removalMigrations];
+const friendInvitationMigration = '0025_trip_friend_invitations.sql';
+const decisionMigrations = [...Object.values(confirmationMigrations), ...Object.values(declineMigrations), ...removalMigrations, friendInvitationMigration];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
 function inTestDatabase(check) {
@@ -298,7 +299,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - Object.keys(declineMigrations).length - removalMigrations.length);
+    checkHistory(sql, migrationCount - Object.keys(declineMigrations).length - removalMigrations.length - 1);
     log('Обновление Travel 0021 → 0022 и Notifications 0004 → 0005 сохраняет прежнюю историю и проверяет форму и уникальность подтверждения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -365,7 +366,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - removalMigrations.length);
+    checkHistory(sql, migrationCount - removalMigrations.length - 1);
     log('Обновление Travel 0022 → 0023 и Notifications 0005 → 0006 сохраняет прежние записи и проверяет форму и уникальность отклонения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -373,7 +374,10 @@ INSERT INTO travel.trip_participants (id, trip_id, user_id, status)
 SELECT '00000000-0000-4000-8000-000000000024', trip_id, gen_random_uuid(), 'removed'
 FROM travel.trip_participants WHERE status = 'confirmed';
 `);
-    applyMigrations({ database });
+    for (const [owner, migration] of [['travel', removalMigrations[0]], ['notification', removalMigrations[1]]]) {
+      cpSync(join(migrationDirectory, owner, migration), join(prior, owner, migration));
+    }
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -431,8 +435,54 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount);
+    checkHistory(sql, migrationCount - 1);
     log('Обновление Travel 0023 → 0024 и Notifications 0006 → 0007 сохраняет историю и отдельные ключи подтверждения и исключения.');
+
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+INSERT INTO travel.trip_invitations (id, trip_id, inviter_user_id, created_at)
+SELECT '00000000-0000-4000-8000-000000000025', id, owner_user_id, '2027-01-03 UTC' FROM travel.trips;
+INSERT INTO travel.trip_participant_confirmation_facts (participant_entry_id, recipient_user_id, occurred_at)
+SELECT id, user_id, '2027-01-02 UTC' FROM travel.trip_participants WHERE status = 'confirmed';
+INSERT INTO travel.trip_application_decline_facts (application_id, occurred_at)
+SELECT id, decided_at FROM travel.trip_applications WHERE status = 'declined';
+INSERT INTO travel.trip_participant_removal_facts (participant_entry_id, occurred_at)
+SELECT id, '2027-01-04 UTC' FROM travel.trip_participants WHERE status = 'removed';
+`);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM travel.trip_invitations i JOIN travel.trips t ON t.id = i.trip_id
+        WHERE i.id = '00000000-0000-4000-8000-000000000025' AND i.inviter_user_id = t.owner_user_id
+            AND i.created_at = '2027-01-03 UTC' AND i.revoked_at IS NULL
+    ) OR (SELECT count(*) FROM travel.trip_participants WHERE status = 'confirmed') <> 1
+       OR NOT EXISTS (
+        SELECT FROM travel.trip_participants p JOIN travel.trip_participant_removal_facts f ON f.participant_entry_id = p.id
+        WHERE p.id = '00000000-0000-4000-8000-000000000024' AND p.status = 'removed' AND f.occurred_at = '2027-01-04 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trip_participants p JOIN travel.trip_participant_confirmation_facts f ON f.participant_entry_id = p.id
+        WHERE p.status = 'confirmed' AND f.recipient_user_id = p.user_id AND f.occurred_at = '2027-01-02 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trip_applications a JOIN travel.trip_application_decline_facts f ON f.application_id = a.id
+        WHERE a.status = 'declined' AND f.occurred_at = a.decided_at AND a.decided_at = '2027-01-02 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trip_applications a JOIN travel.trip_application_email_facts f ON f.application_id = a.id
+        WHERE a.status = 'pending'
+    ) OR EXISTS (SELECT FROM travel.trip_friend_invitations)
+       OR EXISTS (SELECT FROM travel.trip_friend_invitation_commands)
+       OR EXISTS (SELECT FROM travel.trip_friend_invitation_facts) THEN
+        RAISE EXCEPTION 'Addressed invitation migration must preserve Travel history and start empty';
+    END IF;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Travel 0024 → 0025 сохраняет ссылку, состав и прежние факты, адресные приглашения начинают с пустой истории.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

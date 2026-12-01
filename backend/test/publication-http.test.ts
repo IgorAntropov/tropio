@@ -8,7 +8,9 @@ import {
   vi,
 } from 'vitest';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
+import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { SocialFriendships } from '../src/social/friendships.js';
 import {
   ProfileSocial,
   SocialDatabase,
@@ -18,6 +20,8 @@ import { PublicCatalog } from '../src/travel/public-catalog.js';
 import { recordLifecycle } from '../src/travel/trip-lifecycle.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
 import { TripApplications } from '../src/travel/trip-applications.js';
+import { TripFriendInvitations } from '../src/travel/trip-friend-invitations.js';
+import type { TravelEditor } from '../src/travel/travel.service.js';
 import {
   actor,
   approve,
@@ -39,6 +43,7 @@ import {
   visitor,
 } from './geo-http-fixture.js';
 import type {
+  Actor,
   Method,
   Route,
   Trip,
@@ -1723,6 +1728,342 @@ describe('SOC-01 link invitations through the BFF', () => {
     await problem(await send('DELETE', revoke, owner), 'DELETE', revokeInvitationPath, 404, 'NOT_FOUND');
     const declared = declaredErrors('Travel invitations');
     expect([...seen].filter(item => declared.includes(item)).sort()).toEqual(declared.sort());
+  }, 30_000);
+});
+
+describe('SOC-01 Travel friend invitation send', () => {
+  const invitations = () => server.app.get(TripFriendInvitations);
+  const friendships = () => server.app.get(SocialFriendships);
+  const candidateChanged = { code: 'TRIP_INVITATION_CANDIDATE_CHANGED' };
+  const dependencyUnavailable = new BffProblem('DEPENDENCY_UNAVAILABLE');
+
+  function editor(person = owner): TravelEditor {
+    const identity = server.app.get(IdentityService);
+    const token = person.cookie.slice(person.cookie.indexOf('=') + 1);
+    return {
+      userId: person.id,
+      confirmSession: async () => {
+        if (await identity.authenticate(token) !== person.id) {
+          throw new BffProblem('SESSION_REQUIRED');
+        }
+      },
+    };
+  }
+
+  function checks(tripId: string, person = owner): Parameters<TripFriendInvitations['send']>[3] {
+    const catalog = server.app.get(PublicCatalog);
+    const geo = server.app.get(GeoPublicationService);
+    const identity = server.app.get(IdentityService);
+    return {
+      confirmPublicRoute: async (publicationId) => {
+        const current = await catalog.candidate(tripId);
+        if (current?.publication_id !== publicationId) {
+          return false;
+        }
+        return Boolean((await geo.readSummaries([current]))[0]);
+      },
+      confirmRecipient: async (recipientId) => {
+        if (!(await identity.publicOrganizers([recipientId])).has(recipientId)) {
+          throw new BffProblem('TRIP_INVITATION_RECIPIENT_UNAVAILABLE');
+        }
+      },
+      activeFriendshipId: id => friendships().activeFriendshipId(person.id, id),
+    };
+  }
+
+  async function befriend(friend: Actor) {
+    await json(await send('PUT', '/me/friend-requests/with/' + friend.id, owner), 200);
+    const incoming = await json<{ items: { request_id: string }[] }>(await send('GET', '/me/friends?kind=incoming', friend), 200);
+    expect(incoming.items).toHaveLength(1);
+    expect((await send('POST', '/me/friend-requests/' + incoming.items[0]!.request_id + '/accept', friend)).status).toBe(204);
+    const friendshipId = await friendships().activeFriendshipId(owner.id, friend.id);
+    expect(friendshipId).not.toBeNull();
+    return friendshipId!;
+  }
+
+  async function candidate(tripId: string, friend: Actor, friendshipId: string, person = owner) {
+    const rows = await invitations().candidateStates(tripId, person.id, [{
+      recipient_user_id: friend.id,
+      friendship_id: friendshipId,
+    }]);
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  }
+
+  async function published(admissionMode: 'open' | 'request' = 'open') {
+    const prepared = await prepareInvitationTrip(admissionMode);
+    await publish(prepared.path, manifest(prepared.draft, prepared.route));
+    return prepared;
+  }
+
+  function command(row: Awaited<ReturnType<typeof candidate>>, key = randomUUID()) {
+    return { recipient_user_id: row.recipient_user_id, candidate_version: row.candidate_version, key };
+  }
+
+  async function resolveInvitation(id: string, status: 'declined' | 'revoked') {
+    const database = server.app.get(TravelDatabase);
+    await database.transaction(async (client) => {
+      const { rowCount } = await client.query(
+        `UPDATE travel.trip_friend_invitations
+           SET status = $2, resolved_action = $3, resolved_at = greatest(created_at, clock_timestamp())
+           WHERE id = $1 AND status = 'sent'`,
+        [id, status, status === 'declined' ? 'decline' : null],
+      );
+      expect(rowCount).toBe(1);
+    });
+  }
+
+  async function factsFor(tripId: string) {
+    return (await invitations().pendingFacts()).filter(fact => fact.trip_id === tripId);
+  }
+
+  it('creates one invitation and one durable fact for concurrent sends from the same candidate', async () => {
+    const { draft } = await published();
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const row = await candidate(draft.trip_id, friend, friendshipId);
+    expect(row).toEqual({
+      recipient_user_id: friend.id,
+      status: 'available',
+      candidate_version: expect.any(String),
+      invitation_id: null,
+    });
+    const first = command(row);
+    const edited = editor();
+    const confirm = checks(draft.trip_id);
+    const results = await Promise.all([first, command(row), first].map(input =>
+      invitations().send(draft.trip_id, edited, input, confirm)));
+    const invited = results[0]!;
+    expect(invited).toEqual({ invitation_id: expect.stringMatching(/^[a-f0-9-]{36}$/), status: 'sent' });
+    expect(results).toEqual([invited, invited, invited]);
+    expect(await candidate(draft.trip_id, friend, friendshipId)).toMatchObject({ status: 'sent', invitation_id: invited.invitation_id });
+
+    const savedFacts = await factsFor(draft.trip_id);
+    expect(savedFacts).toEqual([{
+      event_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      event_type: 'trip.friend_invitation.created',
+      event_version: 1,
+      invitation_id: invited.invitation_id,
+      trip_id: draft.trip_id,
+      organizer_user_id: owner.id,
+      recipient_user_id: friend.id,
+      occurred_at: expect.any(String),
+    }]);
+    expect(savedFacts[0]!.occurred_at).toBe(new Date(savedFacts[0]!.occurred_at).toISOString());
+    await invitations().acknowledgeFacts([invited.invitation_id]);
+    expect(await factsFor(draft.trip_id)).toEqual(savedFacts);
+    await invitations().acknowledgeFacts([savedFacts[0]!.event_id]);
+    expect(await factsFor(draft.trip_id)).toEqual([]);
+    expect(await invitations().send(draft.trip_id, edited, first, confirm)).toEqual(invited);
+    expect(await factsFor(draft.trip_id)).toEqual([]);
+  }, 30_000);
+
+  it.each(['declined', 'revoked'] as const)('replays the original key after %s and requires an explicit new candidate', async (status) => {
+    const { draft } = await published('request');
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const tripId = draft.trip_id;
+    const initial = await candidate(tripId, friend, friendshipId);
+    const first = command(initial);
+    const delayed = command(initial);
+    const edited = editor();
+    const confirm = checks(tripId);
+    const sent = await invitations().send(tripId, edited, first, confirm);
+    await resolveInvitation(sent.invitation_id, status);
+
+    await expect(invitations().send(tripId, edited, delayed, confirm)).rejects.toMatchObject(candidateChanged);
+    expect(await invitations().send(tripId, edited, first, confirm)).toEqual({ invitation_id: sent.invitation_id, status });
+    const current = await candidate(tripId, friend, friendshipId);
+    expect(current.status).toBe(status === 'declined' ? 'declined' : 'available');
+    expect(current.candidate_version).not.toBe(initial.candidate_version);
+    const replacement = await invitations().send(tripId, edited, command(current), confirm);
+    expect(replacement).toMatchObject({ status: 'sent' });
+    expect(replacement.invitation_id).not.toBe(sent.invitation_id);
+    expect(await invitations().send(tripId, edited, first, confirm)).toEqual({ invitation_id: sent.invitation_id, status });
+    expect((await factsFor(tripId)).map(fact => fact.invitation_id).sort()).toEqual([sent.invitation_id, replacement.invitation_id].sort());
+  }, 30_000);
+
+  it('rejects a delayed candidate once the published enrollment deadline has passed', async () => {
+    const { draft, path, route } = await published();
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const tripId = draft.trip_id;
+    const initial = await candidate(tripId, friend, friendshipId);
+    const first = command(initial);
+    const edited = editor();
+    const confirm = checks(tripId);
+    const sent = await invitations().send(tripId, edited, first, confirm);
+
+    const current = await json<Draft>(await send('GET', path + '/draft', owner), 200);
+    const expired = await json<Draft>(await send('PATCH', path, owner, {
+      trip_revision_id: current.trip_revision_id,
+      start_date: '2000-01-01',
+      end_date: '2000-01-02',
+    }), 200);
+    await publish(path, manifest(expired, route));
+    expect(await json(await send('GET', publicPath + '/' + tripId, friend), 200)).toMatchObject({ applications_open: false });
+    await expect(invitations().send(tripId, edited, command(initial), confirm)).rejects.toMatchObject(candidateChanged);
+    expect(await invitations().send(tripId, edited, first, confirm)).toEqual({ invitation_id: sent.invitation_id, status: 'closed' });
+
+    const another = await actor();
+    const anotherFriendship = await befriend(another);
+    const closed = await candidate(tripId, another, anotherFriendship);
+    await expect(invitations().send(tripId, edited, command(closed), confirm)).rejects.toMatchObject({
+      code: 'TRIP_INVITATION_ENROLLMENT_CLOSED',
+    });
+    expect(await factsFor(tripId)).toEqual([expect.objectContaining({ invitation_id: sent.invitation_id })]);
+  }, 30_000);
+
+  it('does not reuse a candidate or reactivate an invitation after a friendship period ends', async () => {
+    const { draft } = await published();
+    const friend = await actor();
+    const previousFriendship = await befriend(friend);
+    const tripId = draft.trip_id;
+    const initial = await candidate(tripId, friend, previousFriendship);
+    const first = command(initial);
+    const edited = editor();
+    const confirm = checks(tripId);
+    const sent = await invitations().send(tripId, edited, first, confirm);
+    const stale = command(initial);
+
+    await friendships().endFriendship(friend.id, previousFriendship);
+    expect(await friendships().activeFriendshipId(owner.id, friend.id)).toBeNull();
+    await expect(invitations().send(tripId, edited, stale, confirm)).rejects.toMatchObject(candidateChanged);
+    expect(await invitations().send(tripId, edited, first, confirm)).toEqual({ invitation_id: sent.invitation_id, status: 'closed' });
+    expect(await factsFor(tripId)).toEqual([expect.objectContaining({ invitation_id: sent.invitation_id })]);
+
+    const replacementFriendship = await befriend(friend);
+    expect(replacementFriendship).not.toBe(previousFriendship);
+    await expect(invitations().send(tripId, edited, stale, confirm)).rejects.toMatchObject(candidateChanged);
+    const current = await candidate(tripId, friend, replacementFriendship);
+    expect(current).toMatchObject({ status: 'available', invitation_id: null });
+    expect(current.candidate_version).not.toBe(initial.candidate_version);
+    const replacement = await invitations().send(tripId, edited, command(current, stale.key), confirm);
+    expect(replacement).toMatchObject({ status: 'sent' });
+    expect(replacement.invitation_id).not.toBe(sent.invitation_id);
+    expect(await invitations().send(tripId, edited, first, confirm)).toEqual({ invitation_id: sent.invitation_id, status: 'closed' });
+    expect((await factsFor(tripId)).map(fact => fact.invitation_id).sort()).toEqual([sent.invitation_id, replacement.invitation_id].sort());
+  }, 30_000);
+
+  it('rejects a foreign owner and a publication denied by the route check', async () => {
+    const { draft } = await published();
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const tripId = draft.trip_id;
+    const initial = await candidate(tripId, friend, friendshipId);
+    const input = command(initial);
+    await expect(candidate(tripId, friend, friendshipId, visitor)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(invitations().send(tripId, editor(visitor), input, checks(tripId, visitor))).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(invitations().send(tripId, editor(), input, {
+      ...checks(tripId),
+      confirmPublicRoute: async () => false,
+    })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await factsFor(tripId)).toEqual([]);
+    expect(await candidate(tripId, friend, friendshipId)).toEqual(initial);
+    expect(await invitations().send(tripId, editor(), input, checks(tripId))).toMatchObject({ status: 'sent' });
+    expect(await factsFor(tripId)).toHaveLength(1);
+  }, 30_000);
+
+  it.each(['open', 'request'] as const)('sends an invitation in %s mode while the only seat is occupied', async (mode) => {
+    const { draft, path } = await published(mode);
+    const tripId = draft.trip_id;
+    const joined = await json<{ status: string }>(await send('POST', path + '/applications', visitor, { admission_mode: mode }), 200);
+    expect(joined).toEqual({ status: mode === 'open' ? 'joined' : 'pending' });
+    if (mode === 'request') {
+      const roster = await json<{ items: { id: string; user_id: string }[] }>(await send('GET', path + '/roster', owner), 200);
+      const application = roster.items.find(item => item.user_id === visitor.id);
+      expect(application).toBeDefined();
+      expect((await send('PUT', path + '/roster/' + application!.id, owner, { action: 'accept' })).status).toBe(204);
+    }
+
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const initial = await candidate(tripId, friend, friendshipId);
+    const before = await json(await send('GET', path + '/roster', owner), 200);
+    expect(before).toMatchObject({ occupied_slots: 1, capacity: 1, can_accept: false });
+    expect(await json(await send('GET', publicPath + '/' + tripId, friend), 200)).toMatchObject({ applications_open: false });
+    const invited = await invitations().send(tripId, editor(), command(initial), checks(tripId));
+    expect(invited).toMatchObject({ status: 'sent' });
+    expect(await json(await send('GET', path + '/roster', owner), 200)).toEqual(before);
+    expect(await factsFor(tripId)).toEqual([expect.objectContaining({ invitation_id: invited.invitation_id })]);
+  }, 30_000);
+
+  it('keeps an idempotency key scoped to one command even when two trips send concurrently', async () => {
+    const { draft: first } = await published();
+    const { draft: second } = await published();
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const key = randomUUID();
+    const edited = editor();
+    const ids = [first.trip_id, second.trip_id];
+    const commands = await Promise.all(ids.map(async tripId => command(await candidate(tripId, friend, friendshipId), key)));
+    const replies = await Promise.allSettled(ids.map((tripId, index) =>
+      invitations().send(tripId, edited, commands[index]!, checks(tripId))));
+    const successful = replies.filter(reply => reply.status === 'fulfilled');
+    const rejected = replies.filter(reply => reply.status === 'rejected');
+    expect(successful).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    const winningIndex = replies.findIndex(reply => reply.status === 'fulfilled');
+    const losingIndex = 1 - winningIndex;
+    const result = successful[0]!.value;
+    expect(await factsFor(ids[winningIndex]!)).toEqual([expect.objectContaining({ invitation_id: result.invitation_id })]);
+    expect(await factsFor(ids[losingIndex]!)).toEqual([]);
+    expect(await invitations().send(ids[winningIndex]!, edited, commands[winningIndex]!, checks(ids[winningIndex]!))).toEqual(result);
+    const changed = { ...commands[winningIndex]!, candidate_version: commands[losingIndex]!.candidate_version };
+    await expect(invitations().send(ids[winningIndex]!, edited, changed, checks(ids[winningIndex]!)))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    await expect(invitations().send(ids[losingIndex]!, edited, commands[losingIndex]!, checks(ids[losingIndex]!)))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+  }, 30_000);
+
+  it('rolls back the invitation, command and fact on dependency or transaction failures', async () => {
+    const { draft } = await published();
+    const friend = await actor();
+    const friendshipId = await befriend(friend);
+    const tripId = draft.trip_id;
+    const initial = await candidate(tripId, friend, friendshipId);
+    const input = command(initial);
+    const edited = editor();
+    const confirm = checks(tripId);
+    const fail = () => Promise.reject(dependencyUnavailable);
+    for (const failedCheck of ['confirmPublicRoute', 'confirmRecipient', 'activeFriendshipId'] as const) {
+      await expect(invitations().send(tripId, edited, input, { ...confirm, [failedCheck]: fail }))
+        .rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(await factsFor(tripId)).toEqual([]);
+      expect(await candidate(tripId, friend, friendshipId)).toEqual(initial);
+    }
+    const revokedSession = new BffProblem('SESSION_REQUIRED');
+    const revoked = vi.fn(edited.confirmSession).mockImplementationOnce(edited.confirmSession).mockRejectedValueOnce(revokedSession);
+    await expect(invitations().send(tripId, { ...edited, confirmSession: revoked }, input, confirm)).rejects.toBe(revokedSession);
+    expect(revoked).toHaveBeenCalledTimes(2);
+
+    const database = server.app.get(TravelDatabase);
+    const transaction = database.transaction.bind(database);
+    const failAfterWrite = vi.spyOn(database, 'transaction').mockImplementationOnce(execute => transaction(async (client) => {
+      const response = await execute(client);
+      expect(response).toMatchObject({ status: 'sent' });
+      const { rowCount } = await client.query(
+        `SELECT invitation.id FROM travel.trip_friend_invitations invitation
+         JOIN travel.trip_friend_invitation_commands command ON command.invitation_id = invitation.id
+         JOIN travel.trip_friend_invitation_facts fact ON fact.invitation_id = invitation.id
+         WHERE invitation.trip_id = $1 AND command.idempotency_key = $2`,
+        [tripId, input.key],
+      );
+      expect(rowCount).toBe(1);
+      throw dependencyUnavailable;
+    }));
+    try {
+      await expect(invitations().send(tripId, edited, input, confirm)).rejects.toBe(dependencyUnavailable);
+    }
+    finally {
+      failAfterWrite.mockRestore();
+    }
+    expect(await factsFor(tripId)).toEqual([]);
+    expect(await candidate(tripId, friend, friendshipId)).toEqual(initial);
+    const sent = await invitations().send(tripId, edited, input, confirm);
+    expect(sent).toMatchObject({ status: 'sent' });
+    expect(await factsFor(tripId)).toEqual([expect.objectContaining({ invitation_id: sent.invitation_id })]);
   }, 30_000);
 });
 

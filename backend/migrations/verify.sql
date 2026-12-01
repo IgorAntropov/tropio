@@ -121,6 +121,34 @@ BEGIN
     THEN
         RAISE EXCEPTION 'Unexpected participant removal runtime grants';
     END IF;
+
+    IF to_regclass('travel.trip_friend_invitations') IS NULL
+        OR to_regclass('travel.trip_friend_invitation_commands') IS NULL
+        OR to_regclass('travel.trip_friend_invitation_facts') IS NULL THEN
+        RAISE EXCEPTION 'Missing addressed invitation relations';
+    END IF;
+
+    IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'INSERT')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR EXISTS (
+            SELECT FROM information_schema.columns
+            WHERE table_schema = 'travel' AND table_name = 'trip_friend_invitations'
+                AND has_column_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', column_name, 'UPDATE')
+                    IS DISTINCT FROM (column_name IN ('status', 'resolved_at', 'resolved_action', 'result_status', 'result_entry_id'))
+        )
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_commands', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_commands', 'INSERT')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_commands', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_facts', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_facts', 'INSERT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_facts', 'DELETE')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitation_facts', 'UPDATE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_table_privilege('tropio_notification_runtime', 'travel.trip_friend_invitation_facts', 'SELECT')
+        OR has_table_privilege('tropio_social_runtime', 'travel.trip_friend_invitations', 'SELECT')
+    THEN
+        RAISE EXCEPTION 'Unexpected addressed invitation runtime grants';
+    END IF;
 END;
 $contract$;
 
@@ -185,6 +213,86 @@ BEGIN
     END IF;
 END;
 $catalog$;
+
+DO $friend_invitations$
+DECLARE
+    organizer uuid := gen_random_uuid();
+    recipient uuid := gen_random_uuid();
+    friendship uuid := gen_random_uuid();
+    invited_trip uuid := gen_random_uuid();
+    other_trip uuid := gen_random_uuid();
+    first_invitation uuid;
+    next_invitation uuid;
+    first_position bigint;
+    next_position bigint;
+    command_key uuid := gen_random_uuid();
+    fact_id uuid;
+BEGIN
+    INSERT INTO travel.trips (id, owner_user_id, created_by_user_id, title)
+    VALUES (invited_trip, organizer, organizer, 'Addressed invitation'), (other_trip, organizer, organizer, 'Other addressed invitation');
+
+    INSERT INTO travel.trip_friend_invitations (trip_id, organizer_user_id, recipient_user_id, friendship_id, candidate_version)
+    VALUES (invited_trip, organizer, recipient, friendship, repeat('a', 64))
+    RETURNING id, position INTO first_invitation, first_position;
+
+    BEGIN
+        INSERT INTO travel.trip_friend_invitations (trip_id, organizer_user_id, recipient_user_id, friendship_id, candidate_version)
+        VALUES (invited_trip, organizer, recipient, gen_random_uuid(), repeat('a', 64));
+        RAISE EXCEPTION 'Expected one active addressed invitation per trip and recipient';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+
+    BEGIN
+        INSERT INTO travel.trip_friend_invitations (trip_id, organizer_user_id, recipient_user_id, friendship_id, candidate_version)
+        VALUES (other_trip, organizer, recipient, friendship, repeat('A', 64));
+        RAISE EXCEPTION 'Expected invalid candidate version to be rejected';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+
+    BEGIN
+        UPDATE travel.trip_friend_invitations SET status = 'accepted', resolved_at = clock_timestamp()
+        WHERE id = first_invitation;
+        RAISE EXCEPTION 'Expected accepted invitation without a result to be rejected';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+
+    INSERT INTO travel.trip_friend_invitation_commands (actor_user_id, idempotency_key, action, trip_id, target_id, input, invitation_id)
+    VALUES (organizer, command_key, 'send', invited_trip, recipient, jsonb_build_object('candidate_version', repeat('a', 64)), first_invitation);
+
+    INSERT INTO travel.trip_friend_invitation_facts (invitation_id) VALUES (first_invitation) RETURNING event_id INTO fact_id;
+
+    BEGIN
+        INSERT INTO travel.trip_friend_invitation_facts (invitation_id) VALUES (first_invitation);
+        RAISE EXCEPTION 'Expected one creation fact per invitation';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+
+    UPDATE travel.trip_friend_invitations SET status = 'declined', resolved_at = clock_timestamp(), resolved_action = 'decline'
+    WHERE id = first_invitation;
+    INSERT INTO travel.trip_friend_invitations (trip_id, organizer_user_id, recipient_user_id, friendship_id, candidate_version)
+    VALUES (invited_trip, organizer, recipient, friendship, repeat('b', 64))
+    RETURNING id, position INTO next_invitation, next_position;
+
+    IF next_invitation = first_invitation OR next_position <= first_position THEN
+        RAISE EXCEPTION 'The next invitation must have a distinct UUID and follow the first';
+    END IF;
+
+    INSERT INTO travel.trip_friend_invitations (trip_id, organizer_user_id, recipient_user_id, friendship_id, candidate_version)
+    VALUES (other_trip, organizer, recipient, friendship, repeat('a', 64)) RETURNING id INTO next_invitation;
+    BEGIN
+        INSERT INTO travel.trip_friend_invitation_commands (actor_user_id, idempotency_key, action, trip_id, target_id, input, invitation_id)
+        VALUES (organizer, command_key, 'send', other_trip, recipient, jsonb_build_object('candidate_version', repeat('a', 64)), next_invitation);
+        RAISE EXCEPTION 'Expected idempotency key to be unique for the actor across trips';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+
+    DELETE FROM travel.trip_friend_invitation_facts WHERE event_id = fact_id;
+    IF NOT EXISTS (SELECT FROM travel.trip_friend_invitation_commands WHERE invitation_id = first_invitation)
+        OR NOT EXISTS (SELECT FROM travel.trip_friend_invitations WHERE id = first_invitation AND status = 'declined') THEN
+        RAISE EXCEPTION 'Acknowledging a fact must preserve command and invitation history';
+    END IF;
+END;
+$friend_invitations$;
 
 DO $$
 DECLARE
