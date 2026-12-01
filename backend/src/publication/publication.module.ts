@@ -1,6 +1,8 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { CatalogService } from './catalog.service.js';
+import { FriendInvitationCatalog } from './friend-invitation-catalog.js';
+import { FriendInvitationsController } from './friend-invitations.controller.js';
 import {
   PUBLICATION_WORKER_ENABLED,
   PublicationWorker,
@@ -9,13 +11,13 @@ import { PublicationController } from './publication.controller.js';
 
 @Module({})
 export class PublicationModule {
-  static configure(identity: DynamicModule, travel: DynamicModule, geo: DynamicModule, workerEnabled: boolean): DynamicModule {
+  static configure(identity: DynamicModule, travel: DynamicModule, geo: DynamicModule, social: DynamicModule, workerEnabled: boolean): DynamicModule {
     return {
       module: PublicationModule,
-      imports: [identity, travel, geo],
+      imports: [identity, travel, geo, social],
       exports: [CatalogService],
-      controllers: [PublicationController],
-      providers: [CatalogService, PublicationWorker, { provide: PUBLICATION_WORKER_ENABLED, useValue: workerEnabled }],
+      controllers: [PublicationController, FriendInvitationsController],
+      providers: [CatalogService, FriendInvitationCatalog, PublicationWorker, { provide: PUBLICATION_WORKER_ENABLED, useValue: workerEnabled }],
     };
   }
 }

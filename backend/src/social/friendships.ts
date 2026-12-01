@@ -195,22 +195,25 @@ export class SocialFriendships {
     });
   }
 
-  candidates(userId: string, kind: FriendshipList, cursor: string | undefined, limit: number) {
-    return this.database.transaction(async (client) => {
-      if (kind === 'friends') {
-        const result = await client.query<Candidate>(
-          `SELECT user_id, NULL::uuid AS request_id FROM (
-             SELECT second_user_id AS user_id FROM social.friendships
-               WHERE first_user_id = $1 AND ended_at IS NULL AND ($2::uuid IS NULL OR second_user_id > $2)
-             UNION ALL
-             SELECT first_user_id AS user_id FROM social.friendships
-               WHERE second_user_id = $1 AND ended_at IS NULL AND ($2::uuid IS NULL OR first_user_id > $2)
-           ) AS peers ORDER BY user_id LIMIT $3`,
-          [userId, cursor, limit],
-        );
-        return result.rows;
-      }
+  friendCandidates(userId: string, cursor: string | undefined, limit: number) {
+    return this.database.transaction(async client => (await client.query<{ user_id: string; friendship_id: string }>(
+      `SELECT user_id, friendship_id FROM (
+         SELECT second_user_id AS user_id, id AS friendship_id FROM social.friendships
+           WHERE first_user_id = $1 AND ended_at IS NULL AND ($2::uuid IS NULL OR second_user_id > $2)
+         UNION ALL
+         SELECT first_user_id AS user_id, id AS friendship_id FROM social.friendships
+           WHERE second_user_id = $1 AND ended_at IS NULL AND ($2::uuid IS NULL OR first_user_id > $2)
+       ) AS peers ORDER BY user_id LIMIT $3`,
+      [userId, cursor, limit],
+    )).rows);
+  }
 
+  async candidates(userId: string, kind: FriendshipList, cursor: string | undefined, limit: number): Promise<Candidate[]> {
+    if (kind === 'friends') {
+      const peers = await this.friendCandidates(userId, cursor, limit);
+      return peers.map(({ user_id }) => ({ user_id, request_id: null }));
+    }
+    return this.database.transaction(async (client) => {
       const isIncoming = kind === 'incoming';
       const ownerColumn = isIncoming ? 'recipient_id' : 'sender_id';
       const otherColumn = isIncoming ? 'sender_id' : 'recipient_id';

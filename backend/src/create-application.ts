@@ -12,6 +12,8 @@ import type { IdentityOptions } from './identity/identity.config.js';
 import type { NotificationOptions } from './notification/notification.module.js';
 import type { TravelOptions } from './travel/travel.config.js';
 
+const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
+
 function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large' | 'route-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
@@ -55,7 +57,11 @@ export async function createApplication(
   const adapter = new NodeAdapter();
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
-    if (request.url?.startsWith('/api/')) {
+    if (friendInvitationPath.test(request.path)) {
+      response.setHeader('cache-control', 'private, no-store');
+      response.setHeader('vary', 'Cookie');
+    }
+    else if (request.url?.startsWith('/api/')) {
       response.setHeader('cache-control', 'no-store');
     }
     done();

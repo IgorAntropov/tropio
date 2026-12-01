@@ -95,7 +95,9 @@ export class BffProblemFilter implements ExceptionFilter {
     const requestId = String(response.getHeader('x-request-id') ?? randomUUID());
     response.setHeader('x-request-id', requestId);
     response.setHeader('content-type', 'application/problem+json');
-    response.setHeader('cache-control', 'no-store');
+    if (response.getHeader('cache-control') !== 'private, no-store') {
+      response.setHeader('cache-control', 'no-store');
+    }
     if (details?.retryAfter !== undefined) {
       response.setHeader('retry-after', details.retryAfter);
     }

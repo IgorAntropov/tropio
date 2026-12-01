@@ -593,6 +593,54 @@ export interface components {
             viewer_id: components["schemas"]["NullableUuid"];
             participation_status: "owner" | "pending" | "joined" | null;
         };
+        TripFriendInvitationCandidateVersion: string;
+        TripFriendInvitationCandidatesPage: {
+            viewer_id: components["schemas"]["Uuid"];
+            items: {
+                user: components["schemas"]["PublicOrganizer"];
+                status: "available" | "sent" | "declined" | "pending" | "joined";
+                candidate_version: components["schemas"]["TripFriendInvitationCandidateVersion"];
+                invitation_id: components["schemas"]["NullableUuid"];
+            }[];
+            next_cursor: string | null;
+        };
+        SendTripFriendInvitationRequest: {
+            recipient_user_id: components["schemas"]["Uuid"];
+            candidate_version: components["schemas"]["TripFriendInvitationCandidateVersion"];
+        };
+        TripFriendInvitationSendResult: {
+            invitation_id: components["schemas"]["Uuid"];
+            status: "sent" | "accepted" | "declined" | "revoked" | "closed";
+        };
+        TripFriendInvitationTrip: {
+            trip_id: components["schemas"]["Uuid"];
+            title: components["schemas"]["TripTitle"];
+            start_date: components["schemas"]["TripCalendarDate"];
+            end_date: components["schemas"]["TripCalendarDate"];
+            trip_type: "foot" | "bicycle" | "car" | "combined" | null;
+            cover_id: components["schemas"]["NullableUuid"];
+            organizer: components["schemas"]["PublicOrganizer"] | null;
+        };
+        TripFriendInvitationAction: "apply" | "accept" | "decline";
+        TripFriendInvitation: {
+            invitation_id: components["schemas"]["Uuid"];
+            viewer_id: components["schemas"]["Uuid"];
+            trip: components["schemas"]["TripFriendInvitationTrip"];
+            status: "sent" | "accepted" | "declined";
+            admission_mode: components["schemas"]["TripAdmissionMode"];
+            available_seats: number | null;
+            result_status: "pending" | "joined" | null;
+            participation_status: "pending" | "joined" | null;
+            allowed_actions: components["schemas"]["TripFriendInvitationAction"][];
+        };
+        RespondToTripFriendInvitationRequest: {
+            action: components["schemas"]["TripFriendInvitationAction"];
+        };
+        TripFriendInvitationResponseResult: {
+            invitation_id: components["schemas"]["Uuid"];
+            status: "accepted" | "declined";
+            result_status: "pending" | "joined" | null;
+        };
         TripRoster: {
             viewer_id: components["schemas"]["Uuid"];
             can_manage: boolean;
@@ -1288,6 +1336,110 @@ export interface components {
                 };
             };
         };
+        TripFriendInvitationInvalidRequest: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 400;
+                    code?: "INVALID_REQUEST";
+                };
+            };
+        };
+        TripFriendInvitationSessionRequired: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 401;
+                    code?: "SESSION_REQUIRED";
+                };
+            };
+        };
+        TripFriendInvitationCsrfRejected: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 403;
+                    code?: "CSRF_REJECTED";
+                };
+            };
+        };
+        TripFriendInvitationNotFound: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 404;
+                    code?: "NOT_FOUND";
+                };
+            };
+        };
+        TripFriendInvitationSendConflict: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED" | "TRIP_INVITATION_ENROLLMENT_CLOSED" | "TRIP_INVITATION_RECIPIENT_UNAVAILABLE" | "TRIP_INVITATION_CANDIDATE_CHANGED";
+                };
+            };
+        };
+        TripFriendInvitationRevokeConflict: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "TRIP_INVITATION_ALREADY_ANSWERED";
+                };
+            };
+        };
+        TripFriendInvitationResponseConflict: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED" | "TRIP_INVITATION_ADMISSION_CHANGED" | "TRIP_INVITATION_FULL" | "TRIP_INVITATION_PARTICIPATION_EXISTS" | "TRIP_INVITATION_ALREADY_ANSWERED";
+                };
+            };
+        };
+        TripFriendInvitationUnavailable: {
+            headers: {
+                "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                Vary: components["headers"]["TripFriendInvitationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 503;
+                    code?: "DEPENDENCY_UNAVAILABLE";
+                };
+            };
+        };
         TravelWriteConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1508,6 +1660,10 @@ export interface components {
                 "application/json": Record<string, never>;
             };
         };
+    };
+    headers: {
+        TripFriendInvitationCacheControl: "private, no-store";
+        TripFriendInvitationVary: "Cookie";
     };
 }
 export interface operations {
@@ -2811,6 +2967,166 @@ export interface operations {
             404: components["responses"]["TravelDraftNotFound"];
             409: components["responses"]["TravelApplicationUnavailable"];
             503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    listTripFriendInvitationCandidates: {
+        parameters: {
+            query?: {
+                q?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                    Vary: components["headers"]["TripFriendInvitationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripFriendInvitationCandidatesPage"];
+                };
+            };
+            400: components["responses"]["TripFriendInvitationInvalidRequest"];
+            401: components["responses"]["TripFriendInvitationSessionRequired"];
+            404: components["responses"]["TripFriendInvitationNotFound"];
+            503: components["responses"]["TripFriendInvitationUnavailable"];
+        };
+    };
+    sendTripFriendInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendTripFriendInvitationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                    Vary: components["headers"]["TripFriendInvitationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripFriendInvitationSendResult"];
+                };
+            };
+            400: components["responses"]["TripFriendInvitationInvalidRequest"];
+            401: components["responses"]["TripFriendInvitationSessionRequired"];
+            403: components["responses"]["TripFriendInvitationCsrfRejected"];
+            404: components["responses"]["TripFriendInvitationNotFound"];
+            409: components["responses"]["TripFriendInvitationSendConflict"];
+            503: components["responses"]["TripFriendInvitationUnavailable"];
+        };
+    };
+    revokeTripFriendInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+                invitationId: components["parameters"]["TripInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                    Vary: components["headers"]["TripFriendInvitationVary"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["TripFriendInvitationInvalidRequest"];
+            401: components["responses"]["TripFriendInvitationSessionRequired"];
+            403: components["responses"]["TripFriendInvitationCsrfRejected"];
+            404: components["responses"]["TripFriendInvitationNotFound"];
+            409: components["responses"]["TripFriendInvitationRevokeConflict"];
+            503: components["responses"]["TripFriendInvitationUnavailable"];
+        };
+    };
+    getTripFriendInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitationId: components["parameters"]["TripInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                    Vary: components["headers"]["TripFriendInvitationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripFriendInvitation"];
+                };
+            };
+            400: components["responses"]["TripFriendInvitationInvalidRequest"];
+            401: components["responses"]["TripFriendInvitationSessionRequired"];
+            404: components["responses"]["TripFriendInvitationNotFound"];
+            503: components["responses"]["TripFriendInvitationUnavailable"];
+        };
+    };
+    respondToTripFriendInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                invitationId: components["parameters"]["TripInvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RespondToTripFriendInvitationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["TripFriendInvitationCacheControl"];
+                    Vary: components["headers"]["TripFriendInvitationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripFriendInvitationResponseResult"];
+                };
+            };
+            400: components["responses"]["TripFriendInvitationInvalidRequest"];
+            401: components["responses"]["TripFriendInvitationSessionRequired"];
+            403: components["responses"]["TripFriendInvitationCsrfRejected"];
+            404: components["responses"]["TripFriendInvitationNotFound"];
+            409: components["responses"]["TripFriendInvitationResponseConflict"];
+            503: components["responses"]["TripFriendInvitationUnavailable"];
         };
     };
     listNotifications: {

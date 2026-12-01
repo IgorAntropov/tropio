@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import pg from 'pg';
 import {
@@ -7,6 +8,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { parse } from 'yaml';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityService } from '../src/identity/identity.service.js';
@@ -1726,7 +1728,8 @@ describe('SOC-01 link invitations through the BFF', () => {
     await problem(await send('POST', manage, owner, {}, { key: false }), 'POST', ownerInvitationPath, 400, 'INVALID_REQUEST');
     await problem(await send('POST', accept, visitor, {}), 'POST', acceptInvitationPath, 400, 'INVALID_REQUEST');
     await problem(await send('DELETE', revoke, owner), 'DELETE', revokeInvitationPath, 404, 'NOT_FOUND');
-    const declared = declaredErrors('Travel invitations');
+    const linkPaths = [ownerInvitationPath, revokeInvitationPath, invitationPath, acceptInvitationPath];
+    const declared = declaredErrors('Travel invitations').filter(error => linkPaths.includes(error.split(' ')[1]!));
     expect([...seen].filter(item => declared.includes(item)).sort()).toEqual(declared.sort());
   }, 30_000);
 });
@@ -1816,6 +1819,450 @@ describe('SOC-01 Travel friend invitation send', () => {
   async function factsFor(tripId: string) {
     return (await invitations().pendingFacts()).filter(fact => fact.trip_id === tripId);
   }
+
+  describe('SOC-01 addressed friend invitation HTTP contract', () => {
+    const candidatesSpec = contractTrip + '/friend-invitation-candidates';
+    const sendSpec = contractTrip + '/friend-invitations';
+    const revokeSpec = sendSpec + '/{invitationId}';
+    const cardSpec = '/trip-friend-invitations/{invitationId}';
+    const respondSpec = cardSpec + '/response';
+    type CandidatePage = {
+      viewer_id: string;
+      items: {
+        user: { id: string; display_name: string };
+        candidate_version: string;
+        status: string;
+        invitation_id: string | null;
+      }[];
+      next_cursor: string | null;
+    };
+    type Sent = { invitation_id: string; status: string };
+
+    function privateHeaders(response: Response) {
+      const cache = response.headers.get('cache-control')?.toLowerCase().split(/,\s*/);
+      expect(cache).toEqual(expect.arrayContaining(['private', 'no-store']));
+      expect(response.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+    }
+
+    async function privateJson<T>(response: Response) {
+      const result = await json<T>(response, 200);
+      privateHeaders(response);
+      return result;
+    }
+
+    async function privateProblem(response: Response, method: Method, path: string, status: number, code: string) {
+      const result = await problem(response, method, path, status, code);
+      privateHeaders(response);
+      return result;
+    }
+
+    function candidatePage(path: string, viewer: Actor, query: Record<string, string> = {}) {
+      return send('GET', path + '/friend-invitation-candidates?' + new URLSearchParams(query), viewer)
+        .then(response => privateJson<CandidatePage>(response));
+    }
+
+    function recipientPath(invitationId: string) {
+      return '/trip-friend-invitations/' + invitationId;
+    }
+
+    function payload(row: Awaited<ReturnType<typeof candidate>>) {
+      return { recipient_user_id: row.recipient_user_id, candidate_version: row.candidate_version };
+    }
+
+    it('declares all five addressed invitation operations and their success responses in OpenAPI', () => {
+      type OperationSpec = { operationId: string; responses: Record<string, unknown> };
+      const { paths } = parse(readFileSync(new URL('../../docs/contracts/openapi.yaml', import.meta.url), 'utf8')) as {
+        paths: Record<string, Record<string, OperationSpec>>;
+      };
+      for (const [path, method, operationId, status] of [
+        [candidatesSpec, 'get', 'listTripFriendInvitationCandidates', '200'],
+        [sendSpec, 'post', 'sendTripFriendInvitation', '200'],
+        [revokeSpec, 'delete', 'revokeTripFriendInvitation', '204'],
+        [cardSpec, 'get', 'getTripFriendInvitation', '200'],
+        [respondSpec, 'post', 'respondToTripFriendInvitation', '200'],
+      ]) {
+        expect(paths[path!]?.[method!]).toMatchObject({
+          operationId,
+          responses: { [status!]: expect.any(Object) },
+        });
+      }
+    });
+
+    it('serves an available friend candidate to the owner', async () => {
+      const { path } = await published();
+      const friend = await actor();
+      const displayName = 'Кандидат ' + randomUUID();
+      await json(await send('PATCH', '/me', friend, { display_name: displayName }), 200);
+      await befriend(friend);
+
+      const result = await candidatePage(path, owner, { q: displayName });
+      expect(result).toEqual({
+        viewer_id: owner.id,
+        items: [{
+          user: expect.objectContaining({ id: friend.id, display_name: displayName, avatar: expect.any(Object) }),
+          candidate_version: expect.stringMatching(/^[0-9a-f]{64}$/u),
+          status: 'available',
+          invitation_id: null,
+        }],
+        next_cursor: null,
+      });
+      expect(Object.keys(result.items[0]!.user).filter(key => key !== 'presence').sort()).toEqual(['avatar', 'display_name', 'id']);
+      expect(JSON.stringify(result)).not.toContain('friendship_id');
+      const alias = path + '/%66riend-invitation-candidates?' + new URLSearchParams({ q: displayName });
+      expect(await privateJson(await send('GET', alias, owner))).toEqual(result);
+    }, 30_000);
+
+    it('sends and answers the private card, then invites to a full trip and revokes that invitation', async () => {
+      const { draft, path } = await published();
+      const first = await actor();
+      const second = await actor();
+      const firstFriendship = await befriend(first);
+      const secondFriendship = await befriend(second);
+      const sendPath = path + '/friend-invitations';
+      const joined = await privateJson<Sent>(await send('POST', sendPath, owner,
+        payload(await candidate(draft.trip_id, first, firstFriendship))));
+      expect(joined).toEqual({ invitation_id: expect.any(String), status: 'sent' });
+      const firstCard = recipientPath(joined.invitation_id);
+      const initial = await privateJson<{ allowed_actions: string[]; trip: { organizer: object } }>(
+        await send('GET', firstCard, first),
+      );
+      expect(initial).toEqual({
+        invitation_id: joined.invitation_id,
+        viewer_id: first.id,
+        trip: {
+          trip_id: draft.trip_id,
+          title: 'Томь ' + draft.trip_id,
+          start_date: '2200-01-01',
+          end_date: '2200-01-02',
+          trip_type: 'foot',
+          cover_id: draft.cover_id,
+          organizer: expect.objectContaining({ id: owner.id, display_name: expect.any(String) }),
+        },
+        status: 'sent',
+        admission_mode: 'open',
+        available_seats: 1,
+        result_status: null,
+        participation_status: null,
+        allowed_actions: expect.arrayContaining(['accept', 'decline']),
+      });
+      expect(initial.allowed_actions).toHaveLength(2);
+      expect(Object.keys(initial.trip.organizer).filter(key => key !== 'presence').sort()).toEqual(['avatar', 'display_name', 'id']);
+      expect(await privateJson(await send('POST', firstCard + '/response', first, { action: 'accept' }))).toEqual({
+        invitation_id: joined.invitation_id,
+        status: 'accepted',
+        result_status: 'joined',
+      });
+      expect(await privateJson(await send('GET', firstCard, first))).toEqual({
+        ...initial,
+        status: 'accepted',
+        available_seats: 0,
+        result_status: 'joined',
+        participation_status: 'joined',
+        allowed_actions: [],
+      });
+      await privateProblem(await send('DELETE', sendPath + '/' + joined.invitation_id, owner), 'DELETE', revokeSpec,
+        409, 'TRIP_INVITATION_ALREADY_ANSWERED');
+
+      const secondPayload = payload(await candidate(draft.trip_id, second, secondFriendship));
+      const full = await privateJson<Sent>(await send('POST', sendPath, owner, secondPayload));
+      expect(full).toEqual({ invitation_id: expect.any(String), status: 'sent' });
+      const secondCard = recipientPath(full.invitation_id);
+      const identity = vi.spyOn(server.app.get(IdentityService), 'publicOrganizers').mockResolvedValueOnce(new Map());
+      try {
+        expect(await privateJson(await send('GET', secondCard, second))).toEqual({
+          ...initial,
+          invitation_id: full.invitation_id,
+          viewer_id: second.id,
+          trip: { ...initial.trip, organizer: null },
+          available_seats: 0,
+          allowed_actions: ['decline'],
+        });
+      }
+      finally {
+        identity.mockRestore();
+      }
+      await privateProblem(await send('POST', secondCard + '/response', second, { action: 'accept' }), 'POST', respondSpec,
+        409, 'TRIP_INVITATION_FULL');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const revoked = await send('DELETE', sendPath + '/' + full.invitation_id, owner, undefined, { key: false });
+        expect(revoked.status).toBe(204);
+        privateHeaders(revoked);
+        expect(await revoked.text()).toBe('');
+      }
+      await privateProblem(await send('GET', secondCard, second), 'GET', cardSpec, 404, 'NOT_FOUND');
+      await privateProblem(await send('POST', secondCard + '/response', second, { action: 'decline' }), 'POST', respondSpec,
+        404, 'NOT_FOUND');
+      await privateProblem(await send('POST', sendPath, owner, secondPayload), 'POST', sendSpec,
+        409, 'TRIP_INVITATION_CANDIDATE_CHANGED');
+      expect((await factsFor(draft.trip_id)).map(fact => fact.invitation_id).sort())
+        .toEqual([joined.invitation_id, full.invitation_id].sort());
+    }, 30_000);
+
+    it('fills search pages across hidden friends and binds the cursor to the viewer, trip and query', async () => {
+      const publisher = await actor();
+      const { path } = await published('open', publisher);
+      const ids = Array.from({ length: 128 }, () => randomUUID()).sort();
+      await identityPool.query(
+        `INSERT INTO identity.users (id, email_normalized, display_name, email_verified_at, status)
+           SELECT id, id::text || '@example.test',
+                  CASE WHEN position <= 102 OR position = 118 THEN 'Алёна Мороз' ELSE 'Мария' END, now(),
+                  CASE WHEN position BETWEEN 2 AND 102 THEN 'blocked' ELSE 'active' END
+           FROM unnest($1::uuid[]) WITH ORDINALITY AS people(id, position)`,
+        [ids],
+      );
+      await server.app.get(SocialDatabase).transaction(client => client.query(
+        `INSERT INTO social.friendships (first_user_id, second_user_id)
+           SELECT least($1::uuid, person), greatest($1::uuid, person) FROM unnest($2::uuid[]) person`,
+        [publisher.id, ids],
+      ));
+
+      const first = await candidatePage(path, publisher, { q: '  АЛЁНА   мороз ', limit: '1' });
+      expect(first.viewer_id).toBe(publisher.id);
+      expect(first.items.map(item => item.user.id)).toEqual([ids[0]]);
+      expect(first.next_cursor).toEqual(expect.stringMatching(/^.{1,160}$/u));
+      const cursor = first.next_cursor!;
+      const second = await candidatePage(path, publisher, { q: 'алена мороз', limit: '1', cursor });
+      expect(second.items.map(item => item.user.id)).toEqual([ids[117]]);
+      expect(second.next_cursor).toBeNull();
+      expect(JSON.stringify([first, second])).not.toContain('friendship_id');
+      const visible = [ids[0], ...ids.slice(102)];
+      const defaultPage = await candidatePage(path, publisher);
+      expect(defaultPage.items.map(item => item.user.id)).toEqual(visible.slice(0, 24));
+      expect(defaultPage.next_cursor).not.toBeNull();
+      const maximumPage = await candidatePage(path, publisher, { limit: '50' });
+      expect(maximumPage.items.map(item => item.user.id)).toEqual(visible);
+      expect(maximumPage.next_cursor).toBeNull();
+      expect((await candidatePage(path, publisher, { q: 'я'.repeat(100) })).items).toEqual([]);
+
+      const sameOwner = await published('open', publisher);
+      const otherOwner = await published();
+      const endpoint = '/friend-invitation-candidates?';
+      for (const [target, viewer, query] of [
+        [path, publisher, { q: 'мария', cursor }],
+        [sameOwner.path, publisher, { q: 'алена мороз', cursor }],
+        [otherOwner.path, owner, { q: 'алена мороз', cursor }],
+        [path, publisher, { q: 'я'.repeat(101) }],
+        [path, publisher, { limit: '0' }],
+        [path, publisher, { limit: '51' }],
+        [path, publisher, { cursor: 'a'.repeat(161) }],
+      ] as const) {
+        await privateProblem(await send('GET', target + endpoint + new URLSearchParams(query), viewer), 'GET',
+          candidatesSpec, 400, 'INVALID_REQUEST');
+      }
+    }, 30_000);
+
+    it('protects all five paths and returns the same not-found problem for inaccessible and missing resources', async () => {
+      const { draft, path } = await published();
+      const invited = await invite(draft.trip_id);
+      const outsider = await actor();
+      const sendPath = path + '/friend-invitations';
+      const revokePath = sendPath + '/' + invited.invitationId;
+      const cardPath = recipientPath(invited.invitationId);
+      const responsePath = cardPath + '/response';
+      const sendBody = { recipient_user_id: invited.recipient.id, candidate_version: invited.sendCommand.candidate_version };
+      const responseBody = { action: 'decline' };
+      for (const [method, target, spec, body] of [
+        ['GET', path + '/friend-invitation-candidates', candidatesSpec, undefined],
+        ['POST', sendPath, sendSpec, sendBody],
+        ['DELETE', revokePath, revokeSpec, undefined],
+        ['GET', cardPath, cardSpec, undefined],
+        ['POST', responsePath, respondSpec, responseBody],
+      ] as const) {
+        await privateProblem(await send(method, target, undefined, body), method, spec, 401, 'SESSION_REQUIRED');
+      }
+      for (const [method, target, spec, viewer, body] of [
+        ['POST', sendPath, sendSpec, owner, sendBody],
+        ['DELETE', revokePath, revokeSpec, owner, undefined],
+        ['POST', responsePath, respondSpec, invited.recipient, responseBody],
+      ] as const) {
+        for (const options of [{ csrf: 'invalid' }, { origin: 'https://other.example.test' }]) {
+          await privateProblem(await send(method, target, viewer, body, options), method, spec, 403, 'CSRF_REJECTED');
+        }
+      }
+      await privateProblem(await send('POST', sendPath, owner, sendBody, { key: false }), 'POST', sendSpec,
+        400, 'INVALID_REQUEST');
+      await privateProblem(await send('POST', responsePath, invited.recipient, responseBody, { key: false }), 'POST', respondSpec,
+        400, 'INVALID_REQUEST');
+      await privateProblem(await send('POST', sendPath, owner, { ...sendBody, friendship_id: invited.friendshipId }),
+        'POST', sendSpec, 400, 'INVALID_REQUEST');
+      await privateProblem(await send('POST', responsePath, invited.recipient, { ...responseBody, trip_id: draft.trip_id }),
+        'POST', respondSpec, 400, 'INVALID_REQUEST');
+
+      const missing = recipientPath(randomUUID());
+      const { request_id: missingRequest, ...genericNotFound } = await privateProblem(
+        await send('GET', missing, invited.recipient), 'GET', cardSpec, 404, 'NOT_FOUND',
+      );
+      for (const [method, target, spec, viewer, body] of [
+        ['GET', path + '/friend-invitation-candidates', candidatesSpec, outsider, undefined],
+        ['POST', sendPath, sendSpec, outsider, sendBody],
+        ['DELETE', revokePath, revokeSpec, outsider, undefined],
+        ['GET', cardPath, cardSpec, owner, undefined],
+        ['GET', cardPath, cardSpec, outsider, undefined],
+        ['POST', responsePath, respondSpec, outsider, responseBody],
+        ['POST', missing + '/response', respondSpec, invited.recipient, responseBody],
+      ] as const) {
+        const { request_id, ...shape } = await privateProblem(await send(method, target, viewer, body), method, spec,
+          404, 'NOT_FOUND');
+        expect(request_id).not.toBe(missingRequest);
+        expect(shape).toEqual(genericNotFound);
+      }
+      expect(await privateJson(await send('GET', cardPath, invited.recipient))).toMatchObject({ status: 'sent' });
+      expect(await factsFor(draft.trip_id)).toHaveLength(1);
+    }, 30_000);
+
+    it('keeps the original response key usable after a Social dependency failure', async () => {
+      const { draft, path } = await published('request');
+      const invited = await invite(draft.trip_id);
+      const cardPath = recipientPath(invited.invitationId);
+      const replyPath = cardPath + '/response';
+      const options = { key: randomUUID() };
+      const replyBody = { action: 'apply' };
+      expect(await privateJson(await send('GET', cardPath, invited.recipient))).toMatchObject({
+        status: 'sent',
+        admission_mode: 'request',
+        allowed_actions: expect.arrayContaining(['apply', 'decline']),
+      });
+      const active = vi.spyOn(friendships(), 'activeFriendshipId').mockRejectedValueOnce(dependencyUnavailable);
+      try {
+        await privateProblem(await send('POST', replyPath, invited.recipient, replyBody, options), 'POST', respondSpec,
+          503, 'DEPENDENCY_UNAVAILABLE');
+      }
+      finally {
+        active.mockRestore();
+      }
+      expect(await privateJson(await send('GET', cardPath, invited.recipient))).toMatchObject({
+        status: 'sent',
+        result_status: null,
+        participation_status: null,
+      });
+      expect((await roster(path)).items).toEqual([]);
+      expect(await applicationFactsFor(draft.trip_id)).toEqual([]);
+      const applied = { invitation_id: invited.invitationId, status: 'accepted', result_status: 'pending' };
+      expect(await privateJson(await send('POST', replyPath, invited.recipient, replyBody, options))).toEqual(applied);
+      expect(await privateJson(await send('POST', replyPath, invited.recipient, replyBody, options))).toEqual(applied);
+      expect(await applicationFactsFor(draft.trip_id)).toHaveLength(1);
+    }, 30_000);
+
+    it('sends one invitation while twelve HTTP requests share the ten Travel connections', async () => {
+      const { draft, path } = await published();
+      const friend = await actor();
+      const friendship = await befriend(friend);
+      const body = payload(await candidate(draft.trip_id, friend, friendship));
+      const service = invitations();
+      const originalSend = service.send.bind(service);
+      const gate = barrier<number>();
+      let entered = 0;
+      const gatedSend = vi.spyOn(service, 'send').mockImplementation((tripId, principal, input, checks) => {
+        let held = false;
+        return originalSend(tripId, {
+          ...principal,
+          confirmSession: async () => {
+            await principal.confirmSession();
+            if (!held) {
+              held = true;
+              entered++;
+              await gate.hold(entered);
+            }
+          },
+        }, input, checks);
+      });
+
+      const responses = Promise.all(Array.from({ length: 12 }, () =>
+        send('POST', path + '/friend-invitations', owner, body)));
+      try {
+        await expect.poll(() => entered, { timeout: 3_000, interval: 20 }).toBe(10);
+      }
+      finally {
+        gate.release();
+        await responses.finally(() => gatedSend.mockRestore());
+      }
+      const sent = await Promise.all((await responses).map(response => privateJson<Sent>(response)));
+      expect(sent).toEqual(Array.from({ length: 12 }, () => ({
+        invitation_id: sent[0]!.invitation_id,
+        status: 'sent',
+      })));
+      expect(await factsFor(draft.trip_id)).toEqual([expect.objectContaining({ invitation_id: sent[0]!.invitation_id })]);
+    }, 30_000);
+
+    async function retitle(path: string, route: Route, title: string) {
+      const current = await json<Draft>(await send('GET', path + '/draft', owner), 200);
+      const changed = await json<Draft>(await send('PATCH', path, owner, {
+        trip_revision_id: current.trip_revision_id,
+        title,
+      }), 200);
+      return publish(path, manifest(changed, route));
+    }
+
+    it('uses the newer Geo manifest if the trip is republished before sending acquires the Travel lock', async () => {
+      const { draft, path, route } = await published();
+      const friend = await actor();
+      const friendship = await befriend(friend);
+      const body = payload(await candidate(draft.trip_id, friend, friendship));
+      const service = invitations();
+      const originalSend = service.send.bind(service);
+      const catalog = server.app.get(PublicCatalog);
+      const geo = vi.spyOn(server.app.get(GeoPublicationService), 'readSummaries');
+      const before = await catalog.candidate(draft.trip_id);
+      let replacement: Operation | undefined;
+      const interceptedSend = vi.spyOn(service, 'send').mockImplementationOnce(async (...args) => {
+        replacement = await retitle(path, route, 'Новое название перед отправкой');
+        return originalSend(...args);
+      });
+      try {
+        const options = { key: randomUUID() };
+        const sent = await privateJson<Sent>(await send('POST', path + '/friend-invitations', owner, body, options));
+        expect(sent).toEqual({ invitation_id: expect.any(String), status: 'sent' });
+        expect(replacement?.publication_id).toEqual(expect.any(String));
+        expect(replacement?.publication_id).not.toBe(before?.publication_id);
+        const fresh = await catalog.candidate(draft.trip_id);
+        expect(fresh?.publication_id).toBe(replacement?.publication_id);
+        expect(geo.mock.calls.flatMap(([manifests]) => manifests).filter(value => value.tripId === draft.trip_id))
+          .toEqual([expect.objectContaining({ operationId: fresh?.operationId })]);
+        expect(interceptedSend.mock.calls.map(([, , input]) => input.key)).toEqual([options.key, options.key]);
+        expect(await factsFor(draft.trip_id)).toEqual([expect.objectContaining({ invitation_id: sent.invitation_id })]);
+      }
+      finally {
+        interceptedSend.mockRestore();
+        geo.mockRestore();
+      }
+    }, 30_000);
+
+    it.each(['before', 'after'] as const)('returns a fresh card if a new publication commits %s the first Geo read', async (timing) => {
+      const { draft, path, route } = await published();
+      const invited = await invite(draft.trip_id);
+      const service = server.app.get(GeoPublicationService);
+      const readSummaries = service.readSummaries.bind(service);
+      const title = 'Новое название при чтении карточки';
+      const geo = vi.spyOn(service, 'readSummaries').mockImplementationOnce(async (manifests) => {
+        if (timing === 'before') {
+          await retitle(path, route, title);
+          await service.release(manifests[0]!.operationId, draft.trip_id);
+          return readSummaries(manifests);
+        }
+        const current = await readSummaries(manifests);
+        await retitle(path, route, title);
+        return current;
+      });
+      try {
+        expect(await privateJson(await send('GET', recipientPath(invited.invitationId), invited.recipient))).toMatchObject({
+          invitation_id: invited.invitationId,
+          status: 'sent',
+          trip: { trip_id: draft.trip_id, title },
+        });
+        if (timing === 'before') {
+          await expect(geo.mock.results[0]?.value).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+          geo.mockClear();
+          geo.mockRejectedValueOnce(dependencyUnavailable);
+          await privateProblem(await send('GET', recipientPath(invited.invitationId), invited.recipient), 'GET', cardSpec,
+            503, 'DEPENDENCY_UNAVAILABLE');
+          expect(geo).toHaveBeenCalledTimes(1);
+        }
+      }
+      finally {
+        geo.mockRestore();
+      }
+    }, 30_000);
+  });
 
   function recipientChecks(recipient: Actor) {
     return {

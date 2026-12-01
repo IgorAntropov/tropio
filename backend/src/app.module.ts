@@ -24,7 +24,7 @@ export class AppModule {
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
     const socialModule = SocialModule.configure(socialUrl);
     const workerEnabled = Boolean(travelDatabaseUrl(travel)) && travel.publicationWorker !== false;
-    const publication = PublicationModule.configure(identityModule, travelModule, geoModule, workerEnabled);
+    const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, workerEnabled);
     const notifications = NotificationModule.configure(identityModule, travelModule, publication, {
       databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,
       worker: Boolean(travelDatabaseUrl(travel)) && notification.worker !== false,

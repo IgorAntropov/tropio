@@ -202,10 +202,7 @@ async function recipientInvitation(client: PoolClient, invitationId: string, rec
   return invitation;
 }
 
-async function confirmRecipientAccess(invitation: RecipientInvitation, recipient: TravelEditor, checks: RecipientChecks) {
-  if (!await checks.confirmPublicRoute(invitation.publication_id, invitation.trip_id)) {
-    throw new BffProblem('NOT_FOUND');
-  }
+async function confirmRecipientFriendship(invitation: RecipientInvitation, recipient: TravelEditor, checks: RecipientChecks) {
   await recipient.confirmSession();
   if (await checks.activeFriendshipId(invitation.organizer_user_id) !== invitation.friendship_id) {
     throw new BffProblem('NOT_FOUND');
@@ -253,9 +250,32 @@ async function responseParticipation(client: PoolClient, invitation: RecipientIn
   return { status, id };
 }
 
+export class InvitationPublicationChanged extends BffProblem {
+  constructor() {
+    super('NOT_FOUND');
+  }
+}
+
 @Injectable()
 export class TripFriendInvitations {
   constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+
+  assertTripOwner(tripId: string, ownerId: string) {
+    return this.database.transaction(client => assertOwner(client, tripId, ownerId));
+  }
+
+  recipientTripId(invitationId: string, recipientId: string): Promise<string> {
+    return this.database.transaction(async (client) => {
+      const { rows: [invitation] } = await client.query<{ trip_id: string }>(
+        'SELECT trip_id FROM travel.trip_friend_invitations WHERE id = $1 AND recipient_user_id = $2',
+        [invitationId, recipientId],
+      );
+      if (!invitation) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return invitation.trip_id;
+    });
+  }
 
   candidateStates(tripId: string, ownerId: string, candidates: ReadonlyArray<FriendCandidate>) {
     return this.database.transaction(async (client) => {
@@ -345,9 +365,26 @@ export class TripFriendInvitations {
     await recipient.confirmSession();
     const read = (client: PoolClient) => recipientInvitation(client, invitationId, recipient.userId);
     const initial = await this.database.transaction(read);
-    await confirmRecipientAccess(initial, recipient, checks);
+    let publicRoute = false;
+    let geoIssue: BffProblem | undefined;
+    try {
+      publicRoute = await checks.confirmPublicRoute(initial.publication_id, initial.trip_id);
+    }
+    catch (error) {
+      if (!(error instanceof BffProblem) || error.code !== 'DEPENDENCY_UNAVAILABLE') {
+        throw error;
+      }
+      geoIssue = error;
+    }
+    await confirmRecipientFriendship(initial, recipient, checks);
     const invitation = await this.database.transaction(read);
     if (invitation.publication_id !== initial.publication_id) {
+      throw new InvitationPublicationChanged();
+    }
+    if (geoIssue) {
+      throw geoIssue;
+    }
+    if (!publicRoute) {
       throw new BffProblem('NOT_FOUND');
     }
     return {
@@ -371,7 +408,10 @@ export class TripFriendInvitations {
       await lockInvitationCommand(client, recipient.userId, command.key);
       await publicationTrip(client, initial.trip_id);
       const invitation = await recipientInvitation(client, invitationId, recipient.userId);
-      await confirmRecipientAccess(invitation, recipient, checks);
+      if (!await checks.confirmPublicRoute(invitation.publication_id, invitation.trip_id)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      await confirmRecipientFriendship(invitation, recipient, checks);
       if (invitation.status === 'sent' && !await enrollmentOpen(client, invitation.trip_id)) {
         throw new BffProblem('NOT_FOUND');
       }

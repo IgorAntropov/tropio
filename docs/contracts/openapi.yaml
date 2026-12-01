@@ -5,7 +5,7 @@ info:
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
-    Недоступные или неизвестные объекты дают одинаковый 404. Общая выдача каталога использует гостевой контекст. Приглашение учитывает необязательную сессию для статуса участия.
+    Недоступные или неизвестные объекты дают одинаковый 404. Общая выдача каталога использует гостевой контекст. Приглашение по ссылке учитывает необязательную сессию для статуса участия. Адресное приглашение доступно получателю с действующей сессией.
     Центр уведомлений показывает напоминания о точном сборе текущему получателю.
 servers:
   - url: /api/v1
@@ -2280,6 +2280,158 @@ paths:
         '404': {$ref: '#/components/responses/TravelDraftNotFound'}
         '409': {$ref: '#/components/responses/TravelApplicationUnavailable'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trips/{tripId}/friend-invitation-candidates:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: listTripFriendInvitationCandidates
+      tags: [Travel invitations]
+      summary: Найти взаимных друзей для адресного приглашения
+      description: Организатор получает доступные профили взаимных друзей и их статусы для конкретной поездки. Курсор связан со зрителем, поездкой и нормализованным поисковым запросом.
+      security:
+        - session: []
+      parameters:
+        - name: q
+          in: query
+          description: Поисковый запрос по имени друга.
+          schema: {type: string, maxLength: 100}
+        - name: cursor
+          in: query
+          description: Непрозрачный курсор из предыдущей страницы с тем же поисковым запросом.
+          schema: {type: string, minLength: 1, maxLength: 160}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 24}
+      responses:
+        '200':
+          description: Страница кандидатов со статусами и версиями строк для отправки.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+            Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripFriendInvitationCandidatesPage'}
+        '400': {$ref: '#/components/responses/TripFriendInvitationInvalidRequest'}
+        '401': {$ref: '#/components/responses/TripFriendInvitationSessionRequired'}
+        '404': {$ref: '#/components/responses/TripFriendInvitationNotFound'}
+        '503': {$ref: '#/components/responses/TripFriendInvitationUnavailable'}
+  /trips/{tripId}/friend-invitations:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    post:
+      operationId: sendTripFriendInvitation
+      tags: [Travel invitations]
+      summary: Отправить взаимному другу адресное приглашение
+      description: Организатор передаёт версию выбранной строки кандидата. Повтор с сохранённым ключом возвращает исходный UUID приглашения с его текущим статусом. При открытом наборе адресное приглашение разрешено и при полном составе.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SendTripFriendInvitationRequest'}
+      responses:
+        '200':
+          description: UUID приглашения и его текущий статус.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+            Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripFriendInvitationSendResult'}
+        '400': {$ref: '#/components/responses/TripFriendInvitationInvalidRequest'}
+        '401': {$ref: '#/components/responses/TripFriendInvitationSessionRequired'}
+        '403': {$ref: '#/components/responses/TripFriendInvitationCsrfRejected'}
+        '404': {$ref: '#/components/responses/TripFriendInvitationNotFound'}
+        '409': {$ref: '#/components/responses/TripFriendInvitationSendConflict'}
+        '503': {$ref: '#/components/responses/TripFriendInvitationUnavailable'}
+  /trips/{tripId}/friend-invitations/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/TripInvitationId'
+    delete:
+      operationId: revokeTripFriendInvitation
+      tags: [Travel invitations]
+      summary: Отозвать конкретное адресное приглашение
+      description: Отзыв относится к указанному UUID. Закрытое приглашение и повтор отзыва возвращают 204. Если получатель уже ответил, текущий результат сохраняется.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204':
+          description: Приглашение отозвано либо уже было отозвано или закрыто.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+            Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+        '400': {$ref: '#/components/responses/TripFriendInvitationInvalidRequest'}
+        '401': {$ref: '#/components/responses/TripFriendInvitationSessionRequired'}
+        '403': {$ref: '#/components/responses/TripFriendInvitationCsrfRejected'}
+        '404': {$ref: '#/components/responses/TripFriendInvitationNotFound'}
+        '409': {$ref: '#/components/responses/TripFriendInvitationRevokeConflict'}
+        '503': {$ref: '#/components/responses/TripFriendInvitationUnavailable'}
+  /trip-friend-invitations/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/TripInvitationId'
+    get:
+      operationId: getTripFriendInvitation
+      tags: [Travel invitations]
+      summary: Открыть адресное приглашение получателя
+      description: Получатель видит краткую карточку доступной публикации, актуальные места и допустимые действия. Карточка разделяет результат ответа и текущее участие.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Карточка адресного приглашения для получателя.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+            Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripFriendInvitation'}
+        '400': {$ref: '#/components/responses/TripFriendInvitationInvalidRequest'}
+        '401': {$ref: '#/components/responses/TripFriendInvitationSessionRequired'}
+        '404': {$ref: '#/components/responses/TripFriendInvitationNotFound'}
+        '503': {$ref: '#/components/responses/TripFriendInvitationUnavailable'}
+  /trip-friend-invitations/{invitationId}/response:
+    parameters:
+      - $ref: '#/components/parameters/TripInvitationId'
+    post:
+      operationId: respondToTripFriendInvitation
+      tags: [Travel invitations]
+      summary: Ответить на адресное приглашение
+      description: Действие apply подаёт заявку в режиме request, accept подтверждает участие в режиме open, decline фиксирует отказ. При доступе к приглашению повтор того же действия сохраняет исходный результат.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RespondToTripFriendInvitationRequest'}
+      responses:
+        '200':
+          description: Исходный результат ответа на приглашение.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+            Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripFriendInvitationResponseResult'}
+        '400': {$ref: '#/components/responses/TripFriendInvitationInvalidRequest'}
+        '401': {$ref: '#/components/responses/TripFriendInvitationSessionRequired'}
+        '403': {$ref: '#/components/responses/TripFriendInvitationCsrfRejected'}
+        '404': {$ref: '#/components/responses/TripFriendInvitationNotFound'}
+        '409': {$ref: '#/components/responses/TripFriendInvitationResponseConflict'}
+        '503': {$ref: '#/components/responses/TripFriendInvitationUnavailable'}
   /trips/{tripId}/applications:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -3197,6 +3349,13 @@ paths:
           $ref: '#/components/responses/GeoUnavailable'
 
 components:
+  headers:
+    TripFriendInvitationCacheControl:
+      required: true
+      schema: {type: string, const: 'private, no-store'}
+    TripFriendInvitationVary:
+      required: true
+      schema: {type: string, const: Cookie}
   requestBodies:
     EmptyJsonCommand:
       required: true
@@ -3705,6 +3864,120 @@ components:
                 properties:
                   status: {const: 409}
                   code: {enum: [TRIP_APPLICATION_UNAVAILABLE, IDEMPOTENCY_KEY_REUSED]}
+    TripFriendInvitationInvalidRequest:
+      description: Путь, параметры, заголовки или тело запроса недопустимы.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 400}
+                  code: {const: INVALID_REQUEST}
+    TripFriendInvitationSessionRequired:
+      description: Требуется действующая сессия.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 401}
+                  code: {const: SESSION_REQUIRED}
+    TripFriendInvitationCsrfRejected:
+      description: Origin или токен защиты запроса отклонён.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 403}
+                  code: {const: CSRF_REJECTED}
+    TripFriendInvitationNotFound:
+      description: У владельца сессии нет доступа к ресурсу или ресурс отсутствует. Для получателя этот ответ также означает, что приглашение больше не действует.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 404}
+                  code: {const: NOT_FOUND}
+    TripFriendInvitationSendConflict:
+      description: Ключ повтора уже занят, набор закрыт, получатель недоступен или версия строки кандидата изменилась.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code:
+                    enum: [IDEMPOTENCY_KEY_REUSED, TRIP_INVITATION_ENROLLMENT_CLOSED, TRIP_INVITATION_RECIPIENT_UNAVAILABLE, TRIP_INVITATION_CANDIDATE_CHANGED]
+    TripFriendInvitationRevokeConflict:
+      description: Получатель уже ответил на приглашение.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: TRIP_INVITATION_ALREADY_ANSWERED}
+    TripFriendInvitationResponseConflict:
+      description: Ключ повтора уже занят, режим набора изменился, свободных мест нет, участие уже существует или получатель ранее ответил другим действием.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code:
+                    enum: [IDEMPOTENCY_KEY_REUSED, TRIP_INVITATION_ADMISSION_CHANGED, TRIP_INVITATION_FULL, TRIP_INVITATION_PARTICIPATION_EXISTS, TRIP_INVITATION_ALREADY_ANSWERED]
+    TripFriendInvitationUnavailable:
+      description: Обязательная зависимость Travel, Geo, Identity или Social недоступна.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/TripFriendInvitationCacheControl'}
+        Vary: {$ref: '#/components/headers/TripFriendInvitationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 503}
+                  code: {const: DEPENDENCY_UNAVAILABLE}
     TravelWriteConflict:
       description: Текущая ревизия поездки изменилась либо ключ повтора занят.
       content:
@@ -5090,6 +5363,102 @@ components:
         admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
         viewer_id: {$ref: '#/components/schemas/NullableUuid'}
         participation_status: {enum: [owner, pending, joined, null]}
+    TripFriendInvitationCandidateVersion:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Непрозрачная версия выбранной строки для отправки приглашения.
+    TripFriendInvitationCandidatesPage:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, items, next_cursor]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        items:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [user, status, candidate_version, invitation_id]
+            properties:
+              user: {$ref: '#/components/schemas/PublicOrganizer'}
+              status: {type: string, enum: [available, sent, declined, pending, joined]}
+              candidate_version: {$ref: '#/components/schemas/TripFriendInvitationCandidateVersion'}
+              invitation_id:
+                $ref: '#/components/schemas/NullableUuid'
+                description: UUID приглашения текущего периода дружбы при его наличии. Статус sent позволяет отозвать приглашение по этому UUID.
+        next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 160}
+    SendTripFriendInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [recipient_user_id, candidate_version]
+      properties:
+        recipient_user_id: {$ref: '#/components/schemas/Uuid'}
+        candidate_version: {$ref: '#/components/schemas/TripFriendInvitationCandidateVersion'}
+    TripFriendInvitationSendResult:
+      type: object
+      additionalProperties: false
+      required: [invitation_id, status]
+      properties:
+        invitation_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string, enum: [sent, accepted, declined, revoked, closed]}
+    TripFriendInvitationTrip:
+      type: object
+      additionalProperties: false
+      required: [trip_id, title, start_date, end_date, trip_type, cover_id, organizer]
+      properties:
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        title: {$ref: '#/components/schemas/TripTitle'}
+        start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        trip_type: {enum: [foot, bicycle, car, combined, null]}
+        cover_id: {$ref: '#/components/schemas/NullableUuid'}
+        organizer:
+          anyOf:
+            - $ref: '#/components/schemas/PublicOrganizer'
+            - type: 'null'
+    TripFriendInvitationAction:
+      type: string
+      enum: [apply, accept, decline]
+    TripFriendInvitation:
+      type: object
+      additionalProperties: false
+      required: [invitation_id, viewer_id, trip, status, admission_mode, available_seats, result_status, participation_status, allowed_actions]
+      properties:
+        invitation_id: {$ref: '#/components/schemas/Uuid'}
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        trip: {$ref: '#/components/schemas/TripFriendInvitationTrip'}
+        status: {type: string, enum: [sent, accepted, declined]}
+        admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
+        available_seats: {type: [integer, 'null'], minimum: 0, description: Текущий остаток мест. Null означает неуказанную вместимость.}
+        result_status:
+          enum: [pending, joined, null]
+          description: Первоначальный результат принятия. До принятия и после отказа значение null.
+        participation_status:
+          enum: [pending, joined, null]
+          description: Текущий статус участия получателя в поездке.
+        allowed_actions:
+          type: array
+          maxItems: 2
+          uniqueItems: true
+          description: При нуле мест доступен отказ. После ответа или при существующем участии список пуст.
+          items: {$ref: '#/components/schemas/TripFriendInvitationAction'}
+    RespondToTripFriendInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: {$ref: '#/components/schemas/TripFriendInvitationAction'}
+    TripFriendInvitationResponseResult:
+      type: object
+      additionalProperties: false
+      required: [invitation_id, status, result_status]
+      properties:
+        invitation_id: {$ref: '#/components/schemas/Uuid'}
+        status: {type: string, enum: [accepted, declined]}
+        result_status:
+          enum: [pending, joined, null]
+          description: Исходный результат принятия. При отказе значение null.
     TripRoster:
       type: object
       additionalProperties: false
