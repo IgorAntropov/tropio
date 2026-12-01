@@ -27,6 +27,7 @@ import type { TravelEditor } from '../src/travel/travel.service.js';
 import {
   actor,
   approve,
+  browserOrigin,
   createPoi,
   declaredErrors,
   draftBody,
@@ -142,14 +143,14 @@ async function publish(path: string, body: ReturnType<typeof manifest>, key = ra
   return terminal;
 }
 
-async function prepareInvitationTrip(admissionMode: 'open' | 'request', publisher = owner) {
+async function prepareInvitationTrip(admissionMode: 'open' | 'request', publisher = owner, capacity = 1) {
   const { draft, path, route } = await prepareTrip(undefined, positions[0], undefined, 'Легко', 'foot', publisher);
   const configured = await json<Draft>(await send('PATCH', path, publisher, {
     trip_revision_id: draft.trip_revision_id,
     admission_mode: admissionMode,
     start_date: '2200-01-01',
     end_date: '2200-01-02',
-    free_capacity: 1,
+    free_capacity: capacity,
     description: 'Детали программы путешествия',
   }), 200);
   return {
@@ -159,6 +160,150 @@ async function prepareInvitationTrip(admissionMode: 'open' | 'request', publishe
     manage: `${path}/invitation`,
   };
 }
+
+describe('Personal trip completion through the BFF', () => {
+  const specification = contractTrip + '/completion';
+
+  function confirm(path: string, person: Actor) {
+    return send('PUT', path + '/completion', person, undefined, { key: false });
+  }
+
+  async function completionState(path: string, person: Actor, state: 'unavailable' | 'ready' | 'confirmed') {
+    const response = await send('GET', path + '/completion', person);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(await json(response, 200)).toEqual({ viewer_id: person.id, state });
+  }
+
+  async function denied(path: string, person: Actor) {
+    await completionState(path, person, 'unavailable');
+    expect(await json(await confirm(path, person), 404)).toMatchObject({ code: 'NOT_FOUND' });
+  }
+
+  async function finish(path: string, publisher: Actor) {
+    const current = await json<Draft>(await send('GET', path + '/draft', publisher), 200);
+    return json<Draft>(await send('POST', path + '/complete', publisher, {
+      trip_revision_id: current.trip_revision_id,
+    }), 200);
+  }
+
+  it('declares the session, CSRF token and required browser origin in OpenAPI', () => {
+    const { paths, components } = parse(readFileSync(new URL('../../docs/contracts/openapi.yaml', import.meta.url), 'utf8')) as {
+      paths: Record<string, { put?: unknown }>;
+      components: { parameters: Record<string, unknown>; securitySchemes: Record<string, unknown> };
+    };
+    expect(paths[specification]?.put).toMatchObject({
+      security: [{ session: [], csrf: [] }],
+      parameters: expect.arrayContaining([{ $ref: '#/components/parameters/IdentityOrigin' }]),
+    });
+    expect(components.parameters.IdentityOrigin).toMatchObject({ name: 'Origin', in: 'header', required: true });
+    expect(components.securitySchemes.csrf).toMatchObject({ name: 'X-CSRF-Token', in: 'header' });
+  });
+
+  it('allows only the owner and current confirmed participants to confirm a completed trip', async () => {
+    const [publisher, member, removed, applicant, invitee, stranger] = await Promise.all([
+      actor(), actor(), actor(), actor(), actor(), actor(),
+    ]);
+    const { draft, path, route } = await prepareInvitationTrip('request', publisher, 2);
+    await denied(path, publisher);
+    await publish(path, manifest(draft, route), randomUUID(), publisher);
+    for (const person of [member, removed, applicant]) {
+      await json(await send('POST', path + '/applications', person, { admission_mode: 'request' }), 200);
+    }
+
+    await json(await send('PUT', '/me/friend-requests/with/' + invitee.id, publisher), 200);
+    const incoming = await json<{ items: { request_id: string }[] }>(await send('GET', '/me/friends?kind=incoming', invitee), 200);
+    expect((await send('POST', '/me/friend-requests/' + incoming.items[0]!.request_id + '/accept', invitee)).status).toBe(204);
+    const candidates = await json<{ items: { user: { id: string }; candidate_version: string }[] }>(
+      await send('GET', path + '/friend-invitation-candidates', publisher), 200,
+    );
+    const candidate = candidates.items.find(item => item.user.id === invitee.id);
+    expect(candidate).toBeDefined();
+    expect(await json(await send('POST', path + '/friend-invitations', publisher, {
+      recipient_user_id: invitee.id,
+      candidate_version: candidate!.candidate_version,
+    }), 200)).toMatchObject({ status: 'sent' });
+
+    const rosterPath = path + '/roster';
+    const roster = () => send('GET', rosterPath, publisher).then(
+      response => json<{ items: { id: string; user_id: string; status: string }[] }>(response, 200),
+    );
+    const applications = (await roster()).items;
+    for (const person of [member, removed]) {
+      const application = applications.find(entry => entry.user_id === person.id)!;
+      expect((await send('PUT', rosterPath + '/' + application.id, publisher, { action: 'accept' })).status).toBe(204);
+    }
+    const participant = (await roster()).items.find(entry => entry.user_id === removed.id && entry.status === 'joined')!;
+    expect((await send('PUT', rosterPath + '/' + participant.id, publisher, { action: 'remove' })).status).toBe(204);
+    await denied(path, member);
+    await finish(path, publisher);
+
+    for (const person of [applicant, removed, invitee, stranger]) {
+      await denied(path, person);
+    }
+    await denied('/trips/' + randomUUID(), stranger);
+    for (const person of [publisher, member]) {
+      await completionState(path, person, 'ready');
+      expect(await json(await confirm(path, person), 200)).toEqual({ viewer_id: person.id, state: 'confirmed' });
+    }
+  }, 30_000);
+
+  it('preserves one completion and audit entry across concurrent requests and archive', async () => {
+    const publisher = await actor();
+    const member = await actor();
+    const otherMember = await actor();
+    const { draft, path, route } = await prepareInvitationTrip('open', publisher, 2);
+    await publish(path, manifest(draft, route), randomUUID(), publisher);
+    for (const person of [member, otherMember]) {
+      await json(await send('POST', path + '/applications', person, { admission_mode: 'open' }), 200);
+    }
+    const completed = await finish(path, publisher);
+    const endpoint = path + '/completion';
+    const headers = { 'cookie': member.cookie, 'origin': browserOrigin, 'x-csrf-token': member.csrf };
+    for (const missing of ['origin', 'x-csrf-token']) {
+      const commandHeaders = new Headers(headers);
+      commandHeaders.delete(missing);
+      const response = await fetch(server.origin + '/api/v1' + endpoint, { method: 'PUT', headers: commandHeaders });
+      expect(await json(response, 403)).toMatchObject({ code: 'CSRF_REJECTED' });
+    }
+    await completionState(path, member, 'ready');
+
+    const database = server.app.get(TravelDatabase);
+    const readFacts = () => database.transaction(async (client) => {
+      const { rows: facts } = await client.query(
+        'SELECT id, participant_id, confirmed_at::text FROM travel.trip_completions WHERE trip_id = $1',
+        [draft.trip_id],
+      );
+      const { rows: audit } = await client.query(
+        'SELECT id, actor_user_id FROM travel.trip_audit_events WHERE trip_id = $1 AND action = \'trip.participant.complete\'',
+        [draft.trip_id],
+      );
+      return { facts, audit };
+    });
+    expect(await readFacts()).toEqual({ facts: [], audit: [] });
+    const confirmed = { viewer_id: member.id, state: 'confirmed' };
+    expect(await json(await confirm(path, member), 200)).toEqual(confirmed);
+    const original = await readFacts();
+    expect(original).toEqual({
+      facts: [{ id: expect.any(String), participant_id: member.id, confirmed_at: expect.any(String) }],
+      audit: [{ id: expect.any(String), actor_user_id: member.id }],
+    });
+    const confirmations = await Promise.all([confirm(path, member), confirm(path, member), confirm(path, member)]);
+    for (const response of confirmations) {
+      expect(await json(response, 200)).toEqual(confirmed);
+    }
+    expect(await readFacts()).toEqual(original);
+
+    await completionState(path, publisher, 'ready');
+    await completionState(path, otherMember, 'ready');
+    await json(await send('POST', path + '/archive', publisher, { trip_revision_id: completed.trip_revision_id }), 200);
+    await denied(path, publisher);
+    await denied(path, otherMember);
+    await completionState(path, member, 'confirmed');
+    expect(await json(await confirm(path, member), 200)).toEqual(confirmed);
+    expect(await readFacts()).toEqual(original);
+  }, 30_000);
+});
 
 describe('GIS-06 through the BFF', () => {
   it('counts visible personal trips separately from confirmed finishes, retained grades and organizer reviews', async () => {

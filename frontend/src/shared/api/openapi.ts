@@ -1917,7 +1917,9 @@ export interface operations {
     confirmTripCompletion: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
             path: {
                 tripId: components["schemas"]["Uuid"];
             };
