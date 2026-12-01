@@ -230,7 +230,7 @@ function createNotificationCenter() {
     if (!userId || writeRequest || !active || (item && !isResourceId(item.id))) {
       return false;
     }
-    if (item?.read_at) {
+    if (item?.read_at && item.kind === 'trip_meeting_reminder') {
       return true;
     }
     countRequest?.abort();
@@ -261,13 +261,22 @@ function createNotificationCenter() {
         writeRequest = undefined;
       }
     }
-    if (succeeded) {
+    if (succeeded && !item?.read_at) {
       applyRead(item?.id);
     }
     if (!controller.signal.aborted && active && viewer.value === userId) {
       void load(false, !!page.value);
     }
     return succeeded;
+  }
+
+  async function open(item: NotificationItem) {
+    const userId = viewer.value;
+    if (isResourceId(item.trip_id) && await markRead(item) && active && viewer.value === userId) {
+      await navigateTo(item.kind === 'trip_application_created'
+        ? { path: '/trips/' + item.trip_id, hash: '#requests' }
+        : '/catalog/' + item.trip_id);
+    }
   }
 
   function refresh() {
@@ -324,6 +333,7 @@ function createNotificationCenter() {
     deactivate,
     load,
     markRead,
+    open,
     page,
     items,
     count,

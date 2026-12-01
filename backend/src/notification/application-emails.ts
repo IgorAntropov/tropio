@@ -74,7 +74,6 @@ export class ApplicationEmails {
   }
 
   async run(at?: Date) {
-    await this.importFacts();
     const sender = this.sender;
     if (!sender) {
       return;
@@ -92,29 +91,6 @@ export class ApplicationEmails {
 
   private async deliveryAvailable(recipient: string) {
     return Boolean(this.sender && await this.identity.applicationEmailAddress(recipient));
-  }
-
-  private async importFacts() {
-    const facts = await this.applications.applicationEmailFacts();
-    if (!facts.length) {
-      return;
-    }
-    await this.database.transaction(async (client) => {
-      await client.query(
-        `WITH eligible AS (
-           SELECT f.application_id, f.recipient_user_id, f.trip_id, p.generation, f.occurred_at
-           FROM jsonb_to_recordset($1::jsonb) AS f
-             (application_id uuid, recipient_user_id uuid, trip_id uuid, occurred_at timestamptz)
-           JOIN notification.application_email_preferences p ON p.recipient_user_id = f.recipient_user_id
-           WHERE p.enabled_at < f.occurred_at
-           ORDER BY p.recipient_user_id FOR SHARE OF p
-         )
-         INSERT INTO notification.application_email_deliveries (application_id, recipient_user_id, trip_id, generation, next_attempt_at)
-         SELECT application_id, recipient_user_id, trip_id, generation, occurred_at FROM eligible
-         ON CONFLICT (application_id, recipient_user_id) DO NOTHING`, [JSON.stringify(facts)],
-      );
-    });
-    await this.applications.acknowledgeApplicationEmailFacts(facts.map(fact => fact.application_id));
   }
 
   private async markUncertainClaims(at: Date) {

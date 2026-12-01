@@ -16,12 +16,21 @@ interface RosterEntry {
   status: 'pending' | 'joined';
 }
 
-interface ApplicationEmailFact {
+interface ApplicationFact {
   application_id: string;
   recipient_user_id: string;
   trip_id: string;
   occurred_at: string;
 }
+
+interface ApplicationNotificationTarget {
+  application_id: string;
+  applicant_user_id: string;
+  trip_id: string;
+  trip_title: string;
+}
+
+const manageableRosterSql = `t.archived_at IS NULL AND t.lifecycle = 'planned'`;
 
 export const participantCountSql = `CROSS JOIN LATERAL (
   SELECT count(*)::int AS confirmed_participants FROM travel.trip_participants p
@@ -86,7 +95,7 @@ async function ownedRosterState(client: PoolClient, tripId: string, owner: strin
   const { rows: [state] } = await client.query<{ occupied_slots: number; capacity: number | null; can_accept: boolean; can_manage: boolean; publication_id: string | null; access_generation: string }>(
     `SELECT t.publication_id, t.access_generation, seats.confirmed_participants AS occupied_slots,
        ${activeCapacitySql} AS capacity,
-       t.archived_at IS NULL AND t.lifecycle = 'planned' AS can_manage,
+       ${manageableRosterSql} AS can_manage,
        t.publication_id IS NOT NULL AND ${applicationsOpenSql} AS can_accept
      FROM travel.trips t LEFT JOIN travel.trip_versions v ON (t.id,t.publication_id) = (v.trip_id,v.publication_id)
      ${participantCountSql} WHERE t.id = $1`, [tripId],
@@ -98,8 +107,8 @@ async function ownedRosterState(client: PoolClient, tripId: string, owner: strin
 export class TripApplications {
   constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
 
-  applicationEmailFacts() {
-    return this.database.transaction(async client => (await client.query<ApplicationEmailFact>(
+  applicationFacts() {
+    return this.database.transaction(async client => (await client.query<ApplicationFact>(
       `SELECT f.application_id, f.recipient_user_id, a.trip_id, f.occurred_at::text AS occurred_at
        FROM travel.trip_application_email_facts f
        JOIN travel.trip_applications a ON a.id = f.application_id
@@ -107,10 +116,19 @@ export class TripApplications {
     )).rows);
   }
 
-  async acknowledgeApplicationEmailFacts(ids: string[]) {
+  async acknowledgeApplicationFacts(ids: string[]) {
     await this.database.transaction(async (client) => {
       await client.query('DELETE FROM travel.trip_application_email_facts WHERE application_id = ANY ($1::uuid[])', [ids]);
     });
+  }
+
+  applicationNotificationAccess(organizer: string, ids: string[]) {
+    return this.database.transaction(async client => (await client.query<ApplicationNotificationTarget>(
+      `SELECT a.id AS application_id, a.applicant_user_id, t.id AS trip_id, t.title AS trip_title
+       FROM travel.trip_applications a JOIN travel.trips t ON t.id = a.trip_id
+       WHERE a.id = ANY ($2::uuid[]) AND a.status = 'pending' AND t.owner_user_id = $1 AND ${manageableRosterSql}
+       ORDER BY a.id`, [organizer, ids],
+    )).rows);
   }
 
   canSendApplicationEmail(applicationId: string, tripId: string, recipientId: string) {

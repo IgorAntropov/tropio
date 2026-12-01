@@ -5,6 +5,7 @@ import {
   APPLICATION_EMAIL_SENDER,
   ApplicationEmails,
 } from './application-emails.js';
+import { ApplicationNotificationIntake } from './application-notification-intake.js';
 import {
   NOTIFICATION_DATABASE_URL,
   NotificationDatabase,
@@ -48,6 +49,7 @@ export class NotificationModule {
         { provide: WEB_PUSH_SENDER, useValue: options.pushSender },
         { provide: APPLICATION_EMAIL_SENDER, useValue: options.emailSender },
         ApplicationEmails,
+        ApplicationNotificationIntake,
         NotificationDatabase,
         NotificationPush,
         Notifications,

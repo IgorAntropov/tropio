@@ -1300,7 +1300,7 @@ it.each([
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {
-  const list = '/api/v1/notifications?unread_only=true&limit=20';
+  const list = '/api/v1/notifications?include_applications=true&unread_only=true&limit=20';
   const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
   const read = await fetch(list, { headers });
   expect(read.status).toBe(200);
@@ -1311,7 +1311,7 @@ it('proxies notification reads and read commands without exposing adjacent route
   expect(forwardedRouteView).toBe(list);
   expect(forwarded.cookie).toBe('tropio_session=workspace-active');
   expect(forwarded['x-csrf-token']).toBeUndefined();
-  for (const path of ['/api/v1/notifications/read', `/api/v1/notifications/${invitationId}/read`]) {
+  for (const path of ['/api/v1/notifications/read?include_applications=true', `/api/v1/notifications/${invitationId}/read?include_applications=true`]) {
     const response = await fetch(path, {
       method: 'PATCH',
       headers: { ...headers, 'content-type': 'application/json' },

@@ -1408,8 +1408,9 @@ paths:
       operationId: listNotifications
       tags: [Notifications]
       summary: Открыть центр уведомлений
-      description: Список и число непрочитанных содержат доступные уведомления текущего получателя. Сортировка от новых к старым.
+      description: По умолчанию список и число непрочитанных учитывают напоминания о сборе. При include_applications=true они также учитывают доступные заявки организатора. Для разных типов действует общая сортировка от новых к старым.
       parameters:
+        - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -1436,6 +1437,7 @@ paths:
       parameters:
         - {in: path, name: notificationId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
         - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IncludeApplicationNotifications'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -1450,12 +1452,13 @@ paths:
       operationId: readAllNotifications
       tags: [Notifications]
       summary: Прочитать все уведомления
-      description: Команда отмечает доступные уведомления текущего получателя, включая записи за пределами загруженной страницы.
+      description: Команда отмечает доступные уведомления выбранных типов, включая записи за пределами загруженной страницы.
       security:
         - session: []
           csrf: []
       parameters:
         - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IncludeApplicationNotifications'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -3208,6 +3211,11 @@ components:
       name: tropio_registration
       description: HttpOnly cookie браузера, в котором началась регистрация.
   parameters:
+    IncludeApplicationNotifications:
+      name: include_applications
+      in: query
+      description: Включает заявки организатора в список, счётчик и операции прочтения. По умолчанию операции работают с напоминаниями о сборе.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -4962,6 +4970,10 @@ components:
             p256dh: {type: string, minLength: 87, maxLength: 87, pattern: '^[A-Za-z0-9_-]+$'}
             auth: {type: string, minLength: 22, maxLength: 22, pattern: '^[A-Za-z0-9_-]+$'}
     NotificationItem:
+      oneOf:
+        - $ref: '#/components/schemas/MeetingReminderNotificationItem'
+        - $ref: '#/components/schemas/TripApplicationNotificationItem'
+    MeetingReminderNotificationItem:
       type: object
       additionalProperties: false
       required: [id, kind, trip_id, trip_title, meeting, lead_hours, created_at, read_at]
@@ -4972,6 +4984,18 @@ components:
         trip_title: {type: string}
         meeting: {$ref: '#/components/schemas/TripMeeting'}
         lead_hours: {type: integer, enum: [24, 5, 1]}
+        created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    TripApplicationNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, trip_id, trip_title, applicant_name, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: trip_application_created}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        trip_title: {type: string}
+        applicant_name: {type: [string, 'null'], description: Доступное имя заявителя.}
         created_at: {type: string, format: date-time}
         read_at: {type: [string, 'null'], format: date-time}
     NotificationPage:

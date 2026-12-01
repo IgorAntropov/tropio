@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { TripMeeting } from '@fsd/entities/public-trip';
-import { isResourceId } from '@fsd/shared/api';
-import type { NotificationItem } from '@fsd/shared/api';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
@@ -12,6 +10,7 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import { PhUserPlus } from '@phosphor-icons/vue';
 import { useNotificationCenter } from '../model/notification-center';
 import ApplicationEmailSetting from './ApplicationEmailSetting.vue';
 import MeetingPushSetting from './MeetingPushSetting.vue';
@@ -20,7 +19,7 @@ defineProps<{ backTo?: string; emailTarget?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const {
-  activate, deactivate, load, markRead, count, page, items, filter, loading, initialLoading, loadingMore, readError, writeError, writing,
+  activate, deactivate, load, markRead, open, count, page, items, filter, loading, initialLoading, loadingMore, readError, writeError, writing,
 } = useNotificationCenter();
 const sectionId = useId();
 const scroll = useTemplateRef<HTMLElement>('scroll');
@@ -33,12 +32,6 @@ const tabs = computed(() => [
 
 onMounted(activate);
 onBeforeUnmount(deactivate);
-
-async function open(item: NotificationItem) {
-  if (isResourceId(item.trip_id) && await markRead(item)) {
-    await navigateTo('/catalog/' + item.trip_id);
-  }
-}
 </script>
 
 <template>
@@ -112,11 +105,24 @@ async function open(item: NotificationItem) {
             class="notifications-item"
             :data-scroll-anchor="item.id"
           >
-            <span class="notifications-item-icon"><UiIcon name="mapPin" /></span>
+            <span class="notifications-item-icon">
+              <PhUserPlus
+                v-if="item.kind === 'trip_application_created'"
+                aria-hidden="true"
+                focusable="false"
+                size="1em"
+                weight="regular"
+              />
+              <UiIcon v-else name="mapPin" />
+            </span>
             <div class="notifications-item-copy">
-              <strong :id="item.id + '-title'">{{ item.trip_title }}</strong>
-              <span :id="item.id + '-kind'" class="notifications-item-kind">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</span>
-              <TripMeeting :meeting="item.meeting" />
+              <strong :id="item.id + '-title'">{{ item.kind === 'trip_application_created' ? t('notificationCenter.newApplication') : item.trip_title }}</strong>
+              <span :id="item.id + '-kind'" class="notifications-item-kind">
+                <template v-if="item.kind === 'trip_meeting_reminder'">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</template>
+                <template v-else-if="item.applicant_name">{{ t('notificationCenter.applicationDescription', { name: item.applicant_name, trip: item.trip_title }) }}</template>
+                <template v-else>{{ item.trip_title }}</template>
+              </span>
+              <TripMeeting v-if="item.kind === 'trip_meeting_reminder'" :meeting="item.meeting" />
               <time class="notifications-item-date" :datetime="item.created_at">{{ date.format(new Date(item.created_at)) }}</time>
             </div>
             <span v-show="!item.read_at" aria-hidden="true" class="notifications-item-unread" />

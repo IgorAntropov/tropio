@@ -529,13 +529,23 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: {
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"];
+        MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
             trip_id: components["schemas"]["Uuid"];
             trip_title: string;
             meeting: components["schemas"]["TripMeeting"];
             lead_hours: 24 | 5 | 1;
+            created_at: string;
+            read_at: string | null;
+        };
+        TripApplicationNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_application_created";
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
+            applicant_name: string | null;
             created_at: string;
             read_at: string | null;
         };
@@ -1447,6 +1457,7 @@ export interface components {
         };
     };
     parameters: {
+        IncludeApplicationNotifications: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -2778,6 +2789,7 @@ export interface operations {
     listNotifications: {
         parameters: {
             query?: {
+                include_applications?: components["parameters"]["IncludeApplicationNotifications"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -2804,7 +2816,9 @@ export interface operations {
     };
     readNotification: {
         parameters: {
-            query?: never;
+            query?: {
+                include_applications?: components["parameters"]["IncludeApplicationNotifications"];
+            };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
             };
@@ -2830,7 +2844,9 @@ export interface operations {
     };
     readAllNotifications: {
         parameters: {
-            query?: never;
+            query?: {
+                include_applications?: components["parameters"]["IncludeApplicationNotifications"];
+            };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
             };

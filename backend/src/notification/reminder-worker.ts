@@ -8,6 +8,7 @@ import type {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ApplicationEmails } from './application-emails.js';
+import { ApplicationNotificationIntake } from './application-notification-intake.js';
 import { NotificationPush } from './notification-push.js';
 import { Notifications } from './notifications.js';
 
@@ -24,12 +25,14 @@ export class ReminderWorker implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(ReminderWorker.name);
   private readonly reminderLoop: WorkerLoop = {};
   private readonly emailLoop: WorkerLoop = {};
+  private readonly intakeLoop: WorkerLoop = {};
   private stopped = false;
 
   constructor(
     @Inject(Notifications) private readonly notifications: Pick<Notifications, 'runTick'>,
     @Inject(NotificationPush) private readonly push: Pick<NotificationPush, 'runDelivery'>,
     @Inject(ApplicationEmails) private readonly email: Pick<ApplicationEmails, 'run'>,
+    @Inject(ApplicationNotificationIntake) private readonly intake: Pick<ApplicationNotificationIntake, 'run'>,
     @Inject(REMINDER_WORKER_ENABLED) private readonly enabled: boolean,
   ) {}
 
@@ -37,6 +40,7 @@ export class ReminderWorker implements OnApplicationBootstrap, OnModuleDestroy {
     if (this.enabled) {
       this.schedule(this.reminderLoop, () => this.runReminders(), 0);
       this.schedule(this.emailLoop, () => this.runEmails(), 0);
+      this.schedule(this.intakeLoop, () => this.runIntake(), 0);
     }
   }
 
@@ -67,10 +71,18 @@ export class ReminderWorker implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
+  private runIntake() {
+    return this.intake.run().catch(() => {
+      this.logger.warn('Application notifications unavailable, retrying');
+    });
+  }
+
   async onModuleDestroy() {
     this.stopped = true;
-    clearTimeout(this.reminderLoop.timer);
-    clearTimeout(this.emailLoop.timer);
-    await Promise.all([this.reminderLoop.running, this.emailLoop.running]);
+    const loops = [this.reminderLoop, this.emailLoop, this.intakeLoop];
+    for (const loop of loops) {
+      clearTimeout(loop.timer);
+    }
+    await Promise.all(loops.map(loop => loop.running));
   }
 }

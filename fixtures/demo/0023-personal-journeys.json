@@ -1,0 +1,22 @@
+{
+  "version": 23,
+  "journeys": [
+    {
+      "id": "49632148-e8ad-4160-8cfd-d13734f24ae1",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "С Воскресенской горы к набережной",
+      "description": "Начнём прогулку на Воскресенской горе и закончим на набережной Томи.",
+      "startsInDays": 24,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "request",
+      "lifecycle": "planned",
+      "pending": ["faa4369b-7d54-52e9-94c8-0721ab8224c9"],
+      "stops": [
+        { "name": "Воскресенская гора", "lon": 84.9618, "lat": 56.4933 },
+        { "name": "Городская набережная", "lon": 84.946, "lat": 56.488 }
+      ]
+    }
+  ]
+}

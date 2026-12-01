@@ -79,6 +79,7 @@ BEGIN
 
     IF NOT has_column_privilege('tropio_notification_runtime', 'notification.notifications', 'read_at', 'UPDATE')
         OR has_column_privilege('tropio_notification_runtime', 'notification.notifications', 'meeting_at', 'UPDATE')
+        OR has_column_privilege('tropio_notification_runtime', 'notification.notifications', 'application_id', 'UPDATE')
         OR has_table_privilege('tropio_notification_runtime', 'notification.notifications', 'DELETE')
     THEN
         RAISE EXCEPTION 'Unexpected notification runtime grants';

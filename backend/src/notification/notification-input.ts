@@ -32,14 +32,26 @@ function parseCursor(value: unknown): NotificationPosition {
   throw new BffProblem('INVALID_REQUEST');
 }
 
-export function notificationPageInput(raw: unknown) {
-  const query = fields(raw, ['unread_only', 'limit', 'cursor']);
-  const { unread_only, limit, cursor } = query;
-  if (unread_only !== undefined && unread_only !== 'true' && unread_only !== 'false') {
+function queryFlag(value: unknown) {
+  if (value !== undefined && value !== 'true' && value !== 'false') {
     throw new BffProblem('INVALID_REQUEST');
   }
+  return value === 'true';
+}
+
+export function notificationPageInput(raw: unknown) {
+  const { unread_only, limit, cursor, include_applications } = fields(raw, ['unread_only', 'limit', 'cursor', 'include_applications']);
   if (limit !== undefined && (typeof limit !== 'string' || !/^(?:[1-9]|[1-4][0-9]|50)$/.test(limit))) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  return { unreadOnly: unread_only === 'true', limit: limit === undefined ? 20 : Number(limit), after: cursor === undefined ? null : parseCursor(cursor) };
+  return {
+    unreadOnly: queryFlag(unread_only),
+    limit: limit === undefined ? 20 : Number(limit),
+    after: cursor === undefined ? null : parseCursor(cursor),
+    includeApplications: queryFlag(include_applications),
+  };
+}
+
+export function notificationReadInput(raw: unknown) {
+  return queryFlag(fields(raw, ['include_applications']).include_applications);
 }

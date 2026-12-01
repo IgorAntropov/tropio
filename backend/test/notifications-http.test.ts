@@ -17,6 +17,7 @@ import { GeoPublicationService } from '../src/geo/publication/geo-publication.se
 import { IdentityService } from '../src/identity/identity.service.js';
 import type { ApplicationEmailSender } from '../src/mail/application-request-mail.js';
 import { ApplicationEmails } from '../src/notification/application-emails.js';
+import { ApplicationNotificationIntake } from '../src/notification/application-notification-intake.js';
 import { NotificationDatabase } from '../src/notification/notification-database.js';
 import { NotificationPush } from '../src/notification/notification-push.js';
 import { Notifications } from '../src/notification/notifications.js';
@@ -102,9 +103,13 @@ function list(receiver: Actor, query = '') {
   return send('GET', notificationsPath + query, receiver).then(response => json<Page>(response, 200));
 }
 
-async function publish(draft: Trip, route: Route) {
+function inbox(receiver: Actor, query = '') {
+  return list(receiver, '?include_applications=true' + (query ? '&' + query : ''));
+}
+
+async function publish(draft: Trip, route: Route, organizer = owner) {
   const path = `/trips/${draft.trip_id}/publish`;
-  const publication = await json<Publication>(await send('POST', path, owner, {
+  const publication = await json<Publication>(await send('POST', path, organizer, {
     trip_revision_id: draft.trip_revision_id,
     poi_ids: [],
     routes: [{
@@ -116,37 +121,37 @@ async function publish(draft: Trip, route: Route) {
   const operation = `/trips/${draft.trip_id}/publication-operations/${publication.operation_id}`;
   let published: Publication | undefined;
   await expect.poll(async () => {
-    published = await json<Publication>(await send('GET', operation, owner), 200);
+    published = await json<Publication>(await send('GET', operation, organizer), 200);
     return published.status;
   }, { timeout: 10_000, interval: 40 }).toBe('succeeded');
   return published!;
 }
 
-async function prepare(at: Date, title: string, admissionMode: 'open' | 'request' = 'open', linkedPoi?: string) {
-  const created = await json<Trip>(await send('POST', '/trips', owner, {
+async function prepare(at: Date, title: string, admissionMode: 'open' | 'request' = 'open', linkedPoi?: string, organizer = owner) {
+  const created = await json<Trip>(await send('POST', '/trips', organizer, {
     title,
     admission_mode: admissionMode,
     start_date: date(at),
     end_date: date(new Date(at.getTime() + 48 * hour)),
   }), 201);
-  const bound = await json<Trip>(await send('PUT', `/days/${created.days[0]!.day_id}/route`, owner, {
+  const bound = await json<Trip>(await send('PUT', `/days/${created.days[0]!.day_id}/route`, organizer, {
     trip_revision_id: created.trip_revision_id,
   }), 200);
   const path = `/trips/${bound.trip_id}`;
-  const draft = await json<Trip>(await send('PATCH', path, owner, {
+  const draft = await json<Trip>(await send('PATCH', path, organizer, {
     trip_revision_id: bound.trip_revision_id,
     visibility: 'public',
   }), 200);
   if (linkedPoi) {
-    expect((await send('PUT', `${path}/pois/${linkedPoi}`, owner)).status).toBe(204);
+    expect((await send('PUT', `${path}/pois/${linkedPoi}`, organizer)).status).toBe(204);
   }
   const body = draftBody([positions[0], positions[2]], ['foot']);
   const routeUrl = routePath(draft);
-  const route = await json<Route>(await send('PUT', routeUrl, owner, {
+  const route = await json<Route>(await send('PUT', routeUrl, organizer, {
     ...body,
     points: [{ ...body.points[0], ...(linkedPoi ? { poi_id: linkedPoi } : {}), schedule: schedule(at) }, body.points[1]],
   }), 200);
-  const publication = await publish(draft, route);
+  const publication = await publish(draft, route, organizer);
   return {
     draft,
     path,
@@ -170,6 +175,148 @@ function emailPreference(application_requests: boolean, organizer: Actor = owner
   return send('PUT', emailPreferencesPath, organizer, { application_requests })
     .then(response => json(response, 200));
 }
+
+function intake() {
+  return server.app.get(ApplicationNotificationIntake).run();
+}
+
+describe('Trip application notifications', () => {
+  it('creates one private center entry for a new application despite replay through catalog and invitation', async () => {
+    const request = await prepare(meetingIn(72), 'Поход с заявками', 'request');
+    const open = await prepare(meetingIn(72), 'Поход со свободным входом');
+    const requester = await actor();
+    const { invitation_id } = await json<{ invitation_id: string }>(await send('POST', request.path + '/invitation', owner, {}), 200);
+    const invitePath = `/trip-invitations/${invitation_id}/participation`;
+    await emailPreference(false);
+    await Promise.all([
+      join(request.path, requester, 'pending'),
+      send('POST', invitePath, requester, { admission_mode: 'request' }).then(response => json(response, 200)),
+    ]);
+    await join(open.path, requester);
+    await Promise.all([intake(), intake()]);
+    await join(request.path, requester, 'pending');
+    await intake();
+
+    const identity = server.app.get(IdentityService);
+    const applicant = (await identity.publicOrganizers([requester.id])).get(requester.id)!;
+    const page = await inbox(owner, 'unread_only=true');
+    expect(page).toEqual({
+      viewer_id: owner.id,
+      unread_count: 1,
+      next_cursor: null,
+      items: [{
+        id: expect.any(String),
+        kind: 'trip_application_created',
+        trip_id: request.draft.trip_id,
+        trip_title: 'Поход с заявками',
+        applicant_name: applicant.display_name,
+        created_at: expect.any(String),
+        read_at: null,
+      }],
+    });
+    const [notice] = page.items;
+    const readPath = `${notificationsPath}/${notice!.id}/read?include_applications=true`;
+    const hiddenProfile = vi.spyOn(identity, 'publicOrganizers').mockResolvedValueOnce(new Map());
+    try {
+      expect(await inbox(owner, 'unread_only=true')).toMatchObject({ items: [{ applicant_name: null }], unread_count: 1 });
+    }
+    finally {
+      hiddenProfile.mockRestore();
+    }
+    expect((await inbox(requester)).items).toEqual([]);
+    await json(await send('GET', request.path + '/roster', requester), 404);
+    await json(await send('PATCH', readPath, requester, {}), 404);
+    expect((await send('PATCH', readPath, owner, {})).status).toBe(204);
+    const readAt = (await inbox(owner)).items[0]!.read_at;
+    expect(readAt).toBeTruthy();
+    expect((await send('PATCH', readPath, owner, {})).status).toBe(204);
+    expect((await inbox(owner)).items[0]!.read_at).toBe(readAt);
+    expect((await inbox(owner, 'unread_only=true')).unread_count).toBe(0);
+
+    const { items } = await roster(request.path);
+    expect((await send('PUT', request.path + '/roster/' + items[0]!.id, owner, { action: 'accept' })).status).toBe(204);
+    expect((await inbox(owner)).items).toEqual([]);
+    await json(await send('PATCH', readPath, owner, {}), 404);
+  }, 20_000);
+
+  it('rechecks the pending target after reading its row and unread count', async () => {
+    const request = await prepare(meetingIn(72), 'Заявка на согласовании', 'request');
+    await join(request.path, visitor, 'pending');
+    await intake();
+    const { items: [application] } = await roster(request.path);
+    expect(await inbox(owner, 'unread_only=true')).toMatchObject({
+      items: [{ kind: 'trip_application_created', trip_id: request.draft.trip_id }],
+      unread_count: 1,
+    });
+
+    const database = server.app.get(NotificationDatabase);
+    const transaction = database.transaction.bind(database);
+    const decideAfterPage = vi.spyOn(database, 'transaction')
+      .mockImplementationOnce(transaction)
+      .mockImplementationOnce(async (execute) => {
+        const result = await transaction(execute);
+        expect((await send('PUT', request.path + '/roster/' + application!.id, owner, { action: 'decline' })).status).toBe(204);
+        return result;
+      });
+    try {
+      expect(await inbox(owner, 'unread_only=true')).toEqual({
+        viewer_id: owner.id,
+        items: [],
+        next_cursor: null,
+        unread_count: 0,
+      });
+    }
+    finally {
+      decideAfterPage.mockRestore();
+    }
+  }, 20_000);
+
+  it('paginates both kinds together and marks all accessible entries while the owner can still decline unpublished applications', async () => {
+    const request = await prepare(meetingIn(72), 'Заявки вне каталога', 'request');
+    const at = meetingIn(30);
+    const reminder = await prepare(at, 'Поездка другого организатора', 'open', undefined, await actor());
+    await join(reminder.path, owner);
+    await tick(at, 24);
+    await Promise.all([join(request.path, visitor, 'pending'), actor().then(traveler => join(request.path, traveler, 'pending'))]);
+    await intake();
+    const current = await json<Trip>(await send('GET', request.path + '/draft', owner), 200);
+    await json(await send('POST', request.path + '/unpublish', owner, {
+      trip_revision_id: current.trip_revision_id,
+      publication_id: request.publication.publication_id,
+    }), 200);
+
+    const legacy = await list(owner, '?limit=1&unread_only=true');
+    expect(legacy.items).toMatchObject([{ kind: 'trip_meeting_reminder', trip_id: reminder.draft.trip_id }]);
+    expect(legacy.unread_count).toBe(1);
+    expect(legacy.next_cursor).toBeNull();
+    expect(await list(owner, '?limit=1&unread_only=true&include_applications=false')).toEqual(legacy);
+    await json(await send('GET', notificationsPath + '?include_applications=1', owner), 400);
+    await json(await send('PATCH', notificationsPath + '/read?include_applications=true&include_applications=false', owner, {}), 400);
+
+    const top = await inbox(owner, 'limit=1');
+    expect(top.items).toMatchObject([{ kind: 'trip_meeting_reminder', trip_id: reminder.draft.trip_id }]);
+    expect(top.unread_count).toBe(3);
+    expect(top.next_cursor).toBeTruthy();
+    const middle = await inbox(owner, `limit=1&cursor=${top.next_cursor}`);
+    expect(middle.items).toMatchObject([{ kind: 'trip_application_created', trip_id: request.draft.trip_id }]);
+    expect(middle.next_cursor).toBeTruthy();
+    const last = await inbox(owner, `limit=1&cursor=${middle.next_cursor}`);
+    expect(last.items).toMatchObject([{ kind: 'trip_application_created', trip_id: request.draft.trip_id }]);
+    expect(last.items[0]?.id).not.toBe(middle.items[0]?.id);
+    expect(last.next_cursor).toBeNull();
+    const applicationRead = `${notificationsPath}/${last.items[0]!.id}/read`;
+    await json(await send('PATCH', applicationRead, owner, {}), 404);
+    await json(await send('PATCH', applicationRead + '?include_applications=false', owner, {}), 404);
+    expect((await send('PATCH', notificationsPath + '/read', owner, {})).status).toBe(204);
+    expect(await list(owner, '?unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
+    const applications = await inbox(owner, 'unread_only=true');
+    expect(applications.unread_count).toBe(2);
+    expect(applications.items.map(item => item.kind)).toEqual(['trip_application_created', 'trip_application_created']);
+    expect((await send('PATCH', notificationsPath + '/read?include_applications=true', owner, {})).status).toBe(204);
+    expect(await inbox(owner, 'unread_only=true')).toMatchObject({ items: [], unread_count: 0 });
+    expect((await inbox(owner)).items.every(item => item.read_at)).toBe(true);
+  }, 20_000);
+});
 
 describe('Trip application email preferences', () => {
   it('requires explicit account consent and protects changes with Origin and CSRF', async () => {
@@ -204,7 +351,10 @@ describe('Trip application email preferences', () => {
 });
 
 describe('Trip application email delivery', () => {
-  const deliver = (delay = 10) => server.app.get(ApplicationEmails).run(new Date(Date.now() + delay));
+  const deliver = async (delay = 10) => {
+    await intake();
+    await server.app.get(ApplicationEmails).run(new Date(Date.now() + delay));
+  };
   beforeEach(async () => {
     emailSender.mockReset().mockResolvedValue('accepted');
     await emailPreference(false);
@@ -243,10 +393,11 @@ describe('Trip application email delivery', () => {
     await emailPreference(true);
     await join(request.path, await actor(), 'pending');
 
+    await intake();
     await unconfigured.run();
 
     expect(await unconfigured.preferences(owner.id)).toEqual({ available: false, application_requests: true });
-    expect((await applications.applicationEmailFacts()).filter(fact => fact.trip_id === request.draft.trip_id)).toEqual([]);
+    expect((await applications.applicationFacts()).filter(fact => fact.trip_id === request.draft.trip_id)).toEqual([]);
     const { rows } = await database.transaction(client => client.query(
       `SELECT status, attempts FROM notification.application_email_deliveries
        WHERE trip_id = $1`, [request.draft.trip_id],

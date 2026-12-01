@@ -4,9 +4,11 @@ import type { components } from './openapi';
 export type NotificationItem = components['schemas']['NotificationItem'];
 export type NotificationPage = components['schemas']['NotificationPage'];
 
+const includeApplications = 'include_applications=true';
+
 export const notificationsApi = {
   list({ unreadOnly, cursor, limit }: { unreadOnly?: boolean; cursor?: string; limit?: number }, signal: AbortSignal) {
-    const query = new URLSearchParams();
+    const query = new URLSearchParams(includeApplications);
     if (unreadOnly) {
       query.set('unread_only', 'true');
     }
@@ -16,11 +18,11 @@ export const notificationsApi = {
     if (limit) {
       query.set('limit', String(limit));
     }
-    return identityRequest<NotificationPage>('/notifications' + (query.size ? '?' + query.toString() : ''), { signal });
+    return identityRequest<NotificationPage>('/notifications?' + query.toString(), { signal });
   },
   read(id: string | undefined, csrf: string, signal: AbortSignal) {
     const path = id ? '/notifications/' + encodeURIComponent(id) + '/read' : '/notifications/read';
-    return identityRequest<undefined>(path, {
+    return identityRequest<undefined>(path + '?' + includeApplications, {
       method: 'PATCH',
       body: {},
       csrf,

@@ -24,7 +24,10 @@ import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
 import { ApplicationEmails } from './application-emails.js';
-import { notificationPageInput } from './notification-input.js';
+import {
+  notificationPageInput,
+  notificationReadInput,
+} from './notification-input.js';
 import { NotificationPush } from './notification-push.js';
 import { Notifications } from './notifications.js';
 import { pushSubscriptionInput } from './web-push.js';
@@ -106,20 +109,20 @@ export class NotificationController {
 
   @Patch('read')
   @HttpCode(204)
-  readAll(@Req() request: NodeRequest, @Body() body: unknown) {
-    return this.markRead(request, body, null);
+  readAll(@Req() request: NodeRequest, @Body() body: unknown, @Query() query: unknown) {
+    return this.markRead(request, body, query, null);
   }
 
   @Patch(':notificationId/read')
   @HttpCode(204)
-  readOne(@Req() request: NodeRequest, @Param('notificationId') id: string, @Body() body: unknown) {
-    return this.markRead(request, body, id);
+  readOne(@Req() request: NodeRequest, @Param('notificationId') id: string, @Body() body: unknown, @Query() query: unknown) {
+    return this.markRead(request, body, query, id);
   }
 
-  private async markRead(request: NodeRequest, body: unknown, id: string | null) {
+  private async markRead(request: NodeRequest, body: unknown, query: unknown, id: string | null) {
     const token = mutationSession(request, this.settings.browserOrigin);
     const viewerId = await this.identity.authenticate(token);
     fields(body, []);
-    await this.notifications.markRead(viewerId, id === null ? null : uuid(id), () => this.identity.authenticate(token));
+    await this.notifications.markRead(viewerId, id === null ? null : uuid(id), notificationReadInput(query), () => this.identity.authenticate(token));
   }
 }
