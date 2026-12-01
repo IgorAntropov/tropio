@@ -9,6 +9,7 @@ type ViewEntry = {
   path: string;
   id: number;
   depths: Map<string, number>;
+  selections: Map<string, string>;
   positions?: RegionPosition[];
 };
 
@@ -27,7 +28,12 @@ export function historyEntry(path: string) {
   if (entry && entry.id === state.trulalaView && entry.path === path) {
     return entry;
   }
-  const next: ViewEntry = { path, id: ++sequence, depths: new Map() };
+  const next: ViewEntry = {
+    path,
+    id: ++sequence,
+    depths: new Map(),
+    selections: new Map(),
+  };
   window.history.replaceState({ ...state, trulalaView: next.id }, '');
   entries.set(state.position, next);
   return next;

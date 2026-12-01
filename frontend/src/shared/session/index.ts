@@ -20,6 +20,7 @@ const workspacePaths = new RegExp(
 const localOrigin = 'https://tropio.invalid';
 const participationTarget = new RegExp(`^/catalog/${uuid}#participation$`, 'i');
 const invitationTarget = new RegExp(`^/invite/${uuid}$`, 'i');
+const organizerTarget = new RegExp(`^/organizers/${uuid}$`, 'i');
 const sessionCookie = /(?:^|;\s*)tropio_session=[^;\s]+/;
 
 export const guestHome = '/catalog';
@@ -68,6 +69,12 @@ export function invitationReturnPath(value: unknown): string | undefined {
   }
 }
 
+export function organizerReturnPath(value: unknown): string | undefined {
+  if (typeof value === 'string' && organizerTarget.test(value)) {
+    return value;
+  }
+}
+
 export function accountTripsReturnPath(value: unknown): string | undefined {
   const path = workspaceReturnPath(value);
   if (path && new URL(path, localOrigin).pathname === '/trips') {
@@ -86,9 +93,9 @@ export function tripRosterReturnPath(value: unknown): string | undefined {
 }
 
 export function workspaceReturnPath(value: unknown): string | undefined {
-  const participation = participationReturnPath(value);
-  if (participation) {
-    return participation;
+  const direct = participationReturnPath(value) ?? organizerReturnPath(value);
+  if (direct) {
+    return direct;
   }
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\s]/.test(value)) {
     return;

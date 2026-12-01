@@ -15,8 +15,7 @@ const icons = {
 </script>
 
 <template>
-  <section aria-labelledby="profile-trip-heading" class="profile-trip-stats">
-    <h2 id="profile-trip-heading">{{ t('profileOverview.trips') }}</h2>
+  <section :aria-label="t('profileOverview.trips')" class="profile-trip-stats">
     <dl :aria-busy="!trips">
       <div class="profile-stats-created">
         <dt>
@@ -59,7 +58,6 @@ const icons = {
 
 <style scoped>
 .profile-trip-stats { container-type: inline-size; padding-block-start: var(--tk-space-5); border-block-start: 1px solid var(--tk-line); }
-.profile-trip-stats h2 { margin: 0 0 var(--tk-space-4); font-size: var(--tk-text-lg); }
 .profile-trip-stats dl { display: grid; grid-template-columns: minmax(0, 1.12fr) repeat(2, minmax(0, 1fr)); gap: var(--tk-space-4); margin: 0; }
 .profile-trip-stats dt { color: var(--tk-muted); font-size: var(--tk-text-sm); line-height: 1.35; }
 .profile-trip-stats dd { margin: 0; color: var(--tk-ink); font-size: 1.45rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; overflow-wrap: anywhere; }

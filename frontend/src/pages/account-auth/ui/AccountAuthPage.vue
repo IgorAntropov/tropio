@@ -7,6 +7,7 @@ import {
 import {
   invitationFocusKey,
   invitationReturnPath,
+  organizerReturnPath,
   participationReturnPath,
   workspaceHome,
   workspaceReturnPath,
@@ -49,7 +50,7 @@ const returnTo = computed(() => {
   const explicit = workspaceReturnPath(route.query.returnTo);
   const saved = emailReturn.value;
   if (emailLink && !explicit && saved && saved.expiresAt > Date.now()) {
-    return participationReturnPath(saved.path);
+    return participationReturnPath(saved.path) ?? organizerReturnPath(saved.path);
   }
   return explicit;
 });
@@ -71,7 +72,7 @@ function yandexLink() {
 }
 
 function rememberReturn() {
-  const path = participationReturnPath(returnTo.value);
+  const path = participationReturnPath(returnTo.value) ?? organizerReturnPath(returnTo.value);
   emailReturn.value = path ? { path, expiresAt: Date.now() + emailLifetime * 1000 } : null;
 }
 

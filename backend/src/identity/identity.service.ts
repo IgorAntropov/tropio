@@ -592,6 +592,22 @@ export class IdentityService {
     return this.patchProfile(token, { avatar: { avatar_id: avatarId } });
   }
 
+  async setInitialPublicBio(userId: string, bio: string, versionStartedAt: Date): Promise<void> {
+    await this.database.transaction(client => client.query(
+      `WITH seeded AS (
+         UPDATE identity.users u SET bio = $2, updated_at = clock_timestamp()
+         WHERE u.id = $1 AND u.status = 'active' AND u.bio IS NULL AND u.updated_at <= $3
+           AND NOT EXISTS (SELECT FROM identity.user_preferences p WHERE p.user_id = u.id AND p.privacy_settings ? 'bio')
+         RETURNING u.id
+       )
+       INSERT INTO identity.user_preferences AS p (user_id, privacy_settings)
+       SELECT id, '{"bio":"public"}'::jsonb FROM seeded
+       ON CONFLICT (user_id) DO UPDATE SET privacy_settings = p.privacy_settings || EXCLUDED.privacy_settings
+         WHERE NOT (p.privacy_settings ? 'bio')`,
+      [userId, bio, versionStartedAt],
+    ));
+  }
+
   async avatarImage(userId: string, avatarId: string) {
     return this.database.transaction(async (client) => {
       const { rows: [avatar] } = await client.query<{ image_webp: Buffer }>(

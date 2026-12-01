@@ -21,11 +21,17 @@ import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
 import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
+import { CatalogService } from '../publication/catalog.service.js';
 import { SocialFriendships } from '../social/friendships.js';
 import type {
   FriendRequestAction,
   FriendshipList,
 } from '../social/friendships.js';
+import { ProfileSocial } from '../social/profile-social.js';
+import {
+  publicOrganizerRatings,
+  unratedOrganizer,
+} from './public-organizer-ratings.js';
 
 const pageSize = 24;
 const visibilityBatchSize = 100;
@@ -58,12 +64,14 @@ export class FriendshipsController {
     @Inject(SocialFriendships) private readonly social: SocialFriendships,
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(IDENTITY_SETTINGS) private readonly identitySettings: IdentitySettings,
+    @Inject(CatalogService) private readonly catalog: CatalogService,
+    @Inject(ProfileSocial) private readonly profiles: ProfileSocial,
   ) {}
 
-  private async readForViewer<T extends object>(request: NodeRequest, read: (viewerId: string) => Promise<T>) {
+  private async readForViewer<T extends object>(request: NodeRequest, read: (viewerId: string, token: string) => Promise<T>) {
     const token = requireSession(request);
     const viewerId = await this.identity.authenticate(token);
-    const result = await read(viewerId);
+    const result = await read(viewerId, token);
     await this.identity.authenticate(token);
     return { viewer_id: viewerId, ...result };
   }
@@ -106,17 +114,48 @@ export class FriendshipsController {
   @Header('Cache-Control', 'private, no-store')
   @Header('Vary', 'Cookie')
   list(@Req() request: NodeRequest, @Query('kind') kind: unknown, @Query('cursor') cursor: unknown) {
-    return this.readForViewer(request, async (viewerId) => {
+    return this.readForViewer(request, async (viewerId, token) => {
+      const selectedKind = listKind(kind);
       const items: { user: PublicOrganizer; request_id: string | null }[] = [];
       const start = cursor === undefined ? undefined : uuid(cursor).toLowerCase();
-      for await (const batch of this.visibleCandidateBatches(viewerId, listKind(kind), start)) {
+      let next_cursor: string | null = null;
+      await this.identity.markSessionActive(token);
+      for await (const batch of this.visibleCandidateBatches(viewerId, selectedKind, start)) {
         const remaining = pageSize - items.length;
         items.push(...batch.slice(0, remaining));
         if (batch.length > remaining) {
-          return { items, next_cursor: items.at(-1)!.user.id };
+          next_cursor = items.at(-1)!.user.id;
+          break;
         }
       }
-      return { items, next_cursor: null };
+      if (!items.length) {
+        return { items, next_cursor };
+      }
+
+      const ids = items.map(({ user }) => user.id);
+      const [online, ratings] = await Promise.all([
+        this.identity.activeTravelers(ids),
+        publicOrganizerRatings(this.catalog, this.profiles, ids),
+      ]);
+      const [profiles, current] = await Promise.all([
+        this.identity.publicOrganizers(ids),
+        selectedKind === 'friends' ? this.social.activeFriendshipIds(viewerId, ids) : undefined,
+      ]);
+      return {
+        items: items.flatMap((item) => {
+          const user = profiles.get(item.user.id);
+          if (!user || (current && !current.has(user.id))) {
+            return [];
+          }
+          const presence = online.has(user.id) ? 'online' : 'offline';
+          return [{
+            user: { ...user, presence },
+            rating: ratings.get(user.id) ?? unratedOrganizer,
+            request_id: item.request_id,
+          }];
+        }),
+        next_cursor,
+      };
     });
   }
 

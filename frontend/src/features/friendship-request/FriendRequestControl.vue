@@ -121,10 +121,10 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="relationship === 'sent'" class="friend-request-actions">
       <strong class="friend-request-status" role="status">{{ t('friendships.sentStatus') }}</strong>
-      <NuxtLink class="tk-button" to="/profile/friends?tab=sent">{{ t('friendships.goSent') }}</NuxtLink>
+      <NuxtLink class="tk-button" :to="{ path: '/profile', query: { section: 'friends', tab: 'sent' } }">{{ t('friendships.goSent') }}</NuxtLink>
     </div>
     <div v-else-if="relationship === 'incoming'" class="friend-request-actions">
-      <NuxtLink class="tk-button" to="/profile/friends?tab=incoming">{{ t('friendships.goIncoming') }}</NuxtLink>
+      <NuxtLink class="tk-button" :to="{ path: '/profile', query: { section: 'friends', tab: 'incoming' } }">{{ t('friendships.goIncoming') }}</NuxtLink>
     </div>
     <strong
       v-else-if="relationship === 'friends'"

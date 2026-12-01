@@ -825,6 +825,18 @@ describe('GIS-06 through the BFF', () => {
     });
     expect((await publicOverview(blank.id)).trips.completed).toBe(0);
 
+    const socialDb = server.app.get(SocialDatabase);
+    await socialDb.transaction(client => client.query(
+      'INSERT INTO social.friendships (first_user_id, second_user_id) VALUES (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))',
+      [blank.id, owner.id],
+    ));
+    async function listedRating(path: string) {
+      const { items } = await json<{ items: { user: { id: string }; rating: Overview['rating'] }[] }>(await send('GET', path, blank), 200);
+      return items.find(item => item.user.id === owner.id)?.rating;
+    }
+    expect(await listedRating('/me/friends?kind=friends')).toEqual(publicOwner.rating);
+    expect(await listedRating('/feed/people?kind=friends')).toEqual(publicOwner.rating);
+
     await json(await send('PATCH', '/pois/' + place.poi_id + '/visibility', owner, {
       poi_revision_id: placeRevision.poi_revision_id,
       visibility: 'private',
@@ -836,8 +848,9 @@ describe('GIS-06 through the BFF', () => {
     const withdrawn = await publicOverview(owner.id);
     expect(withdrawn).toMatchObject({ trips: { created: 0, completed: 0 }, rating: { average: null, count: 0 } });
     expect(withdrawn.achievements.every(group => !group.earned.length && !group.progress)).toBe(true);
+    expect(await listedRating('/me/friends?kind=friends')).toEqual(withdrawn.rating);
+    expect(await listedRating('/feed/people?kind=friends')).toEqual(withdrawn.rating);
 
-    const socialDb = server.app.get(SocialDatabase);
     await socialDb.transaction(async (client) => {
       const ids = Array.from({ length: 20 }, () => randomUUID());
       await client.query(`INSERT INTO social.friendships(first_user_id,second_user_id)
@@ -891,49 +904,76 @@ describe('GIS-06 through the BFF', () => {
     expect((await send('GET', path)).status).toBe(401);
     expect((await send('GET', '/me/visiting/' + randomUUID(), stranger)).status).toBe(404);
     const view = async (viewer: typeof owner) => json(await send('GET', path, viewer), 200);
-    expect(await view(traveler)).toMatchObject({
+    const self = await view(traveler);
+    expect(self).toMatchObject({
       viewer_id: traveler.id,
       profile: { bio },
       overview: { trips: { created: 1 }, level: { code: 'novice' }, achievements: expect.any(Array) },
     });
+    expect(self).not.toHaveProperty('presence');
     const restricted = {
       viewer_id: stranger.id,
       profile: { bio: null },
       overview: { trips: null, achievements: null, level: null },
     };
-    expect(await view(stranger)).toMatchObject(restricted);
+    const beforeFriendship = await view(stranger);
+    expect(beforeFriendship).toMatchObject({ ...restricted, presence: 'online' });
+    await identityPool.query('UPDATE identity.sessions SET last_active_at = now() - interval \'4 minutes\' WHERE user_id = $1', [traveler.id]);
+    expect(await view(stranger)).toMatchObject({ ...restricted, presence: 'offline' });
+    expect((await send('GET', '/me/overview', traveler)).status).toBe(200);
     const social = server.app.get(SocialDatabase);
     const { rows: [friendship] } = await social.transaction(client => client.query<{ id: string }>(
       `INSERT INTO social.friendships (first_user_id, second_user_id)
        VALUES (least($1::uuid,$2::uuid), greatest($1::uuid,$2::uuid)) RETURNING id`, [traveler.id, stranger.id],
     ));
-    expect(await json(await send('GET', userPath, stranger), 200)).toMatchObject({ bio: null });
-    expect(await json(await send('GET', userPath + '/overview', stranger), 200)).toMatchObject({ trips: null, achievements: null });
+    const publicProfile = await json(await send('GET', userPath), 200);
+    expect(publicProfile).toMatchObject({ bio: null });
+    expect(publicProfile).not.toHaveProperty('presence');
+    const publicOverview = await json(await send('GET', userPath + '/overview'), 200);
+    expect(publicOverview).toMatchObject({ trips: null, achievements: null });
+    expect(publicOverview).not.toHaveProperty('presence');
     const response = await send('GET', path, stranger);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(response.headers.get('vary')).toBe('Cookie');
     expect(await json(response, 200)).toMatchObject({
       viewer_id: stranger.id,
+      presence: 'online',
       profile: { bio },
       overview: { trips: { created: 0 }, level: null, achievements: null },
     });
+    await identityPool.query('UPDATE identity.sessions SET last_active_at = now() - interval \'4 minutes\' WHERE user_id = $1', [traveler.id]);
+    expect(await view(stranger)).toMatchObject({ presence: 'offline' });
+    expect((await send('GET', '/me/overview', traveler)).status).toBe(200);
+    expect(await view(stranger)).toMatchObject({ presence: 'online' });
     const identity = server.app.get(IdentityService);
-    const load = identity.getVisitingProfile.bind(identity);
-    const spy = vi.spyOn(identity, 'getVisitingProfile').mockImplementation(async (id, audience) => {
-      const result = await load(id, audience);
-      if (id === traveler.id && audience === 'friends') {
+    const activeTravelers = identity.activeTravelers.bind(identity);
+    const presence = vi.spyOn(identity, 'activeTravelers').mockImplementation(async (ids) => {
+      const online = await activeTravelers(ids);
+      if (ids.includes(traveler.id)) {
         await social.transaction(client => client.query('UPDATE social.friendships SET ended_at = now() WHERE id = $1', [friendship!.id]));
       }
-      return result;
+      return online;
     });
     try {
-      expect(await view(stranger)).toMatchObject(restricted);
+      const revoked = await view(stranger);
+      expect(revoked).toMatchObject({ ...restricted, presence: 'online' });
     }
     finally {
-      spy.mockRestore();
+      presence.mockRestore();
     }
     expect(await view(stranger)).toMatchObject(restricted);
-    await identityPool.query('UPDATE identity.users SET status = \'blocked\' WHERE id = $1', [traveler.id]);
+    const blockTarget = vi.spyOn(identity, 'activeTravelers').mockImplementationOnce(async (ids) => {
+      expect(ids).toEqual([traveler.id]);
+      const online = await activeTravelers(ids);
+      await identityPool.query('UPDATE identity.users SET status = \'blocked\' WHERE id = $1', [traveler.id]);
+      return online;
+    });
+    try {
+      expect((await send('GET', path, stranger)).status).toBe(404);
+    }
+    finally {
+      blockTarget.mockRestore();
+    }
     expect((await send('GET', path, stranger)).status).toBe(404);
     await identityPool.query('UPDATE identity.users SET status = \'blocked\' WHERE id = $1', [stranger.id]);
     expect((await send('GET', path, stranger)).status).toBe(401);

@@ -17,6 +17,10 @@ import {
   fields,
   travelUuid,
 } from '../travel/travel-input.js';
+import {
+  publicOrganizerRatings,
+  unratedOrganizer,
+} from './public-organizer-ratings.js';
 
 function directoryInput(query: unknown) {
   const { kind = 'all', q = '', cursor, limit = '24' } = fields(query, ['kind', 'q', 'cursor', 'limit']);
@@ -53,8 +57,7 @@ export class FeedPeopleController {
     const people = await this.identity.findTravelers(viewerId, q, owners, cursor, limit + 1);
     const users = people.slice(0, limit);
     const ids = users.map(user => user.id);
-    const trips = await this.catalog.ratableTrips(ids);
-    const ratings = trips.length ? await this.social.publicRatings(trips) : new Map();
+    const ratings = await publicOrganizerRatings(this.catalog, this.social, ids);
     const states = ids.length ? await this.friendships.states(viewerId, ids) : new Map();
     const matches = await this.identity.activeTravelers(ids.filter(id => states.get(id) === 'friends'));
     const current = ids.length ? await this.friendships.states(viewerId, ids) : states;
@@ -69,7 +72,7 @@ export class FeedPeopleController {
         user,
         state,
         presence,
-        rating: ratings.get(user.id) ?? { average: null, count: 0 },
+        rating: ratings.get(user.id) ?? unratedOrganizer,
       }];
     });
     return { viewer_id: viewerId, items, next_cursor: people.length > limit ? users.at(-1)!.id : null };

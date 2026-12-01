@@ -488,6 +488,7 @@ export interface components {
             items: {
                 user: components["schemas"]["PublicOrganizer"];
                 request_id: components["schemas"]["NullableUuid"];
+                rating: components["schemas"]["OrganizerRating"];
             }[];
             next_cursor: components["schemas"]["NullableUuid"];
         };
@@ -679,6 +680,7 @@ export interface components {
             viewer_id: components["schemas"]["Uuid"];
             profile: components["schemas"]["PublicIdentityProfile"];
             overview: components["schemas"]["PublicProfileOverview"];
+            presence?: "online" | "offline";
         };
         PublicProfileOverview: {
             trips: components["schemas"]["ProfileTripCounts"] | null;

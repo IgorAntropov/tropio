@@ -18,7 +18,7 @@ const feed = computed(() => route.query.audience === 'world' ? '/feed?audience=w
     <section :aria-label="t('feedPeople.title')" class="feed-people-page feed-appear">
       <header>
         <UiBackLink :to="feed"><PhArrowLeft aria-hidden="true" />{{ t('feedPeople.back') }}</UiBackLink>
-        <NuxtLink class="tk-button" to="/profile/friends?tab=incoming">
+        <NuxtLink class="tk-button" :to="{ path: '/profile', query: { section: 'friends', tab: 'incoming' } }">
           <PhUsersThree aria-hidden="true" />{{ t('feedPeople.requests') }}
         </NuxtLink>
       </header>

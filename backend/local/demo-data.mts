@@ -67,7 +67,7 @@ function matchesDemoFile(filename: string, data: DemoVersion) {
     if ('completions' in data) {
       return filename.endsWith('-personal-profile.json') && Array.isArray(data.journeys) && Array.isArray(data.completions);
     }
-    return filename.endsWith('-personal-journeys.json') && Array.isArray(data.journeys);
+    return filename.endsWith('-personal-journeys.json') && Array.isArray(data.journeys) && !('bios' in data);
   }
   if ('personalEquipment' in data) {
     return filename.endsWith('-personal-equipment.json') && Array.isArray(data.personalEquipment);
@@ -200,6 +200,12 @@ function readDemoVersions(directory: string) {
       registerFriendInvitationDemo(data, filename, users, requestIds, periodIds, friendPairs);
     }
     if ('journeys' in data) {
+      if ('bios' in data && (!filename.endsWith('-personal-profile.json') || !Array.isArray(data.bios)
+        || new Set(data.bios.map(item => item?.userId)).size !== data.bios.length
+        || data.bios.some(item => !item || !users.has(item.userId) || typeof item.bio !== 'string'
+          || !item.bio.trim() || Array.from(item.bio).length > 1000))) {
+        throw new Error(`Некорректные описания демонстрационных профилей: ${filename}`);
+      }
       const moderator = data.poiModerator;
       if (moderator) {
         if (!uuidPattern.test(moderator.id) || users.has(moderator.id) || !moderator.email?.endsWith('.test')

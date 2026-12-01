@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { PublicOrganizerPage } from '@fsd/pages/public-catalog/organizer';
+import { WorkspaceFeedPage } from '@fsd/pages/workspace-feed';
 import {
   workspaceConfirmedKey,
   workspaceMemberKey,
@@ -21,4 +22,8 @@ const sessionConfirmed = useState<boolean | null>(workspaceConfirmedKey, () => n
 const route = useRoute();
 </script>
 
-<template><PublicOrganizerPage :id="String(route.params.id)" :session-confirmed="sessionConfirmed" /></template>
+<template>
+  <PublicOrganizerPage :id="String(route.params.id)" :session-confirmed="sessionConfirmed">
+    <template #publications="{ authorId }"><WorkspaceFeedPage :author-id="authorId" embedded /></template>
+  </PublicOrganizerPage>
+</template>

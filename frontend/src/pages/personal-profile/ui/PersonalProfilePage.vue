@@ -13,6 +13,7 @@ import {
   useIdentityAction,
 } from '@fsd/shared/api';
 import type {
+  FriendsKind,
   IdentityProfile,
   SystemAvatar,
 } from '@fsd/shared/api';
@@ -21,6 +22,7 @@ import {
   useImageFile,
 } from '@fsd/shared/image-file';
 import type { ImageUpload } from '@fsd/shared/image-file';
+import { historyEntry } from '@fsd/shared/navigation';
 import {
   workspaceMemberKey,
   workspaceMemberOf,
@@ -40,9 +42,108 @@ import { UiIcon } from '@fsd/shared/ui/icon';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page/index';
 import ProfileAvatarPicker from './ProfileAvatarPicker.vue';
+import ProfileFriendsPanel from './ProfileFriendsPanel.vue';
 import '@fsd/shared/ui/account-panel/account-form.css';
 
 const { t } = useI18n();
+const route = useRoute();
+const nuxt = useNuxtApp();
+const sections = [
+  { value: 'friends', label: 'friendships.title' },
+  { value: 'publications', label: 'workspace.feed.myPosts' },
+] as const;
+type ProfileSection = typeof sections[number]['value'];
+const requestedSection = computed<ProfileSection>(() => route.query.section === 'publications' ? 'publications' : 'friends');
+const requestedFriendsTab = computed<FriendsKind>(() => {
+  const tab = route.query.tab;
+  return requestedSection.value === 'friends' && (tab === 'incoming' || tab === 'sent') ? tab : 'friends';
+});
+function activeView() {
+  return historyEntry(route.fullPath);
+}
+
+function readSections(): { section: ProfileSection; friends: FriendsKind } {
+  const entry = activeView();
+  const selected = entry?.selections.get('profile-section');
+  const friends = entry?.selections.get('profile-friends');
+  return {
+    section: selected === 'friends' || selected === 'publications' ? selected : requestedSection.value,
+    friends: friends === 'friends' || friends === 'incoming' || friends === 'sent' ? friends : requestedFriendsTab.value,
+  };
+}
+
+const initial = import.meta.client && !nuxt.isHydrating
+  ? readSections()
+  : { section: requestedSection.value, friends: requestedFriendsTab.value };
+const section = ref(initial.section);
+const friendsTab = ref(initial.friends);
+const friendsOpened = ref(section.value === 'friends');
+const profileLayout = useTemplateRef('profileLayout');
+const revealActivity = ref(false);
+const sectionId = useId();
+
+function restoreSections() {
+  const current = readSections();
+  friendsTab.value = current.friends;
+  showSection(current.section);
+  revealActivity.value = (route.query.section === 'publications' || route.query.section === 'friends')
+    && !activeView()?.positions?.some(position => position.name === 'profile');
+}
+
+watch(() => route.fullPath, restoreSections);
+onMounted(restoreSections);
+
+function showSection(value: ProfileSection) {
+  if (value === section.value) {
+    return;
+  }
+  profileLayout.value?.activityScroll?.scrollTo({ top: 0 });
+  scrollToActivity(true);
+  section.value = value;
+  if (value === 'friends') {
+    friendsOpened.value = true;
+  }
+}
+
+function scrollToActivity(onlyIfPastStart: boolean) {
+  const content = profileLayout.value?.content;
+  const activity = profileLayout.value?.activity;
+  if (!content || !activity || getComputedStyle(content).overflowY !== 'auto') {
+    return;
+  }
+  const offset = activity.getBoundingClientRect().top - content.getBoundingClientRect().top;
+  if (!onlyIfPastStart || offset < 0) {
+    content.scrollBy({ top: offset });
+  }
+}
+
+function selectSection(value: ProfileSection) {
+  showSection(value);
+  activeView()?.selections.set('profile-section', value);
+}
+
+function selectFriendsTab(value: FriendsKind) {
+  friendsTab.value = value;
+  activeView()?.selections.set('profile-friends', value);
+}
+
+function moveSectionFocus(event: KeyboardEvent, index: number) {
+  const positions: Record<string, number> = {
+    ArrowLeft: (index + sections.length - 1) % sections.length,
+    ArrowRight: (index + 1) % sections.length,
+    Home: 0,
+    End: sections.length - 1,
+  };
+  const position = positions[event.key];
+  if (position === undefined) {
+    return;
+  }
+  event.preventDefault();
+  const next = sections[position]!.value;
+  selectSection(next);
+  document.getElementById(sectionId + '-tab-' + next)?.focus({ preventScroll: true });
+}
+
 const { overview, error: overviewError, reload: reloadOverview } = useAccountOverview();
 const recoverSession = useAccountSessionRecovery();
 const profile = shallowRef<IdentityProfile>();
@@ -67,6 +168,16 @@ const save = useIdentityAction();
 const { pending, message, problem: saveProblem } = save;
 const { pending: loadingProfile, message: profileError, problem: profileProblem } = loadProfile;
 const { message: assetsError } = loadAssets;
+const detailsPending = computed(() => (!profile.value && !profileError.value) || (!overview.value && !overviewError.value));
+watch([revealActivity, detailsPending], ([reveal, loading]) => {
+  if (!reveal || loading) {
+    return;
+  }
+  revealActivity.value = false;
+  if (profileLayout.value?.content?.scrollTop === 0) {
+    scrollToActivity(false);
+  }
+}, { flush: 'post' });
 
 const signInNeeded = computed(() => profileProblem.value?.status === 401 && profileProblem.value.code === 'SESSION_REQUIRED');
 const sessionExpired = computed(() => saveProblem.value?.status === 401 && saveProblem.value.code === 'SESSION_REQUIRED');
@@ -269,122 +380,117 @@ async function saveProfile() {
 
 <template>
   <WorkspacePage>
-    <div class="profile-content" @keydown.esc="dismissAvatars">
-      <h1 class="tk-sr-only">{{ pageTitle }}</h1>
-      <TravelerProfileLayout :data-scroll-pending="(!profile && !profileError) || (!overview && !overviewError) || undefined">
-        <template #personal>
-          <form
-            v-if="profile"
-            id="personal-profile-form"
-            :aria-busy="pending"
-            class="profile-form account-form"
-            novalidate
-            @submit.prevent="saveProfile"
-          >
-            <div>
-              <div class="profile-person">
-                <button
-                  ref="avatarOpener"
-                  :aria-controls="avatarPanelId"
-                  :aria-expanded="editingAvatar"
-                  :aria-label="t(editingAvatar ? 'identity.profile.closeAvatarPicker' : 'identity.profile.changeAvatar')"
-                  class="profile-avatar-button"
-                  :disabled="pending"
-                  :title="t(editingAvatar ? 'identity.profile.closeAvatarPicker' : 'identity.profile.changeAvatar')"
-                  type="button"
-                  @click="toggleAvatars"
-                >
-                  <UiAvatar :name="profile.display_name" :src="avatarUrl" />
-                  <span aria-hidden="true" class="profile-avatar-edit">
-                    <svg v-if="editingAvatar" class="profile-avatar-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" /></svg>
-                    <UiIcon v-else name="edit" />
-                  </span>
-                </button>
-                <div class="profile-name">
-                  <UiTextField
-                    v-model="name"
-                    autocomplete="nickname"
-                    :disabled="pending"
-                    :error="errors.name"
-                    :label="t('identity.profile.name')"
-                    :maxlength="160"
-                    name="display-name"
-                    required
-                    @blur="touch('name')"
-                  />
-                  <TravelerRating v-if="overview" :rating="overview.rating" />
-                  <UiSkeleton v-else-if="!overviewError" class="profile-rating-skeleton" />
-                </div>
-              </div>
-              <div
-                :id="avatarPanelId"
-                class="profile-avatar-reveal"
-                :class="{ 'is-expanded': editingAvatar }"
-                :inert="!editingAvatar"
+    <TravelerProfileLayout ref="profileLayout" :details-pending="detailsPending" @keydown.esc="dismissAvatars">
+      <template #personal>
+        <h1 class="tk-sr-only">{{ pageTitle }}</h1>
+        <form
+          v-if="profile"
+          id="personal-profile-form"
+          :aria-busy="pending"
+          class="profile-form account-form"
+          novalidate
+          @submit.prevent="saveProfile"
+        >
+          <div>
+            <div class="profile-person">
+              <button
+                ref="avatarOpener"
+                :aria-controls="avatarPanelId"
+                :aria-expanded="editingAvatar"
+                :aria-label="t(editingAvatar ? 'identity.profile.closeAvatarPicker' : 'identity.profile.changeAvatar')"
+                class="profile-avatar-button"
+                :disabled="pending"
+                :title="t(editingAvatar ? 'identity.profile.closeAvatarPicker' : 'identity.profile.changeAvatar')"
+                type="button"
+                @click="toggleAvatars"
               >
-                <div class="profile-avatar-clip">
-                  <div class="profile-avatar-panel">
-                    <ProfileAvatarPicker
-                      ref="picker"
-                      :assets="assets"
-                      :assets-error="assetsError"
-                      :custom-options="customOptions"
-                      :disabled="pending"
-                      :file-error="fileError"
-                      :has-custom-photo="!!customOptions.length"
-                      :reading="reading"
-                      :removing-photo="!!removedPhotoId"
-                      :selected-id="previewId"
-                      @file="selectFile"
-                      @remove="removePhoto"
-                      @retry="reloadAssets"
-                      @select="selectAvatar"
-                    />
-                  </div>
+                <UiAvatar :name="profile.display_name" :src="avatarUrl" />
+                <span aria-hidden="true" class="profile-avatar-edit">
+                  <svg v-if="editingAvatar" class="profile-avatar-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" /></svg>
+                  <UiIcon v-else name="edit" />
+                </span>
+              </button>
+              <div class="profile-name">
+                <UiTextField
+                  v-model="name"
+                  autocomplete="nickname"
+                  :disabled="pending"
+                  :error="errors.name"
+                  :label="t('identity.profile.name')"
+                  :maxlength="160"
+                  name="display-name"
+                  required
+                  @blur="touch('name')"
+                />
+                <TravelerRating v-if="overview" :rating="overview.rating" />
+                <UiSkeleton v-else-if="!overviewError" class="profile-rating-skeleton" />
+              </div>
+            </div>
+            <div
+              :id="avatarPanelId"
+              class="profile-avatar-reveal"
+              :class="{ 'is-expanded': editingAvatar }"
+              :inert="!editingAvatar"
+            >
+              <div class="profile-avatar-clip">
+                <div class="profile-avatar-panel">
+                  <ProfileAvatarPicker
+                    ref="picker"
+                    :assets="assets"
+                    :assets-error="assetsError"
+                    :custom-options="customOptions"
+                    :disabled="pending"
+                    :file-error="fileError"
+                    :has-custom-photo="!!customOptions.length"
+                    :reading="reading"
+                    :removing-photo="!!removedPhotoId"
+                    :selected-id="previewId"
+                    @file="selectFile"
+                    @remove="removePhoto"
+                    @retry="reloadAssets"
+                    @select="selectAvatar"
+                  />
                 </div>
               </div>
             </div>
-            <UiTextField
-              v-model="bio"
-              :disabled="pending"
-              :error="errors.bio"
-              :label="t('identity.profile.bio')"
-              :maxlength="2000"
-              name="bio"
-              :rows="4"
-              @blur="touch('bio')"
-            />
-            <p v-if="message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
-            <NuxtLink v-if="sessionExpired" to="/login?returnTo=/profile">{{ t('identity.login.submit') }}</NuxtLink>
-          </form>
-          <div
-            v-else-if="loadingProfile || !profileError"
-            :aria-label="t('identity.loading')"
-            class="profile-form account-form"
-            role="status"
-          >
-            <div class="profile-person"><UiSkeleton class="profile-avatar-placeholder" /><UiSkeleton class="profile-name-placeholder" /></div>
-            <UiSkeleton class="profile-bio-placeholder" />
           </div>
-          <SystemErrorState
+          <UiTextField
+            v-model="bio"
+            :disabled="pending"
+            :error="errors.bio"
+            :label="t('identity.profile.bio')"
+            :maxlength="2000"
+            name="bio"
+            :rows="4"
+            @blur="touch('bio')"
+          />
+          <p v-if="message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
+          <NuxtLink v-if="sessionExpired" to="/login?returnTo=/profile">{{ t('identity.login.submit') }}</NuxtLink>
+        </form>
+        <div
+          v-else-if="loadingProfile || !profileError"
+          :aria-label="t('identity.loading')"
+          class="profile-form account-form"
+          role="status"
+        >
+          <div class="profile-person"><UiSkeleton class="profile-avatar-placeholder" /><UiSkeleton class="profile-name-placeholder" /></div>
+          <UiSkeleton class="profile-bio-placeholder" />
+        </div>
+        <SystemErrorState
+          v-else
+          compact
+          :description="t(profileError)"
+          :status-code="profileProblem?.status"
+          :title="t('profileOverview.profileError')"
+        >
+          <NuxtLink v-if="signInNeeded" class="tk-button" to="/login?returnTo=/profile">{{ t('identity.login.submit') }}</NuxtLink>
+          <button
             v-else
-            compact
-            :description="t(profileError)"
-            :status-code="profileProblem?.status"
-            :title="t('profileOverview.profileError')"
-          >
-            <NuxtLink v-if="signInNeeded" class="tk-button" to="/login?returnTo=/profile">{{ t('identity.login.submit') }}</NuxtLink>
-            <button
-              v-else
-              class="tk-button"
-              type="button"
-              @click="reloadProfile"
-            >{{ t('identity.retry') }}</button>
-          </SystemErrorState>
-          <NuxtLink v-if="member" class="profile-friends-link tk-button" to="/profile/friends">{{ t('friendships.title') }}</NuxtLink>
-          <NuxtLink v-if="member" class="profile-friends-link tk-button" :to="{ path: '/feed', query: { author: member.id, returnTo: '/profile' } }">{{ t('feedPeople.ownBlog') }}</NuxtLink>
-          <ProfileTripStats v-if="!overviewError" :trips="overview?.trips" />
-        </template>
+            class="tk-button"
+            type="button"
+            @click="reloadProfile"
+          >{{ t('identity.retry') }}</button>
+        </SystemErrorState>
         <SystemErrorState
           v-if="overviewError"
           class="profile-overview-error"
@@ -401,38 +507,82 @@ async function saveProfile() {
             @click="reloadOverview"
           >{{ t('identity.retry') }}</button>
         </SystemErrorState>
-        <ProfileAchievements v-else :overview="overview" />
-      </TravelerProfileLayout>
-      <footer class="profile-footer">
-        <UiStatus v-if="feedback" tone="success">{{ t(feedback) }}</UiStatus>
-        <div class="account-actions">
-          <button
-            class="tk-button"
-            :disabled="!profile || pending || (!hasEdits && !fileError && !reading && !photo)"
-            type="button"
-            @click="cancelProfile"
-          >{{ t('identity.cancel') }}</button>
-          <button
-            class="tk-button tk-button-primary"
-            :disabled="!canSave"
-            form="personal-profile-form"
-            type="submit"
-          >
-            {{ t(pending ? 'identity.working' : 'identity.save') }}
-          </button>
+        <div v-else class="profile-statistics">
+          <ProfileTripStats :trips="overview?.trips" />
+          <ProfileAchievements :overview="overview" />
         </div>
-      </footer>
-    </div>
+      </template>
+      <template #footer>
+        <footer class="profile-footer">
+          <UiStatus v-if="feedback" tone="success">{{ t(feedback) }}</UiStatus>
+          <div class="account-actions">
+            <button
+              class="tk-button"
+              :disabled="!profile || pending || (!hasEdits && !fileError && !reading && !photo)"
+              type="button"
+              @click="cancelProfile"
+            >{{ t('identity.cancel') }}</button>
+            <button
+              class="tk-button tk-button-primary"
+              :disabled="!canSave"
+              form="personal-profile-form"
+              type="submit"
+            >
+              {{ t(pending ? 'identity.working' : 'identity.save') }}
+            </button>
+          </div>
+        </footer>
+      </template>
+      <template #activity-header>
+        <div :aria-label="pageTitle" class="profile-tabs tk-segmented" role="tablist">
+          <button
+            v-for="({ value, label }, index) in sections"
+            :id="sectionId + '-tab-' + value"
+            :key="value"
+            :aria-controls="sectionId + '-panel-' + value"
+            :aria-selected="section === value"
+            class="profile-tab"
+            role="tab"
+            :tabindex="section === value ? 0 : -1"
+            type="button"
+            @click="selectSection(value)"
+            @keydown="moveSectionFocus($event, index)"
+          >{{ t(label) }}</button>
+        </div>
+      </template>
+      <template #activity>
+        <div
+          v-for="{ value } in sections"
+          v-show="section === value"
+          :id="sectionId + '-panel-' + value"
+          :key="value"
+          :aria-labelledby="sectionId + '-tab-' + value"
+          class="profile-section"
+          role="tabpanel"
+          tabindex="0"
+        >
+          <ProfileFriendsPanel
+            v-if="value === 'friends' && friendsOpened && member"
+            :model-value="friendsTab"
+            @update:model-value="selectFriendsTab"
+          />
+          <slot v-if="value === 'publications' && section === value && member" name="publications" />
+        </div>
+      </template>
+    </TravelerProfileLayout>
   </WorkspacePage>
 </template>
 
 <style scoped>
-.profile-content { --profile-pad: clamp(1rem, 2.15vw, 2rem); display: flex; flex-direction: column; block-size: 100%; min-inline-size: 0; background: var(--tk-surface); }
-.profile-content a:focus-visible, .profile-avatar-button:focus-visible { outline: 2px solid var(--tk-focus); outline-offset: 2px; }
+.profile-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--tk-radius); background: var(--tk-raised); }
+.profile-tab { min-block-size: var(--tk-target); padding: .25rem; border: 1px solid transparent; border-radius: var(--tk-radius); background: transparent; color: var(--tk-ink); font: inherit; font-size: var(--tk-text-sm); font-weight: 650; line-height: 1.18; cursor: pointer; }
+.profile-tab:hover { background: var(--tk-selected); }
+.profile-tab[aria-selected="true"] { border-color: var(--tk-line); background: var(--tk-surface); color: var(--tk-accent); }
+.profile-statistics { display: grid; gap: var(--tk-space-5); margin-block-start: var(--tk-space-5); }
+.profile-content a:focus-visible, .profile-avatar-button:focus-visible, .profile-tab:focus-visible, .profile-section:focus-visible { outline: 2px solid var(--tk-focus); outline-offset: 2px; }
 .profile-person { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tk-space-4); }
 .profile-name { display: grid; gap: var(--tk-space-2); }
-.profile-overview-error { align-self: center; justify-self: center; }
-.profile-friends-link { align-self: flex-start; text-decoration: none; }
+.profile-overview-error { margin: var(--tk-space-5) auto 0; }
 .profile-avatar-button { position: relative; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 .profile-avatar-button :deep(.tk-avatar), .profile-avatar-placeholder { inline-size: clamp(4.25rem, 7.5vw, 6rem); block-size: auto; aspect-ratio: 1; border-radius: 50%; }
 .profile-avatar-edit { position: absolute; display: grid; place-items: center; inset: auto 0 0 auto; inline-size: 1.7rem; aspect-ratio: 1; border: 2px solid var(--tk-surface); border-radius: 50%; background: var(--tk-accent); color: var(--tk-on-accent); font-size: .9rem; }
@@ -449,6 +599,9 @@ async function saveProfile() {
 .profile-avatar-close { inline-size: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 @media (prefers-reduced-motion: no-preference) {
   .profile-avatar-reveal { transition: grid-template-rows 220ms ease, opacity 180ms ease; }
+}
+@media (max-width: 800px) {
+  .profile-footer { border-block-start: 0; padding-block-start: 0; }
 }
 @media (max-width: 400px) {
   .profile-person { gap: var(--tk-space-3); }

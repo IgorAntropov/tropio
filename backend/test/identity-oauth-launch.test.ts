@@ -52,6 +52,10 @@ describe('OAuth return path', () => {
 
   it('retains a workspace path and rejects external and non-workspace destinations', () => {
     expect(oauthReturnPath('/profile/friends?filter=new#recent')).toBe('/profile/friends?filter=new#recent');
+    const organizer = '/organizers/00000000-0000-4000-8000-000000000001';
+    expect(oauthReturnPath(organizer)).toBe(organizer);
+    expect(oauthReturnPath(organizer + '/extra')).toBe('/feed');
+    expect(oauthReturnPath(organizer + '?next=/login')).toBe('/feed');
     for (const value of ['//bad.invalid', '/\\bad.invalid', 'https://bad.invalid', '/api/v1/auth/logout', '/trips/../../admin', ['/', '/feed']]) {
       expect(oauthReturnPath(value)).toBe('/feed');
     }

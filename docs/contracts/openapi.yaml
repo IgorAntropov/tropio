@@ -711,7 +711,7 @@ paths:
       operationId: getVisitingProfile
       tags: [Identity]
       summary: Посмотреть профиль с учётом отношений с текущим зрителем
-      description: Требует действующую сессию. Поля с аудиторией друзей видны при действующей взаимной связи. Закрытые источники поездок и достижений посторонним и друзьям не выдаются. Владелец получает собственные данные.
+      description: Требует действующую сессию. Поля с аудиторией друзей видны при действующей взаимной связи. Закрытые источники поездок и достижений посторонним и друзьям не выдаются. Статус присутствия передаётся для другого доступного пользователя независимо от дружбы. Владелец получает собственные данные без поля присутствия.
       parameters:
         - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
       responses:
@@ -1358,7 +1358,7 @@ paths:
       operationId: listFriends
       tags: [Social]
       summary: Открыть список друзей или запросов текущего пользователя
-      description: В списках запросов только ожидающие записи. Профили возвращаются в порядке UUID пользователя, если Identity открывает их к просмотру. Размер страницы до 24 строк.
+      description: В списках запросов только ожидающие записи. Доступные профили возвращаются в порядке UUID со статусом присутствия и рейтингом по открытым поездкам из той же выборки, что в списке людей. Размер страницы до 24 строк.
       parameters:
         - {in: query, name: kind, required: true, schema: {$ref: '#/components/schemas/FriendsKind'}}
         - {in: query, name: cursor, schema: {$ref: '#/components/schemas/Uuid'}}
@@ -5286,12 +5286,13 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [user, request_id]
+            required: [user, request_id, rating]
             properties:
               user: {$ref: '#/components/schemas/PublicOrganizer'}
               request_id:
                 $ref: '#/components/schemas/NullableUuid'
                 description: UUID ожидающего запроса. Во вкладке друзей значение null.
+              rating: {$ref: '#/components/schemas/OrganizerRating'}
         next_cursor: {$ref: '#/components/schemas/NullableUuid'}
     FriendRequestCount:
       type: object
@@ -5623,6 +5624,7 @@ components:
         viewer_id: {$ref: '#/components/schemas/Uuid'}
         profile: {$ref: '#/components/schemas/PublicIdentityProfile'}
         overview: {$ref: '#/components/schemas/PublicProfileOverview'}
+        presence: {type: string, enum: [online, offline]}
     PublicProfileOverview:
       type: object
       additionalProperties: false

@@ -16,6 +16,7 @@ import {
 } from '@fsd/shared/api';
 import {
   accountTripsReturnPath,
+  organizerReturnPath,
   tripRosterReturnPath,
   workspaceMemberKey,
   workspaceReturnPath,
@@ -41,9 +42,27 @@ const fromFeed = computed(() => {
   const path = workspaceReturnPath(route.query.returnTo);
   return props.sessionConfirmed && path && ['/feed', '/feed/people'].includes(router.resolve(path).path) ? path : undefined;
 });
+const previousRoute = ref<string>();
+const fromProfile = computed(() => {
+  const path = workspaceReturnPath(route.query.returnTo);
+  if (!props.sessionConfirmed || !path) {
+    return undefined;
+  }
+  const other = organizerReturnPath(path) && path !== route.path;
+  const source = router.resolve(path);
+  const section = source.query.section;
+  if (!other && (source.path !== '/profile' || (section !== 'friends' && section !== 'publications'))) {
+    return undefined;
+  }
+  const previous = previousRoute.value;
+  return previous && router.resolve(previous).path === source.path ? previous : source.fullPath;
+});
 const previousCatalog = ref<string>();
 onMounted(() => {
   const previous = router.options.history.state.back;
+  if (typeof previous === 'string') {
+    previousRoute.value = previous;
+  }
   if (typeof previous !== 'string' || !previous.startsWith('/catalog')) {
     return;
   }
@@ -72,6 +91,7 @@ const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const viewer = computed(() => props.sessionConfirmed ? member.value?.id : undefined);
 const visit = useVisitingProfile(computed(() => props.id.toLowerCase()), viewer);
 const profile = computed(() => visit.data.value?.profile ?? identity.value.value);
+const presence = computed(() => visit.data.value?.presence);
 const overview = computed(() => visit.data.value?.overview ?? summary.value.value);
 const overviewStatus = computed(() => visit.status.value ?? (visit.data.value ? 200 : summary.status.value));
 const publicError = computed(() => {
@@ -99,6 +119,7 @@ function retry() {
   }
 }
 const showAchievements = computed(() => !overview.value || Boolean(overview.value.level || overview.value.achievements?.length));
+const loadingProfile = computed(() => identity.pending.value || summary.pending.value || visit.pending.value);
 const visible = computed(() => publicError.value ? null : identity.value.value);
 const title = computed(() => visible.value?.display_name ?? t('catalog.profileUnavailable'));
 useSeoMeta({
@@ -120,92 +141,117 @@ if (import.meta.server) {
 
 <template>
   <CatalogFrame :session-confirmed="sessionConfirmed">
-    <article
-      class="public-profile-panel workspace-page-panel"
-      :data-scroll-pending="identity.pending.value || summary.pending.value || visit.pending.value || undefined"
-      data-scroll-region="organizer-panel"
-    >
-      <div v-if="profileError" class="public-profile-issue">
-        <SystemErrorState
-          compact
-          heading="h1"
-          :status-code="profileError"
-          :title="profileError === 404 || profileError === 410 ? t('catalog.profileUnavailable') : t('profileOverview.profileError')"
-        >
-          <button
-            v-if="canRetryRead(profileError)"
-            class="tk-button"
-            :disabled="identity.pending.value || visit.pending.value"
-            type="button"
-            @click="retry"
-          >{{ t('catalog.retry') }}</button>
-        </SystemErrorState>
-      </div>
-      <TravelerProfileLayout v-else :single="!showAchievements">
+    <article class="public-profile-panel workspace-page-panel" data-scroll-region="organizer-panel">
+      <TravelerProfileLayout :details-pending="loadingProfile" :single="!!profileError">
         <template #personal>
-          <header v-if="profile" class="public-profile-header">
-            <UiAvatar :name="profile.display_name" :src="profile.avatar?.url" />
-            <div>
-              <h1>{{ profile.display_name }}</h1>
-              <TravelerRating v-if="overview" :rating="overview.rating" />
-              <UiSkeleton v-else-if="!overviewStatus" class="public-rating-placeholder" />
-            </div>
-          </header>
-          <div
-            v-else
-            :aria-label="t('catalog.loadingProfile')"
-            class="public-profile-header"
-            role="status"
+          <SystemErrorState
+            v-if="profileError"
+            class="public-profile-issue"
+            compact
+            heading="h1"
+            :status-code="profileError"
+            :title="profileError === 404 || profileError === 410 ? t('catalog.profileUnavailable') : t('profileOverview.profileError')"
           >
-            <UiSkeleton class="public-avatar-placeholder" />
-            <UiSkeleton class="public-name-placeholder" />
-          </div>
-          <FriendRequestControl v-if="profile && viewer && viewer !== profile.id" :user-id="profile.id" :viewer-id="viewer" />
-          <NuxtLink
-            v-if="profile && viewer"
-            class="tk-button"
-            :to="{ path: '/feed', query: { author: profile.id, returnTo: '/organizers/' + profile.id } }"
-          >{{ t('feedPeople.blog') }}</NuxtLink>
-          <p v-if="profile?.bio" class="public-profile-bio">{{ profile.bio }}</p>
-          <ProfileTripStats v-if="overview?.trips || !overviewStatus" :trips="overview?.trips ?? undefined" visitor />
-        </template>
-        <div v-if="overviewStatus && overviewStatus !== 200" class="public-profile-issue">
-          <SystemErrorState compact :status-code="overviewStatus" :title="t('profileOverview.overviewError')">
             <button
-              v-if="canRetryRead(overviewStatus)"
+              v-if="canRetryRead(profileError)"
               class="tk-button"
-              :disabled="summary.pending.value || visit.pending.value"
+              :disabled="identity.pending.value || visit.pending.value"
               type="button"
               @click="retry"
             >{{ t('catalog.retry') }}</button>
           </SystemErrorState>
-        </div>
-        <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
+          <div v-else class="public-profile-details">
+            <header v-if="profile" class="public-profile-header">
+              <UiAvatar
+                :name="profile.display_name"
+                :presence="presence"
+                :src="profile.avatar?.url"
+              />
+              <div>
+                <h1>{{ profile.display_name }}</h1>
+                <TravelerRating v-if="overview" :rating="overview.rating" />
+                <UiSkeleton v-else-if="!overviewStatus" class="public-rating-placeholder" />
+              </div>
+            </header>
+            <div
+              v-else
+              :aria-label="t('catalog.loadingProfile')"
+              class="public-profile-header"
+              role="status"
+            >
+              <UiSkeleton class="public-avatar-placeholder" />
+              <UiSkeleton class="public-name-placeholder" />
+            </div>
+            <p v-if="profile?.bio" class="public-profile-bio">{{ profile.bio }}</p>
+            <ProfileTripStats v-if="overview?.trips || !overviewStatus" :trips="overview?.trips ?? undefined" visitor />
+            <div v-if="overviewStatus && overviewStatus !== 200" class="public-profile-issue">
+              <SystemErrorState compact :status-code="overviewStatus" :title="t('profileOverview.overviewError')">
+                <button
+                  v-if="canRetryRead(overviewStatus)"
+                  class="tk-button"
+                  :disabled="summary.pending.value || visit.pending.value"
+                  type="button"
+                  @click="retry"
+                >{{ t('catalog.retry') }}</button>
+              </SystemErrorState>
+            </div>
+            <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
+          </div>
+        </template>
+        <template #activity>
+          <slot v-if="profile && viewer" :author-id="profile.id" name="publications" />
+          <div v-else-if="profile && sessionConfirmed === false" class="public-profile-sign-in">
+            <p>{{ t('workspace.feed.signInAuthor') }}</p>
+            <NuxtLink
+              class="tk-button"
+              :to="{ path: '/login', query: { returnTo: '/organizers/' + profile.id } }"
+            >{{ t('identity.login.submit') }}</NuxtLink>
+          </div>
+          <UiSkeleton v-else class="public-publications-placeholder" />
+        </template>
+        <template #footer>
+          <footer class="public-profile-footer">
+            <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? previousCatalog ?? '/catalog'">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
+              {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : 'catalog.title') }}
+            </UiBackLink>
+            <FriendRequestControl
+              v-if="!profileError && profile && viewer && viewer !== profile.id"
+              class="public-profile-friendship"
+              :user-id="profile.id"
+              :viewer-id="viewer"
+            />
+          </footer>
+        </template>
       </TravelerProfileLayout>
-      <footer class="public-profile-footer">
-        <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? fromFeed ?? previousCatalog ?? '/catalog'">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
-          {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromFeed ? 'workspace.feed.title' : 'catalog.title') }}
-        </UiBackLink>
-      </footer>
     </article>
   </CatalogFrame>
 </template>
 
 <style scoped>
-.public-profile-panel { --profile-pad: clamp(1rem, 2.15vw, 2rem); display: flex; flex-direction: column; min-inline-size: 0; background: var(--tk-surface); }
+.public-profile-panel { min-inline-size: 0; background: var(--tk-surface); }
 .catalog-frame .public-profile-panel { margin: var(--catalog-frame-margin); block-size: calc(100dvh - 64px - 2 * var(--catalog-frame-margin)); }
+.public-profile-details { display: grid; gap: var(--tk-space-5); min-inline-size: 0; }
+.public-profile-sign-in { display: grid; justify-items: start; gap: var(--tk-space-3); }
+.public-profile-sign-in p { margin: 0; color: var(--tk-muted); }
+.public-profile-sign-in a { text-decoration: none; }
+.public-publications-placeholder { min-block-size: 12rem; }
 .public-profile-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tk-space-4); }
 .public-profile-header > div { display: grid; gap: var(--tk-space-2); }
 .public-profile-header h1 { margin: 0; color: var(--tk-ink); font-size: clamp(1.35rem, 2.1vw, 1.9rem); font-weight: 700; line-height: 1.18; overflow-wrap: anywhere; }
 .public-profile-header :deep(.tk-avatar), .public-avatar-placeholder { inline-size: clamp(4.25rem, 7.5vw, 6rem); block-size: auto; aspect-ratio: 1; border-radius: 50%; }
+.public-profile-header :deep(.tk-avatar) { --tk-avatar-presence-size: 15px; }
 .public-name-placeholder { inline-size: min(85%, 16rem); block-size: 1.75rem; }
 .public-rating-placeholder { inline-size: min(100%, 11rem); }
 .public-profile-bio { margin: 0; color: var(--tk-muted); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .public-profile-issue { flex: 1; display: grid; align-content: safe center; justify-items: center; min-inline-size: 0; }
-.public-profile-panel > .public-profile-issue { padding: var(--profile-pad); }
-.public-profile-footer { display: flex; flex: none; padding: var(--tk-space-3) var(--profile-pad); border-block-start: 1px solid var(--tk-line); }
+.public-profile-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); padding: var(--tk-space-3) var(--profile-pad); border-block-start: 1px solid var(--tk-line); }
+.public-profile-friendship { justify-items: end; min-inline-size: 0; margin-inline-start: auto; text-align: end; }
+.public-profile-friendship :deep(.friend-request-actions) { justify-content: flex-end; }
 .public-profile-footer svg { inline-size: 1rem; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; }
+@media (max-width: 800px) {
+  .public-profile-footer { border-block-start: 0; padding-block-start: 0; }
+}
 @media (max-width: 699px) {
   .catalog-frame .public-profile-panel { margin: 0; block-size: calc(100dvh - 56px); }
 }

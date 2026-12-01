@@ -43,21 +43,27 @@ import FeedStories from './FeedStories.vue';
 import '@fsd/shared/ui/kit/kit.css';
 import './feed-motion.css';
 
+const props = defineProps<{ embedded?: boolean; authorId?: string }>();
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const notice = useState<string | null>(workspaceReloadNoticeKey, () => null);
-const toolbar = useTemplateRef<HTMLElement>('toolbar');
 const feedContent = useTemplateRef<HTMLElement>('feedContent');
-const panel = computed(() => toolbar.value?.closest<HTMLElement>('.workspace-page-panel'));
-const audience = computed<FeedAudience>(() => route.query.audience === 'world' ? 'world' : 'friends');
+const panel = computed(() => feedContent.value?.closest<HTMLElement>(props.embedded ? '[data-scroll-region="profile-activity"]' : '.workspace-page-panel'));
+const audience = computed<FeedAudience>(() => !props.embedded && route.query.audience === 'world' ? 'world' : 'friends');
 const author = computed(() => {
+  if (props.embedded) {
+    return props.authorId ?? member.value?.id;
+  }
   const value = route.query.author;
   return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : undefined;
 });
 const peopleTarget = computed(() => ({ path: '/feed/people', query: { audience: audience.value === 'world' ? 'world' : undefined } }));
 const backTo = computed(() => author.value === member.value?.id ? '/profile' : '/organizers/' + author.value);
+const returnTo = computed(() => props.embedded && !props.authorId
+  ? '/profile?section=publications'
+  : props.authorId ? '/organizers/' + props.authorId : route.fullPath);
 const selection = computed<string>({
   get: () => audience.value,
   set(value) {
@@ -121,7 +127,8 @@ async function load(append = false) {
   const path = route.fullPath;
   const selected = audience.value;
   const filteredAuthor = author.value;
-  const depth = append ? 1 : readListDepth(path, viewer);
+  const key = props.embedded ? viewer + ':publications' : viewer;
+  const depth = append ? 1 : readListDepth(path, key);
   const items = new Map<string, FeedPublication>(page.value?.items.map(publication => [publication.kind + ':' + publication.id, publication]));
   let cursor = append ? page.value?.next_cursor ?? undefined : undefined;
   const visited = new Set(cursor ? [cursor] : []);
@@ -144,7 +151,7 @@ async function load(append = false) {
         items.set(item.kind + ':' + item.id, item);
       }
       page.value = { ...next, items: [...items.values()] };
-      writeListDepth(path, viewer, ++pages);
+      writeListDepth(path, key, ++pages);
       if (!cursor) {
         break;
       }
@@ -250,7 +257,7 @@ async function loadStories(clear = false) {
     storiesIssue.value = false;
   }
   const viewer = member.value?.id;
-  if (!viewer || author.value || document.hidden) {
+  if (!viewer || props.embedded || author.value || document.hidden) {
     return;
   }
   const controller = new AbortController();
@@ -443,9 +450,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <WorkspacePage class="feed-workspace" :data-scroll-pending="loading || switching || undefined">
-    <section :aria-label="t('workspace.feed.title')" class="workspace-feed feed-appear" :data-author="Boolean(author) || undefined">
-      <header ref="toolbar" class="feed-toolbar">
+  <component :is="embedded ? 'div' : WorkspacePage" class="feed-workspace" :data-scroll-pending="loading || switching || undefined">
+    <section
+      :aria-label="t(embedded ? authorId ? 'feedPeople.blog' : 'workspace.feed.myPosts' : 'workspace.feed.title')"
+      class="workspace-feed"
+      :class="{ 'feed-appear': !embedded }"
+      :data-author="Boolean(author) || undefined"
+      :data-embedded="embedded || undefined"
+    >
+      <header v-if="!embedded" class="feed-toolbar">
         <template v-if="author">
           <UiBackLink class="feed-back" :to="backTo">
             <PhArrowLeft aria-hidden="true" /> {{ t('workspace.feed.backToProfile') }}
@@ -490,7 +503,7 @@ onBeforeUnmount(() => {
         :inert="switching || undefined"
       >
         <FeedStories
-          v-if="!author"
+          v-if="!embedded && !author"
           :delete-failed="storyDeleteIssue"
           :deleting="deletingStory"
           :failed="storiesIssue"
@@ -525,7 +538,7 @@ onBeforeUnmount(() => {
               <FeedPublicationCard
                 :eager="index === 0"
                 :publication="publication"
-                :return-to="route.fullPath"
+                :return-to="returnTo"
                 :viewer-id="page.viewer_id"
                 @edit="openComposer('post', $event)"
                 @removed="removePost"
@@ -535,12 +548,13 @@ onBeforeUnmount(() => {
           <UiEmptyState
             v-if="page && !page.items.length && !page.next_cursor && !issue"
             class="feed-empty"
-            :description="t(author ? 'workspace.feed.emptyAuthor' : displayedAudience === 'friends' ? 'workspace.feed.emptyFriends' : 'workspace.feed.emptyWorld')"
+            :description="t(embedded && !authorId ? 'workspace.feed.emptyOwn' : author ? 'workspace.feed.emptyAuthor' : displayedAudience === 'friends' ? 'workspace.feed.emptyFriends' : 'workspace.feed.emptyWorld')"
             illustration="feed"
             role="status"
+            :size="embedded ? 'compact' : 'page'"
             :title="t('workspace.feed.empty')"
           >
-            <UiButton v-if="!author && audience === 'friends'" @click="selection = 'world'">{{ t('workspace.feed.openWorld') }}</UiButton>
+            <UiButton v-if="!embedded && !author && audience === 'friends'" @click="selection = 'world'">{{ t('workspace.feed.openWorld') }}</UiButton>
           </UiEmptyState>
           <SystemErrorState
             v-if="issue"
@@ -555,7 +569,7 @@ onBeforeUnmount(() => {
             v-else-if="page?.next_cursor"
             :cursor="page.next_cursor"
             :loading="loadingMore"
-            :root="panel"
+            :root="embedded ? undefined : panel"
             @more="load(true)"
           />
         </template>
@@ -569,7 +583,7 @@ onBeforeUnmount(() => {
       @post="savePost"
       @stories="storyPublished"
     />
-  </WorkspacePage>
+  </component>
 </template>
 
 <style scoped>
@@ -621,4 +635,6 @@ onBeforeUnmount(() => {
   .feed-compose-mobile { display: inline; }
   .feed-skeleton { gap: var(--tk-space-2); border-radius: var(--tk-radius); }
 }
+.workspace-feed[data-embedded] { grid-template-areas: "content"; min-block-size: 0; padding: 0; }
+.workspace-feed[data-embedded] .feed-empty { min-block-size: 0; }
 </style>

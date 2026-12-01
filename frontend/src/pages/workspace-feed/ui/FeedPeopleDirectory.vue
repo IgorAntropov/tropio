@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
           :aria-label="t('feedPeople.' + (state === 'friends' ? 'confirmed' : state))"
           class="tk-button tk-button-icon feed-person-state"
           :title="t('feedPeople.' + (state === 'friends' ? 'confirmed' : state))"
-          :to="'/profile/friends?tab=' + state"
+          :to="{ path: '/profile', query: { section: 'friends', tab: state } }"
         >
           <component :is="state === 'friends' ? PhUserCheck : PhClock" aria-hidden="true" />
         </NuxtLink>

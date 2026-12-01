@@ -20,7 +20,12 @@ const label = computed(() => [props.name, props.presence === 'online' ? 'в се
 </script>
 
 <template>
-  <span :aria-label="label" class="tk-avatar" role="img">
+  <span
+    :aria-label="label"
+    class="tk-avatar"
+    role="img"
+    :title="presence ? label : undefined"
+  >
     <span aria-hidden="true" class="tk-avatar-image">
       <img
         v-if="src && !failed"

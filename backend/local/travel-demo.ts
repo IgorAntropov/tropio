@@ -139,6 +139,7 @@ interface JourneysVersion {
   journeys: Journey[];
   poiModerator?: TravelVersion['organizer'];
   completions?: { tripId: string; participantId: string; stars?: number }[];
+  bios?: { userId: string; bio: string }[];
 }
 
 interface FeedVersion extends JourneysVersion {
@@ -611,6 +612,9 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
         if (fact && stars !== undefined) {
           await application.get(ProfileSocial).rateOrganizer(fact, stars);
         }
+      }
+      for (const { userId, bio } of version.bios ?? []) {
+        await identity.setInitialPublicBio(userId, bio, context.startedAt);
       }
       if ('feed' in version) {
         await seedFeedDemo(application, version.feed, context.assetsDirectory,

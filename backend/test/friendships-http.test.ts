@@ -29,12 +29,19 @@ type Call = {
   body?: object;
 };
 type FriendRow = {
-  user: { id: string; display_name: string; avatar: { id: string; url: string } | null };
+  user: {
+    id: string;
+    display_name: string;
+    avatar: { id: string; url: string } | null;
+    presence: 'offline' | 'online';
+  };
   request_id: string | null;
+  rating: { average: number | null; count: number };
 };
 
 const origin = 'http://127.0.0.1:3000';
 const password = 'correct-horse-sees-river';
+const unrated = { average: null, count: 0 };
 const mail = new Map<string, string>();
 let app: NestNodeApplication | undefined;
 let base: string;
@@ -135,9 +142,11 @@ function respond(session: Session, requestId: string, action: 'accept' | 'declin
 
 beforeAll(async () => {
   const identityUrl = process.env.TROPIO_IDENTITY_TEST_DATABASE_URL;
+  const travelUrl = process.env.TROPIO_TRAVEL_TEST_DATABASE_URL;
+  const geoUrl = process.env.TROPIO_GEO_TEST_DATABASE_URL;
   const socialUrl = process.env.TROPIO_SOCIAL_TEST_DATABASE_URL;
-  if (!identityUrl || !socialUrl) {
-    throw new Error('Friendship HTTP tests require migrated Identity and Social test database URLs');
+  if (!identityUrl || !travelUrl || !geoUrl || !socialUrl) {
+    throw new Error('Friendship HTTP tests require migrated Identity, Travel, Geo, and Social test database URLs');
   }
   app = await createApplication({ logger: false }, {
     databaseUrl: identityUrl,
@@ -146,7 +155,11 @@ beforeAll(async () => {
     mailer: { send: async (message) => {
       mail.set(message.email, message.token);
     } },
-  }, {}, {}, socialUrl);
+  }, {
+    databaseUrl: travelUrl,
+    publicationWorker: false,
+    tripLifecycleWorker: false,
+  }, { databaseUrl: geoUrl }, socialUrl, { worker: false });
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();
   [ana, boris, lev] = await Promise.all([register(), register(), register()]);
@@ -186,10 +199,28 @@ describe('Friends and requests', () => {
     expect(await entries(sender, 'friends')).toEqual([]);
     expect(await app?.get(ProfileSocial).areFriends(sender.id, recipient.id)).toBe(false);
     const sent = await entries(sender, 'sent');
-    expect(sent).toEqual([{ user: { id: recipient.id, display_name: recipient.name, avatar: expect.any(Object) }, request_id: expect.any(String) }]);
+    expect(sent).toEqual([{
+      user: {
+        id: recipient.id,
+        display_name: recipient.name,
+        avatar: expect.any(Object),
+        presence: 'offline',
+      },
+      rating: unrated,
+      request_id: expect.any(String),
+    }]);
     const requestId = sent[0]!.request_id!;
     const received = await entries(recipient, 'incoming');
-    expect(received).toEqual([{ user: { id: sender.id, display_name: sender.name, avatar: expect.any(Object) }, request_id: requestId }]);
+    expect(received).toEqual([{
+      user: {
+        id: sender.id,
+        display_name: sender.name,
+        avatar: expect.any(Object),
+        presence: 'online',
+      },
+      rating: unrated,
+      request_id: requestId,
+    }]);
     await problem(await respond(lev, requestId, 'accept'), 404, 'NOT_FOUND');
     await problem(await respond(sender, requestId, 'accept'), 404, 'NOT_FOUND');
     await problem(await respond(recipient, requestId, 'revoke'), 404, 'NOT_FOUND');
@@ -202,7 +233,7 @@ describe('Friends and requests', () => {
     expect(await count(recipient)).toBe(0);
     expect(await entries(recipient, 'incoming')).toEqual([]);
     expect(await entries(sender, 'sent')).toEqual([]);
-    expect(await entries(sender, 'friends')).toEqual([{ user: sent[0]!.user, request_id: null }]);
+    expect(await entries(sender, 'friends')).toEqual([{ user: { ...sent[0]!.user, presence: 'online' }, rating: unrated, request_id: null }]);
   });
 
   it('retains revocation and rejection history without affecting later requests', async () => {
@@ -280,9 +311,36 @@ describe('Friends and requests', () => {
     await friendships.endFriendship(sender.id, first);
     expect(await friendships.activeFriendshipId(sender.id, recipient.id)).toBe(restored);
     expect(await state(recipient, sender)).toBe('friends');
+    await app!.get(IdentityDatabase).transaction(client => client.query(
+      'UPDATE identity.sessions SET last_active_at = now() - interval \'4 minutes\' WHERE user_id = $1', [recipient.id],
+    ));
     expect(await entries(sender, 'friends')).toEqual([
-      { user: { id: recipient.id, display_name: recipient.name, avatar: expect.any(Object) }, request_id: null },
+      {
+        user: {
+          id: recipient.id,
+          display_name: recipient.name,
+          avatar: expect.any(Object),
+          presence: 'offline',
+        },
+        rating: unrated,
+        request_id: null,
+      },
     ]);
+    const identity = app!.get(IdentityService);
+    const activeTravelers = identity.activeTravelers.bind(identity);
+    const presence = vi.spyOn(identity, 'activeTravelers').mockImplementation(async (ids) => {
+      const online = await activeTravelers(ids);
+      if (ids.includes(recipient.id)) {
+        await friendships.endFriendship(sender.id, restored!);
+      }
+      return online;
+    });
+    try {
+      expect(await entries(sender, 'friends')).toEqual([]);
+    }
+    finally {
+      presence.mockRestore();
+    }
   });
 
   it('rejects a send when the session is revoked while waiting for the pair', async () => {
@@ -352,5 +410,26 @@ describe('Friends and requests', () => {
     const secondPage = await second.json() as { items: FriendRow[]; next_cursor: string | null };
     expect(secondPage.items.map(row => row.user.id)).toEqual(ids.slice(hidden + 24));
     expect(secondPage.next_cursor).toBeNull();
+
+    const identity = app!.get(IdentityService);
+    const activeTravelers = identity.activeTravelers.bind(identity);
+    const presence = vi.spyOn(identity, 'activeTravelers').mockImplementationOnce(async (pageIds) => {
+      expect(pageIds).toEqual(ids.slice(hidden, hidden + 24));
+      const online = await activeTravelers(pageIds);
+      await app!.get(IdentityDatabase).transaction(client => client.query(
+        'UPDATE identity.users SET status = \'blocked\' WHERE id = $1', [firstPage.next_cursor],
+      ));
+      return online;
+    });
+    try {
+      const reply = await send('/me/friends?kind=incoming', { session: lev });
+      expect(reply.status).toBe(200);
+      const page = await reply.json() as { items: FriendRow[]; next_cursor: string };
+      expect(page.items.map(row => row.user.id)).toEqual(ids.slice(hidden, hidden + 23));
+      expect(page.next_cursor).toBe(firstPage.next_cursor);
+    }
+    finally {
+      presence.mockRestore();
+    }
   });
 });
