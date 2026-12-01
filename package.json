@@ -11,6 +11,7 @@
     "dev:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start-containers && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs dev",
     "start:all": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start-containers && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs start",
     "db:demo": "node --env-file-if-exists=.env backend/migrations/run-identity.mjs demo-data",
+    "db:backfill:completion-feed": "pnpm --filter @tropio/backend build && node --env-file-if-exists=.env backend/migrations/run-identity.mjs backfill-completion-feed",
     "db:migrate": "node backend/migrations/migrate.mjs && node --env-file-if-exists=.env backend/migrations/clickhouse.mjs",
     "db:test:migrations": "node backend/migrations/verify.mjs",
     "db:test:identity": "node backend/migrations/run-identity.mjs test",

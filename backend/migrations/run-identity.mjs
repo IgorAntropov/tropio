@@ -174,6 +174,17 @@ if (['dev', 'start', 'demo-data'].includes(command)) {
 else if (command === 'start-containers') {
   process.exitCode = startLocalContainers();
 }
+else if (command === 'backfill-completion-feed') {
+  const owners = ['travel', 'social'];
+  const configured = owners.map(owner => Boolean(process.env[`TROPIO_${owner.toUpperCase()}_DATABASE_URL`]));
+  if (configured[0] !== configured[1]) {
+    throw new Error('Для заполнения индекса укажи оба адреса баз Travel и Social или используй обе базы Compose');
+  }
+  const database = configured[0] ? undefined : composeSql('COPY (SELECT current_database()) TO STDOUT;');
+  const { runCompletionFeedBackfill } = await import('../dist/profile/completion-feed-backfill.js');
+  await withDatabaseRoles(database, owners, false, env =>
+    runCompletionFeedBackfill(env.TROPIO_TRAVEL_DATABASE_URL, env.TROPIO_SOCIAL_DATABASE_URL));
+}
 else if (command === 'events') {
   const database = composeSql('COPY (SELECT current_database()) TO STDOUT;');
   if (!localEventConfiguration(database)) {

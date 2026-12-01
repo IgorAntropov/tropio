@@ -40,3 +40,25 @@ it('awards every crossed grade once and retains earned grades below a later thre
   expect(groups[2]?.earned.map(grade => grade.code)).toEqual(['cartographer_1', 'cartographer_2']);
   expect(groups[2]?.next).toEqual({ code: 'cartographer_3', threshold: 50 });
 });
+
+it('shows completion grades only while the current travel and organizing thresholds are met', () => {
+  const awarded = new Set(['on_the_road_4', 'guide_2', 'sociable', 'cartographer_2']);
+  const corrected = {
+    travel: 99,
+    friends: 19,
+    cartography: 9,
+    organizing: 4,
+  };
+  const groups = achievementGroups(corrected, awarded, 19);
+  expect(groups[0]?.earned.map(grade => grade.code)).not.toContain('on_the_road_4');
+  expect(groups[0]?.next).toEqual({ code: 'on_the_road_4', threshold: 100 });
+  expect(groups[1]?.earned.map(grade => grade.code)).toContain('sociable');
+  expect(groups[2]?.earned.map(grade => grade.code)).toContain('cartographer_2');
+  expect(groups[3]?.earned.map(grade => grade.code)).toEqual(['guide_1']);
+  expect(groups[3]?.next).toEqual({ code: 'guide_2', threshold: 5 });
+
+  const recovered = achievementGroups({ ...corrected, travel: 100, organizing: 5 }, awarded, 19);
+  expect(recovered[0]?.earned.filter(grade => grade.code === 'on_the_road_4')).toHaveLength(1);
+  expect(recovered[3]?.earned.filter(grade => grade.code === 'guide_2')).toHaveLength(1);
+  expect(awarded).toEqual(new Set(['on_the_road_4', 'guide_2', 'sociable', 'cartographer_2']));
+});

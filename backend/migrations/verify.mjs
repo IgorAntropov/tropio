@@ -46,12 +46,14 @@ const friendInvitationMigrations = {
   notification: '0008_trip_friend_invitation_notifications.sql',
 };
 const tripCompletionEventsMigration = '0026_trip_completion_events.sql';
+const completionReadMigrations = ['0027_trip_completion_revocations.sql', '0010_completion_feed_entries.sql'];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
   ...removalMigrations,
   ...Object.values(friendInvitationMigrations),
   tripCompletionEventsMigration,
+  ...completionReadMigrations,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -288,7 +290,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - decisionMigrations.length);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Notifications 0003 → 0004 сохраняет прочтение, Web Push и состояние email.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -366,8 +368,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - Object.keys(declineMigrations).length - removalMigrations.length
-    - Object.keys(friendInvitationMigrations).length - 1);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0021 → 0022 и Notifications 0004 → 0005 сохраняет прежнюю историю и проверяет форму и уникальность подтверждения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -434,7 +435,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - removalMigrations.length - Object.keys(friendInvitationMigrations).length - 1);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0022 → 0023 и Notifications 0005 → 0006 сохраняет прежние записи и проверяет форму и уникальность отклонения.');
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -503,7 +504,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - Object.keys(friendInvitationMigrations).length - 1);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0023 → 0024 и Notifications 0006 → 0007 сохраняет историю и отдельные ключи подтверждения и исключения.');
 
     sql(`
@@ -573,7 +574,7 @@ END;
 $fixture$;
 `);
     checkFriendInvitationNotifications(sql);
-    checkHistory(sql, migrationCount - 1);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0024 → 0025 и Notifications 0007 → 0008 сохраняет прежнюю историю, время прочтения и проверяет повтор доставки приглашения.');
 
     sql(`
@@ -582,8 +583,14 @@ INSERT INTO travel.trip_completions (id, trip_id, participant_id, participant_en
 SELECT '00000000-0000-4000-8000-000000000026', p.trip_id, p.user_id, p.id, t.owner_user_id, '2027-01-03 02:03:04.123456 UTC'
 FROM travel.trip_participants p JOIN travel.trips t ON t.id = p.trip_id
 WHERE p.status = 'confirmed';
+RESET ROLE;
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.achievement_feed_entries (id, participant_id, code, published_at, source_ids)
+VALUES ('00000000-0000-4000-8000-000000000033', '00000000-0000-4000-8000-000000000034',
+        'guide_1', '2027-01-03 02:03:04.123456 UTC', ARRAY['00000000-0000-4000-8000-000000000035'::uuid]);
 `);
-    applyMigrations({ database });
+    cpSync(join(migrationDirectory, 'travel', tripCompletionEventsMigration), join(prior, 'travel', tripCompletionEventsMigration));
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -608,10 +615,55 @@ BEGIN
 END;
 $fixture$;
 `);
+    checkHistory(sql, countMigrations(prior));
+    log('Обновление Travel 0025 → 0026 сохраняет точное время и UUID подтверждения без исторического outbox.');
+
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM travel.trip_completion_revocations) OR NOT EXISTS (
+        SELECT FROM travel.active_trip_completions WHERE id = '00000000-0000-4000-8000-000000000026'
+            AND confirmed_at = '2027-01-03 02:03:04.123456 UTC'
+    ) THEN
+        RAISE EXCEPTION 'Completion reader upgrade changed an existing fact';
+    END IF;
+END;
+$fixture$;
+WITH audit AS (
+    INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+    SELECT trip_id, participant_id, 'trip.participant.completion.revoke', id FROM travel.trip_completions
+    WHERE id = '00000000-0000-4000-8000-000000000026'
+    RETURNING id, actor_user_id, object_id
+)
+INSERT INTO travel.trip_completion_revocations (completion_id, actor_user_id, reason_code, audit_event_id)
+SELECT object_id, actor_user_id, 'incorrect_confirmation', id FROM audit;
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM travel.active_trip_completions WHERE id = '00000000-0000-4000-8000-000000000026')
+        OR NOT EXISTS (SELECT FROM travel.trip_completions WHERE id = '00000000-0000-4000-8000-000000000026') THEN
+        RAISE EXCEPTION 'Completion revocation must affect reads and preserve completion history';
+    END IF;
+END;
+$fixture$;
+RESET ROLE;
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM social.completion_feed_entries) OR NOT EXISTS (
+        SELECT FROM social.achievement_feed_entries WHERE id = '00000000-0000-4000-8000-000000000033'
+            AND published_at = '2027-01-03 02:03:04.123456 UTC' AND code = 'guide_1'
+    ) THEN
+        RAISE EXCEPTION 'Completion feed migration changed an existing achievement or seeded unexpected rows';
+    END IF;
+END;
+$fixture$;
+`);
     checkHistory(sql, migrationCount);
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
-    log('Обновление Travel 0025 → 0026 сохраняет точное время и UUID подтверждения без исторического outbox.');
+    log('Обновление Travel 0026 → 0027 и Social 0009 → 0010 сохраняет старые факты и закреплённые достижения.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

@@ -18,6 +18,7 @@
         <li><a href="#commands">Команды запуска</a></li>
         <li><a href="#demo-data">Данные демостенда и их обновление</a></li>
         <li><a href="#owners">Миграции и роли по владельцам</a></li>
+        <li><a href="#completion-feed-backfill">Заполнение индекса личного прогресса</a></li>
         <li><a href="#catalog">Справочники каталога и участие</a></li>
         <li><a href="#history">История, транзакция и сбои</a></li>
         <li><a href="#checks">Проверочные базы</a></li>
@@ -97,6 +98,17 @@
       <p>В GIS-06 Travel добавляет архивирование в журнал команд, а Geo хранит хеш состава операции для проверки повторного удержания ревизий. <a href="../../backend/migrations/travel/0003_archive_commands.sql">Миграция Travel 0003</a> · <a href="../../backend/migrations/geo/0004_publication_manifests.sql">Миграция Geo 0004</a></p>
       <p>Geo <code>0005</code> добавляет частичный индекс по маршруту, версии и UUID POI для точек со ссылкой на POI. Он поддерживает проверку доступности зависимостей при расчёте длины маршрутов. Длину и число маршрутов клиент получает через BFF. <a href="../../backend/migrations/geo/0005_route_points_with_pois.sql">Индекс зависимостей Geo</a> · <a href="../travel/catalog.html#route-metrics">Правила расчёта метрик</a></p>
       <p>Travel фиксирует состав операции до запроса удержания Geo. Geo фиксирует ревизию маршрута до установки её как текущей или выдачи удержания. SQL защищает закреплённый состав, геометрию и версии положения POI от изменения прикладной ролью. <a href="../travel/publication.html">Публикация Travel/Geo</a> · <a href="../route-editor/poi-privacy.html">Приватность POI</a></p>
+    </section>
+
+    <section aria-labelledby="completion-feed-backfill">
+      <h2 id="completion-feed-backfill">Заполнение индекса личного прогресса</h2>
+      <p>Travel <code>0027</code> хранит отзыв отдельно от исходного подтверждения и связывает его с записью аудита. Представление <code>travel.active_trip_completions</code> отдаёт действующие факты для профиля, каталога и ленты. Social <code>0010</code> закрепляет прежний UUID личной карточки, её время, порог и исходные поездки. Индекс допускает одну запись на UUID и одну запись на сочетание путешественника и порога. Сервисные роли работают с данными своих владельцев. <a href="../../backend/migrations/travel/0027_trip_completion_revocations.sql">Миграция Travel 0027</a> · <a href="../../backend/migrations/social/0010_completion_feed_entries.sql">Миграция Social 0010</a> · <a href="../social/feed.html#progress">Карточки личного прогресса</a></p>
+      <ol>
+        <li>Примени миграции Travel и Social и обнови все экземпляры BFF, которые обслуживают подтверждения и ленту. Новые чтения закрепляют соответствие карточки перед её выдачей.</li>
+        <li>Из корня проекта запусти <code>pnpm db:backfill:completion-feed</code>. Команда читает исходную историю Travel порциями на момент запуска, переносит соответствия в Social и выводит число проверенных карточек. Укажи оба адреса, <code>TROPIO_TRAVEL_DATABASE_URL</code> и <code>TROPIO_SOCIAL_DATABASE_URL</code>, или оставь оба пустыми для локального Compose. Один указанный адрес считается ошибкой конфигурации.</li>
+        <li>Повтори команду до первого служебного отзыва, чтобы сверить подтверждения, поступившие после начала предыдущего прохода. Совпадающие записи сохраняют исходные UUID, источник и точность времени. При конфликте соответствий или наличии отзыва команда завершится с ошибкой. Служебная команда отзыва относится к следующему срезу.</li>
+      </ol>
+      <p><a href="../../backend/src/profile/completion-feed-backfill.ts">Заполнение и сверка</a> · <a href="../../backend/migrations/run-identity.mjs">Подключение к базам Travel и Social</a> · <a href="../../backend/migrations/verify.mjs">Проверки обновления баз</a></p>
     </section>
 
     <section aria-labelledby="catalog">

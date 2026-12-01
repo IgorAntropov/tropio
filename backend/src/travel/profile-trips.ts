@@ -23,6 +23,19 @@ export interface CompletionMilestone extends FeedPosition {
   source_ids: string[];
 }
 
+interface CompletionFactState {
+  completion_id: string;
+  fact_version: 1 | 2;
+  status: 'confirmed' | 'revoked';
+}
+
+interface CompletionSourceEntry {
+  id: string;
+  participant_id: string;
+  source_ids: string[];
+  kind: 'travel' | 'organizing';
+}
+
 interface OrganizerMilestone {
   organizer_id: string;
   threshold: number;
@@ -59,8 +72,8 @@ export class ProfileTrips {
          WHERE t.created_by_user_id = $1`, [userId],
       );
       const { rows: [completions] } = await client.query<{ travel: number; organizing: number }>(
-        `SELECT (SELECT count(*)::int FROM travel.trip_completions WHERE participant_id = $1) AS travel,
-           (SELECT count(DISTINCT trip_id)::int FROM travel.trip_completions WHERE organizer_id = $1 AND participant_id <> $1) AS organizing`,
+        `SELECT (SELECT count(*)::int FROM travel.active_trip_completions WHERE participant_id = $1) AS travel,
+           (SELECT count(DISTINCT trip_id)::int FROM travel.active_trip_completions WHERE organizer_id = $1 AND participant_id <> $1) AS organizing`,
         [userId],
       );
       return { stats: stats!, routes, completions: completions! };
@@ -86,7 +99,20 @@ export class ProfileTrips {
   completion(participantId: string, tripId: string) {
     return this.database.transaction(async (client) => {
       const { rows: [fact] } = await client.query<Completion>(
-        'SELECT trip_id, participant_id, organizer_id FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)',
+        'SELECT trip_id, participant_id, organizer_id FROM travel.active_trip_completions WHERE (trip_id, participant_id) = ($1, $2)',
+        [tripId, participantId],
+      );
+      return fact;
+    });
+  }
+
+  completionFactState(participantId: string, tripId: string): Promise<CompletionFactState | undefined> {
+    return this.database.transaction(async (client) => {
+      const { rows: [fact] } = await client.query<CompletionFactState>(
+        `SELECT c.id AS completion_id, CASE WHEN r.completion_id IS NULL THEN 1 ELSE 2 END AS fact_version,
+                CASE WHEN r.completion_id IS NULL THEN 'confirmed' ELSE 'revoked' END AS status
+         FROM travel.trip_completions c LEFT JOIN travel.trip_completion_revocations r ON r.completion_id = c.id
+         WHERE (c.trip_id, c.participant_id) = ($1, $2)`,
         [tripId, participantId],
       );
       return fact;
@@ -97,7 +123,8 @@ export class ProfileTrips {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ status: 'ready' | 'confirmed' | 'unavailable' }>(
         `SELECT CASE
-          WHEN EXISTS (SELECT FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'confirmed'
+          WHEN EXISTS (SELECT FROM travel.active_trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'confirmed'
+          WHEN EXISTS (SELECT FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'unavailable'
           WHEN EXISTS (
             SELECT FROM travel.trips t WHERE t.id = $1 AND t.lifecycle = 'completed' AND t.archived_at IS NULL
               AND (t.owner_user_id = $2 OR EXISTS (SELECT FROM travel.trip_participants p
@@ -109,17 +136,28 @@ export class ProfileTrips {
     });
   }
 
-  milestones(counts: number[], { owners, after, asOf, includeIds, excludeIds, limit }: TravelFeedQuery) {
+  milestones(counts: number[], query: TravelFeedQuery) {
+    return this.completionMilestones(counts, query, false);
+  }
+
+  completionMilestonesForBackfill(counts: number[], owners: string[], asOf: string) {
+    return this.completionMilestones(counts, { owners, asOf, limit: owners.length * counts.length }, true);
+  }
+
+  private completionMilestones(
+    counts: number[], { owners, after, asOf, includeIds, excludeIds, limit }: TravelFeedQuery, historical: boolean,
+  ) {
+    const table = historical ? 'travel.trip_completions' : 'travel.active_trip_completions';
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<CompletionMilestone>(
         `WITH ordered AS (
            SELECT id, participant_id, confirmed_at,
                   row_number() OVER (PARTITION BY participant_id ORDER BY confirmed_at, id)::int AS completed
-           FROM travel.trip_completions
+           FROM ${table}
            WHERE ($2::uuid[] IS NULL OR participant_id = ANY($2))
              AND ($3::timestamptz IS NULL OR confirmed_at <= $3)
              AND ($6::uuid[] IS NULL OR participant_id IN (
-               SELECT participant_id FROM travel.trip_completions WHERE id = ANY($6)
+               SELECT participant_id FROM ${table} WHERE id = ANY($6)
              ))
          ), selected AS (
            SELECT id, participant_id, confirmed_at, completed FROM ordered WHERE completed = ANY($1::int[])
@@ -130,8 +168,9 @@ export class ProfileTrips {
          )
          SELECT m.id, m.participant_id, m.completed,
                 to_char(m.confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at,
-                ARRAY(SELECT source.trip_id FROM travel.trip_completions source WHERE source.participant_id = m.participant_id
-                  AND (source.confirmed_at, source.id) <= (m.confirmed_at, m.id)) AS source_ids
+                ARRAY(SELECT source.trip_id FROM ${table} source WHERE source.participant_id = m.participant_id
+                  AND (source.confirmed_at, source.id) <= (m.confirmed_at, m.id)
+                  ORDER BY source.confirmed_at, source.id) AS source_ids
          FROM selected m ORDER BY m.confirmed_at DESC, m.id DESC`,
         [counts, owners, asOf ?? null, after?.published_at ?? null, after?.id ?? null, includeIds ?? null, excludeIds ?? null, limit],
       );
@@ -139,20 +178,35 @@ export class ProfileTrips {
     });
   }
 
-  milestonePositions(ids: string[], asOf: string) {
+  completionFeedBackfillBoundary(): Promise<string> {
     return this.database.transaction(async (client) => {
-      const { rows } = await client.query<FeedPosition>(
-        `SELECT id, to_char(confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at
-         FROM travel.trip_completions WHERE id = ANY($1::uuid[]) AND confirmed_at <= $2`, [ids, asOf],
+      const { rows: [result] } = await client.query<{ as_of: string }>(
+        `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS as_of
+         WHERE NOT EXISTS (SELECT FROM travel.trip_completion_revocations)`,
       );
-      return rows;
+      if (!result) {
+        throw new Error('Trip completion feed backfill requires completion history without revocations');
+      }
+      return result.as_of;
+    });
+  }
+
+  completionMilestoneOwners(after: string | null, asOf: string, limit: number): Promise<string[]> {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ participant_id: string }>(
+        `SELECT DISTINCT participant_id FROM travel.trip_completions
+         WHERE ($1::uuid IS NULL OR participant_id > $1) AND confirmed_at <= $2
+         ORDER BY participant_id LIMIT $3`,
+        [after, asOf, limit],
+      );
+      return rows.map(row => row.participant_id);
     });
   }
 
   completionTripIds(userId: string) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ trip_id: string }>(
-        'SELECT trip_id FROM travel.trip_completions WHERE participant_id = $1', [userId],
+        'SELECT trip_id FROM travel.active_trip_completions WHERE participant_id = $1', [userId],
       );
       return rows.map(row => row.trip_id);
     });
@@ -162,7 +216,7 @@ export class ProfileTrips {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<OrganizerMilestone>(
         `WITH first_completions AS (
-           SELECT organizer_id, trip_id, min(confirmed_at) AS confirmed_at FROM travel.trip_completions
+           SELECT organizer_id, trip_id, min(confirmed_at) AS confirmed_at FROM travel.active_trip_completions
            WHERE organizer_id <> participant_id AND ($1::uuid[] IS NULL OR organizer_id = ANY($1))
            GROUP BY organizer_id, trip_id
          ), ordered AS (
@@ -182,6 +236,31 @@ export class ProfileTrips {
     });
   }
 
+  eligibleCompletionSources(entries: readonly CompletionSourceEntry[]): Promise<Set<string>> {
+    if (!entries.length) {
+      return Promise.resolve(new Set());
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT entry.id
+         FROM jsonb_to_recordset($1::jsonb) AS entry(id uuid, participant_id uuid, source_ids uuid[], kind text)
+         WHERE cardinality(entry.source_ids) > 0
+           AND NOT EXISTS (
+             SELECT FROM unnest(entry.source_ids) AS source(trip_id)
+             WHERE NOT EXISTS (
+               SELECT FROM travel.active_trip_completions fact
+               WHERE fact.trip_id = source.trip_id
+                 AND ((entry.kind = 'travel' AND fact.participant_id = entry.participant_id)
+                   OR (entry.kind = 'organizing' AND fact.organizer_id = entry.participant_id
+                     AND fact.participant_id <> entry.participant_id))
+             )
+           )`,
+        [JSON.stringify(entries)],
+      );
+      return new Set(rows.map(row => row.id));
+    });
+  }
+
   confirmCompletion(editor: TravelEditor, tripId: string, correlationId: string = randomUUID()) {
     return this.database.transaction(async (client) => {
       const userId = editor.userId;
@@ -193,12 +272,18 @@ export class ProfileTrips {
         [tripId],
       );
       await editor.confirmSession();
-      const { rows: [existing] } = await client.query<Completion>(
-        'SELECT trip_id, participant_id, organizer_id FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)',
+      const { rows: [existing] } = await client.query<Completion & { revoked: boolean }>(
+        `SELECT c.trip_id, c.participant_id, c.organizer_id, r.completion_id IS NOT NULL AS revoked
+         FROM travel.trip_completions c LEFT JOIN travel.trip_completion_revocations r ON r.completion_id = c.id
+         WHERE (c.trip_id, c.participant_id) = ($1, $2)`,
         [tripId, userId],
       );
       if (existing) {
-        return existing;
+        const { revoked, ...completion } = existing;
+        if (revoked) {
+          throw new BffProblem('NOT_FOUND');
+        }
+        return completion;
       }
       if (!trip?.eligible) {
         throw new BffProblem('NOT_FOUND');

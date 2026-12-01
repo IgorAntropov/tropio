@@ -42,7 +42,8 @@ export function achievementGroups(progress: Progress, awarded: Set<string>, peak
   return groups.map((group) => {
     const value = progress[group];
     const highest = group === 'friends' ? peakFriends : value;
-    const earned = grades[group].filter(grade => awarded.has(grade.code) || grade.threshold <= highest);
+    const retainsAward = group === 'friends' || group === 'cartography';
+    const earned = grades[group].filter(grade => grade.threshold <= highest || (retainsAward && awarded.has(grade.code)));
     const next = grades[group].find(grade => !earned.includes(grade)) ?? null;
     return {
       group,

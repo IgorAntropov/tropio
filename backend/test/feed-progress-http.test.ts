@@ -3,8 +3,13 @@ import {
   it,
   vi,
 } from 'vitest';
+import { backfillCompletionFeed } from '../src/profile/completion-feed-backfill.js';
 import { CatalogService } from '../src/publication/catalog.service.js';
+import { feedInput } from '../src/publication/feed-input.js';
 import { FeedProgress } from '../src/publication/feed-progress.js';
+import { AchievementFeedIndex } from '../src/social/achievement-feed-index.js';
+import { FeedRankSnapshots } from '../src/social/feed-rank-snapshots.js';
+import { travelMilestoneCounts } from '../src/social/profile-rules.js';
 import { SocialDatabase } from '../src/social/profile-social.js';
 import { ProfileTrips } from '../src/travel/profile-trips.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
@@ -86,6 +91,170 @@ async function ownGrade(owner: Actor, group: string) {
   );
   return overview.achievements.find(item => item.group === group);
 }
+
+async function revokeFixture(owner: Actor, tripId: string, participant = owner) {
+  const { rowCount } = await server.app.get(TravelDatabase).transaction(client => client.query(
+    `WITH audit AS (
+       INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+       SELECT trip_id, $1, 'trip.participant.completion.revoke', id FROM travel.trip_completions
+       WHERE trip_id = $2 AND participant_id = $3 RETURNING id, object_id
+     )
+     INSERT INTO travel.trip_completion_revocations (completion_id, actor_user_id, reason_code, audit_event_id)
+     SELECT object_id, $1, 'incorrect_confirmation', id FROM audit`,
+    [owner.id, tripId, participant.id],
+  ));
+  expect(rowCount).toBe(1);
+}
+
+it('keeps the original completion card and discussion identities when an earlier fact is revoked', async () => {
+  const owner = await actor();
+  const reader = await actor();
+  const trips = server.app.get(ProfileTrips);
+  const index = server.app.get(AchievementFeedIndex);
+  const journeys = [];
+  for (let i = 0; i < 3; i++) {
+    const journey = await createCompleted(owner);
+    journeys.push(journey);
+    expect((await send('PUT', '/trips/' + journey.trip_id + '/completion', owner)).status).toBe(200);
+  }
+  const [first, second, third] = journeys;
+  const firstFact = (await trips.completionFactState(owner.id, first!.trip_id))!;
+  const thirdFact = (await trips.completionFactState(owner.id, third!.trip_id))!;
+  expect(await index.completionEntries([firstFact.completion_id, thirdFact.completion_id])).toEqual([]);
+  const lateOwner = await actor();
+  const lateJourney = await createCompleted(lateOwner);
+  const listOwners = trips.completionMilestoneOwners.bind(trips);
+  const confirmDuringScan = vi.spyOn(trips, 'completionMilestoneOwners').mockImplementationOnce(async (...params) => {
+    expect((await send('PUT', '/trips/' + lateJourney.trip_id + '/completion', lateOwner)).status).toBe(200);
+    return listOwners(...params);
+  });
+  try {
+    await backfillCompletionFeed(trips, index, 1);
+  }
+  finally {
+    confirmDuringScan.mockRestore();
+  }
+  const lateFact = (await trips.completionFactState(lateOwner.id, lateJourney.trip_id))!;
+  expect(await index.completionEntries([lateFact.completion_id])).toEqual([]);
+  expect(await travelProgress(reader, lateOwner, 'audience=world&author=' + lateOwner.id)).toMatchObject([
+    { id: lateFact.completion_id, progress: { completed: 1 } },
+  ]);
+  expect(await index.completionEntries([lateFact.completion_id])).toHaveLength(1);
+  const anchors = await index.completionEntries([firstFact.completion_id, thirdFact.completion_id]);
+  expect(anchors).toHaveLength(2);
+  await backfillCompletionFeed(trips, index, 1);
+  expect(await index.completionEntries([firstFact.completion_id, thirdFact.completion_id])).toEqual(anchors);
+  const query = 'audience=world&limit=50&author=' + owner.id;
+  const [seeker, earned] = await travelProgress(reader, owner, query);
+  expect(seeker).toMatchObject({ id: thirdFact.completion_id, progress: { completed: 3 } });
+  expect(earned).toMatchObject({ id: firstFact.completion_id, progress: { completed: 1 } });
+  const discussion = '/feed/entries/progress/' + seeker!.id;
+  await json(await send('POST', discussion + '/comments', reader, { text: 'Сохраняем исходную связь' }), 201);
+  await json(await send('PUT', discussion + '/like', reader), 200);
+  const asOf = seeker!.published_at;
+  const snapshot = await server.app.get(FeedRankSnapshots).freeze(reader.id, asOf, [{ ...earned!, kind: 'progress' }, { ...seeker!, kind: 'progress' }]);
+  const cursor = feedInput({ audience: 'world' }, reader.id).encode(earned!, snapshot, asOf);
+  const pagePath = '/feed?audience=world&cursor=' + cursor;
+  const before = await json<{ items: { id: string }[] }>(await send('GET', pagePath, reader), 200);
+  expect(before.items.some(item => item.id === seeker!.id)).toBe(true);
+
+  await revokeFixture(owner, first!.trip_id);
+  expect(await trips.completionFactState(owner.id, first!.trip_id)).toEqual({ ...firstFact, fact_version: 2, status: 'revoked' });
+  const completionPath = '/trips/' + first!.trip_id + '/completion';
+  expect(await json(await send('GET', completionPath, owner), 200)).toEqual({ viewer_id: owner.id, state: 'unavailable' });
+  expect((await send('PUT', completionPath, owner)).status).toBe(404);
+  expect(await json(await send('GET', '/me/overview', owner), 200)).toMatchObject({ level: { code: 'novice', completed: 2 } });
+  expect(await travelProgress(reader, owner, query)).toEqual([]);
+  expect(await travelProgress(owner, owner, query)).toEqual([]);
+  const after = await json<{ items: { id: string }[] }>(await send('GET', pagePath, reader), 200);
+  expect(after.items.map(item => item.id)).not.toContain(seeker!.id);
+  expect(await trips.completionMilestonesForBackfill(travelMilestoneCounts, [owner.id], asOf)).toEqual([
+    expect.objectContaining({ id: seeker!.id, completed: 3 }),
+    expect.objectContaining({ id: earned!.id, completed: 1 }),
+  ]);
+  expect((await send('GET', discussion + '/comments', reader)).status).toBe(404);
+  expect((await send('PUT', discussion + '/like', reader)).status).toBe(404);
+  expect((await send('GET', '/feed/entries/progress/' + (await trips.completionFactState(owner.id, second!.trip_id))!.completion_id
+  + '/comments', reader)).status).toBe(404);
+
+  const fourth = await createCompleted(owner);
+  expect((await send('PUT', '/trips/' + fourth.trip_id + '/completion', owner)).status).toBe(200);
+  expect(await json(await send('GET', '/me/overview', owner), 200)).toMatchObject({ level: { code: 'seeker', completed: 3 } });
+  expect(await travelProgress(reader, owner, query)).toEqual([]);
+  expect(await index.completionEntries([firstFact.completion_id, thirdFact.completion_id])).toEqual(anchors);
+  await expect(backfillCompletionFeed(trips, index)).rejects.toThrow();
+}, 30_000);
+
+it('keeps a guide card until the last other participant completion for its trip is revoked', async () => {
+  const owner = await actor();
+  const first = await actor();
+  const second = await actor();
+  const reader = await actor();
+  const trip = await createCompleted(owner, [first, second]);
+  for (const person of [owner, first, second]) {
+    expect((await send('PUT', '/trips/' + trip.trip_id + '/completion', person)).status).toBe(200);
+  }
+  const query = 'audience=world&limit=50&author=' + owner.id;
+  const guideCards = async () => (await progress(reader, owner, query)).filter(item => item.progress.group === 'organizing');
+  const [guide] = await guideCards();
+  expect(guide?.progress.achievement).toBe('guide_1');
+  const comments = '/feed/entries/progress/' + guide!.id + '/comments';
+  await revokeFixture(owner, trip.trip_id, first);
+  expect((await guideCards()).map(item => item.id)).toEqual([guide!.id]);
+  expect((await send('GET', comments, reader)).status).toBe(200);
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({ progress: 1, earned: [{ code: 'guide_1' }] });
+  await revokeFixture(owner, trip.trip_id, second);
+  expect(await guideCards()).toEqual([]);
+  expect((await send('GET', comments, reader)).status).toBe(404);
+  expect(await ownGrade(owner, 'organizing')).toMatchObject({ progress: 0, earned: [] });
+  expect(await ownGrade(owner, 'travel')).toMatchObject({ progress: 1, earned: [{ code: 'first_trip' }] });
+}, 30_000);
+
+it('recalculates the expert threshold and retains one grade history record when it is reached again', async () => {
+  const owner = await actor();
+  const travel = server.app.get(TravelDatabase);
+  const social = server.app.get(SocialDatabase);
+  const trips = await travel.transaction(async (client) => {
+    const { rows } = await client.query<{ trip_id: string }>(
+      `WITH journeys AS (
+         INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, lifecycle)
+         SELECT $1, $1, 'Тестовое путешествие', 'completed' FROM generate_series(1, 100) RETURNING id
+       ), participants AS (
+         INSERT INTO travel.trip_participants (trip_id, user_id)
+         SELECT id, $1 FROM journeys RETURNING id, trip_id, user_id
+       )
+       INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id)
+       SELECT trip_id, user_id, id, user_id FROM participants RETURNING trip_id`,
+      [owner.id],
+    );
+    return rows;
+  });
+  const overview = async () => json<{ level: { code: string; completed: number }; achievements: { group: string; earned: { code: string }[] }[] }>(
+    await send('GET', '/me/overview', owner), 200,
+  );
+  const history = () => social.transaction(async (client) => {
+    const { rows } = await client.query<{ awarded_at: string }>(
+      'SELECT awarded_at::text FROM social.earned_grades WHERE user_id = $1 AND code = \'on_the_road_4\'',
+      [owner.id],
+    );
+    return rows;
+  });
+  const former = await overview();
+  expect(former.level).toMatchObject({ code: 'expert', completed: 100 });
+  const original = await history();
+  expect(original).toHaveLength(1);
+  await revokeFixture(owner, trips[0]!.trip_id);
+  const corrected = await overview();
+  expect(corrected.level).toMatchObject({ code: 'pro', completed: 99 });
+  expect(corrected.achievements.find(grade => grade.group === 'travel')?.earned.map(grade => grade.code)).not.toContain('on_the_road_4');
+  expect(await history()).toEqual(original);
+  const journey = await createCompleted(owner);
+  expect((await send('PUT', '/trips/' + journey.trip_id + '/completion', owner)).status).toBe(200);
+  const reachedAgain = await overview();
+  expect(reachedAgain.level).toMatchObject({ code: 'expert', completed: 100 });
+  expect(reachedAgain.achievements.find(grade => grade.group === 'travel')?.earned.map(grade => grade.code)).toContain('on_the_road_4');
+  expect(await history()).toEqual(original);
+}, 30_000);
 
 it('AT-23 awards the twentieth mutual friend once and keeps that grade after a friendship ends', async () => {
   const owner = await actor();

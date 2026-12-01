@@ -142,6 +142,20 @@ BEGIN
         RAISE EXCEPTION 'Missing addressed invitation relations';
     END IF;
 
+    IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_completion_revocations', 'SELECT')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_completion_revocations', 'INSERT')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.trip_completion_revocations', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.active_trip_completions', 'SELECT')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.active_trip_completions', 'INSERT,UPDATE,DELETE')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.completion_feed_entries', 'SELECT')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.completion_feed_entries', 'INSERT')
+        OR has_table_privilege('tropio_social_runtime', 'social.completion_feed_entries', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_table_privilege('tropio_social_runtime', 'travel.trip_completion_revocations', 'SELECT')
+        OR has_table_privilege('tropio_travel_runtime', 'social.completion_feed_entries', 'SELECT')
+    THEN
+        RAISE EXCEPTION 'Unexpected completion read-model runtime grants';
+    END IF;
+
     IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'SELECT')
         OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'INSERT')
         OR has_table_privilege('tropio_travel_runtime', 'travel.trip_friend_invitations', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

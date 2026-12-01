@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
+import { AchievementFeedIndex } from '../social/achievement-feed-index.js';
 import { SocialFriendships } from '../social/friendships.js';
 import {
   travelMilestone,
@@ -28,6 +29,22 @@ function latestFirst(a: FeedPosition, b: FeedPosition) {
   return b.published_at.localeCompare(a.published_at) || b.id.localeCompare(a.id);
 }
 
+function completionGroup(candidate: Milestone): 'travel' | 'organizing' | undefined {
+  if ('completed' in candidate) {
+    return 'travel';
+  }
+  if (candidate.progress.group === 'organizing') {
+    return 'organizing';
+  }
+}
+
+function matchesQuery(query: TravelFeedQuery) {
+  const excluded = new Set(query.excludeIds);
+  const owners = query.owners && new Set(query.owners);
+  return (item: Milestone) => (!owners || owners.has(item.participant_id)) && !excluded.has(item.id)
+    && (!query.asOf || item.published_at <= query.asOf) && (!query.after || latestFirst(query.after, item) < 0);
+}
+
 export interface FeedProgressEntry extends FeedPosition {
   kind: 'progress';
   audience: 'world' | 'friends' | 'private';
@@ -45,6 +62,7 @@ export class FeedProgress {
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(SocialFriendships) private readonly friendships: SocialFriendships,
     @Inject(FeedAchievements) private readonly achievements: FeedAchievements,
+    @Inject(AchievementFeedIndex) private readonly index: AchievementFeedIndex,
   ) {}
 
   private async publicSources(ids: string[]) {
@@ -60,8 +78,52 @@ export class FeedProgress {
   }
 
   async positions(ids: string[], asOf: string) {
-    const [travel, achievements] = await Promise.all([this.trips.milestonePositions(ids, asOf), this.achievements.find(ids)]);
-    return [...travel, ...achievements.filter(item => item.published_at <= asOf)];
+    const anchors = await this.indexedMilestones(ids, asOf);
+    const active = await this.filterActiveCompletionSources(anchors.filter(item => item.published_at <= asOf));
+    return active.map(({ id, published_at }) => ({ id, published_at }));
+  }
+
+  private async filterActiveCompletionSources(candidates: Milestone[]) {
+    const sources = candidates.flatMap((candidate) => {
+      const kind = completionGroup(candidate);
+      const { id, participant_id, source_ids } = candidate;
+      return kind
+        ? [{
+            id,
+            participant_id,
+            source_ids,
+            kind,
+          }]
+        : [];
+    });
+    const active = await this.trips.eligibleCompletionSources(sources);
+    return candidates.filter(candidate => !completionGroup(candidate) || active.has(candidate.id));
+  }
+
+  private async anchorCompletions(candidates: CompletionMilestone[]) {
+    const rows = await this.index.completionEntries(candidates.map(candidate => candidate.id), candidates);
+    const byId = new Map(rows.map(row => [row.id, row]));
+    return candidates.flatMap((candidate) => {
+      const anchor = byId.get(candidate.id);
+      return anchor?.participant_id === candidate.participant_id && anchor.completed === candidate.completed ? [anchor] : [];
+    });
+  }
+
+  private async indexedMilestones(ids: string[], asOf?: string) {
+    const [travel, achievements] = await Promise.all([this.index.completionEntries(ids), this.achievements.find(ids)]);
+    const indexed = [...travel, ...achievements];
+    const indexedIds = new Set(indexed.map(anchor => anchor.id));
+    const missingIds = ids.filter(id => !indexedIds.has(id));
+    if (!missingIds.length) {
+      return indexed;
+    }
+    const candidates = await this.trips.milestones(travelMilestoneCounts, {
+      owners: null,
+      asOf,
+      includeIds: missingIds,
+      limit: missingIds.length,
+    });
+    return [...indexed, ...await this.anchorCompletions(candidates)];
   }
 
   private async visible(viewerId: string, scope: Scope, candidates: Milestone[]): Promise<FeedProgressEntry[]> {
@@ -86,7 +148,8 @@ export class FeedProgress {
     });
     const sourceIds = [...new Set(allowed.flatMap(candidate => candidate.source_ids))];
     const publicSources = await this.publicSources(sourceIds);
-    return allowed.flatMap((candidate) => {
+    const active = await this.filterActiveCompletionSources(allowed);
+    return active.flatMap((candidate) => {
       const { id, published_at, participant_id, source_ids } = candidate;
       const publicSourcesOnly = source_ids.every(source => publicSources.has(source));
       if (!publicSourcesOnly && (participant_id !== viewerId || scope === 'world')) {
@@ -107,19 +170,17 @@ export class FeedProgress {
   }
 
   async list(viewerId: string, query: ProgressQuery) {
+    if (query.includeIds) {
+      const anchors = await this.indexedMilestones(query.includeIds, query.asOf);
+      const matched = anchors.filter(matchesQuery(query)).sort(latestFirst);
+      return (await this.visible(viewerId, query.scope, matched)).slice(0, query.limit);
+    }
     const [travel, achievements] = await Promise.all([this.travelEntries(viewerId, query), this.achievementEntries(viewerId, query)]);
     return [...travel, ...achievements].sort(latestFirst).slice(0, query.limit);
   }
 
   private async achievementEntries(viewerId: string, query: ProgressQuery) {
-    const exclude = new Set(query.excludeIds);
-    const owners = query.owners && new Set(query.owners);
-    const matched = (item: AchievementMilestone) => (!owners || owners.has(item.participant_id)) && !exclude.has(item.id)
-      && (!query.asOf || item.published_at <= query.asOf) && (!query.after || latestFirst(query.after, item) < 0);
-    if (query.includeIds) {
-      const entries = (await this.achievements.find(query.includeIds)).filter(matched).sort(latestFirst);
-      return (await this.visible(viewerId, query.scope, entries)).slice(0, query.limit);
-    }
+    const matched = matchesQuery(query);
     const milestones = await this.achievements.list(query.owners, query.scope === 'world' ? null : viewerId);
     const candidates = milestones.filter(matched).sort(latestFirst);
     const results: FeedProgressEntry[] = [];
@@ -136,13 +197,15 @@ export class FeedProgress {
   private async travelEntries(viewerId: string, query: ProgressQuery) {
     const results: FeedProgressEntry[] = [];
     const batch = Math.max(16, query.limit);
+    const matched = matchesQuery(query);
     let { after } = query;
     do {
       const facts = await this.trips.milestones(travelMilestoneCounts, { ...query, after, limit: batch });
-      results.push(...await this.visible(viewerId, query.scope, facts));
+      const anchors = await this.anchorCompletions(facts);
+      results.push(...await this.visible(viewerId, query.scope, anchors.filter(matched)));
       after = facts.length === batch ? facts.at(-1) : undefined;
     } while (after && results.length < query.limit);
-    return results.slice(0, query.limit);
+    return results.sort(latestFirst).slice(0, query.limit);
   }
 
   async canRead(id: string, viewerId: string) {
