@@ -21,6 +21,7 @@
         <li><a href="#schemas">Схемы и примеры</a></li>
         <li><a href="#trip-completion">Личное завершение поездки</a></li>
         <li><a href="#completion-consumer">Снимок завершений и потребитель Social</a></li>
+        <li><a href="#completion-shadow">Теневое сравнение личных счётчиков</a></li>
         <li><a href="#delivery">Доставка и повторы</a></li>
         <li><a href="#failures">Сбои и восстановление</a></li>
         <li><a href="#acceptance">Приёмка AT-19</a></li>
@@ -164,6 +165,18 @@ ORDER BY day DESC, event_type</code></pre>
         <li>При конфликте или невалидном сообщении Social сохраняет партицию, <code>message_offset</code> и код причины без тела сообщения. Потребитель останавливается на этой позиции. Сохранённая запись блокирует повторные запуски потребителя до разбора конфликта. При временном сбое он повторяет обработку с сохранённой позиции.</li>
       </ol>
       <p><code>pnpm db:test:events</code> проверяет загрузку исторических фактов, повторную доставку, отзыв без предшествующего события, запоздавшую версию подтверждения и блокировку после конфликта. Проверки ACL и AT-19 покрывают прежний поток Analytics. Пользовательские критерии зачёта и повторов описаны в AT-21 и AT-24. <a href="../../backend/events/social-completion-worker.mjs">Потребитель и восстановление</a> · <a href="../../backend/events/social-completion-store.mjs">Транзакция Social</a> · <a href="../../backend/test/at19.mjs">Сквозные проверки</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#291-приёмочные-сценарии">Приёмочные сценарии ТЗ</a></p>
+    </section>
+
+    <section aria-labelledby="completion-shadow">
+      <h2 id="completion-shadow">Теневое сравнение личных счётчиков</h2>
+      <p>В SOC-01 BFF сравнивает два личных счётчика Travel и Social в выборке запросов владельца. Сравнение работает для <code>GET /api/v1/me/overview</code> (<code>getAccountOverview</code>) и <code>GET /api/v1/me/visiting/{id}</code> (<code>getVisitingProfile</code>), когда UUID в пути принадлежит зрителю. Обе операции требуют действующую сессию. BFF один раз рассчитывает ответ, уровень и выдачу грейдов по счётчикам Travel. Успех или сбой сравнения не влияет на HTTP-ответ. Чужой профиль и лента продолжают проверять актуальный доступ к данным. <a href="../identity/account.html#overview">Личная сводка и пример ответа</a> · <a href="openapi.yaml">OpenAPI 0.11.0</a> · <a href="../../backend/src/profile/profile.controller.ts">Вызов сравнения в BFF</a></p>
+      <h3>Запуск на локальном стенде</h3>
+      <ol>
+        <li>В файле <code>.env</code> задай <code>TROPIO_SOCIAL_COMPLETION_SHADOW_PERCENT</code> целым числом от 0 до 100 и перезапусти приложение через <code>pnpm dev:all</code> или <code>pnpm start:all</code>. По умолчанию действует 0. При 100 каждый подходящий запрос попадает в выборку. Эта настройка управляет чтением, а <code>TROPIO_SOCIAL_COMPLETION_CONSUMER_ENABLED</code> управляет <a href="#completion-consumer">заполнением проекции</a>. <a href="../../.env.example">Настройки окружения</a></li>
+        <li>Открой свой профиль. После чтения Travel случайно отобранный запрос запускает один <code>SELECT</code> пары счётчиков по ключу пользователя через отдельный пул Social только для чтения. На процесс BFF доступен один слот без очереди. Лимит подключения составляет 50 мс, лимит запроса PostgreSQL — 75 мс, лимит ожидания ответа драйвером — 100 мс. BFF продолжает сборку ответа параллельно сравнению. <a href="../../backend/src/social/completion-progress-projection.ts">Чтение пары и тайм-ауты</a></li>
+        <li>Найди в журнале BFF события <code>completion_progress_shadow</code>. Процесс проверяет накопленные результаты каждые 60 секунд и при штатной остановке и пишет сводку, если за этот период были наблюдения. Поля <code>match</code> и <code>mismatch</code> показывают совпадение и расхождение, <code>missing</code> — отсутствие строки в Social, <code>error</code> и <code>timeout</code> — сбой и истечение лимита, <code>skipped</code> — занятый слот. <code>latency_ms</code> содержит гистограмму длительности начатых сравнений. В журнале только агрегаты. <a href="../../backend/src/profile/completion-progress-shadow.ts">Выборка и журнал</a></li>
+      </ol>
+      <p>Расхождение может быть вызвано записью между чтениями или отставанием проекции. Совпадение чисел само по себе не подтверждает свежесть фактов Social. Проверки в <code>pnpm db:test:publication</code> сверяют изоляцию ответов своего и чужого профилей от диагностического чтения. <a href="../../backend/test/completion-progress-shadow-http.test.ts">Сценарии HTTP</a></p>
     </section>
 
     <section aria-labelledby="delivery">

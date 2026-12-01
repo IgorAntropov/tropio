@@ -61,7 +61,8 @@ async function testService(service) {
   try {
     applyMigrations({ database });
     const extension = service === 'relay' ? 'mjs' : 'ts';
-    const args = ['--filter', '@tropio/backend', 'exec', 'vitest', 'run', `test/${service}-http.test.${extension}`];
+    const vitest = ['--filter', '@tropio/backend', 'exec', 'vitest', 'run'];
+    const args = [...vitest, `test/${service}-http.test.${extension}`];
     if (service === 'travel') {
       args.push('test/equipment-library-http.test.ts');
     }
@@ -69,9 +70,14 @@ async function testService(service) {
       args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');
     }
     const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
-    return await withDatabaseRoles(database, required, true, env => runPnpm(args, service === 'notifications'
-      ? { ...env, TROPIO_NOTIFICATION_DATABASE_URL: env.TROPIO_NOTIFICATION_TEST_DATABASE_URL }
-      : env));
+    return await withDatabaseRoles(database, required, true, async (env) => {
+      const code = await runPnpm(args, service === 'notifications'
+        ? { ...env, TROPIO_NOTIFICATION_DATABASE_URL: env.TROPIO_NOTIFICATION_TEST_DATABASE_URL }
+        : env);
+      return code === 0 && service === 'publication'
+        ? runPnpm([...vitest, 'test/completion-progress-shadow-http.test.ts'], env)
+        : code;
+    });
   }
   finally {
     composeSql(`DROP DATABASE ${database};`);

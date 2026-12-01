@@ -24,6 +24,7 @@ import { ProfileSocial } from '../social/profile-social.js';
 import { ProfileTrips } from '../travel/profile-trips.js';
 
 import { travelActor } from '../travel/travel-command-context.js';
+import { CompletionProgressShadow } from './completion-progress-shadow.js';
 
 @Controller()
 export class ProfileController {
@@ -35,6 +36,7 @@ export class ProfileController {
     @Inject(ProfileSocial) private readonly social: ProfileSocial,
     @Inject(FeedProgress) private readonly milestones: FeedProgress,
     @Inject(IDENTITY_SETTINGS) private readonly identitySettings: IdentitySettings,
+    @Inject(CompletionProgressShadow) private readonly completionShadow: CompletionProgressShadow,
   ) {}
 
   @Get('trips/:id/completion')
@@ -75,6 +77,7 @@ export class ProfileController {
 
   private async ownOverview(userId: string) {
     const [own, joined] = await Promise.all([this.trips.ownFacts(userId), this.catalog.joinedTripCounts(userId)]);
+    this.completionShadow.observe(userId, own.completions);
     const cartography = await this.geo.countMappedTrips(own.routes);
     const summary = await this.social.overview(userId, { ...own.completions, cartography });
     return {
