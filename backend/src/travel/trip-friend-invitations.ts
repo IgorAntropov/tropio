@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
-import { publicationTrip } from './publication-state.js';
+import {
+  checkRevision,
+  publicationTrip,
+} from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
 import type { AdmissionMode } from './travel-input.js';
 import type { TravelEditor } from './travel.service.js';
@@ -28,7 +31,12 @@ type CandidateRow = FriendCandidate & {
   pending: boolean;
   joined: boolean;
 };
-type SendCommand = { recipient_user_id: string; candidate_version: string; key: string };
+type SendCommand = {
+  recipient_user_id: string;
+  candidate_version: string;
+  key: string;
+  expected?: { tripRevisionId: string; previousInvitationId: string | null };
+};
 type SendChecks = {
   confirmPublicRoute(publicationId: string): Promise<boolean>;
   confirmRecipient(recipientId: string): Promise<void>;
@@ -309,6 +317,9 @@ export class TripFriendInvitations {
         return { invitation_id: prior.invitation_id, status: closed ? 'closed' : prior.status };
       }
 
+      if (command.expected) {
+        checkRevision(trip, command.expected.tripRevisionId);
+      }
       if (!open || !trip.publication_id) {
         return unavailableSend(client, tripId, command, 'TRIP_INVITATION_ENROLLMENT_CLOSED');
       }
@@ -325,6 +336,10 @@ export class TripFriendInvitations {
       }
 
       const row = (await candidateRows(client, tripId, [{ recipient_user_id: command.recipient_user_id, friendship_id: friendshipId }]))[0]!;
+      if (command.expected && (row.invitation_id !== command.expected.previousInvitationId
+        || (row.invitation_id !== null && row.invitation_status !== 'sent'))) {
+        throw new BffProblem('TRIP_INVITATION_CANDIDATE_CHANGED');
+      }
       const state = candidateState(tripId, editor.userId, row);
       if (row.invitation_status === 'sent' && state.invitation_id && row.sent_from_version === command.candidate_version) {
         await recordCommand(client, identity, state.invitation_id);

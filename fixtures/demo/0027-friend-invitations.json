@@ -1,0 +1,77 @@
+{
+  "version": 27,
+  "journeys": [
+    {
+      "id": "ffcb137a-db41-4ddd-be57-a9af3aa1ac2e",
+      "ownerId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+      "title": "Из Университетской рощи к Томи",
+      "description": "Пройдём через Университетскую рощу и спустимся к набережной Томи.",
+      "startsInDays": 29,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "request",
+      "lifecycle": "planned",
+      "cover": "places/grove.webp",
+      "stops": [
+        { "name": "Университетская роща", "lon": 84.9464, "lat": 56.4706 },
+        { "name": "Набережная Томи", "lon": 84.9421, "lat": 56.4743 }
+      ]
+    },
+    {
+      "id": "32b99dd2-ce49-4c54-8e38-0d8e855562d4",
+      "ownerId": "f59c2e9e-983c-4769-ac9b-0c55cc7774ad",
+      "title": "Прогулка от Томи до Лагерного сада",
+      "description": "Начнём на набережной и по берегу дойдём до Лагерного сада.",
+      "startsInDays": 31,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 5,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "tomsk-walk.webp",
+      "stops": [
+        { "name": "Набережная Томи", "lon": 84.9421, "lat": 56.4743 },
+        { "name": "Лагерный сад", "lon": 84.9507, "lat": 56.4524 }
+      ]
+    },
+    {
+      "id": "10bc06fa-73bd-4696-9f18-8ac860e14142",
+      "ownerId": "f59c2e9e-983c-4769-ac9b-0c55cc7774ad",
+      "title": "Тихий маршрут к Белому озеру",
+      "description": "Прогулка по Воскресенской горе и вокруг Белого озера.",
+      "startsInDays": 34,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 1,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "places/lake.webp",
+      "confirmed": ["4a52fdb1-f3c0-4216-8471-ef2345f751ce"],
+      "stops": [
+        { "name": "Воскресенская гора", "lon": 84.9523, "lat": 56.4905 },
+        { "name": "Белое озеро", "lon": 84.9623, "lat": 56.4976 }
+      ]
+    }
+  ],
+  "friendInvitations": {
+    "travelers": [
+      { "id": "f59c2e9e-983c-4769-ac9b-0c55cc7774ad", "email": "ilya-vetrov@tropio.test", "displayName": "Илья Ветров" },
+      { "id": "4a52fdb1-f3c0-4216-8471-ef2345f751ce", "email": "sofia-lugova@tropio.test", "displayName": "Софья Луговая" }
+    ],
+    "senderId": "f59c2e9e-983c-4769-ac9b-0c55cc7774ad",
+    "recipientId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+    "periods": [
+      {
+        "requestId": "ebe4d51c-684c-4c13-82fa-72db65ed5487",
+        "friendshipId": "7ce081b8-1387-4325-a4c1-8c967f0a3557",
+        "tripIds": ["32b99dd2-ce49-4c54-8e38-0d8e855562d4"]
+      },
+      {
+        "requestId": "a0756329-679f-422d-ad50-f54ede88a1e2",
+        "friendshipId": "23892b67-32c8-4bed-be8b-925b80b99c94",
+        "tripIds": ["32b99dd2-ce49-4c54-8e38-0d8e855562d4", "10bc06fa-73bd-4696-9f18-8ac860e14142"]
+      }
+    ]
+  }
+}

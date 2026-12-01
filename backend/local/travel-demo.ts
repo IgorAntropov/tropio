@@ -34,6 +34,8 @@ import {
   seedFeedDemo,
 } from './feed-demo.js';
 import type { FeedDemo } from './feed-demo.js';
+import { seedFriendInvitations } from './friend-invitation-demo.js';
+import type { FriendInvitationDemo } from './friend-invitation-demo.js';
 
 type DemoRoutePhoto = ({ point: number } | { track: number }) & { asset: string };
 
@@ -143,7 +145,12 @@ interface FeedVersion extends JourneysVersion {
   feed: FeedDemo;
 }
 
-export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion | FeedVersion;
+export interface FriendInvitationVersion extends JourneysVersion {
+  friendInvitations: FriendInvitationDemo;
+}
+
+export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
+  | FeedVersion | FriendInvitationVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -482,6 +489,7 @@ async function seedJourney(
     if (journey.lifecycle !== 'planned') {
       await recordLifecycle(database, editor, journey.id, key('lifecycle'), revision, journey.lifecycle);
     }
+    return revision;
   }
   catch (error) {
     if (!(error instanceof BffProblem) || !['NOT_FOUND', 'IDEMPOTENCY_KEY_REUSED', 'TRIP_REVISION_CONFLICT', 'ROUTE_REVISION_CONFLICT'].includes(error.code)) {
@@ -524,6 +532,7 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     { databaseUrl: context.travelUrl, publicationWorker: false, tripLifecycleWorker: false },
     { databaseUrl: context.geoUrl, providers: { demManifestPath: '' } },
     context.socialUrl,
+    { worker: false },
   ), { logger: false, abortOnError: false });
   const moderatorId = 'journeys' in version ? version.poiModerator?.id : undefined;
   const moderator = demoPoiModerator(application, moderatorId);
@@ -586,8 +595,16 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     await moderator.grant();
     const seedTrip = await prepareTripSeeder(application, version.version, context.assetsDirectory, moderatorId);
     if ('journeys' in version) {
+      const revisions = new Map<string, string>();
       for (const journey of version.journeys) {
-        await seedJourney(application, seedTrip, journey, context, version.version, owner);
+        const revision = await seedJourney(application, seedTrip, journey, context, version.version, owner);
+        if (revision) {
+          revisions.set(journey.id, revision);
+        }
+      }
+      if ('friendInvitations' in version) {
+        await seedFriendInvitations(application, version.friendInvitations, revisions, owner,
+          (tripId, friendshipId) => commandKey(tripId, version.version, `friend-invitation/${friendshipId}`));
       }
       for (const { tripId, participantId, stars } of version.completions ?? []) {
         const fact = await unlessTripChanged(application.get(ProfileTrips).confirmCompletion(owner(participantId), tripId), ['NOT_FOUND']);

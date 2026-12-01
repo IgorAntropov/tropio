@@ -40,12 +40,16 @@ import applicationNotificationTripVersion from '../../fixtures/demo/0023-persona
 import confirmationNotificationTripVersion from '../../fixtures/demo/0024-personal-journeys.json' with { type: 'json' };
 import declineNotificationTripVersion from '../../fixtures/demo/0025-personal-journeys.json' with { type: 'json' };
 import removalNotificationTripVersion from '../../fixtures/demo/0026-personal-journeys.json' with { type: 'json' };
+import friendInvitationVersion from '../../fixtures/demo/0027-friend-invitations.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
 import { createApplication } from '../src/create-application.js';
 import { ApplicationNotificationIntake } from '../src/notification/application-notification-intake.js';
+import { SocialFriendships } from '../src/social/friendships.js';
+import { SocialDatabase } from '../src/social/profile-social.js';
 import { TravelService } from '../src/travel/travel.service.js';
+import { TripFriendInvitations } from '../src/travel/trip-friend-invitations.js';
 
 interface Trip {
   trip_id: string;
@@ -1389,6 +1393,165 @@ it('adds a participant removal and preserves a later manual rejoin on demo repla
   expect(await joinedIds()).toEqual([...beforeJoined, trip.id].sort());
 }, 120_000);
 
+it('upgrades to addressed invitations with two friendship periods and preserves manual changes on resume', async () => {
+  const { journeys, friendInvitations } = friendInvitationVersion;
+  const [original, renewed] = friendInvitations.periods;
+  const request = journeys.find(trip => trip.ownerId === account.id)!;
+  const open = journeys.find(trip => trip.id === original!.tripIds[0])!;
+  const full = journeys.find(trip => trip.id !== open.id && renewed!.tripIds.includes(trip.id))!;
+  const organizer = friendInvitations.travelers.find(user => user.id === friendInvitations.senderId)!;
+  const oldDraft = '/trips/' + invitationsVersion.journeys[0]!.id + '/draft';
+  const listIds = async (path: string, headers?: typeof auth) => (await read<{ items: Trip[] }>(path, headers)).items.map(item => item.trip_id).sort();
+  const catalogIds = () => listIds('/catalog/trips?limit=100');
+  const personalIds = () => listIds('/me/trips?limit=100', auth);
+  const [beforeCatalog, beforePersonal, unchangedDraft] = await Promise.all([catalogIds(), personalIds(), read(oldDraft, auth)]);
+  const ids = journeys.map(trip => trip.id);
+  for (const id of ids) {
+    expect((await fetch(`${base}/catalog/trips/${id}`)).status).toBe(404);
+  }
+
+  const filename = '0027-friend-invitations.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await catalogIds()).toEqual([...beforeCatalog, ...ids].sort());
+  expect(await personalIds()).toEqual([...beforePersonal, request.id].sort());
+  expect(await read(oldDraft, auth)).toEqual(unchangedDraft);
+  for (const trip of journeys) {
+    expect(await read(`/catalog/trips/${trip.id}`)).toMatchObject({
+      admission_mode: trip.admissionMode,
+      organizer: { id: trip.ownerId },
+      free_capacity: trip.freeCapacity,
+      confirmed_participants: trip.confirmed?.length ?? 0,
+    });
+  }
+  const organizerAuth = await session({ ...organizer, password: account.password });
+  expect(await listIds('/me/trips?collection=created&limit=100', organizerAuth)).toEqual([full.id, open.id].sort());
+
+  const social = app.get(SocialDatabase);
+  const periods = () => social.transaction(async client => (await client.query<{ id: string; ended_at: Date | null }>(
+    `SELECT id, ended_at FROM social.friendships WHERE (first_user_id, second_user_id) =
+      (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid)) ORDER BY confirmed_at, id`,
+    [organizer.id, account.id],
+  )).rows);
+  expect(await periods()).toEqual([
+    { id: original!.friendshipId, ended_at: expect.any(Date) },
+    { id: renewed!.friendshipId, ended_at: null },
+  ]);
+  const travel = app.get(TripFriendInvitations);
+  const facts = (await travel.pendingFacts()).filter(fact => ids.includes(fact.trip_id));
+  expect(facts).toHaveLength(3);
+  expect(facts.map(fact => fact.trip_id).sort()).toEqual([open.id, open.id, full.id].sort());
+
+  type Notice = { id: string; kind: string; trip_id: string; invitation_id: string; read_at: string | null };
+  const notices = async () => (await read<{ items: Notice[] }>('/notifications?include_friend_invitations=true&limit=50', auth))
+    .items.filter(item => ids.includes(item.trip_id));
+  const intake = app.get(ApplicationNotificationIntake);
+  await intake.run();
+  const delivered = await notices();
+  expect(delivered).toHaveLength(2);
+  const openNotice = delivered.find(item => item.trip_id === open.id)!;
+  const fullNotice = delivered.find(item => item.trip_id === full.id)!;
+  expect(delivered).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'trip_friend_invitation', trip_id: open.id, read_at: null }),
+    expect.objectContaining({ kind: 'trip_friend_invitation', trip_id: full.id, read_at: null }),
+  ]));
+  const closed = facts.find(fact => fact.trip_id === open.id && fact.invitation_id !== openNotice.invitation_id)!;
+  const invitationPath = (id: string) => '/trip-friend-invitations/' + id;
+  expect((await fetch(base + invitationPath(closed.invitation_id), { headers: auth })).status).toBe(404);
+  expect(await read(invitationPath(openNotice.invitation_id), auth)).toMatchObject({
+    admission_mode: 'open',
+    available_seats: open.freeCapacity,
+    allowed_actions: ['accept', 'decline'],
+  });
+  expect(await read(invitationPath(fullNotice.invitation_id), auth)).toMatchObject({
+    admission_mode: 'open',
+    available_seats: 0,
+    allowed_actions: ['decline'],
+  });
+
+  const command = (method: 'POST' | 'PATCH', path: string, headers: typeof auth, body: object) => fetch(base + path, {
+    method,
+    headers: {
+      ...headers,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify(body),
+  });
+  const markRead = '/notifications/' + openNotice.id + '/read?' + new URLSearchParams({
+    include_friend_invitations: 'true',
+    expected_invitation_id: openNotice.invitation_id,
+  });
+  expect((await command('PATCH', markRead, auth, {})).status).toBe(204);
+  const recorded = await notices();
+  expect(recorded).toContainEqual({ ...openNotice, read_at: expect.any(String) });
+  const retryFacts = vi.spyOn(travel, 'pendingFacts').mockResolvedValueOnce(facts);
+  try {
+    await intake.run();
+  }
+  finally {
+    retryFacts.mockRestore();
+  }
+  expect(await notices()).toEqual(recorded);
+
+  const requestPath = '/trips/' + request.id;
+  const candidates = await read<{ items: { user: { id: string }; candidate_version: string; status: string }[] }>(
+    requestPath + '/friend-invitation-candidates', auth,
+  );
+  const candidate = candidates.items.find(item => item.user.id === organizer.id)!;
+  expect(candidate.status).toBe('available');
+  const created = await command('POST', requestPath + '/friend-invitations', auth, {
+    recipient_user_id: organizer.id,
+    candidate_version: candidate.candidate_version,
+  });
+  expect(created.status).toBe(200);
+  const { invitation_id } = await created.json() as { invitation_id: string };
+  expect(await read(invitationPath(invitation_id), organizerAuth)).toMatchObject({
+    admission_mode: 'request',
+    allowed_actions: ['apply', 'decline'],
+  });
+  const applied = await command('POST', invitationPath(invitation_id) + '/response', organizerAuth, { action: 'apply' });
+  expect(applied.status).toBe(200);
+  expect(await applied.json()).toMatchObject({ status: 'accepted', result_status: 'pending' });
+  const joined = await command('POST', invitationPath(openNotice.invitation_id) + '/response', auth, { action: 'accept' });
+  expect(joined.status).toBe(200);
+  expect(await joined.json()).toMatchObject({ status: 'accepted', result_status: 'joined' });
+  expect((await command('POST', invitationPath(fullNotice.invitation_id) + '/response', auth, { action: 'accept' })).status).toBe(409);
+  expect(await personalIds()).toEqual([...beforePersonal, request.id, open.id].sort());
+
+  const draft = await read<Trip>(requestPath + '/draft', auth);
+  const title = 'Уточнённая вручную поездка';
+  const edited = await command('PATCH', requestPath, auth, { trip_revision_id: draft.trip_revision_id, title });
+  expect(edited.status).toBe(200);
+  const name = 'Уточнённое имя организатора';
+  expect((await command('PATCH', '/me', organizerAuth, { display_name: name })).status).toBe(200);
+  await app.get(SocialFriendships).endFriendship(account.id, renewed!.friendshipId);
+  const interrupted = new pg.Client({ connectionString: databases.travelUrl });
+  await interrupted.connect();
+  try {
+    await interrupted.query('SET ROLE tropio_travel_runtime');
+    await interrupted.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [friendInvitationVersion.version]);
+  }
+  finally {
+    await interrupted.end();
+  }
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await periods()).toEqual([
+    { id: original!.friendshipId, ended_at: expect.any(Date) },
+    { id: renewed!.friendshipId, ended_at: expect.any(Date) },
+  ]);
+  expect(await read(requestPath + '/draft', auth)).toMatchObject({ title });
+  expect(await read('/users/' + organizer.id)).toMatchObject({ display_name: name });
+  expect(await read(oldDraft, auth)).toEqual(unchangedDraft);
+  expect(await catalogIds()).toEqual([...beforeCatalog, ...ids].sort());
+  expect(await personalIds()).toEqual([...beforePersonal, request.id, open.id].sort());
+  expect((await travel.pendingFacts()).filter(fact => ids.includes(fact.trip_id))).toMatchObject([{ invitation_id }]);
+  await intake.run();
+  expect(await notices()).toEqual([]);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -1398,8 +1561,9 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const content = JSON.stringify({ version: 27, organizer, trips: [trip] });
-  const file = join(fixtureDirectory, '0027-add-trip.json');
+  const version = friendInvitationVersion.version + 1;
+  const content = JSON.stringify({ version, organizer, trips: [trip] });
+  const file = join(fixtureDirectory, '0028-add-trip.json');
   await writeFile(file, content);
   const missingGeo = new URL(databases.geoUrl);
   missingGeo.pathname = '/unavailable_demo_' + randomUUID().replaceAll('-', '');
@@ -1422,7 +1586,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
       { version: 21, applied_at: expect.any(Date) }, { version: 22, applied_at: expect.any(Date) },
       { version: 23, applied_at: expect.any(Date) }, { version: 24, applied_at: expect.any(Date) },
       { version: 25, applied_at: expect.any(Date) }, { version: 26, applied_at: expect.any(Date) },
-      { version: 27, applied_at: null },
+      { version: 27, applied_at: expect.any(Date) }, { version, applied_at: null },
     ]);
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
       .toEqual([{ id: trip.id }]);
@@ -1430,7 +1594,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     await expect(applyLocalDemoData(databases, fixtureDirectory)).rejects.toThrow(/История локальных демонстрационных данных/);
     await writeFile(file, content);
     await expect(applyLocalDemoData(databases, fixtureDirectory)).resolves.toBe(true);
-    expect((await history()).rows[26]).toEqual({ version: 27, applied_at: expect.any(Date) });
+    expect((await history()).rows[version - 1]).toEqual({ version, applied_at: expect.any(Date) });
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
       .toEqual([{ id: trip.id }]);
     expect(await read<{ id: string }>(`/users/${organizer.id}`)).toMatchObject({ id: organizer.id, display_name: organizer.displayName });
@@ -1472,7 +1636,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = 28;
+  const version = 29;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;
@@ -1526,7 +1690,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
       body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, ...(!archive && { title }) }),
     })).status).toBe(200);
   }
-  await writeFile(join(fixtureDirectory, '0028-personal-journeys.json'), JSON.stringify({ version, journeys: [...interrupted, remaining] }));
+  await writeFile(join(fixtureDirectory, '0029-personal-journeys.json'), JSON.stringify({ version, journeys: [...interrupted, remaining] }));
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
   const after = await read<{ items: Entry[] }>(rosterPath, auth);
   expect(after.items).toEqual(items.filter(entry => entry.id !== removed.id && entry.id !== declined.id));

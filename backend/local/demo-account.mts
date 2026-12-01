@@ -11,6 +11,7 @@ interface DemoAccount {
   id: string;
   email: string;
   password?: string;
+  preserveExistingPassword?: boolean;
   displayName: string;
 }
 
@@ -72,7 +73,8 @@ export async function ensureLocalDemoAccount(databaseUrl: string, account: DemoA
     if (account.password === undefined && user.password_hash !== null) {
       throw new Error('Профиль тестового организатора уже используется для входа.');
     }
-    if (account.password !== undefined && (!user.password_hash || !await matchesPassword(account.password, user.password_hash))) {
+    if (account.password !== undefined && (!user.password_hash
+      || (!account.preserveExistingPassword && !await matchesPassword(account.password, user.password_hash)))) {
       await client.query(
         'UPDATE identity.users SET password_hash = $2, updated_at = clock_timestamp() WHERE id = $1',
         [account.id, await hashPassword(account.password)],

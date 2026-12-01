@@ -21,6 +21,7 @@ type MutationGuard = {
   confirmAvailable(userId: string): Promise<void>;
 };
 type SendCommand = MutationGuard & { key: string };
+type DemoFriendship = { requestId: string; friendshipId: string };
 
 async function lockPair(client: PoolClient, userId: string, otherId: string) {
   await client.query(
@@ -85,6 +86,46 @@ async function requestById(client: PoolClient, requestId: string) {
   return request;
 }
 
+async function activeFriendship(client: PoolClient, firstUserId: string, secondUserId: string) {
+  const { rows: [friendship] } = await client.query<{ id: string }>(
+    `SELECT id FROM social.friendships
+     WHERE (first_user_id, second_user_id) = (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))
+       AND ended_at IS NULL`,
+    [firstUserId, secondUserId],
+  );
+  return friendship?.id ?? null;
+}
+
+async function closeFriendship(client: PoolClient, friendshipId: string) {
+  await client.query(
+    `UPDATE social.friendships SET ended_at = greatest(confirmed_at, clock_timestamp())
+     WHERE id = $1 AND ended_at IS NULL`,
+    [friendshipId],
+  );
+}
+
+async function recordRequest(client: PoolClient, senderId: string, recipientId: string, requestId?: string) {
+  await client.query(
+    'INSERT INTO social.friend_requests (id, sender_id, recipient_id) VALUES (COALESCE($3::uuid, gen_random_uuid()), $1, $2)',
+    [senderId, recipientId, requestId],
+  );
+}
+
+async function resolveRequest(client: PoolClient, requestId: string, request: Pick<FriendRequest, 'sender_id' | 'recipient_id'>, action: FriendRequestAction, friendshipId?: string) {
+  if (action === 'accept') {
+    await client.query(
+      `INSERT INTO social.friendships (id, first_user_id, second_user_id)
+       VALUES (COALESCE($3::uuid, gen_random_uuid()), least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))
+       ON CONFLICT (first_user_id, second_user_id) WHERE ended_at IS NULL DO NOTHING`,
+      [request.sender_id, request.recipient_id, friendshipId],
+    );
+  }
+  await client.query(
+    'UPDATE social.friend_requests SET resolved_action = $2, resolved_at = greatest(clock_timestamp(), created_at) WHERE id = $1',
+    [requestId, action],
+  );
+}
+
 function assertCanRespond(request: FriendRequest | undefined, actorId: string, action: FriendRequestAction): asserts request is FriendRequest {
   if (!request || (action === 'revoke' ? request.sender_id : request.recipient_id) !== actorId) {
     throw new BffProblem('NOT_FOUND');
@@ -112,14 +153,39 @@ export class SocialFriendships {
   }
 
   activeFriendshipId(firstUserId: string, secondUserId: string): Promise<string | null> {
+    return this.database.transaction(client => activeFriendship(client, firstUserId, secondUserId));
+  }
+
+  seedFriendshipPeriod(senderId: string, recipientId: string, period: DemoFriendship, previousId?: string) {
+    if (senderId === recipientId) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
     return this.database.transaction(async (client) => {
-      const { rows: [friendship] } = await client.query<{ id: string }>(
-        `SELECT id FROM social.friendships
-         WHERE (first_user_id, second_user_id) = (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))
-           AND ended_at IS NULL`,
-        [firstUserId, secondUserId],
+      await lockPair(client, senderId, recipientId);
+      const request = await requestById(client, period.requestId);
+      const { rows: [record] } = await client.query<{ matches: boolean; active: boolean }>(
+        `SELECT (first_user_id, second_user_id) = (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid)) AS matches,
+           ended_at IS NULL AS active FROM social.friendships WHERE id = $3`,
+        [senderId, recipientId, period.friendshipId],
       );
-      return friendship?.id ?? null;
+      if ((request && (request.sender_id !== senderId || request.recipient_id !== recipientId)) || (record && !record.matches)) {
+        throw new BffProblem('INVALID_REQUEST');
+      }
+      if (request || record) {
+        return record?.active === true && request?.resolved_action === 'accept';
+      }
+      if (previousId) {
+        if (await activeFriendship(client, senderId, recipientId) !== previousId) {
+          return false;
+        }
+        await closeFriendship(client, previousId);
+      }
+      else if (await pairHasHistory(client, senderId, recipientId)) {
+        return false;
+      }
+      await recordRequest(client, senderId, recipientId, period.requestId);
+      await resolveRequest(client, period.requestId, { sender_id: senderId, recipient_id: recipientId }, 'accept', period.friendshipId);
+      return true;
     });
   }
 
@@ -149,11 +215,7 @@ export class SocialFriendships {
       }
 
       await lockPair(client, friendship.first_user_id, friendship.second_user_id);
-      await client.query(
-        `UPDATE social.friendships SET ended_at = greatest(confirmed_at, clock_timestamp())
-         WHERE id = $1 AND ended_at IS NULL`,
-        [friendshipId],
-      );
+      await closeFriendship(client, friendshipId);
     });
   }
 
@@ -266,10 +328,7 @@ export class SocialFriendships {
         return state;
       }
 
-      await client.query(
-        'INSERT INTO social.friend_requests (id, sender_id, recipient_id) VALUES (COALESCE($3::uuid, gen_random_uuid()), $1, $2)',
-        [senderId, recipientId, seedRequestId],
-      );
+      await recordRequest(client, senderId, recipientId, seedRequestId);
       return 'sent';
     });
   }
@@ -292,17 +351,8 @@ export class SocialFriendships {
 
       if (action === 'accept') {
         await guard?.confirmAvailable(request.sender_id);
-        await client.query(
-          `INSERT INTO social.friendships (first_user_id, second_user_id)
-           VALUES (least($1::uuid, $2::uuid), greatest($1::uuid, $2::uuid))
-           ON CONFLICT (first_user_id, second_user_id) WHERE ended_at IS NULL DO NOTHING`,
-          [request.sender_id, request.recipient_id],
-        );
       }
-      await client.query(
-        'UPDATE social.friend_requests SET resolved_action = $2, resolved_at = greatest(clock_timestamp(), created_at) WHERE id = $1',
-        [requestId, action],
-      );
+      await resolveRequest(client, requestId, request, action);
     });
   }
 }

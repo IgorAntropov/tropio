@@ -19,7 +19,10 @@ import {
 } from 'node:url';
 import pg from 'pg';
 import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' };
-import type { DemoVersion } from './travel-demo.js';
+import type {
+  DemoVersion,
+  FriendInvitationVersion,
+} from './travel-demo.js';
 import {
   allowLocalDemoData,
   ensureLocalDemoAccount,
@@ -42,6 +45,10 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('friendInvitations' in data) {
+    return filename.endsWith('-friend-invitations.json') && Array.isArray(data.journeys)
+      && Object.keys(data).every(key => ['version', 'journeys', 'friendInvitations'].includes(key));
+  }
   if ('feed' in data) {
     return filename.endsWith('-feed.json') && Array.isArray(data.journeys)
       && Array.isArray(data.feed?.posts) && Array.isArray(data.feed?.stories);
@@ -74,6 +81,68 @@ function matchesDemoFile(filename: string, data: DemoVersion) {
     && data.organizer.displayName?.trim() && Array.isArray(data.trips);
 }
 
+function canonicalDemoUuid(value: unknown): value is string {
+  return typeof value === 'string' && uuidPattern.test(value) && value === value.toLowerCase();
+}
+
+function registerFriendInvitationDemo(
+  data: FriendInvitationVersion, filename: string, users: Set<string>, requestIds: Set<string>, periodIds: Set<string>, friendPairs: Set<string>,
+) {
+  const invalid = () => new Error(`Некорректные демонстрационные адресные приглашения: ${filename}`);
+  const { travelers, senderId, recipientId, periods } = data.friendInvitations ?? {};
+  if (!Array.isArray(travelers) || travelers.length !== 2 || !canonicalDemoUuid(senderId) || recipientId !== demoAccount.id
+    || !Array.isArray(periods) || periods.length !== 2) {
+    throw invalid();
+  }
+  const newIds = new Set<string>();
+  const emails = new Set<string>();
+  for (const user of travelers) {
+    if (!user || !canonicalDemoUuid(user.id) || users.has(user.id) || newIds.has(user.id) || 'password' in user
+      || typeof user.email !== 'string' || !user.email.includes('@') || !user.email.endsWith('.test')
+      || emails.has(user.email.toLowerCase()) || typeof user.displayName !== 'string' || !user.displayName.trim()) {
+      throw invalid();
+    }
+    newIds.add(user.id);
+    emails.add(user.email.toLowerCase());
+  }
+  const pair = [senderId, recipientId].sort().join('/');
+  if (!newIds.has(senderId) || friendPairs.has(pair)
+    || !data.journeys.every(journey => journey && canonicalDemoUuid(journey.id))
+    || !data.journeys.some(journey => journey.ownerId === recipientId && journey.admissionMode === 'request' && journey.lifecycle === 'planned')) {
+    throw invalid();
+  }
+  const journeys = new Map(data.journeys.map(journey => [journey.id, journey]));
+  for (const [index, period] of periods.entries()) {
+    if (!period || !canonicalDemoUuid(period.requestId) || !canonicalDemoUuid(period.friendshipId)
+      || requestIds.has(period.requestId) || periodIds.has(period.friendshipId)
+      || !Array.isArray(period.tripIds) || period.tripIds.length !== index + 1
+      || new Set(period.tripIds).size !== period.tripIds.length) {
+      throw invalid();
+    }
+    for (const tripId of period.tripIds) {
+      const journey = journeys.get(tripId);
+      if (!journey || journey.ownerId !== senderId || journey.admissionMode !== 'open' || journey.lifecycle !== 'planned'
+        || !Number.isInteger(journey.freeCapacity) || journey.freeCapacity < 1 || journey.confirmed?.includes(recipientId)) {
+        throw invalid();
+      }
+    }
+    requestIds.add(period.requestId);
+    periodIds.add(period.friendshipId);
+  }
+  const openTripId = periods[0]!.tripIds[0]!;
+  const full = journeys.get(periods[1]!.tripIds.find(id => id !== openTripId) ?? '');
+  const open = journeys.get(openTripId)!;
+  if (!periods[1]!.tripIds.includes(openTripId) || (open.confirmed?.length ?? 0) >= open.freeCapacity
+    || !full || full.confirmed?.length !== full.freeCapacity
+    || !full.confirmed.every(id => id !== senderId && newIds.has(id))) {
+    throw invalid();
+  }
+  for (const id of newIds) {
+    users.add(id);
+  }
+  friendPairs.add(pair);
+}
+
 function readDemoVersions(directory: string) {
   const files = readdirSync(directory).filter(file => file.endsWith('.json')).sort();
   if (!files.length) {
@@ -83,6 +152,7 @@ function readDemoVersions(directory: string) {
   const slugs = new Set<string>();
   const users = new Set([demoAccount.id]);
   const requestIds = new Set<string>();
+  const periodIds = new Set<string>();
   const friendPairs = new Set<string>();
   const completed = new Map<string, { ownerId: string; confirmed?: string[] }>();
   return files.map((filename, index) => {
@@ -125,6 +195,9 @@ function readDemoVersions(directory: string) {
         requestIds.add(id);
         friendPairs.add(pair);
       }
+    }
+    if ('friendInvitations' in data) {
+      registerFriendInvitationDemo(data, filename, users, requestIds, periodIds, friendPairs);
     }
     if ('journeys' in data) {
       const moderator = data.poiModerator;
@@ -242,6 +315,11 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
         if ('organizer' in data) {
           const { id, email, displayName } = data.organizer;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
+        }
+        if ('friendInvitations' in data) {
+          for (const profile of data.friendInvitations.travelers) {
+            await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
+          }
         }
         if ('journeys' in data && data.poiModerator) {
           const { id, email, displayName } = data.poiModerator;
