@@ -74,16 +74,17 @@ export class FeedProgress {
   }
 
   async publicTravelCount(authorId: string) {
-    return (await this.publicSources(await this.trips.completionTripIds(authorId))).size;
+    return (await this.publicSources(await this.trips.publishedCompletionTripIds(authorId))).size;
   }
 
   async positions(ids: string[], asOf: string) {
-    const anchors = await this.indexedMilestones(ids, asOf);
-    const active = await this.filterActiveCompletionSources(anchors.filter(item => item.published_at <= asOf));
-    return active.map(({ id, published_at }) => ({ id, published_at }));
+    const anchors = (await this.indexedMilestones(ids, asOf)).filter(item => item.published_at <= asOf);
+    const completionVisibility = await this.completionSourceVisibility(anchors);
+    return anchors.filter(item => !completionGroup(item) || completionVisibility.get(item.id))
+      .map(({ id, published_at }) => ({ id, published_at }));
   }
 
-  private async filterActiveCompletionSources(candidates: Milestone[]) {
+  private completionSourceVisibility(candidates: Milestone[]) {
     const sources = candidates.flatMap((candidate) => {
       const kind = completionGroup(candidate);
       const { id, participant_id, source_ids } = candidate;
@@ -96,8 +97,7 @@ export class FeedProgress {
           }]
         : [];
     });
-    const active = await this.trips.eligibleCompletionSources(sources);
-    return candidates.filter(candidate => !completionGroup(candidate) || active.has(candidate.id));
+    return this.trips.completionSourceVisibility(sources);
   }
 
   private async anchorCompletions(candidates: CompletionMilestone[]) {
@@ -148,10 +148,14 @@ export class FeedProgress {
     });
     const sourceIds = [...new Set(allowed.flatMap(candidate => candidate.source_ids))];
     const publicSources = await this.publicSources(sourceIds);
-    const active = await this.filterActiveCompletionSources(allowed);
-    return active.flatMap((candidate) => {
+    const completionVisibility = await this.completionSourceVisibility(allowed);
+    return allowed.flatMap((candidate) => {
       const { id, published_at, participant_id, source_ids } = candidate;
-      const publicSourcesOnly = source_ids.every(source => publicSources.has(source));
+      const publishedCompletions = completionGroup(candidate) ? completionVisibility.get(id) : true;
+      if (publishedCompletions === undefined) {
+        return [];
+      }
+      const publicSourcesOnly = publishedCompletions && source_ids.every(source => publicSources.has(source));
       if (!publicSourcesOnly && (participant_id !== viewerId || scope === 'world')) {
         return [];
       }

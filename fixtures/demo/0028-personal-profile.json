@@ -1,0 +1,28 @@
+{
+  "version": 28,
+  "journeys": [
+    {
+      "id": "64c2fa78-4f82-47ae-91a6-73492869b2eb",
+      "ownerId": "f59c2e9e-983c-4769-ac9b-0c55cc7774ad",
+      "title": "Лесная тропа над Басандайкой",
+      "description": "Прошли от опушки к высокому берегу Басандайки и вернулись вдоль лесной тропы.",
+      "startsInDays": -14,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 4,
+      "admissionMode": "open",
+      "lifecycle": "completed",
+      "stops": [
+        { "name": "Опушка у тропы", "lon": 84.998, "lat": 56.378 },
+        { "name": "Вид на Басандайку", "lon": 85.014, "lat": 56.371 }
+      ],
+      "confirmed": ["4a52fdb1-f3c0-4216-8471-ef2345f751ce"]
+    }
+  ],
+  "completions": [
+    {
+      "tripId": "64c2fa78-4f82-47ae-91a6-73492869b2eb",
+      "participantId": "4a52fdb1-f3c0-4216-8471-ef2345f751ce"
+    }
+  ]
+}

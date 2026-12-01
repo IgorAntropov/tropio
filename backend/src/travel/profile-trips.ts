@@ -204,10 +204,11 @@ export class ProfileTrips {
     });
   }
 
-  completionTripIds(userId: string) {
+  publishedCompletionTripIds(userId: string) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ trip_id: string }>(
-        'SELECT trip_id FROM travel.active_trip_completions WHERE participant_id = $1', [userId],
+        `SELECT trip_id FROM travel.active_trip_completions
+         WHERE participant_id = $1 AND source_scope = 'published'`, [userId],
       );
       return rows.map(row => row.trip_id);
     });
@@ -237,28 +238,28 @@ export class ProfileTrips {
     });
   }
 
-  eligibleCompletionSources(entries: readonly CompletionSourceEntry[]): Promise<Set<string>> {
+  completionSourceVisibility(entries: readonly CompletionSourceEntry[]): Promise<Map<string, boolean>> {
     if (!entries.length) {
-      return Promise.resolve(new Set());
+      return Promise.resolve(new Map());
     }
     return this.database.transaction(async (client) => {
-      const { rows } = await client.query<{ id: string }>(
-        `SELECT entry.id
+      const { rows } = await client.query<{ id: string; published: boolean }>(
+        `SELECT entry.id, bool_and(source_visibility.published) AS published
          FROM jsonb_to_recordset($1::jsonb) AS entry(id uuid, participant_id uuid, source_ids uuid[], kind text)
-         WHERE cardinality(entry.source_ids) > 0
-           AND NOT EXISTS (
-             SELECT FROM unnest(entry.source_ids) AS source(trip_id)
-             WHERE NOT EXISTS (
-               SELECT FROM travel.active_trip_completions fact
-               WHERE fact.trip_id = source.trip_id
-                 AND ((entry.kind = 'travel' AND fact.participant_id = entry.participant_id)
-                   OR (entry.kind = 'organizing' AND fact.organizer_id = entry.participant_id
-                     AND fact.participant_id <> entry.participant_id))
-             )
-           )`,
+         CROSS JOIN LATERAL (
+           SELECT count(fact.id) > 0 AS active, bool_or(fact.source_scope = 'published') AS published
+           FROM unnest(entry.source_ids) AS source(trip_id)
+           LEFT JOIN travel.active_trip_completions fact ON fact.trip_id = source.trip_id
+             AND ((entry.kind = 'travel' AND fact.participant_id = entry.participant_id)
+               OR (entry.kind = 'organizing' AND fact.organizer_id = entry.participant_id
+                 AND fact.participant_id <> entry.participant_id))
+           GROUP BY source.trip_id
+         ) source_visibility
+         GROUP BY entry.id
+         HAVING bool_and(source_visibility.active)`,
         [JSON.stringify(entries)],
       );
-      return new Set(rows.map(row => row.id));
+      return new Map(rows.map(row => [row.id, row.published]));
     });
   }
 

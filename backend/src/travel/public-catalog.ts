@@ -144,8 +144,10 @@ export class PublicCatalog {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<ProfileCandidate>(
         `SELECT candidate.*, details.created_by_user_id = $1 AS authored,
-           EXISTS (SELECT FROM travel.active_trip_completions WHERE trip_id = candidate."tripId" AND participant_id = $1) AS finished,
-           EXISTS (SELECT FROM travel.active_trip_completions WHERE trip_id = candidate."tripId" AND organizer_id = $1 AND participant_id <> $1) AS guided
+           EXISTS (SELECT FROM travel.active_trip_completions
+             WHERE trip_id = candidate."tripId" AND participant_id = $1 AND source_scope = 'published') AS finished,
+           EXISTS (SELECT FROM travel.active_trip_completions
+             WHERE trip_id = candidate."tripId" AND organizer_id = $1 AND participant_id <> $1 AND source_scope = 'published') AS guided
          FROM (${candidateQuery()} AND t.owner_user_id = $1 AND ($2::uuid IS NULL OR t.id > $2)
            ORDER BY t.id LIMIT $3) candidate
          JOIN travel.trips details ON details.id = candidate."tripId" ORDER BY details.id`,

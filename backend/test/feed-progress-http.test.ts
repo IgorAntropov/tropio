@@ -106,6 +106,20 @@ async function revokeFixture(owner: Actor, tripId: string, participant = owner) 
   expect(rowCount).toBe(1);
 }
 
+async function historicalCompletion(journey: Trip, organizer: Actor, member: Actor) {
+  const { rows: [fact] } = await server.app.get(TravelDatabase).transaction(client => client.query<{
+    id: string;
+    source_scope: string;
+    source_publication_id: string | null;
+  }>(
+    `INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id)
+     SELECT trip_id, user_id, id, $3 FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $2
+     RETURNING id, source_scope, source_publication_id`, [journey.trip_id, member.id, organizer.id],
+  ));
+  expect(fact).toMatchObject({ source_scope: 'unknown', source_publication_id: null });
+  return fact!;
+}
+
 it('keeps the original completion card and discussion identities when an earlier fact is revoked', async () => {
   const owner = await actor();
   const reader = await actor();
@@ -570,4 +584,108 @@ it('projects the first and third real completions and hides their dependent even
   ]);
   expect((await send('PUT', like, friend)).status).toBe(404);
   expect((await send('PUT', like, owner)).status).toBe(200);
+}, 30_000);
+
+it('keeps historical completions and mixed milestones private in every feed and profile path', async () => {
+  const owner = await actor();
+  const friend = await actor();
+  const stranger = await actor();
+  const organizer = await actor();
+  expect((await send('POST', await requestFriendship(owner, friend), friend)).status).toBe(204);
+  const historical = await historicalCompletion(await createCompleted(organizer, [owner]), organizer, owner);
+  const oldCardPath = '/feed/entries/progress/' + historical.id;
+  const comment = await json<{ id: string }>(await send('POST', oldCardPath + '/comments', owner, {
+    text: 'Обсуждение моей первой поездки',
+  }), 201);
+  expect(await json(await send('PUT', oldCardPath + '/like', owner), 200)).toMatchObject({ likes: 1, liked: true });
+  const [firstCard] = await travelProgress(owner, owner, friendsFeed);
+  expect(firstCard?.id).toBe(historical.id);
+
+  const second = await createCompleted(owner);
+  const third = await createCompleted(owner);
+  for (const journey of [second, third]) {
+    expect((await send('PUT', '/trips/' + journey.trip_id + '/completion', owner)).status).toBe(200);
+  }
+  const thirdFact = (await server.app.get(ProfileTrips).completionFactState(owner.id, third.trip_id))!;
+  const thirdCardPath = '/feed/entries/progress/' + thirdFact.completion_id;
+
+  expect(await travelProgress(stranger, owner)).toEqual([]);
+  expect(await travelProgress(friend, owner, friendsFeed)).toEqual([]);
+  expect(await travelProgress(stranger, owner, 'audience=world&author=' + owner.id)).toEqual([]);
+  expect(await json(await send('GET', '/users/' + owner.id + '/overview'), 200)).toMatchObject({ level: { completed: 2 } });
+  const visiting = '/me/visiting/' + owner.id;
+  expect(await json(await send('GET', visiting, friend), 200)).toMatchObject({ overview: { level: { completed: 2 } } });
+  expect(await json(await send('GET', '/me/overview', owner), 200)).toMatchObject({ level: { code: 'seeker', completed: 3 } });
+
+  const ownCards = await travelProgress(owner, owner, friendsFeed);
+  expect(ownCards).toMatchObject([
+    { id: thirdFact.completion_id, audience: 'private', progress: { completed: 3 } },
+    {
+      id: historical.id,
+      audience: 'private',
+      published_at: firstCard!.published_at,
+      progress: { completed: 1 },
+      metrics: { likes: 1, liked: true },
+    },
+  ]);
+  for (const path of [oldCardPath, thirdCardPath]) {
+    for (const other of [friend, stranger]) {
+      expect((await send('GET', path + '/comments', other)).status).toBe(404);
+      expect((await send('PUT', path + '/like', other)).status).toBe(404);
+    }
+  }
+  expect(await json(await send('GET', oldCardPath + '/comments', owner), 200)).toMatchObject({ items: [{ id: comment.id }] });
+  expect((await send('GET', thirdCardPath + '/comments', owner)).status).toBe(200);
+
+  const rankAnchor = (await progress(stranger, owner, 'audience=world&author=' + owner.id))
+    .find(card => card.progress.achievement === 'first_friend');
+  expect(rankAnchor).toBeDefined();
+  const asOf = ownCards[0]!.published_at;
+  const snapshot = await server.app.get(FeedRankSnapshots).freeze(stranger.id, asOf, [rankAnchor!, ...ownCards]);
+  const cursor = feedInput({ audience: 'world' }, stranger.id).encode(rankAnchor!, snapshot, asOf);
+  const page = await json<{ items: { id: string }[]; next_cursor: string | null }>(await send('GET', '/feed?audience=world&cursor=' + cursor, stranger), 200);
+  const hidden = ownCards.map(card => card.id);
+  expect(page.items.some(item => hidden.includes(item.id))).toBe(false);
+  if (page.next_cursor) {
+    expect(hidden).not.toContain(Buffer.from(page.next_cursor, 'base64url').toString().split('|')[1]);
+  }
+
+  await identityPool.query(
+    `INSERT INTO identity.user_preferences (user_id, privacy_settings) VALUES ($1, '{"achievements":"friends"}')
+     ON CONFLICT (user_id) DO UPDATE SET privacy_settings = EXCLUDED.privacy_settings`, [owner.id],
+  );
+  expect(await json(await send('GET', '/users/' + owner.id + '/overview'), 200)).toMatchObject({ level: null });
+  expect(await json(await send('GET', visiting, friend), 200)).toMatchObject({ overview: { level: { completed: 2 } } });
+  expect(await travelProgress(friend, owner, friendsFeed)).toEqual([]);
+}, 30_000);
+
+it('uses a published participant completion for a public guide card but retains the historical personal credit', async () => {
+  const organizer = await actor();
+  const original = await actor();
+  const published = await actor();
+  const viewer = await actor();
+  const journey = await createCompleted(organizer, [original, published]);
+  await historicalCompletion(journey, organizer, original);
+  const query = 'audience=world&author=' + organizer.id;
+  const guideCards = async (target: Actor) => (await progress(target, organizer, query)).filter(item => item.progress.group === 'organizing');
+  expect(await guideCards(viewer)).toEqual([]);
+  const [guide] = await guideCards(organizer);
+  expect(guide).toMatchObject({ audience: 'private', progress: { achievement: 'guide_1', threshold: 1 } });
+
+  expect((await send('PUT', '/trips/' + journey.trip_id + '/completion', published)).status).toBe(200);
+  expect(await guideCards(viewer)).toMatchObject([{ id: guide!.id, audience: 'world' }]);
+  const publicGuide = async () => (await json<{ achievements: { group: string; progress: number }[] }>(
+    await send('GET', '/users/' + organizer.id + '/overview', viewer), 200,
+  )).achievements.find(achievement => achievement.group === 'organizing');
+  expect(await publicGuide()).toMatchObject({ progress: 1 });
+
+  const discussion = '/feed/entries/progress/' + guide!.id + '/comments';
+  const comment = await json<{ id: string }>(await send('POST', discussion, viewer, { text: 'Спасибо за организацию' }), 201);
+  await revokeFixture(organizer, journey.trip_id, published);
+  expect(await guideCards(viewer)).toEqual([]);
+  expect(await guideCards(organizer)).toMatchObject([{ id: guide!.id, audience: 'private' }]);
+  expect(await publicGuide()).toMatchObject({ progress: 0 });
+  expect(await ownGrade(organizer, 'organizing')).toMatchObject({ progress: 1, earned: [{ code: 'guide_1' }] });
+  expect((await send('GET', discussion, viewer)).status).toBe(404);
+  expect(await json(await send('GET', discussion, organizer), 200)).toMatchObject({ items: [{ id: comment.id }] });
 }, 30_000);
