@@ -1460,6 +1460,33 @@ it('proxies conversation searches, history windows and details as private reads'
   expect((await fetch(path + '/messages/search/extra', { method: 'POST', headers, body: '{}' })).status).toBe(404);
 });
 
+it('proxies reaction summaries, people and changes with the chat authorization headers', async () => {
+  const path = `/api/v1/conversations/${routeId}`;
+  const message = `${path}/messages/${dayId}`;
+  const headers = {
+    'cookie': 'tropio_session=chat-active; unrelated=other',
+    'origin': 'https://trulala.test',
+    'x-csrf-token': 'chat-csrf',
+    'content-type': 'application/json',
+  };
+  for (const endpoint of [`${path}/reactions?message_ids=${dayId}`, message + '/reactions?cursor=a&emoji=%F0%9F%91%8D']) {
+    const response = await fetch(endpoint, { headers });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(forwardedRouteView).toBe(endpoint);
+    expect(forwarded.cookie).toBe('tropio_session=chat-active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  const body = JSON.stringify({ emoji: '👍🏽' });
+  const reaction = await fetch(message + '/reaction', { method: 'PUT', headers, body });
+  expect(reaction.status).toBe(200);
+  expect(reaction.headers.get('cache-control')).toBe('private, no-store');
+  expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=chat-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+  expect(forwardedBody).toBe(body);
+  expect((await fetch(message + '/reaction/extra', { method: 'PUT', headers, body })).status).toBe(404);
+});
+
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {
   const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
   const list = `/api/v1/notifications?${kinds}&unread_only=true&limit=20`;

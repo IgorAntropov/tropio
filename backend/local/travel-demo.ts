@@ -154,7 +154,7 @@ export interface FriendInvitationVersion extends JourneysVersion {
 interface DemoConversation {
   tripId: string;
   peerId?: string;
-  messages: { authorId: string; text: string }[];
+  messages: { authorId: string; text: string; replyTo?: number; reactions?: { userId: string; emoji: string }[] }[];
 }
 
 export interface ChatVersion extends JourneysVersion {
@@ -467,8 +467,26 @@ async function seedJourneyChats(
       continue;
     }
     const scope = peerId ? `demo-chat/direct/${peerId}` : 'demo-chat/trip';
-    for (const [index, { authorId, text }] of messages.entries()) {
-      await unlessTripChanged(conversations.send(authorId, chat.id, key(`${scope}/${index}`), text), ['NOT_FOUND', 'CONVERSATION_READ_ONLY']);
+    const savedIds = new Map<number, string>();
+    for (const [index, { authorId, text, replyTo, reactions }] of messages.entries()) {
+      const target = replyTo === undefined ? undefined : savedIds.get(replyTo);
+      if (replyTo !== undefined && !target) {
+        continue;
+      }
+      const saved = await unlessTripChanged(
+        conversations.send(authorId, chat.id, key(`${scope}/${index}`), text, target),
+        ['NOT_FOUND', 'CONVERSATION_READ_ONLY'],
+      );
+      if (!saved) {
+        continue;
+      }
+      savedIds.set(index, saved.id);
+      for (const { userId, emoji } of reactions ?? []) {
+        const state = await unlessTripChanged(conversations.reactions(userId, chat.id, [saved.id]), ['NOT_FOUND']);
+        if (state?.items[0]?.own_emoji === null) {
+          await unlessTripChanged(conversations.setReaction(userId, chat.id, saved.id, emoji), ['NOT_FOUND', 'CONVERSATION_READ_ONLY']);
+        }
+      }
     }
   }
 }

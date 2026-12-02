@@ -18,15 +18,26 @@ import {
 import type { MessageRow } from './conversation-message.js';
 import {
   message,
+  messageAuthorIds,
   messageColumns,
   messageForViewer,
   readPosition,
+  requireConversationMessage,
   utcTimestamp,
 } from './conversation-message.js';
 import {
   conversationMessageWindow,
   searchConversationMessages,
 } from './conversation-message-search.js';
+import {
+  canonicalReactionEmoji,
+  canonicalReactionIds,
+} from './conversation-reaction-input.js';
+import {
+  changeMessageReaction,
+  messageReactions,
+  reactionUsers,
+} from './conversation-reactions.js';
 import type {
   ListSearch,
   MessageSearch,
@@ -118,12 +129,12 @@ async function directConversation(client: PoolClient, actorId: string, peer: str
   return rows[0];
 }
 
-async function committedMessage(client: PoolClient, conversationId: string, senderId: string, command: string, body: string) {
+async function committedMessage(client: PoolClient, conversationId: string, senderId: string, command: string, body: string, replyTo: string | null) {
   const { rows: [previous] } = await client.query<MessageRow>(
-    `SELECT ${messageColumns} FROM messaging.messages WHERE (conversation_id, sender_id, client_message_id) = ($1, $2, $3)`,
+    `SELECT ${messageColumns} FROM messaging.messages m WHERE (conversation_id, sender_id, client_message_id) = ($1, $2, $3)`,
     [conversationId, senderId, command],
   );
-  if (previous && previous.text !== body) {
+  if (previous && (previous.text !== body || previous.reply_to_message_id !== replyTo)) {
     throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
   }
   return previous && message(previous);
@@ -189,9 +200,16 @@ export type ConversationMessageCreated = {
   message: ReturnType<typeof message>;
 };
 
+export type ConversationReactionChanged = {
+  type: 'message.reactions_changed';
+  conversation_id: string;
+  message_id: string;
+};
+
 @Injectable()
 export class Conversations {
   readonly messageCreated = new EventEmitter<{ created: [ConversationMessageCreated] }>();
+  readonly reactionChanged = new EventEmitter<{ changed: [ConversationReactionChanged] }>();
 
   constructor(
     @Inject(MessagingDatabase) private readonly database: MessagingDatabase,
@@ -436,7 +454,7 @@ export class Conversations {
     const position = cursor === undefined ? null : historyPosition(cursor, id);
     const { rows, read_position } = await this.database.transaction(async (client) => {
       const { rows } = await client.query<MessageRow>(
-        `SELECT ${messageColumns} FROM messaging.messages
+        `SELECT ${messageColumns} FROM messaging.messages m
          WHERE conversation_id = $1 AND ($2::bigint IS NULL OR position < $2)
          ORDER BY position DESC LIMIT $3`,
         [id, position, pageSize + 1],
@@ -445,7 +463,7 @@ export class Conversations {
     });
     const page = rows.slice(0, pageSize);
     const last = page.at(-1);
-    const authors = await this.access.identities(page.map(row => row.sender_id));
+    const authors = await this.access.identities(messageAuthorIds(page));
     return {
       items: page.map(row => messageForViewer(message(row), actor)),
       next_cursor: last && rows.length > pageSize ? encodeCursor('history', id, last.position) : null,
@@ -463,7 +481,7 @@ export class Conversations {
       return searchConversationMessages(client, actor, id, input);
     });
     const { page, ...pagination } = result;
-    const authors = await this.access.identities(page.map(row => row.sender_id));
+    const authors = await this.access.identities(messageAuthorIds(page));
     return {
       ...pagination,
       items: page.map(row => messageForViewer(message(row), actor)),
@@ -480,7 +498,7 @@ export class Conversations {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       return conversationMessageWindow(client, actor, id, target, cursor);
     });
-    const authors = await this.access.identities(page.map(row => row.sender_id));
+    const authors = await this.access.identities(messageAuthorIds(page));
     return {
       ...pagination,
       items: page.map(row => messageForViewer(message(row), actor)),
@@ -507,7 +525,7 @@ export class Conversations {
     };
   }
 
-  async send(actorId: string, conversationId: string, clientMessageId: string, text: string) {
+  async send(actorId: string, conversationId: string, clientMessageId: string, text: string, replyToMessageId?: string) {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
     const command = canonicalId(clientMessageId);
@@ -517,7 +535,8 @@ export class Conversations {
       throw new BffProblem('NOT_FOUND');
     }
     const body = messageText(text);
-    const previous = await this.database.transaction(client => committedMessage(client, id, actor, command, body));
+    const replyTo = replyToMessageId === undefined ? null : canonicalId(replyToMessageId);
+    const previous = await this.database.transaction(client => committedMessage(client, id, actor, command, body, replyTo));
     if (previous) {
       return previous;
     }
@@ -526,33 +545,87 @@ export class Conversations {
     const recipients = peer === null ? group!.recipients : [{ recipient_user_id: peer, participant_id: null }];
     return this.database.transaction(async (client) => {
       await client.query('SELECT id FROM messaging.conversations WHERE id = $1 FOR NO KEY UPDATE', [id]);
-      const concurrent = await committedMessage(client, id, actor, command, body);
+      const concurrent = await committedMessage(client, id, actor, command, body, replyTo);
       if (concurrent) {
         return concurrent;
       }
       if (!writeAllowed(canSend)) {
         throw new BffProblem('CONVERSATION_READ_ONLY');
       }
+      if (replyTo) {
+        await requireConversationMessage(client, id, replyTo);
+      }
       const { rows } = await client.query<MessageRow>(
         `WITH advanced AS (
            UPDATE messaging.conversations SET last_message_position = last_message_position + 1
            WHERE id = $1 RETURNING id, last_message_position
          ), saved AS (
-           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
-           SELECT id, last_message_position, $2, $3, $4 FROM advanced RETURNING *
+           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, reply_to_message_id)
+           SELECT id, last_message_position, $2, $3, $4, $6 FROM advanced RETURNING *
          ), facts AS (
            INSERT INTO messaging.chat_notification_facts (conversation_id, message_id, recipient_user_id, participant_id, occurred_at)
            SELECT saved.conversation_id, saved.id, recipient.recipient_user_id, recipient.participant_id, saved.created_at
            FROM saved CROSS JOIN jsonb_to_recordset($5::jsonb) AS recipient(recipient_user_id uuid, participant_id uuid)
          )
-         SELECT ${messageColumns} FROM saved`,
-        [id, actor, command, body, JSON.stringify(recipients)],
+         SELECT ${messageColumns} FROM saved m`,
+        [id, actor, command, body, JSON.stringify(recipients), replyTo],
       );
       const saved = message(rows[0]!);
       this.database.afterCommit(client, () => {
         this.messageCreated.emit('created', { type: 'message.created', conversation_id: id, message: saved });
       });
       return saved;
+    });
+  }
+
+  async reactions(actorId: string, conversationId: string, messageIds: string[]) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const ids = canonicalReactionIds(messageIds);
+    await this.readable(actor, id);
+    return { items: await this.database.transaction(client => messageReactions(client, id, ids, actor)) };
+  }
+
+  async reactionPeople(actorId: string, conversationId: string, messageId: string, cursor?: string, emoji?: string) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const target = canonicalId(messageId);
+    const filter = emoji === undefined ? null : canonicalReactionEmoji(emoji);
+    await this.readable(actor, id);
+    const scope = scopeFor('message-reaction-users', id, target, filter);
+    const after = cursor === undefined ? null : canonicalId(cursorParts(cursor, scope, actor, 1)[0]!);
+    const rows = await this.database.transaction(client => reactionUsers(client, id, target, after, filter, pageSize + 1));
+    const page = rows.slice(0, pageSize);
+    const people = await this.access.identities(page.map(row => row.user_id));
+    return {
+      items: page.map((row) => {
+        const identity = people.get(row.user_id);
+        return { ...row, ...(identity && { identity }) };
+      }),
+      next_cursor: rows.length > pageSize ? encodeCursor(scope, actor, page.at(-1)!.user_id) : null,
+    };
+  }
+
+  async setReaction(actorId: string, conversationId: string, messageId: string, emoji: string | null) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const target = canonicalId(messageId);
+    const value = canonicalReactionEmoji(emoji);
+    const { chat, groupWrite } = await this.readable(actor, id);
+    const canSend = chat.kind === 'trip' ? groupWrite : await this.directWrite(actor, peerId(chat, actor));
+    return this.database.transaction(async (client) => {
+      await requireConversationMessage(client, id, target);
+      if (!writeAllowed(canSend)) {
+        throw new BffProblem('CONVERSATION_READ_ONLY');
+      }
+      const changed = await changeMessageReaction(client, id, target, actor, value);
+      if (changed) {
+        this.database.afterCommit(client, () => {
+          this.reactionChanged.emit('changed', { type: 'message.reactions_changed', conversation_id: id, message_id: target });
+        });
+      }
+      const [state] = await messageReactions(client, id, [target], actor);
+      return state!;
     });
   }
 

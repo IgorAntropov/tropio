@@ -7,6 +7,8 @@ import {
   watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
+import type { ConversationQuote as Quote } from '../model/conversation-interactions';
+import ConversationQuote from './ConversationQuote.vue';
 
 const props = defineProps<{
   text: string;
@@ -14,8 +16,10 @@ const props = defineProps<{
   createdAt: string;
   state: 'pending' | 'failed';
   canRetry: boolean;
+  quote?: Quote;
+  quoteAuthor: string;
 }>();
-const emit = defineEmits<{ retry: [] }>();
+const emit = defineEmits<{ retry: []; jump: [id: string] }>();
 const { t } = useI18n();
 const menuId = useId();
 const menu = ref<HTMLElement>();
@@ -150,6 +154,13 @@ onBeforeUnmount(() => {
     @pointerup="cancelHold"
   >
     <div class="chat-bubble">
+      <ConversationQuote
+        v-if="quote"
+        :author="quoteAuthor"
+        interactive
+        :quote="quote"
+        @jump="emit('jump', $event)"
+      />
       <p>{{ text }}</p>
       <div class="chat-message-meta">
         <time :datetime="createdAt">{{ time }}</time>

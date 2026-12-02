@@ -57,6 +57,7 @@ const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
 const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
+const messageInteractionsMigration = '0004_message_interactions.sql';
 const chatNotificationsMigration = '0009_chat_notifications.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
@@ -313,12 +314,59 @@ $fixture$;
 `);
 }
 
+function checkMessageInteractions(sql) {
+  sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+DO $fixture$
+DECLARE
+    group_id uuid := (SELECT id FROM messaging.conversations WHERE kind = 'trip');
+    direct_id uuid := (SELECT id FROM messaging.conversations WHERE kind = 'direct');
+    source_id uuid := (SELECT id FROM messaging.messages WHERE conversation_id = group_id AND position = 1);
+    actor_id uuid := gen_random_uuid();
+    next_position bigint := (SELECT last_message_position + 1 FROM messaging.conversations WHERE id = group_id);
+BEGIN
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, reply_to_message_id)
+        VALUES (direct_id, 1, actor_id, gen_random_uuid(), 'Foreign reply', source_id);
+        RAISE EXCEPTION 'A reply accepted an original message from another conversation';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.message_reactions (conversation_id, message_id, user_id, emoji)
+        VALUES (direct_id, source_id, actor_id, '👍');
+        RAISE EXCEPTION 'A reaction accepted a message from another conversation';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    UPDATE messaging.conversations SET last_message_position = next_position WHERE id = group_id;
+    INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, reply_to_message_id)
+    VALUES (group_id, next_position, actor_id, gen_random_uuid(), 'Valid reply', source_id);
+    INSERT INTO messaging.message_reactions (conversation_id, message_id, user_id, emoji)
+    VALUES (group_id, source_id, actor_id, '👍');
+    BEGIN
+        INSERT INTO messaging.message_reactions (conversation_id, message_id, user_id, emoji)
+        VALUES (group_id, source_id, actor_id, '🥾');
+        RAISE EXCEPTION 'A traveler could put two reactions on a message';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    UPDATE messaging.message_reactions SET emoji = '🥾' WHERE message_id = source_id AND user_id = actor_id;
+    IF NOT EXISTS (SELECT FROM messaging.message_reactions WHERE message_id = source_id AND user_id = actor_id AND emoji = '🥾')
+       OR has_column_privilege('messaging.message_reactions', 'message_id', 'UPDATE')
+       OR has_column_privilege('messaging.messages', 'reply_to_message_id', 'UPDATE') THEN
+        RAISE EXCEPTION 'Unexpected runtime rights for replies or reactions';
+    END IF;
+    DELETE FROM messaging.message_reactions WHERE message_id = source_id AND user_id = actor_id;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
   checkFriendInvitationNotifications(sql);
   checkChatRosterSnapshots(sql);
   checkMessaging(sql);
+  checkMessageInteractions(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -334,7 +382,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration].includes(basename(entry)),
+      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration, messageInteractionsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior, owners });
     sql(`
@@ -360,6 +408,11 @@ SELECT id, 2, gen_random_uuid(), gen_random_uuid(), 'Latest message by position'
 FROM advanced;
 `);
     checkHistory(sql, countMigrations(prior, migrationOwners));
+    for (const migration of [messagingActivityMigration, chatNotificationFactsMigration]) {
+      cpSync(join(migrationDirectory, 'messaging', migration), join(prior, 'messaging', migration));
+    }
+    applyMigrations({ database, directory: prior });
+    checkHistory(sql, countMigrations(prior, migrationOwners));
     applyMigrations({ database });
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
@@ -370,7 +423,9 @@ BEGIN
        OR NOT EXISTS (SELECT FROM social.friendships WHERE ended_at IS NULL)
        OR (SELECT count(*) FROM messaging.messages) <> 2
        OR (SELECT count(*) FROM messaging.read_positions) <> 1
-       OR EXISTS (SELECT FROM messaging.chat_notification_facts) THEN
+       OR EXISTS (SELECT FROM messaging.chat_notification_facts)
+       OR EXISTS (SELECT FROM messaging.messages WHERE reply_to_message_id IS NOT NULL)
+       OR EXISTS (SELECT FROM messaging.message_reactions) THEN
         RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
     END IF;
     IF NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'direct' AND last_message_at IS NULL)
@@ -382,6 +437,7 @@ BEGIN
 END;
 $fixture$;
 `);
+    checkMessageInteractions(sql);
     log('Обновление Messaging сохраняет данные Travel, Social, переписку и отметки и восстанавливает время активности.');
   }
   finally {

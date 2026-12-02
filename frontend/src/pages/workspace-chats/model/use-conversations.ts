@@ -21,6 +21,7 @@ import {
   canRetryRead,
   readFailureStatus,
 } from '../../../shared/api/read-failure';
+import type { ConversationQuote } from './conversation-interactions';
 
 type Inputs = {
   conversationId: Ref<string | null>;
@@ -29,9 +30,9 @@ type Inputs = {
   listQuery?: Ref<string>;
   listUnreadOnly?: Ref<boolean>;
 };
-type Outgoing = {
+type Draft = { text: string; reply?: ConversationQuote };
+export type Outgoing = Draft & {
   clientId: string;
-  text: string;
   createdAt: string;
   state: 'pending' | 'failed';
 };
@@ -73,7 +74,15 @@ function isMessage(value: unknown): value is ConversationMessage {
     && 'text' in value && typeof value.text === 'string'
     && 'created_at' in value && typeof value.created_at === 'string' && Number.isFinite(Date.parse(value.created_at))
     && 'position' in value && typeof value.position === 'string' && /^[1-9]\d{0,18}$/.test(value.position)
-    && (!('client_message_id' in value) || typeof value.client_message_id === 'string');
+    && (!('client_message_id' in value) || typeof value.client_message_id === 'string')
+    && (!('reply_to' in value) || isQuote(value.reply_to));
+}
+
+function isQuote(value: unknown): value is ConversationQuote {
+  return typeof value === 'object' && value !== null
+    && 'message_id' in value && typeof value.message_id === 'string'
+    && 'sender_id' in value && typeof value.sender_id === 'string'
+    && 'text' in value && typeof value.text === 'string';
 }
 
 function signalFor(controller: AbortController) {
@@ -102,18 +111,27 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   const searchQuery = computed(() => listQuery.value.trim());
   const searchUnread = computed(() => Boolean(searchQuery.value) && listUnreadOnly.value);
   const selectedId = computed(() => conversationId.value?.toLowerCase() ?? null);
-  const drafts = shallowRef(new Map<string, string>());
+  const drafts = shallowRef(new Map<string, Draft>());
   const attempts = shallowRef(new Map<string, Outgoing[]>());
+  const reactionEvent = shallowRef<{ conversationId: string; messageId?: string }>();
+  const activeDraft = computed(() => available.value && historyState.value !== 'revoked' && selectedId.value
+    ? drafts.value.get(selectedId.value)
+    : undefined);
+
+  function updateDraft(change: Partial<Draft>) {
+    const id = selectedId.value;
+    if (available.value && id && historyState.value !== 'revoked') {
+      drafts.value = new Map(drafts.value).set(id, { text: '', ...activeDraft.value, ...change });
+    }
+  }
+
   const draft = computed({
-    get: () => available.value && historyState.value !== 'revoked' && selectedId.value
-      ? drafts.value.get(selectedId.value) ?? ''
-      : '',
-    set: (text: string) => {
-      const id = selectedId.value;
-      if (available.value && id && historyState.value !== 'revoked') {
-        drafts.value = new Map(drafts.value).set(id, text);
-      }
-    },
+    get: () => activeDraft.value?.text ?? '',
+    set: (text: string) => updateDraft({ text }),
+  });
+  const replyDraft = computed({
+    get: () => activeDraft.value?.reply,
+    set: (reply: ConversationQuote | undefined) => updateDraft({ reply }),
   });
   const outgoing = computed(() => attempts.value.get(selectedId.value ?? '') ?? []);
   const permissions = shallowReactive(new Map<string, boolean | null>());
@@ -557,6 +575,16 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     updateSummary(id, row => ({ ...row, can_send: canWrite }));
   }
 
+  function refreshMissingAuthors(item: ConversationMessage) {
+    const missing = (id: string) => id !== viewerId.value && !authors.value[id];
+    if (missing(item.sender_id) || (item.reply_to && missing(item.reply_to.sender_id))) {
+      clearTimeout(authorTimer);
+      authorTimer = setTimeout(() => {
+        void loadHistory('catch-up');
+      }, readDelay);
+    }
+  }
+
   function onMessage(data: unknown) {
     if (typeof data !== 'string') {
       return;
@@ -581,6 +609,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       const firstAccess = awaitingAccess.delete(id);
       accessChanged(id, event.can_read, event.can_send);
       if (firstAccess && event.can_read && active?.id === id) {
+        reactionEvent.value = { conversationId: id };
         void loadHistory('catch-up');
       }
       if (refreshAfterAccess && awaitingAccess.size === 0) {
@@ -597,13 +626,12 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       }
       if (active?.id === id && !active.abort.signal.aborted) {
         mergeMessages(id, [item]);
-        if (!authors.value[item.sender_id]) {
-          clearTimeout(authorTimer);
-          authorTimer = setTimeout(() => {
-            void loadHistory('catch-up');
-          }, readDelay);
-        }
+        refreshMissingAuthors(item);
       }
+    }
+    if (event.type === 'message.reactions_changed' && active?.id === id && permissions.has(id) && !denied.has(id)
+      && 'message_id' in event && typeof event.message_id === 'string') {
+      reactionEvent.value = { conversationId: id, messageId: event.message_id };
     }
   }
 
@@ -681,17 +709,25 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     setAttempts(scope.id, [...items.filter(other => other.clientId !== item.clientId), { ...item, state: 'pending' }]);
     const signal = signalFor(scope.abort);
     try {
-      const result = await conversationsApi.send(scope.id, { client_message_id: item.clientId, text: item.text }, token, signal);
+      const result = await conversationsApi.send(scope.id, {
+        client_message_id: item.clientId,
+        text: item.text,
+        ...(item.reply && { reply_to_message_id: item.reply.message_id }),
+      }, token, signal);
       signal.throwIfAborted();
       setAttempts(scope.id, (attempts.value.get(scope.id) ?? []).filter(other => other.clientId !== item.clientId));
       recordLive(scope.id, result);
       mergeMessages(scope.id, [result]);
+      refreshMissingAuthors(result);
     }
     catch (error) {
       if (scope.abort.signal.aborted) {
         return;
       }
-      if (reportRestrictedRead(scope.id, error)) {
+      const denied = item.reply
+        ? await reportMessageFailure(scope.id, error, signalFor(scope.abort))
+        : reportRestrictedRead(scope.id, error);
+      if (denied || scope !== active || scope.abort.signal.aborted) {
         return;
       }
       setAttempts(scope.id, (attempts.value.get(scope.id) ?? []).map(other =>
@@ -708,10 +744,12 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       return;
     }
     const clientId = crypto.randomUUID();
-    draft.value = '';
+    const reply = replyDraft.value;
+    updateDraft({ text: '', reply: undefined });
     await send({
       clientId,
       text,
+      reply,
       createdAt: new Date().toISOString(),
       state: 'pending',
     });
@@ -854,6 +892,25 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     return status === 401 || status === 404;
   }
 
+  async function reportMessageFailure(id: string, error: unknown, signal: AbortSignal) {
+    const scope = active;
+    if (scope?.id !== id || scope.abort.signal.aborted || signal.aborted) {
+      return true;
+    }
+    if (readFailureStatus(error) !== 404) {
+      return reportRestrictedRead(id, error);
+    }
+    try {
+      await conversationsApi.get(id, signal);
+    }
+    catch (lookupError) {
+      if (scope === active && !scope.abort.signal.aborted && !signal.aborted) {
+        return reportRestrictedRead(id, lookupError);
+      }
+    }
+    return scope !== active || scope.abort.signal.aborted;
+  }
+
   function resetSession() {
     clearSession();
     sessionAllowed.value = true;
@@ -947,7 +1004,9 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     historyMoreError,
     historySyncError,
     draft,
+    replyDraft,
     outgoing,
+    reactionEvent,
     canSend,
     connection,
     reloadList,
@@ -960,6 +1019,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     markContextVisible,
     advanceReadPosition,
     reportRestrictedRead,
+    reportMessageFailure,
     reconnect,
   };
 }

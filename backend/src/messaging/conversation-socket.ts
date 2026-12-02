@@ -27,7 +27,10 @@ import { SocialFriendships } from '../social/friendships.js';
 import { TripChatAccess } from '../travel/trip-chat-access.js';
 import { fields } from '../travel/travel-input.js';
 import { Conversations } from './conversations.js';
-import type { ConversationMessageCreated } from './conversations.js';
+import type {
+  ConversationMessageCreated,
+  ConversationReactionChanged,
+} from './conversations.js';
 import { messageForViewer } from './conversations.js';
 
 const endpoint = '/api/v1/conversations/socket';
@@ -113,6 +116,7 @@ export class ConversationSocket implements OnModuleDestroy {
     this.travel.chatAccessChanged.on('changed', this.travelChanged);
     this.social.chatAccessChanged.on('changed', this.friendsChanged);
     this.conversations.messageCreated.on('created', this.publish);
+    this.conversations.reactionChanged.on('changed', this.publish);
     this.timer = setInterval(() => this.maintainConnections(), maintenanceInterval);
     this.timer.unref();
   }
@@ -245,7 +249,7 @@ export class ConversationSocket implements OnModuleDestroy {
     return Boolean(rights) && !peer.closed;
   }
 
-  private readonly publish = (event: ConversationMessageCreated) => {
+  private readonly publish = (event: ConversationMessageCreated | ConversationReactionChanged) => {
     for (const peer of this.peers) {
       const id = event.conversation_id;
       const subscription = peer.subscriptions.get(id);
@@ -256,7 +260,7 @@ export class ConversationSocket implements OnModuleDestroy {
           }
           await this.requireActiveSession(peer);
           if (await this.checkAccess(peer, id)) {
-            this.send(peer, { ...event, message: messageForViewer(event.message, peer.session.actor) });
+            this.send(peer, event.type === 'message.created' ? { ...event, message: messageForViewer(event.message, peer.session.actor) } : event);
           }
         });
       }
@@ -333,7 +337,8 @@ export class ConversationSocket implements OnModuleDestroy {
     });
   }
 
-  private send(peer: Peer, event: AccessChanged | (Omit<ConversationMessageCreated, 'message'> & { message: ReturnType<typeof messageForViewer> })) {
+  private send(peer: Peer, event: AccessChanged | ConversationReactionChanged
+    | (Omit<ConversationMessageCreated, 'message'> & { message: ReturnType<typeof messageForViewer> })) {
     if (peer.closed || peer.socket.readyState !== WebSocket.OPEN) {
       return;
     }
@@ -376,6 +381,7 @@ export class ConversationSocket implements OnModuleDestroy {
     this.travel.chatAccessChanged.off('changed', this.travelChanged);
     this.social.chatAccessChanged.off('changed', this.friendsChanged);
     this.conversations.messageCreated.off('created', this.publish);
+    this.conversations.reactionChanged.off('changed', this.publish);
     for (const client of this.server?.clients ?? []) {
       client.terminate();
     }

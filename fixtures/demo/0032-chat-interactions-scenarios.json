@@ -1,0 +1,58 @@
+{
+  "version": 32,
+  "journeys": [
+    {
+      "id": "632668db-63c5-4673-b1b8-8bb012497b9f",
+      "ownerId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+      "title": "У Белого озера",
+      "description": "Спокойная прогулка вокруг озера с остановкой у набережной.",
+      "startsInDays": 19,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 8,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "tomsk-walk.webp",
+      "stops": [
+        {"name": "Площадка у Белого озера", "lon": 84.96812, "lat": 56.50291},
+        {"name": "Северный берег озера", "lon": 84.96803, "lat": 56.50383}
+      ],
+      "confirmed": [
+        "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+        "408ebed2-9c44-557a-a019-e227cb9f0d47"
+      ]
+    }
+  ],
+  "chats": {
+    "travelers": [
+      {
+        "id": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+        "email": "svetlana.chats@travelers.trulala.test",
+        "displayName": "Светлана Рябинина"
+      }
+    ],
+    "conversations": [
+      {
+        "tripId": "632668db-63c5-4673-b1b8-8bb012497b9f",
+        "messages": [
+          {
+            "authorId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+            "text": "Встречаемся в субботу в 11:00 у площадки со стороны улицы Пушкина.",
+            "reactions": [
+              {"userId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "emoji": "👍"},
+              {"userId": "408ebed2-9c44-557a-a019-e227cb9f0d47", "emoji": "👍"}
+            ]
+          },
+          {"authorId": "408ebed2-9c44-557a-a019-e227cb9f0d47", "text": "У северного берега хорошее место для общей фотографии."},
+          {"authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "replyTo": 0, "text": "Буду к одиннадцати. Возьму термос ☕"},
+          {
+            "authorId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+            "replyTo": 1,
+            "text": "Тогда оставим на фотографию десять минут.",
+            "reactions": [{"userId": "408ebed2-9c44-557a-a019-e227cb9f0d47", "emoji": "❤️"}]
+          }
+        ]
+      }
+    ]
+  }
+}

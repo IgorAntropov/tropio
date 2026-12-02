@@ -45,6 +45,7 @@ import completionVisibilityVersion from '../../fixtures/demo/0028-personal-profi
 import populatedProfileVersion from '../../fixtures/demo/0029-personal-profile.json' with { type: 'json' };
 import chatScenariosVersion from '../../fixtures/demo/0030-chat-scenarios.json' with { type: 'json' };
 import chatSearchScenariosVersion from '../../fixtures/demo/0031-chat-search-scenarios.json' with { type: 'json' };
+import chatInteractionsVersion from '../../fixtures/demo/0032-chat-interactions-scenarios.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -337,7 +338,7 @@ it('creates the demo profiles before seeding all personal trip states and an edi
   const expected = journeysVersion.journeys;
   const catalog = await read<{ items: Card[] }>('/catalog/trips?limit=100');
   expect(catalog.items.map(item => item.trip_id).sort()).toEqual([
-    ...originalCatalog.items.map(item => item.trip_id), ...expected.map(item => item.id),
+    ...originalCatalog.items.map(item => item.trip_id), ...expected.filter(item => item.lifecycle === 'planned').map(item => item.id),
   ].sort());
   for (const trip of expected) {
     expect(all.find(item => item.trip_id === trip.id)).toMatchObject({
@@ -450,7 +451,8 @@ it('adds confirmed profile facts and two organizer ratings without duplicating t
   await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
   const journey = profileVersion.journeys[0]!;
-  expect(await list(catalog)).toEqual([...catalogBefore, journey.id].sort());
+  expect(await list(catalog)).toEqual(catalogBefore);
+  expect(await read('/catalog/trips/' + journey.id)).toMatchObject({ lifecycle: 'completed' });
   expect(await list(personal)).toEqual([...personalBefore, journey.id].sort());
 
   const overview = await read('/me/overview', auth);
@@ -897,7 +899,8 @@ it('adds feed posts, an original completed journey gallery and grouped stories w
   await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
   const catalog = (await read<{ items: Card[] }>(catalogPath)).items.map(item => item.trip_id);
-  expect(catalog.sort()).toEqual([...beforeCatalog, journey.id].sort());
+  expect(catalog.sort()).toEqual(beforeCatalog.sort());
+  expect(await read('/catalog/trips/' + journey.id)).toMatchObject({ lifecycle: 'completed' });
   expect(await read(personalPath, auth)).toEqual(beforePersonal);
 
   type Photo = { id: string; url: string };
@@ -1584,8 +1587,9 @@ it('adds a public completion example without changing existing demo trips or rec
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
 
   const id = journey!.id;
-  const expectedLists = [[...before[0]!, id].sort(), before[1], [...before[2]!, id].sort(), [...before[3]!, id].sort()];
+  const expectedLists = [before[0], before[1], [...before[2]!, id].sort(), [...before[3]!, id].sort()];
   expect(await Promise.all([catalog(), personal(), created(), joined()])).toEqual(expectedLists);
+  expect(await read('/catalog/trips/' + id)).toMatchObject({ lifecycle: 'completed' });
   type Progress = { id: string; published_at: string; audience: string; progress?: { achievement: string } };
   const cards = async (author: string, achievement: string) => (await read<{ items: Progress[] }>(
     `/feed?audience=world&limit=50&author=${author}`, auth,
@@ -1641,8 +1645,8 @@ it('adds a public bio and a full album without changing the viewer’s personal 
   const filename = '0029-personal-profile.json';
   await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
-  const expectedCatalog = [...beforeCatalog, ...populatedProfileVersion.journeys.map(trip => trip.id)].sort();
-  expect(await catalog()).toEqual(expectedCatalog);
+  expect(await catalog()).toEqual(beforeCatalog);
+  expect(await read('/catalog/trips/' + populatedProfileVersion.journeys[0]!.id)).toMatchObject({ lifecycle: 'completed' });
   expect(await personal()).toEqual(beforePersonal);
   expect(await publicProfile()).toMatchObject({
     profile: { id: userId, bio },
@@ -1669,7 +1673,7 @@ it('adds a public bio and a full album without changing the viewer’s personal 
     await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [populatedProfileVersion.version]);
     expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
     expect(await publicProfile()).toMatchObject({ profile: { bio: changedBio }, overview: { level: { completed: 50 } } });
-    expect(await catalog()).toEqual(expectedCatalog);
+    expect(await catalog()).toEqual(beforeCatalog);
 
     await identity.query('UPDATE identity.users SET bio = $2, updated_at = clock_timestamp() WHERE id = $1', [userId, bio]);
     await identity.query(`UPDATE identity.user_preferences SET privacy_settings = privacy_settings - 'bio' WHERE user_id = $1`, [userId]);
@@ -1851,6 +1855,45 @@ it('adds a searchable message beyond the first history page and preserves histor
   expect(await list()).toHaveLength(previous.length + 1);
 }, 120_000);
 
+it('adds quotes and reactions without resetting newer choices or adding duplicate messages', async () => {
+  const [trip] = chatInteractionsVersion.journeys;
+  const filename = '0032-chat-interactions-scenarios.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const { items: chats } = await read<{ items: { id: string; trip_id: string | null }[] }>('/conversations', auth);
+  const chat = chats.find(item => item.trip_id === trip!.id)!;
+  const path = '/conversations/' + chat.id;
+  type DemoMessage = { id: string; sender_id: string; text: string; reply_to?: { message_id: string; sender_id: string; text: string } };
+  const history = () => read<{ items: DemoMessage[] }>(path + '/messages', auth);
+  const before = await history();
+  const first = before.items.at(-1)!;
+  expect(before.items).toHaveLength(4);
+  expect(before.items[1]?.reply_to).toEqual({ message_id: first.id, sender_id: first.sender_id, text: first.text });
+  const reactions = () => read(path + '/reactions?message_ids=' + first.id, auth);
+  expect(await reactions()).toEqual({ items: [{ message_id: first.id, own_emoji: '👍', items: [{ emoji: '👍', count: 2 }] }] });
+
+  expect((await fetch(base + path + '/messages/' + first.id + '/reaction', {
+    method: 'PUT',
+    headers: { ...auth, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ emoji: '❤️' }),
+  })).status).toBe(200);
+  const manual = await reactions();
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [chatInteractionsVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await history()).toEqual(before);
+  expect(await reactions()).toEqual(manual);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -1860,7 +1903,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = chatSearchScenariosVersion.version + 1;
+  const version = chatInteractionsVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -1887,7 +1930,8 @@ it('resumes an interrupted new version and rejects changes to its original file'
       { version: 25, applied_at: expect.any(Date) }, { version: 26, applied_at: expect.any(Date) },
       { version: 27, applied_at: expect.any(Date) }, { version: 28, applied_at: expect.any(Date) },
       { version: 29, applied_at: expect.any(Date) }, { version: 30, applied_at: expect.any(Date) },
-      { version: 31, applied_at: expect.any(Date) }, { version, applied_at: null },
+      { version: 31, applied_at: expect.any(Date) }, { version: 32, applied_at: expect.any(Date) },
+      { version, applied_at: null },
     ]);
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
       .toEqual([{ id: trip.id }]);
@@ -1937,7 +1981,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = chatSearchScenariosVersion.version + 2;
+  const version = chatInteractionsVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

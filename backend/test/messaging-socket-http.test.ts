@@ -17,6 +17,7 @@ import { createApplication } from '../src/create-application.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
 import type { IdentityMail } from '../src/identity/identity.config.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { MessagingDatabase } from '../src/messaging/messaging-database.js';
 import { SocialFriendships } from '../src/social/friendships.js';
 import { TripChatAccess } from '../src/travel/trip-chat-access.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
@@ -277,6 +278,135 @@ async function reachBarrier(barrier: Promise<void>) {
 }
 
 describe('Messaging WebSocket', () => {
+  it('saves replies with a scoped quotation and delivers the same reply after retry', async () => {
+    const { organizer, reader, id, path } = await fixture();
+    const other = await fixture();
+    const original = await privateJson<Message>(await sendMessage(path, organizer, '🗺'.repeat(162)), 200);
+    const otherMessage = await privateJson<Message>(await sendMessage(other.path, other.organizer), 200);
+    const client = await subscribe(organizer, id);
+    const command = { client_message_id: randomUUID(), text: 'Увидимся', reply_to_message_id: original.id };
+    const reply = await privateJson<Message>(await request('POST', path + '/messages', reader, command), 200);
+    const reply_to = { message_id: original.id, sender_id: organizer.id, text: '🗺'.repeat(159) + '…' };
+    expect(reply).toMatchObject({ reply_to });
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: { ...visibleMessage(reply), reply_to } });
+    expect(await privateJson(await request('POST', path + '/messages', reader, command), 200)).toEqual(reply);
+    expect(await privateJson(await request('POST', path + '/messages', reader, { ...command, reply_to_message_id: undefined }), 409))
+      .toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    expect(await privateJson(await request('POST', path + '/messages', reader, {
+      ...command,
+      client_message_id: randomUUID(),
+      reply_to_message_id: otherMessage.id,
+    }), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    for (const endpoint of ['/messages', '/messages/around/' + reply.id]) {
+      expect(await privateJson(await request('GET', path + endpoint, organizer), 200))
+        .toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: reply.id, reply_to })]) });
+    }
+    expect(await privateJson(await request('POST', path + '/messages/search', reader, { q: command.text }), 200))
+      .toMatchObject({
+        items: [expect.objectContaining({ id: reply.id, reply_to })],
+        authors: { [organizer.id]: { id: organizer.id } },
+      });
+    const later = await privateJson<Message>(await sendMessage(path, reader), 200);
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(later) });
+  }, 30_000);
+
+  it('sets, replaces and removes a reaction atomically without sending a message', async () => {
+    const { organizer, reader, id, path, trip } = await fixture();
+    const outsider = await actor();
+    const message = await privateJson<Message>(await sendMessage(path, organizer), 200);
+    const client = await subscribe(organizer, id);
+    const item = path + '/messages/' + message.id;
+    const endpoint = item + '/reaction';
+    const batch = path + '/reactions?message_ids=' + [message.id, message.id].join(',');
+    const totals = (own_emoji: string | null, items: { emoji: string; count: number }[]) => ({ message_id: message.id, own_emoji, items });
+    const events = { type: 'message.reactions_changed', conversation_id: id, message_id: message.id };
+    const before = await privateJson(await request('GET', path, reader), 200);
+    expect(await privateJson(await request('PUT', endpoint, reader, { emoji: '👍🏽' }), 200))
+      .toEqual(totals('👍🏽', [{ emoji: '👍🏽', count: 1 }]));
+    expect(await client.next()).toEqual(events);
+    expect(await privateJson(await request('PUT', endpoint, reader, { emoji: '👍🏽' }), 200))
+      .toEqual(totals('👍🏽', [{ emoji: '👍🏽', count: 1 }]));
+    expect(await privateJson(await request('GET', batch, organizer), 200)).toEqual({
+      items: [totals(null, [{ emoji: '👍🏽', count: 1 }])],
+    });
+    expect(await privateJson(await request('GET', item + '/reactions', organizer), 200))
+      .toMatchObject({ items: [{ user_id: reader.id, emoji: '👍🏽', identity: { id: reader.id } }], next_cursor: null });
+    expect(await privateJson(await request('PUT', endpoint, reader, { emoji: '👍👍' }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await privateJson(await request('GET', item + '/reactions', outsider), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await privateJson(await request('PUT', endpoint, reader, { emoji: '❤️' }), 200))
+      .toEqual(totals('❤️', [{ emoji: '❤️', count: 1 }]));
+    expect(await client.next()).toEqual(events);
+    expect(await privateJson(await request('PUT', endpoint, reader, { emoji: null }), 200))
+      .toEqual(totals(null, []));
+    expect(await client.next()).toEqual(events);
+    expect(await privateJson(await request('GET', path, reader), 200)).toEqual(before);
+    expect((await app!.get(MessagingDatabase).transaction(db => db.query(
+      'SELECT 1 FROM messaging.chat_notification_facts WHERE conversation_id = $1 AND message_id = $2',
+      [id, message.id],
+    ))).rowCount).toBe(1);
+    const later = await privateJson<Message>(await sendMessage(path, reader), 200);
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(later) });
+    await revokeParticipation(trip.id, reader.id);
+    expect(await privateJson(await request('GET', batch, reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await privateJson(await request('PUT', endpoint, reader, { emoji: '👍' }), 404)).toMatchObject({ code: 'NOT_FOUND' });
+  }, 30_000);
+
+  it('keeps reaction details readable after friendship ends and rejects changes', async () => {
+    const [author, reader] = await Promise.all([actor(), actor()]);
+    const friendships = app!.get(SocialFriendships);
+    const friendshipId = randomUUID();
+    await friendships.seedFriendshipPeriod(author.id, reader.id, { friendshipId, requestId: randomUUID() });
+    const { id } = await privateJson<{ id: string }>(await request('POST', '/conversations/direct', author, { peer_id: reader.id }), 200);
+    const path = '/conversations/' + id;
+    const message = await privateJson<Message>(await sendMessage(path, author), 200);
+    const target = path + '/messages/' + message.id;
+    await privateJson(await request('PUT', target + '/reaction', reader, { emoji: '🥾' }), 200);
+    await friendships.endFriendship(author.id, friendshipId);
+    expect(await privateJson(await request('GET', path + '/reactions?message_ids=' + message.id, reader), 200))
+      .toMatchObject({ items: [{ own_emoji: '🥾', items: [{ emoji: '🥾', count: 1 }] }] });
+    expect(await privateJson(await request('GET', target + '/reactions', reader), 200))
+      .toMatchObject({ items: [{ user_id: reader.id, emoji: '🥾' }] });
+    expect(await privateJson(await request('PUT', target + '/reaction', reader, { emoji: null }), 403))
+      .toMatchObject({ code: 'CONVERSATION_READ_ONLY' });
+    expect(await privateJson(await request('PUT', path + '/messages/' + randomUUID() + '/reaction', reader, { emoji: '🥾' }), 404))
+      .toMatchObject({ code: 'NOT_FOUND' });
+  }, 30_000);
+
+  it('keeps one reaction during concurrent replacements and scopes actor pagination', async () => {
+    const { organizer, reader, id, path } = await fixture();
+    const message = await privateJson<Message>(await sendMessage(path, organizer), 200);
+    const target = path + '/messages/' + message.id;
+    const choices = ['🥾', '🧭'];
+    await Promise.all(choices.map(async (emoji) => {
+      expect(await privateJson(await request('PUT', target + '/reaction', reader, { emoji }), 200))
+        .toMatchObject({ message_id: message.id, own_emoji: emoji, items: [{ emoji, count: 1 }] });
+    }));
+    const { items: [persisted] } = await privateJson<{ items: { own_emoji: string; items: { emoji: string; count: number }[] }[] }>(
+      await request('GET', path + '/reactions?message_ids=' + message.id, reader), 200,
+    );
+    expect(choices).toContain(persisted!.own_emoji);
+    expect(persisted!.items).toEqual([{ emoji: persisted!.own_emoji, count: 1 }]);
+
+    await app!.get(MessagingDatabase).transaction(db => db.query(
+      `INSERT INTO messaging.message_reactions (conversation_id, message_id, user_id, emoji)
+       SELECT $1, $2, gen_random_uuid(), '❤️' FROM generate_series(1, 51)`,
+      [id, message.id],
+    ));
+    const encoded = encodeURIComponent('❤️');
+    type Page = { items: { user_id: string; emoji: string }[]; next_cursor: string | null };
+    const first = await privateJson<Page>(await request('GET', target + '/reactions?emoji=' + encoded, reader), 200);
+    expect(first.items).toHaveLength(50);
+    expect(first.next_cursor).toBeTypeOf('string');
+    const cursor = '&cursor=' + first.next_cursor;
+    const second = await privateJson<Page>(await request('GET', target + '/reactions?emoji=' + encoded + cursor, reader), 200);
+    expect(second).toMatchObject({ items: [{ emoji: '❤️' }], next_cursor: null });
+    expect(first.items.some(item => item.user_id === second.items[0]?.user_id)).toBe(false);
+    expect(await privateJson(await request('GET', target + '/reactions?emoji=' + encoded + cursor, organizer), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await privateJson(await request('GET', target + '/reactions?emoji=' + encodeURIComponent('🧭') + cursor, reader), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+  }, 30_000);
+
   it('sends the client message ID exclusively to its author over REST and WebSocket', async () => {
     const { organizer, reader, id, path } = await fixture();
     const [authorSocket, readerSocket] = await Promise.all([subscribe(organizer, id), subscribe(reader, id)]);

@@ -186,6 +186,36 @@ it('deduplicates history and live messages by id', async () => {
   ]));
 });
 
+it('reconciles reaction state after the server acknowledges each active chat subscription', async () => {
+  const state = await setup();
+  const first = state.reactionEvent.value;
+  expect(first).toEqual({ conversationId: id });
+  state.reconnect();
+  const reconnected = sockets.at(-1)!;
+  reconnected.open();
+  expect(state.reactionEvent.value).toBe(first);
+  reconnected.access(true, true, secondId);
+  expect(state.reactionEvent.value).toBe(first);
+  reconnected.access(true, true);
+  expect(state.reactionEvent.value).toEqual({ conversationId: id });
+  expect(state.reactionEvent.value).not.toBe(first);
+});
+
+it('refreshes the identity of a quoted author outside loaded history after a live reply', async () => {
+  const author = 'quoted-author';
+  const initial = message('1');
+  api.history.mockResolvedValue({ ...page([initial]), authors: { [peer]: { id: peer, display_name: 'Участник', avatar: null } } });
+  const state = await setup();
+  await vi.waitFor(() => expect(state.authors.value[peer]?.display_name).toBe('Участник'));
+  const incoming = { ...message('2'), reply_to: { message_id: 'old', sender_id: author, text: 'Встречаемся здесь' } };
+  api.history.mockResolvedValue({
+    ...page([incoming, initial]),
+    authors: { [author]: { id: author, display_name: 'Автор цитаты', avatar: null } },
+  });
+  state.socket.message(incoming);
+  await vi.waitFor(() => expect(state.authors.value[author]?.display_name).toBe('Автор цитаты'));
+});
+
 it('retries failed text with the original client message ID and reconciles the socket echo', async () => {
   const state = await setup();
   api.send.mockRejectedValueOnce(new TypeError('Connection lost'));

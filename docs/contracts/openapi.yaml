@@ -3699,7 +3699,7 @@ paths:
       operationId: sendConversationMessage
       tags: [Messaging]
       summary: Отправить сообщение
-      description: После потери ответа повтор с тем же client_message_id и текстом возвращает сохранённое сообщение при действующем доступе на чтение.
+      description: Ответ ссылается на ранее сохранённое сообщение той же беседы. Повтор с тем же client_message_id, текстом и ссылкой возвращает сохранённое сообщение при действующем доступе на чтение.
       security:
         - session: []
           csrf: []
@@ -3724,6 +3724,108 @@ paths:
         '403': {$ref: '#/components/responses/ConversationSendForbidden'}
         '404': {$ref: '#/components/responses/ConversationNotFound'}
         '409': {$ref: '#/components/responses/ConversationMessageConflict'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/reactions:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      operationId: listConversationReactions
+      tags: [Messaging]
+      summary: Получить счётчики реакций и свой выбор по сообщениям
+      security:
+        - session: []
+      parameters:
+        - name: message_ids
+          in: query
+          required: true
+          style: form
+          explode: false
+          description: От одного до ста UUID сообщений этой беседы через запятую. Повторы объединяются.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items: {$ref: '#/components/schemas/Uuid'}
+      responses:
+        '200':
+          description: Состояние реакций для текущего участника.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationReactionsPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/{messageId}/reactions:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: messageId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: listConversationMessageReactionPeople
+      tags: [Messaging]
+      summary: Получить список отреагировавших
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationCursor'
+        - name: emoji
+          in: query
+          description: Ограничить список одной реакцией. Курсор учитывает этот фильтр.
+          schema: {$ref: '#/components/schemas/ConversationReactionEmoji'}
+      responses:
+        '200':
+          description: Страница публичных сведений о поставивших реакции.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationReactionPeoplePage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/{messageId}/reaction:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: messageId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    put:
+      operationId: setConversationMessageReaction
+      tags: [Messaging]
+      summary: Установить, заменить или снять свою реакцию
+      description: Нужны действующие права записи. Повтор той же команды сохраняет состояние. Изменение реакции не влияет на непрочитанные и не создаёт уведомления.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetConversationReactionRequest'}
+      responses:
+        '200':
+          description: Состояние реакций после операции.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationReactions'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationSendForbidden'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/{conversationId}/messages/search:
     parameters:
@@ -4126,7 +4228,7 @@ components:
                   status: {const: 404}
                   code: {const: NOT_FOUND}
     ConversationMessageConflict:
-      description: Ключ сообщения уже связан с другим текстом.
+      description: Ключ отправки уже связан с другим текстом или исходным сообщением.
       headers:
         Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
         Vary: {$ref: '#/components/headers/ConversationVary'}
@@ -4886,6 +4988,7 @@ components:
       required: [client_message_id, text]
       properties:
         client_message_id: {$ref: '#/components/schemas/Uuid'}
+        reply_to_message_id: {$ref: '#/components/schemas/Uuid'}
         text:
           type: string
           description: После обрезки краевых пробелов текст содержит от 1 до 2 000 символов Unicode. Тело запроса ограничено 32 КиБ.
@@ -4944,6 +5047,72 @@ components:
           type: string
           format: uuid
           description: Идентификатор команды отправки, возвращаемый только автору. В списке бесед поле может отсутствовать.
+        reply_to: {$ref: '#/components/schemas/ConversationReply'}
+    ConversationReply:
+      type: object
+      additionalProperties: false
+      required: [message_id, sender_id, text]
+      properties:
+        message_id: {$ref: '#/components/schemas/Uuid'}
+        sender_id: {$ref: '#/components/schemas/Uuid'}
+        text: {type: string, maxLength: 160, description: Краткий текст исходного сообщения.}
+    ConversationReactionEmoji:
+      type: string
+      description: Одна стандартная последовательность Unicode RGI Emoji.
+    SetConversationReactionRequest:
+      type: object
+      additionalProperties: false
+      required: [emoji]
+      properties:
+        emoji:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationReactionEmoji'
+            - type: 'null'
+    ConversationReactions:
+      type: object
+      additionalProperties: false
+      required: [message_id, own_emoji, items]
+      properties:
+        message_id: {$ref: '#/components/schemas/Uuid'}
+        own_emoji:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationReactionEmoji'
+            - type: 'null'
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [emoji, count]
+            properties:
+              emoji: {$ref: '#/components/schemas/ConversationReactionEmoji'}
+              count: {type: integer, minimum: 1}
+    ConversationReactionsPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ConversationReactions'}
+    ConversationReactionPeoplePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, emoji]
+            properties:
+              user_id: {$ref: '#/components/schemas/Uuid'}
+              emoji: {$ref: '#/components/schemas/ConversationReactionEmoji'}
+              identity: {$ref: '#/components/schemas/ConversationIdentity'}
+        next_cursor: {type: [string, 'null']}
     ConversationUnreadCount:
       type: object
       additionalProperties: false

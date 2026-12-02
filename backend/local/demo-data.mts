@@ -48,7 +48,7 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
   if ('chats' in data) {
-    return /-chat(?:-search)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
+    return /-chat(?:-search|-interactions)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
       && Object.keys(data).every(key => ['version', 'journeys', 'chats'].includes(key));
   }
   if ('friendInvitations' in data) {
@@ -138,9 +138,17 @@ function registerChatDemo(data: ChatVersion, filename: string, users: Set<string
       groups.add(conversation.tripId);
     }
     const authors = peerId ? [demoAccount.id, peerId] : [journey.ownerId, ...journey.confirmed];
-    if (conversation.messages.some(message => !message || !authors.includes(message.authorId)
-      || typeof message.text !== 'string' || !message.text.trim() || Array.from(message.text).length > 2000)) {
-      throw invalid();
+    for (const [index, message] of conversation.messages.entries()) {
+      if (!message || !authors.includes(message.authorId)
+        || typeof message.text !== 'string' || !message.text.trim() || Array.from(message.text).length > 2000
+        || (message.replyTo !== undefined && (!Number.isInteger(message.replyTo) || message.replyTo < 0 || message.replyTo >= index))) {
+        throw invalid();
+      }
+      if (message.reactions !== undefined && (!Array.isArray(message.reactions)
+        || message.reactions.some(reaction => !reaction || !authors.includes(reaction.userId) || typeof reaction.emoji !== 'string')
+        || new Set(message.reactions.map(reaction => reaction.userId)).size !== message.reactions.length)) {
+        throw invalid();
+      }
     }
   }
   for (const id of newUsers) {

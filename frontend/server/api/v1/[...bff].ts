@@ -68,11 +68,12 @@ const conversationSearchPath = /^POST conversations\/(?:search|[^/]+\/messages\/
 const conversationCoverPath = /^GET conversations\/[^/]+\/cover\/[^/]+$/u;
 const editorPaths = [
   ...friendInvitationPaths,
-  /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|messages\/around\/[^/]+))?$/u,
+  /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,
   conversationCoverPath,
   conversationSendPath,
   conversationSearchPath,
   /^PUT conversations\/[^/]+\/read$/u,
+  /^PUT conversations\/[^/]+\/messages\/[^/]+\/reaction$/u,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
   /^GET feed\/media\/[^/]+$/,
   /^GET feed\/travel-media\/[^/]+\/[^/]+$/,

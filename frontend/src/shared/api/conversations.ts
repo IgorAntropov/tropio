@@ -14,10 +14,17 @@ export type ConversationMessageSearchPage = Schemas['ConversationMessageSearchPa
 export type ConversationHistoryWindow = Schemas['ConversationHistoryWindow'];
 export type ConversationAuthor = Schemas['ConversationAuthor'];
 export type ConversationDetails = Schemas['ConversationDetails'];
+export type ConversationReply = Schemas['ConversationReply'];
+export type ConversationReactions = Schemas['ConversationReactions'];
+export type ConversationReactionPeoplePage = Schemas['ConversationReactionPeoplePage'];
 export const conversationUnreadChanges = new EventTarget();
 
 function conversationPath(id: string) {
   return '/conversations/' + encodeURIComponent(id);
+}
+
+function messagePath(id: string, messageId: string) {
+  return conversationPath(id) + '/messages/' + encodeURIComponent(messageId);
 }
 
 function pagePath(path: string, cursor?: string) {
@@ -84,6 +91,30 @@ export const conversationsApi = {
   send(id: string, body: Schemas['SendConversationMessageRequest'], csrf: string, signal: AbortSignal) {
     return identityRequest<ConversationMessage>(conversationPath(id) + '/messages', {
       method: 'POST',
+      body,
+      csrf,
+      signal,
+    });
+  },
+  reactions(id: string, messageIds: readonly string[], signal: AbortSignal) {
+    const query = new URLSearchParams({ message_ids: messageIds.join(',') });
+    return identityRequest<Schemas['ConversationReactionsPage']>(conversationPath(id) + '/reactions?' + query, { signal });
+  },
+  reactionPeople(id: string, messageId: string, { emoji, cursor }: { emoji?: string; cursor?: string }, signal: AbortSignal) {
+    const query = new URLSearchParams();
+    if (emoji !== undefined) {
+      query.set('emoji', emoji);
+    }
+    if (cursor) {
+      query.set('cursor', cursor);
+    }
+    const path = messagePath(id, messageId) + '/reactions';
+    return identityRequest<ConversationReactionPeoplePage>(query.size ? path + '?' + query : path, { signal });
+  },
+  updateReaction(id: string, messageId: string, emoji: string | null, csrf: string, signal: AbortSignal) {
+    const body: Schemas['SetConversationReactionRequest'] = { emoji };
+    return identityRequest<ConversationReactions>(messagePath(id, messageId) + '/reaction', {
+      method: 'PUT',
       body,
       csrf,
       signal,

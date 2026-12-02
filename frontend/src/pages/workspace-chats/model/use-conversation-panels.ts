@@ -25,6 +25,7 @@ type Inputs = {
   csrf: Ref<string | undefined>;
   allowed: Ref<boolean>;
   onDenied: (id: string, error: unknown) => boolean;
+  onMessageDenied?: (id: string, error: unknown, signal: AbortSignal) => Promise<boolean>;
   onReadPosition: (position: string | null) => void;
 };
 
@@ -34,7 +35,7 @@ function signalFor(controller: AbortController) {
   return AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
 }
 
-export function useConversationPanels({ conversationId, viewerId, csrf, allowed, onDenied, onReadPosition }: Inputs) {
+export function useConversationPanels({ conversationId, viewerId, csrf, allowed, onDenied, onMessageDenied, onReadPosition }: Inputs) {
   const panel = ref<Panel | null>(null);
   const query = ref('');
   const author = ref<readonly string[]>([]);
@@ -56,9 +57,11 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
   const detailsState = ref<State>('idle');
   const context = shallowRef<ConversationHistoryWindow | null>(null);
   const contextAnchor = ref('');
+  const contextSource = ref<'search' | 'reply'>();
   const contextRevision = ref(0);
   const selectedResult = ref<string | null>(null);
   const contextState = ref<State>('idle');
+  const replyJumpIssue = ref(false);
   const olderState = ref<State>('idle');
   const newerState = ref<State>('idle');
 
@@ -66,6 +69,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
   let authorsRequest: AbortController | undefined;
   let detailsRequest: AbortController | undefined;
   let contextRequest: AbortController | undefined;
+  let contextRequestSource: 'search' | 'reply' | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let resetting = false;
 
@@ -80,7 +84,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
   }
 
   function cancelResult() {
-    if (contextState.value === 'loading') {
+    if (contextState.value === 'loading' && contextRequestSource === 'search') {
       contextRequest?.abort();
       selectedResult.value = contextAnchor.value || null;
       contextState.value = context.value ? 'ready' : 'idle';
@@ -91,8 +95,10 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
     contextRequest?.abort();
     context.value = null;
     contextAnchor.value = '';
+    contextSource.value = undefined;
     selectedResult.value = null;
     contextState.value = 'idle';
+    replyJumpIssue.value = false;
     olderState.value = 'idle';
     newerState.value = 'idle';
   }
@@ -225,14 +231,18 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
     }
   }
 
-  async function openResult(messageId: string) {
+  async function openResult(messageId: string, source: 'search' | 'reply' = 'search') {
     const id = conversationId.value;
     if (!id || !allowed.value) {
       return false;
     }
     contextRequest?.abort();
     const controller = contextRequest = new AbortController();
-    selectedResult.value = messageId;
+    contextRequestSource = source;
+    if (source === 'search') {
+      selectedResult.value = messageId;
+    }
+    replyJumpIssue.value = false;
     contextState.value = 'loading';
     olderState.value = 'idle';
     newerState.value = 'idle';
@@ -242,14 +252,21 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
         onReadPosition(page.read_position);
         context.value = page;
         contextAnchor.value = messageId;
+        contextSource.value = source;
         contextRevision.value++;
         contextState.value = 'ready';
         return true;
       }
     }
     catch (error) {
-      if (current(id, controller) && !onDenied(id, error)) {
-        contextState.value = 'error';
+      if (current(id, controller)) {
+        const denied = onMessageDenied
+          ? await onMessageDenied(id, error, signalFor(controller))
+          : onDenied(id, error);
+        if (current(id, controller) && !denied) {
+          replyJumpIssue.value = source === 'reply';
+          contextState.value = source === 'search' ? 'error' : context.value ? 'ready' : 'idle';
+        }
       }
     }
     return false;
@@ -342,9 +359,11 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
     detailsState,
     context,
     contextAnchor,
+    contextSource,
     contextRevision,
     selectedResult,
     contextState,
+    replyJumpIssue,
     olderState,
     newerState,
     openPanel,

@@ -111,7 +111,10 @@ export type {
   ConversationMessageSearchPage,
   ConversationMessageSearchRequest,
   ConversationPage,
+  ConversationReactionPeoplePage,
+  ConversationReactions,
   ConversationReadResult,
+  ConversationReply,
   ConversationSummary,
 } from './conversations';
 export { meetingPushApi } from './meeting-push';

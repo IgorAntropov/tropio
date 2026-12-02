@@ -1,0 +1,267 @@
+<script setup lang="ts">
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  useId,
+  watch,
+} from 'vue';
+import {
+  PhArrowBendUpLeft,
+  PhDotsThree,
+  PhSmiley,
+  PhUsers,
+} from '@phosphor-icons/vue';
+import type {
+  ConversationMessage,
+  ConversationReactions,
+} from '@fsd/shared/api';
+import { EmojiPicker } from '@fsd/shared/ui/emoji';
+import { UiIcon } from '@fsd/shared/ui/icon';
+import {
+  UiAvatar,
+  UiButton,
+} from '@fsd/shared/ui/kit';
+import { useChatPopover } from '../model/use-chat-popover';
+import ConversationQuote from './ConversationQuote.vue';
+
+const props = defineProps<{
+  message: ConversationMessage;
+  time: string;
+  mine: boolean;
+  canSend: boolean;
+  active: boolean;
+  highlight?: boolean;
+  anchor?: boolean;
+  author?: { display_name: string; avatar?: { url: string } | null; is_online?: boolean };
+  quoteAuthor: string;
+  reactions?: ConversationReactions;
+  pending?: boolean;
+}>();
+const emit = defineEmits<{
+  reply: [message: ConversationMessage];
+  jump: [id: string];
+  react: [id: string, emoji: string];
+  people: [id: string];
+}>();
+const { t } = useI18n();
+const menuId = useId();
+const panel = ref<HTMLElement>();
+const button = ref<InstanceType<typeof UiButton>>();
+const moreEmoji = ref(false);
+const popover = useChatPopover(panel, computed(() => button.value?.$el as HTMLElement | undefined));
+const quickReactions = ['👍', '❤️', '😂', '😮', '😢'];
+let hold: { id: number; x: number; y: number; startedAt: number } | undefined;
+
+function cancelHold() {
+  hold = undefined;
+}
+
+function openMenu(point?: { x: number; y: number }) {
+  if (props.active && props.canSend) {
+    void popover.show(point);
+  }
+}
+
+function contextMenu(event: MouseEvent) {
+  if (props.active && props.canSend) {
+    event.preventDefault();
+    if (!hold) {
+      openMenu(event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
+    }
+  }
+}
+
+function showByKey(event: KeyboardEvent) {
+  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    event.preventDefault();
+    openMenu();
+  }
+}
+
+function startHold(event: PointerEvent) {
+  if (event.pointerType !== 'touch' || !props.active || !props.canSend
+    || (event.target instanceof Element && Boolean(event.target.closest('button')))) {
+    return;
+  }
+  const { clientX: x, clientY: y, pointerId: id } = event;
+  hold = {
+    id,
+    x,
+    y,
+    startedAt: performance.now(),
+  };
+}
+
+function finishHold(event: PointerEvent) {
+  const gesture = hold;
+  cancelHold();
+  if (gesture?.id === event.pointerId && performance.now() - gesture.startedAt >= 500) {
+    setTimeout(() => openMenu({ x: gesture.x, y: gesture.y }), 0);
+  }
+}
+
+function moveHold(event: PointerEvent) {
+  if (hold?.id === event.pointerId && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 10) {
+    cancelHold();
+  }
+}
+
+function reply() {
+  popover.dismiss();
+  emit('reply', props.message);
+}
+
+function react(emoji: string) {
+  if (popover.open.value) {
+    popover.dismiss(true);
+  }
+  emit('react', props.message.id, emoji);
+}
+
+async function togglePicker() {
+  moreEmoji.value = !moreEmoji.value;
+  await nextTick();
+  popover.position();
+  if (moreEmoji.value && !window.matchMedia('(pointer: coarse)').matches) {
+    panel.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+  }
+}
+
+watch(popover.open, (open) => {
+  if (!open) {
+    moreEmoji.value = false;
+  }
+});
+watch([() => props.active, () => props.canSend], ([active, canSend]) => {
+  if (!active || !canSend) {
+    popover.dismiss();
+    cancelHold();
+  }
+});
+onBeforeUnmount(cancelHold);
+</script>
+
+<template>
+  <article
+    class="chat-message"
+    :class="{ 'chat-message-own': mine }"
+    :data-chat-message="message.id"
+    :data-search-anchor="anchor || undefined"
+    :data-search-highlight="highlight || undefined"
+    :tabindex="anchor ? -1 : undefined"
+    @contextmenu="contextMenu"
+    @pointercancel="cancelHold"
+    @pointerdown="startHold"
+    @pointermove="moveHold"
+    @pointerup="finishHold"
+  >
+    <UiAvatar
+      v-if="!mine"
+      class="chat-history-avatar"
+      :name="author?.display_name || t('chats.traveler')"
+      :presence="author?.is_online === undefined ? undefined : author.is_online ? 'online' : 'offline'"
+      :src="author?.avatar?.url"
+    />
+    <div class="chat-bubble">
+      <div v-if="!mine" class="chat-message-author">{{ author?.display_name || t('chats.traveler') }}</div>
+      <ConversationQuote
+        v-if="message.reply_to"
+        :author="quoteAuthor"
+        interactive
+        :quote="message.reply_to"
+        @jump="emit('jump', $event)"
+      />
+      <p>{{ message.text }}</p>
+      <div class="chat-message-meta">
+        <time :datetime="message.created_at">{{ time }}</time>
+        <span v-if="mine" class="chat-message-status" :title="t('chats.sent')">
+          <UiIcon name="check" />
+          <span class="tk-sr-only">{{ t('chats.sent') }}</span>
+        </span>
+        <UiButton
+          v-if="canSend"
+          ref="button"
+          :aria-controls="menuId"
+          :aria-expanded="popover.open.value"
+          aria-haspopup="dialog"
+          :aria-label="t('chats.messageActions')"
+          class="chat-actions-trigger"
+          icon-only
+          size="2xs"
+          :title="t('chats.messageActions')"
+          variant="ghost"
+          @click="popover.open.value ? popover.dismiss() : openMenu()"
+          @keydown="showByKey"
+        ><PhDotsThree aria-hidden="true" weight="bold" /></UiButton>
+      </div>
+      <div v-if="reactions?.items.length" class="chat-reactions">
+        <template v-for="reaction in reactions.items" :key="reaction.emoji">
+          <UiButton
+            v-if="canSend"
+            :aria-label="t('chats.reactionCount', { emoji: reaction.emoji, count: reaction.count })"
+            :aria-pressed="reactions.own_emoji === reaction.emoji"
+            class="chat-reaction"
+            :disabled="pending"
+            size="2xs"
+            variant="ghost"
+            @click="react(reaction.emoji)"
+          ><span aria-hidden="true">{{ reaction.emoji }}</span>{{ reaction.count }}</UiButton>
+          <span
+            v-else
+            :aria-label="t('chats.reactionCount', { emoji: reaction.emoji, count: reaction.count })"
+            class="chat-reaction chat-reaction-readonly"
+            role="img"
+          ><span aria-hidden="true">{{ reaction.emoji }}</span>{{ reaction.count }}</span>
+        </template>
+        <UiButton
+          :aria-label="t('chats.reactionPeople')"
+          class="chat-reaction-people-trigger"
+          icon-only
+          size="2xs"
+          :title="t('chats.reactionPeople')"
+          variant="ghost"
+          @click="emit('people', message.id)"
+        ><PhUsers aria-hidden="true" /></UiButton>
+      </div>
+    </div>
+    <div
+      v-if="canSend"
+      :id="menuId"
+      ref="panel"
+      :aria-label="t('chats.messageActions')"
+      class="chat-message-menu chat-interaction-popover"
+      popover="auto"
+      role="dialog"
+      @keydown.esc="popover.onEscape"
+      @toggle="popover.onToggle"
+    >
+      <div :aria-label="t('chats.quickReactions')" class="chat-quick-reactions" role="group">
+        <UiButton
+          v-for="emoji in quickReactions"
+          :key="emoji"
+          :aria-label="t('chats.chooseReaction', { emoji })"
+          :aria-pressed="reactions?.own_emoji === emoji"
+          :disabled="pending"
+          icon-only
+          variant="ghost"
+          @click="react(emoji)"
+        >{{ emoji }}</UiButton>
+        <UiButton
+          :aria-expanded="moreEmoji"
+          :aria-label="t('chats.moreReactions')"
+          :disabled="pending"
+          icon-only
+          :title="t('chats.moreReactions')"
+          variant="ghost"
+          @click="togglePicker"
+        ><PhSmiley aria-hidden="true" /></UiButton>
+      </div>
+      <EmojiPicker v-if="moreEmoji" @select="react" />
+      <UiButton class="chat-reply-action" variant="ghost" @click="reply">
+        <template #leading><PhArrowBendUpLeft aria-hidden="true" /></template>{{ t('chats.reply') }}
+      </UiButton>
+    </div>
+  </article>
+</template>

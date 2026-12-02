@@ -25,6 +25,11 @@ import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
 import {
+  reactionEmojiInput,
+  reactionMessagesInput,
+  reactionPeopleInput,
+} from './conversation-reaction-input.js';
+import {
   cursorInput,
   listSearchInput,
   messageSearchInput,
@@ -118,12 +123,37 @@ export class ConversationsController {
   @HttpCode(200)
   send(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Body() body: unknown) {
     return this.withActor(request, (actor) => {
-      const { client_message_id, text } = fields(body, ['client_message_id', 'text']);
+      const { client_message_id, text, reply_to_message_id } = fields(body, ['client_message_id', 'text', 'reply_to_message_id']);
       if (typeof text !== 'string') {
         throw new BffProblem('INVALID_REQUEST');
       }
-      return this.conversations.send(actor, conversationId, uuid(client_message_id), text);
+      return this.conversations.send(actor, conversationId, uuid(client_message_id), text,
+        reply_to_message_id === undefined ? undefined : uuid(reply_to_message_id));
     }, true);
+  }
+
+  @Get(':conversationId/reactions')
+  reactions(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Query() query: unknown) {
+    return this.withActor(request, actor => this.conversations.reactions(actor, conversationId, reactionMessagesInput(query)));
+  }
+
+  @Get(':conversationId/messages/:messageId/reactions')
+  reactionPeople(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Query() query: unknown,
+  ) {
+    return this.withActor(request, (actor) => {
+      const { cursor, emoji } = reactionPeopleInput(query);
+      return this.conversations.reactionPeople(actor, conversationId, messageId, cursor, emoji);
+    });
+  }
+
+  @Put(':conversationId/messages/:messageId/reaction')
+  setReaction(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Body() body: unknown,
+  ) {
+    return this.withActor(request, actor => this.conversations.setReaction(actor, conversationId, messageId, reactionEmojiInput(body)), true);
   }
 
   @Put(':conversationId/read')

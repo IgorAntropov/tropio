@@ -33,7 +33,7 @@ export async function searchConversationMessages(client: PoolClient, actor: stri
     values,
   );
   const { rows } = await client.query<MessageRow>(
-    `SELECT ${messageColumns} FROM messaging.messages WHERE ${filters}
+    `SELECT ${messageColumns} FROM messaging.messages m WHERE ${filters}
      AND ($6::bigint IS NULL OR position < $6) ORDER BY position DESC LIMIT $7`,
     [...values, after, pageSize + 1],
   );
@@ -48,7 +48,7 @@ export async function searchConversationMessages(client: PoolClient, actor: stri
 function adjacentMessages(client: PoolClient, conversationId: string, position: string, direction: 'older' | 'newer', limit: number) {
   const condition = direction === 'older' ? 'position < $2 ORDER BY position DESC' : 'position > $2 ORDER BY position ASC';
   return client.query<MessageRow>(
-    `SELECT ${messageColumns} FROM messaging.messages WHERE conversation_id = $1 AND ${condition} LIMIT $3`,
+    `SELECT ${messageColumns} FROM messaging.messages m WHERE conversation_id = $1 AND ${condition} LIMIT $3`,
     [conversationId, position, limit],
   ).then(({ rows }) => rows);
 }
@@ -56,7 +56,7 @@ function adjacentMessages(client: PoolClient, conversationId: string, position: 
 export async function conversationMessageWindow(client: PoolClient, actor: string, conversationId: string, messageId: string, cursor?: string) {
   const scope = scopeFor('message-context', conversationId, messageId);
   const { rows: [anchor] } = await client.query<MessageRow>(
-    `SELECT ${messageColumns} FROM messaging.messages WHERE conversation_id = $1 AND id = $2`,
+    `SELECT ${messageColumns} FROM messaging.messages m WHERE conversation_id = $1 AND id = $2`,
     [conversationId, messageId],
   );
   if (!anchor) {

@@ -6,7 +6,7 @@ import {
   requiredText,
 } from '../travel/travel-input.js';
 
-function cursorValue(value: unknown): string | undefined {
+export function cursorValue(value: unknown): string | undefined {
   if (value !== undefined && (typeof value !== 'string' || value.length < 1 || value.length > 256)) {
     throw new BffProblem('INVALID_REQUEST');
   }

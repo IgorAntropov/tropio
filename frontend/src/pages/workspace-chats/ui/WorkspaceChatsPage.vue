@@ -10,6 +10,7 @@ import {
 } from 'vue';
 import {
   browserSession,
+  type ConversationMessage,
   type ConversationSummary,
 } from '@fsd/shared/api';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
@@ -21,14 +22,17 @@ import {
   UiSearchField,
   UiSegmented,
   UiSkeleton,
-  UiTextField,
 } from '@fsd/shared/ui/kit';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import { quoteMessage } from '../model/conversation-interactions';
 import { useConversationPanels } from '../model/use-conversation-panels';
+import { useConversationReactions } from '../model/use-conversation-reactions';
 import { useConversations } from '../model/use-conversations';
 import ConversationAvatar from './ConversationAvatar.vue';
+import ConversationComposer from './ConversationComposer.vue';
 import ConversationDetailsPanel from './ConversationDetailsPanel.vue';
 import ConversationHistory from './ConversationHistory.vue';
+import ConversationReactionPeople from './ConversationReactionPeople.vue';
 import ConversationSearchPanel from './ConversationSearchPanel.vue';
 import './workspace-chats.css';
 
@@ -59,7 +63,9 @@ const {
   historyMoreError,
   historySyncError,
   draft,
+  replyDraft,
   outgoing,
+  reactionEvent,
   canSend,
   connection,
   reloadList,
@@ -72,6 +78,7 @@ const {
   markContextVisible,
   advanceReadPosition,
   reportRestrictedRead,
+  reportMessageFailure,
   reconnect,
 } = useConversations({
   conversationId: selectedId,
@@ -88,10 +95,22 @@ const panels = useConversationPanels({
   csrf,
   allowed: panelAllowed,
   onDenied: reportRestrictedRead,
+  onMessageDenied: reportMessageFailure,
   onReadPosition: advanceReadPosition,
 });
-const { panel, details, detailsState, context, contextAnchor, contextRevision, olderState, newerState } = panels;
+const { panel, details, detailsState, context, contextAnchor, contextSource, contextRevision, replyJumpIssue, olderState, newerState } = panels;
 const contextMessages = computed(() => context.value?.items.toReversed() ?? []);
+const reactions = useConversationReactions({
+  conversationId: selectedId,
+  viewerId,
+  csrf,
+  allowed: panelAllowed,
+  canSend,
+  messageIds: computed(() => [...new Set([...history.value, ...contextMessages.value].map(item => item.id))]),
+  event: reactionEvent,
+  onDenied: reportMessageFailure,
+});
+const { summaries: reactionSummaries, pending: reactionPending, people, peopleOpen, peopleState, peopleCursor, syncError: reactionSyncError, writeError: reactionWriteError } = reactions;
 const listArea = ref<InstanceType<typeof UiScrollArea>>();
 const listPanel = computed(() => listArea.value?.viewport);
 const listHeading = ref<HTMLElement>();
@@ -102,6 +121,7 @@ const panelViewport = computed(() => panelArea.value?.viewport);
 const searchButton = ref<InstanceType<typeof UiButton>>();
 const detailsButton = ref<InstanceType<typeof UiButton>>();
 const ordinaryHistory = ref<InstanceType<typeof ConversationHistory>>();
+const composer = ref<InstanceType<typeof ConversationComposer>>();
 const wide = ref(false);
 const showConversation = computed(() => wide.value || !panel.value);
 let layout: MediaQueryList | undefined;
@@ -216,6 +236,22 @@ function observeContext(message: Parameters<typeof markContextVisible>[0]) {
   }
 }
 
+function authorName(id: string) {
+  const peer = conversation.value?.peer;
+  return authors.value[id]?.display_name
+    || context.value?.authors[id]?.display_name
+    || (peer?.id === id && peer.display_name)
+    || (viewerId.value === id && browserSession?.profile.value?.display_name)
+    || t('chats.traveler');
+}
+
+function replyTo(message: ConversationMessage) {
+  if (canSend.value) {
+    replyDraft.value = quoteMessage(message);
+    composer.value?.focus();
+  }
+}
+
 onMounted(() => {
   layout = window.matchMedia('(min-width: 1200px)');
   layout.addEventListener('change', updateLayout);
@@ -230,14 +266,6 @@ function send() {
     }
     void sendDraft();
   }
-}
-
-function sendOnEnter(event: KeyboardEvent) {
-  if (event.shiftKey || event.isComposing || window.matchMedia('(pointer: coarse)').matches) {
-    return;
-  }
-  event.preventDefault();
-  send();
 }
 
 watch(() => props.conversationId, async (id, previous) => {
@@ -475,6 +503,10 @@ watch(historyState, async (state, previous) => {
             <span>{{ t('chats.historySyncError') }}</span>
             <UiButton variant="ghost" @click="reloadHistory()">{{ t('chats.retry') }}</UiButton>
           </div>
+          <div v-if="reactionSyncError || reactionWriteError || replyJumpIssue" class="chat-reconnect" role="status">
+            <span>{{ t(replyJumpIssue ? 'chats.replyUnavailable' : reactionWriteError ? 'chats.reactionWriteError' : 'chats.reactionSyncError') }}</span>
+            <UiButton v-if="reactionSyncError && !replyJumpIssue" variant="ghost" @click="reactions.retry()">{{ t('chats.retry') }}</UiButton>
+          </div>
           <div v-if="historyState === 'loading'" class="chat-history-skeleton chat-timeline" role="status">
             <span class="tk-sr-only">{{ t('chats.historyLoading') }}</span>
             <UiSkeleton v-for="index in 4" :key="index" />
@@ -489,6 +521,7 @@ watch(historyState, async (state, previous) => {
             v-show="!context"
             :key="conversationId"
             ref="ordinaryHistory"
+            :author-name="authorName"
             :authors="authors"
             :can-send="canSend"
             :load-older="loadMoreHistory"
@@ -498,15 +531,21 @@ watch(historyState, async (state, previous) => {
             :older-error="historyMoreError"
             :older-pending="historyMorePending"
             :outgoing="outgoing"
+            :reaction-pending="reactionPending"
+            :reaction-summaries="reactionSummaries"
             :read-position="readPosition"
             :viewer-id="viewerId"
+            @jump="panels.openResult($event, 'reply')"
+            @people="reactions.openPeople"
+            @react="reactions.toggle"
+            @reply="replyTo"
             @retry="retryMessage"
             @visible="markVisible"
           />
           <template v-if="context">
             <div class="chat-context-actions">
               <UiButton
-                v-if="panel !== 'search'"
+                v-if="panel !== 'search' && contextSource === 'search'"
                 size="sm"
                 variant="ghost"
                 @click="openPanel('search')"
@@ -518,8 +557,9 @@ watch(historyState, async (state, previous) => {
             <ConversationHistory
               :key="contextRevision"
               :anchor="contextAnchor"
+              :author-name="authorName"
               :authors="context.authors"
-              :can-send="false"
+              :can-send="canSend"
               :load-newer="() => panels.pageContext('newer')"
               :load-older="() => panels.pageContext('older')"
               :messages="contextMessages"
@@ -531,8 +571,14 @@ watch(historyState, async (state, previous) => {
               :older-error="olderState === 'error'"
               :older-pending="olderState === 'loading'"
               :outgoing="[]"
+              :reaction-pending="reactionPending"
+              :reaction-summaries="reactionSummaries"
               :read-position="readPosition"
               :viewer-id="viewerId"
+              @jump="panels.openResult($event, 'reply')"
+              @people="reactions.openPeople"
+              @react="reactions.toggle"
+              @reply="replyTo"
               @visible="observeContext"
             />
           </template>
@@ -552,24 +598,19 @@ watch(historyState, async (state, previous) => {
               <UiIcon name="lock" />
               <span>{{ t('chats.checkPermission') }}</span>
             </div>
-            <form v-else class="chat-compose" @submit.prevent="send">
-              <UiTextField
-                v-model="draft"
-                :disabled="!canSend"
-                :label="t('chats.message')"
-                :max-rows="3"
-                :maxlength="4000"
-                :rows="1"
-                @keydown.enter="sendOnEnter"
-              />
-              <UiButton
-                :aria-label="t('chats.send')"
-                :disabled="!canSend || !validDraft"
-                icon-only
-                type="submit"
-                variant="primary"
-              ><UiIcon name="paperPlane" /></UiButton>
-            </form>
+            <ConversationComposer
+              v-else
+              :key="conversationId"
+              ref="composer"
+              v-model="draft"
+              :can-send="canSend"
+              :quote="replyDraft"
+              :quote-author="replyDraft ? authorName(replyDraft.sender_id) : ''"
+              :valid-draft="validDraft"
+              @cancel-reply="replyDraft = undefined"
+              @jump="panels.openResult($event, 'reply')"
+              @send="send"
+            />
           </template>
         </template>
       </section>
@@ -621,5 +662,12 @@ watch(historyState, async (state, previous) => {
         </UiScrollArea>
       </section>
     </div>
+    <ConversationReactionPeople
+      v-model="peopleOpen"
+      :cursor="peopleCursor"
+      :people="people"
+      :state="peopleState"
+      @load="reactions.loadPeople()"
+    />
   </WorkspacePage>
 </template>

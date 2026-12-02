@@ -5,20 +5,26 @@ import {
   ref,
   watch,
 } from 'vue';
-import type { ConversationMessage } from '@fsd/shared/api';
+import type {
+  ConversationMessage,
+  ConversationReactions,
+} from '@fsd/shared/api';
 import type { components } from '@fsd/shared/api/openapi';
-import { UiIcon } from '@fsd/shared/ui/icon';
 import {
-  UiAvatar,
   UiButton,
   UiScrollArea,
 } from '@fsd/shared/ui/kit';
+import type { Outgoing } from '../model/use-conversations';
+import ConversationMessageRow from './ConversationMessageRow.vue';
 import ConversationOutgoing from './ConversationOutgoing.vue';
 
 const props = withDefaults(defineProps<{
   messages: ConversationMessage[];
   authors: Record<string, components['schemas']['ConversationIdentity']>;
-  outgoing: { clientId: string; text: string; createdAt: string; state: 'pending' | 'failed' }[];
+  outgoing: Outgoing[];
+  reactionSummaries: Map<string, ConversationReactions>;
+  reactionPending: Set<string>;
+  authorName: (id: string) => string;
   viewerId: string | undefined;
   readPosition: string | null;
   nextCursor: string | null;
@@ -41,6 +47,10 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   retry: [clientId: string];
   visible: [message: ConversationMessage];
+  reply: [message: ConversationMessage];
+  jump: [id: string];
+  react: [id: string, emoji: string];
+  people: [id: string];
 }>();
 const { locale, t } = useI18n();
 const historyArea = ref<InstanceType<typeof UiScrollArea>>();
@@ -244,42 +254,35 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
       <template v-for="row in rows" :key="row.message.id">
         <div v-if="row.showDate" class="chat-date">{{ row.date }}</div>
         <div v-if="row.message.id === firstUnread" class="chat-unread-divider">{{ t('chats.newMessages') }}</div>
-        <article
-          class="chat-message"
-          :class="{ 'chat-message-own': row.mine }"
-          :data-chat-message="row.message.id"
-          :data-search-anchor="row.message.id === anchor || undefined"
-          :data-search-highlight="row.message.id === anchor && highlighted || undefined"
-          :tabindex="row.message.id === anchor ? -1 : undefined"
-        >
-          <UiAvatar
-            v-if="!row.mine"
-            class="chat-history-avatar"
-            :name="row.author?.display_name || t('chats.traveler')"
-            :presence="row.author?.is_online === undefined ? undefined : row.author.is_online ? 'online' : 'offline'"
-            :src="row.author?.avatar?.url"
-          />
-          <div class="chat-bubble">
-            <div v-if="!row.mine" class="chat-message-author">{{ row.author?.display_name || t('chats.traveler') }}</div>
-            <p>{{ row.message.text }}</p>
-            <div class="chat-message-meta">
-              <time :datetime="row.message.created_at">{{ row.time }}</time>
-              <span v-if="row.mine" class="chat-message-status" :title="t('chats.sent')">
-                <UiIcon name="check" />
-                <span class="tk-sr-only">{{ t('chats.sent') }}</span>
-              </span>
-            </div>
-          </div>
-        </article>
+        <ConversationMessageRow
+          :active="observeVisible"
+          :anchor="row.message.id === anchor"
+          :author="row.author"
+          :can-send="canSend"
+          :highlight="row.message.id === anchor && highlighted"
+          :message="row.message"
+          :mine="row.mine"
+          :pending="reactionPending.has(row.message.id)"
+          :quote-author="row.message.reply_to ? authorName(row.message.reply_to.sender_id) : ''"
+          :reactions="reactionSummaries.get(row.message.id)"
+          :time="row.time"
+          @jump="emit('jump', $event)"
+          @people="emit('people', $event)"
+          @react="(id, emoji) => emit('react', id, emoji)"
+          @reply="emit('reply', $event)"
+        />
       </template>
       <ConversationOutgoing
         v-for="message in outgoing"
         :key="message.clientId"
         :can-retry="canSend"
         :created-at="message.createdAt"
+        :quote="message.reply"
+        :quote-author="message.reply ? authorName(message.reply.sender_id) : ''"
         :state="message.state"
         :text="message.text"
         :time="clock.format(new Date(message.createdAt))"
+        @jump="emit('jump', $event)"
         @retry="retryFromHistory(message.clientId)"
       />
       <div v-if="newerCursor" class="chat-history-more">
