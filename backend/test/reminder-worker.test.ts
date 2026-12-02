@@ -15,11 +15,18 @@ it('keeps reminders, push and application intake active during an email batch an
   const runDelivery = vi.fn(async () => 0);
   const run = vi.fn(() => provider);
   const intake = { run: vi.fn(async () => undefined) };
+  const chatIntake = { run: vi.fn(async () => undefined) };
+  const chatPush = { run: vi.fn(async () => 0) };
+  const chatEmail = { run: vi.fn(() => provider) };
   const worker = new ReminderWorker(
     { runTick },
     { runDelivery },
     { run },
     intake,
+    true,
+    chatIntake,
+    chatPush,
+    chatEmail,
     true,
   );
   try {
@@ -31,6 +38,9 @@ it('keeps reminders, push and application intake active during an email batch an
     expect(runTick).toHaveBeenCalledTimes(2);
     expect(runDelivery).toHaveBeenCalledTimes(2);
     expect(intake.run).toHaveBeenCalledTimes(2);
+    expect(chatIntake.run).toHaveBeenCalledTimes(2);
+    expect(chatPush.run).toHaveBeenCalledTimes(2);
+    expect(chatEmail.run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledTimes(1);
 
     let stopped = false;

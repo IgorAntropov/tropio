@@ -14,6 +14,7 @@ const problems = {
   SESSION_REQUIRED: [401, 'Session required'],
   INVALID_CREDENTIALS: [401, 'Invalid credentials'],
   CSRF_REJECTED: [403, 'Request origin or CSRF token rejected'],
+  CONVERSATION_READ_ONLY: [403, 'Conversation is read only'],
   NOT_FOUND: [404, 'Not found'],
   IDEMPOTENCY_KEY_REUSED: [409, 'Idempotency key reused'],
   EQUIPMENT_DETAILS_CONFLICT: [409, 'Equipment with this name has different details'],

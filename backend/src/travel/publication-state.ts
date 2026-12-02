@@ -60,6 +60,12 @@ export async function publicationEvent(
      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [envelope.event_id, tripId, state.version, type, correlation, state.at, Buffer.from(JSON.stringify(envelope))],
   );
+  if (type === 'trip.published') {
+    await client.query(
+      'INSERT INTO travel.trip_chat_publication_facts (trip_id, publication_id) VALUES ($1, $2)',
+      [tripId, publicationId],
+    );
+  }
   await client.query(
     'INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id) VALUES ($1,$2,$3,$4)',
     [tripId, actor, type, publicationId],

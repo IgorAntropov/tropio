@@ -65,7 +65,8 @@ function escape(event: KeyboardEvent) {
 }
 
 function outside(event: Event) {
-  if (expanded.value && event.target instanceof Node && !bell.value?.contains(event.target)) {
+  if (expanded.value && event.target instanceof Node && !bell.value?.contains(event.target)
+    && !popover.value?.querySelector('dialog[open]')) {
     dismiss();
   }
 }

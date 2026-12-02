@@ -1,8 +1,37 @@
 import tailwindcss from '@tailwindcss/vite';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { defineNuxtModule } from 'nuxt/kit';
 
 const defaultLocale = 'ru';
+const localConversationSocket = defineNuxtModule({
+  async setup(_, nuxt) {
+    if (!nuxt.options.dev) {
+      return;
+    }
+
+    const { conversationSocketPath, proxyConversationUpgrade } = await import('./server/utils/local-conversation-socket.ts');
+    nuxt.hook('listen', () => {
+      const server = nuxt.server;
+      if (!server || !('upgrade' in server)) {
+        return;
+      }
+
+      const upgrade = server.upgrade;
+      const bffBaseUrl = process.env.NUXT_BFF_BASE_URL ?? nuxt.options.runtimeConfig.bffBaseUrl;
+      // Nitro's devProxy also matches HTTP and URL prefixes. Only intercept this upgrade.
+      server.upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+        if (request.url === conversationSocketPath && request.headers.upgrade?.toLowerCase() === 'websocket') {
+          return proxyConversationUpgrade(bffBaseUrl, request, socket, head);
+        }
+
+        return upgrade(request, socket, head);
+      };
+    });
+  },
+});
+
 const localAdmin = defineNuxtModule({
   async setup(_, nuxt) {
     nuxt.hook('pages:extend', (pages) => {
@@ -34,7 +63,7 @@ const localAdmin = defineNuxtModule({
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-18',
   devtools: { enabled: false },
-  modules: ['@nuxt/eslint', '@nuxtjs/i18n', localAdmin],
+  modules: ['@nuxt/eslint', '@nuxtjs/i18n', localAdmin, localConversationSocket],
   plugins: [
     fileURLToPath(new URL('./src/app/plugins/offline-navigation.client.ts', import.meta.url)),
     fileURLToPath(new URL('./src/app/plugins/navigation-history.client.ts', import.meta.url)),
@@ -51,6 +80,7 @@ export default defineNuxtConfig({
     '/catalog': { headers: { 'cache-control': 'no-store' } },
     '/catalog/**': { headers: { 'cache-control': 'no-store' } },
     '/chats': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
+    '/chats/**': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/notifications': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
     '/organizers/**': { headers: { 'cache-control': 'no-store' } },
     '/feed': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },

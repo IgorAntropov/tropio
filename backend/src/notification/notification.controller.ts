@@ -24,9 +24,12 @@ import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
 import { ApplicationEmails } from './application-emails.js';
+import { ChatEmails } from './chat-emails.js';
+import { ChatPush } from './chat-push.js';
 import {
   notificationPageInput,
   notificationReadInput,
+  pushCategoryInput,
 } from './notification-input.js';
 import { NotificationPush } from './notification-push.js';
 import { Notifications } from './notifications.js';
@@ -40,6 +43,8 @@ export class NotificationController {
     @Inject(Notifications) private readonly notifications: Notifications,
     @Inject(NotificationPush) private readonly push: NotificationPush,
     @Inject(ApplicationEmails) private readonly email: ApplicationEmails,
+    @Inject(ChatEmails) private readonly chatEmail: ChatEmails,
+    @Inject(ChatPush) private readonly chatPush: ChatPush,
   ) {}
 
   @Get()
@@ -77,6 +82,30 @@ export class NotificationController {
     return this.email.updatePreferences(userId, application_requests, () => this.identity.authenticate(token));
   }
 
+  @Get('chat-email/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async chatEmailPreferences(@Req() request: NodeRequest) {
+    const token = requireSession(request);
+    const userId = await this.identity.authenticate(token);
+    const preferences = await this.chatEmail.preferences(userId);
+    await this.identity.authenticate(token);
+    return preferences;
+  }
+
+  @Put('chat-email/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async updateChatEmailPreferences(@Req() request: NodeRequest, @Body() body: unknown) {
+    const token = mutationSession(request, this.settings.browserOrigin);
+    const userId = await this.identity.authenticate(token);
+    const { enabled } = fields(body, ['enabled']);
+    if (typeof enabled !== 'boolean') {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return this.chatEmail.updatePreferences(userId, enabled, () => this.identity.authenticate(token));
+  }
+
   @Get('push')
   @Header('Vary', 'Cookie')
   @Header('Cache-Control', 'private, no-store')
@@ -88,23 +117,41 @@ export class NotificationController {
   @Get('push/subscriptions/:subscriptionId')
   @Header('Vary', 'Cookie')
   @Header('Cache-Control', 'private, no-store')
-  async pushStatus(@Req() request: NodeRequest, @Param('subscriptionId') id: string) {
+  async pushStatus(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Query() query: unknown) {
     const session = await this.identity.authenticatePushSession(requireSession(request));
-    return { enabled: await this.push.enabled(session, uuid(id)) };
+    return { enabled: await this.push.enabled(session, uuid(id), pushCategoryInput(query)) };
   }
 
   @Put('push/subscriptions/:subscriptionId')
   @HttpCode(204)
-  async subscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Body() body: unknown) {
+  async subscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Body() body: unknown, @Query() query: unknown) {
     const session = await this.identity.authenticatePushSession(mutationSession(request, this.settings.browserOrigin));
-    await this.push.subscribe(session, uuid(id), pushSubscriptionInput(body));
+    await this.push.subscribe(session, uuid(id), pushSubscriptionInput(body), pushCategoryInput(query));
   }
 
   @Delete('push/subscriptions/:subscriptionId')
   @HttpCode(204)
-  async unsubscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string) {
+  async unsubscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Query() query: unknown) {
     const session = await this.identity.authenticatePushSession(mutationSession(request, this.settings.browserOrigin));
-    await this.push.unsubscribe(session, uuid(id));
+    await this.push.unsubscribe(session, uuid(id), pushCategoryInput(query));
+  }
+
+  @Get('push/chat-messages/:notificationId/:subscriptionId')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async resolveChatPush(@Req() request: NodeRequest, @Param('notificationId') id: string, @Param('subscriptionId') subscription: string) {
+    const token = requireSession(request);
+    const session = await this.identity.authenticatePushSession(token);
+    let notificationId: string;
+    let subscriptionId: string;
+    try {
+      notificationId = uuid(id);
+      subscriptionId = uuid(subscription);
+    }
+    catch {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return this.chatPush.resolve(session, notificationId, subscriptionId, () => this.identity.authenticatePushSession(token));
   }
 
   @Patch('read')

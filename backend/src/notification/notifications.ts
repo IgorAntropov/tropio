@@ -205,7 +205,7 @@ export class Notifications {
              SELECT n.id, s.id, n.created_at, least(n.created_at + interval '15 minutes',
                n.meeting_at - (CASE n.lead_hours WHEN 24 THEN 5 WHEN 5 THEN 1 ELSE 0 END) * interval '1 hour')
              FROM reminder n JOIN notification.push_subscriptions s USING (recipient_user_id)
-             WHERE s.vapid_public_key = $3 AND s.created_at <= n.meeting_at - n.lead_hours * interval '1 hour'
+             WHERE s.vapid_public_key = $3 AND s.reminders_enabled_at <= n.meeting_at - n.lead_hours * interval '1 hour'
              FOR KEY SHARE OF s
            ) SELECT count(*)::int AS created FROM reminder`,
           [JSON.stringify(due), at, this.push.publicKey],

@@ -29,6 +29,7 @@ function browser() {
 function signedInBrowser(matches: boolean) {
   const { registration, subscription, unsubscribe } = browser();
   const close = vi.fn();
+  const closeChat = vi.fn();
   const unrelated = vi.fn();
   const remove = vi.fn().mockResolvedValue(true);
   const request = vi.fn((_name: string, locked: () => Promise<unknown>) => locked());
@@ -36,6 +37,7 @@ function signedInBrowser(matches: boolean) {
     active: { scriptURL: registration.scope + 'navigation-worker.js?build=build' },
     getNotifications: vi.fn().mockResolvedValue([
       { tag: 'trip-meeting:reminder', close },
+      { tag: 'chat-message:message', close: closeChat },
       { tag: 'unrelated', close: unrelated },
     ]),
   });
@@ -53,6 +55,7 @@ function signedInBrowser(matches: boolean) {
   });
   return {
     close,
+    closeChat,
     remove,
     request,
     unrelated,
@@ -94,13 +97,14 @@ it('leaves a browser registration in place when it also resolves a newer attempt
 });
 
 it('releases the saved browser endpoint on session change and clears consent even if unsubscribe fails', async () => {
-  const { close, remove, request, unrelated, unsubscribe } = signedInBrowser(true);
+  const { close, closeChat, remove, request, unrelated, unsubscribe } = signedInBrowser(true);
   unsubscribe.mockRejectedValueOnce(new Error('Browser unsubscribe failed'));
   await expect(forgetMeetingPushOnSessionChange()).resolves.toBeUndefined();
   expect(request).toHaveBeenCalledExactlyOnceWith('trulala-push:%2F', expect.any(Function));
   expect(unsubscribe).toHaveBeenCalledOnce();
   expect(remove).toHaveBeenCalledExactlyOnceWith('trulala-push:%2F');
   expect(close).toHaveBeenCalledOnce();
+  expect(closeChat).toHaveBeenCalledOnce();
   expect(unrelated).not.toHaveBeenCalled();
 });
 

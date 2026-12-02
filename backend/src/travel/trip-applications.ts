@@ -249,6 +249,7 @@ export class TripApplications {
            ) INSERT INTO travel.trip_participant_removal_facts (participant_entry_id)
            SELECT id FROM removed`, [entryId],
         );
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
       }
       else {
         const { rows: [application] } = await client.query<{ status: string; applicant_user_id: string }>(
@@ -272,6 +273,7 @@ export class TripApplications {
           if (!await joinTrip(client, tripId, application.applicant_user_id, editor.userId)) {
             throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
           }
+          this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
           return;
         }
         await client.query(
@@ -332,7 +334,11 @@ export class TripApplications {
       if (!saved) {
         throw new BffProblem(invitationId ? 'NOT_FOUND' : 'TRIP_APPLICATION_UNAVAILABLE');
       }
-      return mode === 'open' ? 'joined' as const : 'pending' as const;
+      if (mode === 'open') {
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', candidate.tripId));
+        return 'joined' as const;
+      }
+      return 'pending' as const;
     });
   }
 }

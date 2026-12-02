@@ -115,6 +115,7 @@ body:has(.workspace-shell) {
 }
 
 .workspace-nav-link {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--tk-space-3);
@@ -169,6 +170,31 @@ body:has(.workspace-shell) {
 
 .workspace-nav-label-compact {
   display: none;
+}
+
+.workspace-nav-count {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 10px;
+  min-inline-size: 1.125rem;
+  padding-inline: .25rem;
+  border: 1px solid var(--tk-surface);
+  border-radius: 99px;
+  background: var(--tk-accent);
+  color: var(--tk-on-accent);
+  font-size: var(--tk-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+  text-align: center;
+  transform: translateY(-50%);
+}
+
+@media (min-width: 768px) {
+  .workspace-shell[data-compact-sidebar="true"] .workspace-nav-count {
+    inset-block-start: 1px;
+    inset-inline-end: 2px;
+    transform: none;
+  }
 }
 
 .workspace-skip {
@@ -406,6 +432,12 @@ body:has(.workspace-shell) {
     line-height: 1.2;
     text-align: center;
     overflow-wrap: anywhere;
+  }
+
+  .workspace-nav-count {
+    inset-block-start: 1px;
+    inset-inline-end: calc(50% - 1.5rem);
+    transform: none;
   }
 
   .workspace-header {

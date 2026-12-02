@@ -5,6 +5,7 @@ const pushCacheName = `trulala-push:${encodeURIComponent(scope.pathname)}`;
 const pushDevice = new URL('notifications/push-device', scope).href;
 const notificationCenter = new URL('notifications', scope).href;
 const meetingPushPrefix = 'trip-meeting:';
+const chatPushPrefix = 'chat-message:';
 const offlineTripPath = new URL('offline/trips/487ae99b-9194-464b-bd75-5df3fc315188', scope).pathname;
 const publicationId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const offlinePage = new URL('offline.html', scope).href;
@@ -61,10 +62,11 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+function isPushId(value) {
+  return typeof value === 'string' && value.length === 36 && publicationId.test(value);
+}
+
 async function hasPushConsent(subscriptionId) {
-  if (typeof subscriptionId !== 'string' || !publicationId.test(subscriptionId)) {
-    return false;
-  }
   try {
     const device = await caches.match(pushDevice, { cacheName: pushCacheName });
     return (await device?.json())?.id === subscriptionId;
@@ -74,36 +76,53 @@ async function hasPushConsent(subscriptionId) {
   }
 }
 
-async function pushEnabledForSession(subscriptionId) {
+async function readPushStatus(path) {
   try {
-    const status = new URL('/api/v1/notifications/push/subscriptions/' + subscriptionId, scope);
+    const status = new URL('/api/v1/notifications/push/' + path, scope);
     const response = await fetch(status.href, {
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(4_000),
     });
-    return response.ok && (await response.json())?.enabled === true;
+    if (response.ok) {
+      return await response.json();
+    }
   }
   catch {
-    return false;
+    return undefined;
   }
 }
 
-async function withActivePush(subscriptionId, action) {
-  if (!(await hasPushConsent(subscriptionId)) || !(await pushEnabledForSession(subscriptionId))) {
+async function pushDestination(kind, notificationId, subscriptionId) {
+  if (kind === 'trip_meeting_reminder') {
+    const status = await readPushStatus('subscriptions/' + subscriptionId);
+    return status?.enabled === true ? notificationCenter : undefined;
+  }
+  const status = await readPushStatus('chat-messages/' + notificationId + '/' + subscriptionId);
+  if (isPushId(status?.conversation_id)) {
+    return new URL('chats/' + status.conversation_id, scope).href;
+  }
+}
+
+async function withActivePush(kind, notificationId, subscriptionId, action) {
+  if (!isPushId(notificationId) || !isPushId(subscriptionId)) {
     return;
   }
   async function proceed() {
-    if (await hasPushConsent(subscriptionId)) {
-      await action();
+    if (!(await hasPushConsent(subscriptionId))) {
+      return;
+    }
+    const destination = await pushDestination(kind, notificationId, subscriptionId);
+    if (destination) {
+      await action(destination);
     }
   }
   const locks = self.navigator?.locks;
   await (locks ? locks.request(pushCacheName, proceed) : proceed());
 }
 
-async function showMeetingReminder(data) {
+async function showPushNotification(data) {
   let payload;
   try {
     payload = data?.json();
@@ -111,40 +130,59 @@ async function showMeetingReminder(data) {
   catch {
     return;
   }
-  if (payload?.kind !== 'trip_meeting_reminder' || typeof payload.id !== 'string' || !publicationId.test(payload.id)) {
+  const kind = payload?.kind;
+  if (kind !== 'trip_meeting_reminder' && kind !== 'chat_message') {
     return;
   }
-  await withActivePush(payload.subscription_id, () => self.registration.showNotification('Тру-ла-ла', {
-    body: 'Напоминание о сборе. Открой уведомления, чтобы посмотреть подробности.',
-    icon: new URL('trulala-192.png', scope).href,
-    tag: meetingPushPrefix + payload.id,
-    data: { subscription_id: payload.subscription_id },
-  }));
+  const chat = kind === 'chat_message';
+  const { id, subscription_id: subscriptionId } = payload;
+  await withActivePush(kind, id, subscriptionId, async () => {
+    const tag = (chat ? chatPushPrefix : meetingPushPrefix) + id;
+    const displayed = chat ? await self.registration.getNotifications({ tag }).catch(() => []) : [];
+    if (displayed.length || !(await hasPushConsent(subscriptionId))) {
+      return;
+    }
+    await self.registration.showNotification('Тру-ла-ла', {
+      body: chat
+        ? 'Новое сообщение в Тру-ла-ла'
+        : 'Напоминание о сборе. Открой уведомления, чтобы посмотреть подробности.',
+      icon: new URL('trulala-192.png', scope).href,
+      tag,
+      data: { subscription_id: subscriptionId },
+    });
+  });
 }
 
 self.addEventListener('push', (event) => {
-  event.waitUntil(showMeetingReminder(event.data));
+  event.waitUntil(showPushNotification(event.data));
 });
 
-async function openNotificationCenter(notification) {
-  if (!notification.tag.startsWith(meetingPushPrefix)) {
+async function openPushNotification(notification) {
+  const chat = notification.tag.startsWith(chatPushPrefix);
+  const prefix = chat ? chatPushPrefix : meetingPushPrefix;
+  if (!notification.tag.startsWith(prefix)) {
     return;
   }
   notification.close();
-  await withActivePush(notification.data?.subscription_id, async () => {
+  const kind = chat ? 'chat_message' : 'trip_meeting_reminder';
+  const subscriptionId = notification.data?.subscription_id;
+  await withActivePush(kind, notification.tag.slice(prefix.length), subscriptionId, async (destination) => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const center = windows.find(client => client.url === notificationCenter);
-    if (center) {
-      await center.focus();
+    if (!(await hasPushConsent(subscriptionId))) {
+      return;
+    }
+    const existing = windows.find(client => client.url === destination);
+    if (existing) {
+      await existing.focus();
     }
     else {
-      await self.clients.openWindow(notificationCenter);
+      await self.clients.openWindow(destination);
     }
   });
 }
 
 self.addEventListener('notificationclick', (event) => {
-  event.waitUntil(openNotificationCenter(event.notification));
+  event.waitUntil(openPushNotification(event.notification));
 });
 
 async function networkWithFallback(request, key) {

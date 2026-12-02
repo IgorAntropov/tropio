@@ -16,8 +16,13 @@ import webPush from 'web-push';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { IdentityService } from '../src/identity/identity.service.js';
 import type { ApplicationEmailSender } from '../src/mail/application-request-mail.js';
+import type { ChatEmailSender } from '../src/mail/chat-digest-mail.js';
+import { ChatNotificationFacts } from '../src/messaging/chat-notification-facts.js';
 import { ApplicationEmails } from '../src/notification/application-emails.js';
 import { ApplicationNotificationIntake } from '../src/notification/application-notification-intake.js';
+import { ChatEmails } from '../src/notification/chat-emails.js';
+import { ChatNotificationIntake } from '../src/notification/chat-notification-intake.js';
+import { ChatPush } from '../src/notification/chat-push.js';
 import { NotificationDatabase } from '../src/notification/notification-database.js';
 import { NotificationPush } from '../src/notification/notification-push.js';
 import { Notifications } from '../src/notification/notifications.js';
@@ -53,6 +58,7 @@ afterAll(() => workerBootstrap.mockRestore());
 const vapid = webPush.generateVAPIDKeys();
 const pushSender = vi.fn<PushSender>(async () => ({ statusCode: 201 }));
 const emailSender = vi.fn<ApplicationEmailSender>(async () => 'accepted');
+const chatEmailSender = vi.fn<ChatEmailSender>(async () => 'accepted');
 configureNotificationFixture({
   push: {
     ...vapid,
@@ -60,10 +66,12 @@ configureNotificationFixture({
   },
   pushSender,
   emailSender,
+  chatEmailSender,
 });
 
 const notificationsPath = '/notifications';
 const emailPreferencesPath = notificationsPath + '/email/preferences';
+const chatEmailPreferencesPath = notificationsPath + '/chat-email/preferences';
 const hour = 60 * 60 * 1000;
 const minute = 60 * 1000;
 
@@ -1126,6 +1134,341 @@ describe('Trip application email delivery', () => {
   }, 20_000);
 });
 
+describe('Chat notifications', () => {
+  async function connect(author: Actor, reader: Actor) {
+    await json(await send('PUT', `/me/friend-requests/with/${reader.id}`, author), 200);
+    const incoming = await json<{ items: { request_id: string }[] }>(await send('GET', '/me/friends?kind=incoming', reader), 200);
+    expect((await send('POST', `/me/friend-requests/${incoming.items[0]!.request_id}/accept`, reader)).status).toBe(204);
+    const { id } = await json<{ id: string }>(await send('POST', '/conversations/direct', author, { peer_id: reader.id }), 200);
+    return `/conversations/${id}`;
+  }
+
+  function message(path: string, author: Actor, body = { client_message_id: randomUUID(), text: 'Текст только для чата' }) {
+    return send('POST', `${path}/messages`, author, body).then(response => json<{ id: string; created_at: string }>(response, 200));
+  }
+
+  function read(path: string, reader: Actor, id: string) {
+    return send('PUT', `${path}/read`, reader, { through_message_id: id }).then(response => json(response, 200));
+  }
+
+  function setChatEmail(reader: Actor, enabled: boolean) {
+    return send('PUT', chatEmailPreferencesPath, reader, { enabled }).then(response => json(response, 200));
+  }
+
+  async function enableChatPush(reader: Actor) {
+    const device = pushDevice();
+    expect((await send('PUT', `${device.path}?category=chat`, reader, device.subscription)).status).toBe(204);
+    return device;
+  }
+
+  it('requires an authenticated account to view chat email preferences', async () => {
+    expect(await json(await send('GET', chatEmailPreferencesPath), 401))
+      .toMatchObject({ code: 'SESSION_REQUIRED' });
+  });
+
+  it('keeps chat email off when no current verified address is available', async () => {
+    const reader = await actor();
+    const contact = vi.spyOn(server.app.get(IdentityService), 'applicationEmailAddress').mockResolvedValue(null);
+    try {
+      expect(await json(await send('GET', chatEmailPreferencesPath, reader), 200)).toEqual({ available: false, enabled: false });
+      expect(await json(await send('PUT', chatEmailPreferencesPath, reader, { enabled: true }), 503))
+        .toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+      expect(await setChatEmail(reader, false)).toEqual({ available: false, enabled: false });
+    }
+    finally {
+      contact.mockRestore();
+    }
+  });
+
+  it('keeps reminder and chat push preferences independent on one device', async () => {
+    const receiver = await actor();
+    const { path, subscription } = pushDevice();
+    const chat = `${path}?category=chat`;
+    expect(await json(await send('GET', chat, receiver), 200)).toEqual({ enabled: false });
+    expect(await json(await send('GET', `${path}?category=chat&category=chat`, receiver), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect((await send('PUT', chat, receiver, subscription)).status).toBe(204);
+    expect(await json(await send('GET', chat, receiver), 200)).toEqual({ enabled: true });
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: false });
+    expect((await send('PUT', path, receiver, subscription)).status).toBe(204);
+    expect((await send('DELETE', chat, receiver)).status).toBe(204);
+    expect(await json(await send('GET', chat, receiver), 200)).toEqual({ enabled: false });
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: true });
+    expect((await send('PUT', chat, receiver, subscription)).status).toBe(204);
+    expect((await send('DELETE', path, receiver)).status).toBe(204);
+    expect(await json(await send('GET', chat, receiver), 200)).toEqual({ enabled: true });
+    expect(await json(await send('GET', path, receiver), 200)).toEqual({ enabled: false });
+  });
+
+  it('imports retried messages once and resolves push only for the current unread recipient and device', async () => {
+    pushSender.mockClear();
+    const reader = await actor();
+    const otherDevice = pushDevice();
+    expect((await send('PUT', otherDevice.path, reader, otherDevice.subscription)).status).toBe(204);
+    const device = await enableChatPush(reader);
+    const path = await connect(owner, reader);
+    const seen = await message(path, owner);
+    const unreadBody = { client_message_id: randomUUID(), text: 'Не попадает в Push' };
+    const unread = await message(path, owner, unreadBody);
+    expect(await message(path, owner, unreadBody)).toEqual(unread);
+    await read(path, reader, seen.id);
+
+    const source = server.app.get(ChatNotificationFacts);
+    const intake = server.app.get(ChatNotificationIntake);
+    const ack = vi.spyOn(source, 'acknowledge').mockRejectedValueOnce(new Error('Lost acknowledgement'));
+    try {
+      await expect(intake.run()).rejects.toThrow('Lost acknowledgement');
+      const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query<{ message_id: string }>(
+        'SELECT message_id FROM notification.chat_message_facts WHERE recipient_user_id = $1', [reader.id],
+      ));
+      expect(rows.map(row => row.message_id).sort()).toEqual([seen.id, unread.id].sort());
+      await Promise.all([intake.run(), intake.run()]);
+    }
+    finally {
+      ack.mockRestore();
+    }
+
+    const tick = server.app.get(ChatPush);
+    const at = Date.now();
+    pushSender.mockResolvedValueOnce({ statusCode: 429, retryAfter: 60 });
+    await Promise.all([tick.run(new Date(at)), tick.run(new Date(at))]);
+    expect(pushSender).toHaveBeenCalledTimes(1);
+    const payload = pushSender.mock.calls[0]![1];
+    expect(payload).toEqual({ kind: 'chat_message', id: expect.any(String), subscription_id: device.id });
+    await tick.run(new Date(at + 59_999));
+    expect(pushSender).toHaveBeenCalledTimes(1);
+    await tick.run(new Date(at + 60_000));
+    expect(pushSender).toHaveBeenCalledTimes(2);
+    expect(pushSender.mock.calls[1]![1]).toEqual(payload);
+
+    const link = `/notifications/push/chat-messages/${payload.id}/${device.id}`;
+    expect(await json(await send('GET', link), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await json(await send('GET', link, visitor), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await json(await send('GET', link.replace(device.id, otherDevice.id), reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await json(await send('GET', `/notifications/push/chat-messages/invalid/${device.id}`, reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await json(await send('GET', link, reader), 200)).toEqual({ conversation_id: path.split('/').at(-1) });
+    const unavailable = vi.spyOn(source, 'eligible').mockRejectedValueOnce(new Error('Messaging unavailable'));
+    try {
+      expect(await json(await send('GET', link, reader), 503)).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    }
+    finally {
+      unavailable.mockRestore();
+    }
+    await read(path, reader, unread.id);
+    expect(await json(await send('GET', link, reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
+  }, 20_000);
+
+  it('does not send chat push after logout or repeat an uncertain transport attempt', async () => {
+    pushSender.mockClear();
+    const reader = await actor();
+    const device = await enableChatPush(reader);
+    const path = await connect(owner, reader);
+    await message(path, owner);
+    const intake = server.app.get(ChatNotificationIntake);
+    const push = server.app.get(ChatPush);
+    await intake.run();
+    const at = Date.now();
+    let providerSaw: unknown;
+    pushSender.mockImplementationOnce(async (_subscription, payload) => {
+      const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query(
+        'SELECT status, attempts FROM notification.chat_push_deliveries WHERE fact_id = $1 AND subscription_id = $2', [payload.id, device.id],
+      ));
+      providerSaw = rows;
+      throw new Error('Lost provider response');
+    });
+    await push.run(new Date(at));
+    await push.run(new Date(at + 20 * minute));
+    expect(pushSender).toHaveBeenCalledTimes(1);
+    expect(providerSaw).toEqual([{ status: 'sending', attempts: 1 }]);
+    const { id } = pushSender.mock.calls[0]![1];
+    const link = `/notifications/push/chat-messages/${id}/${device.id}`;
+    expect(await json(await send('GET', link, reader), 200))
+      .toEqual({ conversation_id: path.split('/').at(-1) });
+    expect((await send('PUT', device.path, reader, device.subscription)).status).toBe(204);
+    expect((await send('DELETE', `${device.path}?category=chat`, reader)).status).toBe(204);
+    expect((await send('PUT', `${device.path}?category=chat`, reader, device.subscription)).status).toBe(204);
+    expect(await json(await send('GET', link, reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    await message(path, owner);
+    await intake.run();
+    expect((await send('POST', '/auth/logout', reader)).status).toBe(204);
+    await push.run();
+    expect(pushSender).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('aggregates only eligible post-opt-in chat messages once, with an hourly cap per recipient', async () => {
+    chatEmailSender.mockClear();
+    const reader = await actor();
+    const first = await connect(owner, reader);
+    const second = await connect(visitor, reader);
+    await message(first, owner);
+    expect(await json(await send('GET', chatEmailPreferencesPath, reader), 200)).toEqual({ available: true, enabled: false });
+    expect(await json(await send('PUT', chatEmailPreferencesPath, reader, { enabled: 'true' }), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await setChatEmail(reader, true)).toEqual({ available: true, enabled: true });
+    const marked = await message(first, owner);
+    await read(first, reader, marked.id);
+    const oldest = await message(first, owner);
+    await message(second, visitor);
+    const intake = server.app.get(ChatNotificationIntake);
+    const emails = server.app.get(ChatEmails);
+    await intake.run();
+    const due = Date.parse(oldest.created_at) + hour + 1;
+    await emails.run(new Date(due - 2));
+    expect(chatEmailSender).not.toHaveBeenCalled();
+    await Promise.all([emails.run(new Date(due)), emails.run(new Date(due))]);
+    expect(chatEmailSender).toHaveBeenCalledTimes(1);
+    expect(chatEmailSender.mock.calls[0]![0]).toEqual({ id: expect.any(String), unreadCount: 2, email: expect.stringMatching(/@example\.test$/) });
+    const newer = await message(second, visitor);
+    await intake.run();
+    const newerDue = Date.parse(newer.created_at) + hour + 1;
+    await emails.run(new Date(newerDue));
+    expect(chatEmailSender).toHaveBeenCalledTimes(1);
+    await emails.run(new Date(due + hour));
+    expect(chatEmailSender).toHaveBeenCalledTimes(2);
+    expect(chatEmailSender.mock.calls[1]![0]).toMatchObject({ unreadCount: 1 });
+    expect(chatEmailSender.mock.calls[1]![0].id).not.toBe(chatEmailSender.mock.calls[0]![0].id);
+  }, 20_000);
+
+  it('keeps an uncertain digest durable and drops deliveries from a previous opt-in', async () => {
+    chatEmailSender.mockClear();
+    const reader = await actor();
+    const path = await connect(owner, reader);
+    await setChatEmail(reader, true);
+    await message(path, owner);
+    const intake = server.app.get(ChatNotificationIntake);
+    const emails = server.app.get(ChatEmails);
+    await intake.run();
+    await setChatEmail(reader, false);
+    await setChatEmail(reader, true);
+    await emails.run(new Date(Date.now() + hour));
+    expect(chatEmailSender).not.toHaveBeenCalled();
+
+    const unread = await message(path, owner);
+    await intake.run();
+    const due = Date.parse(unread.created_at) + hour + 1;
+    let providerSaw: unknown;
+    chatEmailSender.mockImplementationOnce(async ({ id }) => {
+      const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query(
+        'SELECT status, attempts FROM notification.chat_email_digests WHERE id = $1', [id],
+      ));
+      providerSaw = rows;
+      return 'retry';
+    }).mockRejectedValueOnce(new Error('Lost provider response'));
+    await emails.run(new Date(due));
+    await emails.run(new Date(due + 29_999));
+    expect(chatEmailSender).toHaveBeenCalledTimes(1);
+    expect(providerSaw).toEqual([{ status: 'sending', attempts: 1 }]);
+    await emails.run(new Date(due + 30_000));
+    expect(chatEmailSender).toHaveBeenCalledTimes(2);
+    expect(chatEmailSender.mock.calls[1]![0]).toEqual(chatEmailSender.mock.calls[0]![0]);
+    await emails.run(new Date(due + 3 * hour));
+    expect(chatEmailSender).toHaveBeenCalledTimes(2);
+    const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query(
+      'SELECT status, attempts FROM notification.chat_email_digests WHERE recipient_user_id = $1', [reader.id],
+    ));
+    expect(rows).toEqual([{ status: 'unknown', attempts: 2 }]);
+  }, 20_000);
+
+  it('starts the digest hour from the earliest message that remains unread', async () => {
+    chatEmailSender.mockClear();
+    const reader = await actor();
+    const path = await connect(owner, reader);
+    await setChatEmail(reader, true);
+    const oldest = await message(path, owner);
+    await expect.poll(() => Date.now(), { interval: 5, timeout: 500 }).toBeGreaterThan(Date.parse(oldest.created_at) + 5);
+    const younger = await message(path, owner);
+    await server.app.get(ChatNotificationIntake).run();
+
+    const identity = server.app.get(IdentityService);
+    const original = identity.applicationEmailAddress.bind(identity);
+    const email = vi.spyOn(identity, 'applicationEmailAddress').mockImplementationOnce(async (recipient) => {
+      await read(path, reader, oldest.id);
+      return original(recipient);
+    });
+    const emails = server.app.get(ChatEmails);
+    const oldestDue = Date.parse(oldest.created_at) + hour + 1;
+    const youngerDue = Date.parse(younger.created_at) + hour + 1;
+    try {
+      await emails.run(new Date(oldestDue));
+    }
+    finally {
+      email.mockRestore();
+    }
+    expect(chatEmailSender).not.toHaveBeenCalled();
+    await emails.run(new Date(youngerDue));
+    expect(chatEmailSender).toHaveBeenCalledTimes(1);
+    expect(chatEmailSender.mock.calls[0]![0]).toMatchObject({ unreadCount: 1 });
+  }, 20_000);
+
+  it('survives repeated Identity verification failures and sends the original digest once', async () => {
+    chatEmailSender.mockClear();
+    const reader = await actor();
+    const path = await connect(owner, reader);
+    await setChatEmail(reader, true);
+    const unread = await message(path, owner);
+    await server.app.get(ChatNotificationIntake).run();
+
+    const db = server.app.get(NotificationDatabase);
+    const emails = server.app.get(ChatEmails);
+    const due = Date.parse(unread.created_at) + hour + 1;
+    const contact = vi.spyOn(server.app.get(IdentityService), 'applicationEmailAddress').mockRejectedValue(new Error('Identity unavailable'));
+    let digestId: string;
+    try {
+      await emails.run(new Date(due));
+      const { rows } = await db.transaction(client => client.query<{ id: string }>(
+        'SELECT id FROM notification.chat_email_digests WHERE recipient_user_id = $1', [reader.id],
+      ));
+      digestId = rows[0]!.id;
+      for (let i = 1; i < 6; i++) {
+        await emails.run(new Date(due + i * 5 * minute));
+      }
+      expect(contact).toHaveBeenCalledTimes(6);
+    }
+    finally {
+      contact.mockRestore();
+    }
+    expect(chatEmailSender).not.toHaveBeenCalled();
+    const recovered = new Date(due + 30 * minute);
+    await Promise.all([emails.run(recovered), emails.run(recovered)]);
+    expect(chatEmailSender).toHaveBeenCalledExactlyOnceWith({ id: digestId, email: expect.any(String), unreadCount: 1 });
+    const { rows } = await db.transaction(client => client.query(
+      'SELECT status, attempts FROM notification.chat_email_digests WHERE id = $1', [digestId],
+    ));
+    expect(rows).toEqual([{ status: 'sent', attempts: 1 }]);
+  }, 20_000);
+
+  it('survives repeated Messaging verification failures and sends push before expiry', async () => {
+    pushSender.mockClear();
+    const reader = await actor();
+    const device = await enableChatPush(reader);
+    const path = await connect(owner, reader);
+    await message(path, owner);
+    await server.app.get(ChatNotificationIntake).run();
+    const at = Date.now() + 1;
+
+    const push = server.app.get(ChatPush);
+    const access = vi.spyOn(server.app.get(ChatNotificationFacts), 'eligible').mockRejectedValue(new Error('Messaging unavailable'));
+    try {
+      for (let i = 0; i < 7; i++) {
+        await push.run(new Date(at + i * 8 * minute));
+      }
+      expect(access).toHaveBeenCalledTimes(7);
+    }
+    finally {
+      access.mockRestore();
+    }
+    expect(pushSender).not.toHaveBeenCalled();
+    const recovered = new Date(at + 56 * minute);
+    await Promise.all([push.run(recovered), push.run(recovered)]);
+    expect(pushSender).toHaveBeenCalledTimes(1);
+    const payload = pushSender.mock.calls[0]![1];
+    expect(payload).toEqual({ kind: 'chat_message', id: expect.any(String), subscription_id: device.id });
+    const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query(
+      'SELECT status, attempts FROM notification.chat_push_deliveries WHERE fact_id = $1 AND subscription_id = $2', [payload.id, device.id],
+    ));
+    expect(rows).toEqual([{ status: 'sent', attempts: 1 }]);
+  }, 20_000);
+});
+
 describe('Trip gathering notifications', () => {
   it('binds consent to the current session and secures subscription commands', async () => {
     const receiver = await actor();
@@ -1157,6 +1500,8 @@ describe('Trip gathering notifications', () => {
     const receiver = await actor();
     const enabled = pushDevice();
     const disabled = pushDevice();
+    const chatOnly = pushDevice();
+    expect((await send('PUT', `${chatOnly.path}?category=chat`, receiver, chatOnly.subscription)).status).toBe(204);
     for (const device of [enabled, disabled]) {
       expect((await send('PUT', device.path, receiver, device.subscription)).status).toBe(204);
     }

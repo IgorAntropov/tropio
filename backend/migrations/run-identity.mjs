@@ -22,7 +22,7 @@ import {
 import { applyMigrations } from './migrate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const services = ['identity', 'travel', 'geo', 'social', 'notification'];
+const services = ['identity', 'travel', 'geo', 'social', 'notification', 'messaging'];
 
 function startLocalContainers() {
   const mailpit = process.env.TROPIO_AUTH_OUTBOX_DIR ? [] : ['--profile', 'mailpit'];
@@ -66,14 +66,22 @@ async function testService(service) {
     if (service === 'travel') {
       args.push('test/equipment-library-http.test.ts');
     }
+    if (service === 'messaging') {
+      args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts');
+    }
     if (service === 'publication') {
       args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');
     }
     const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
     return await withDatabaseRoles(database, required, true, async (env) => {
-      const code = await runPnpm(args, service === 'notifications'
-        ? { ...env, TROPIO_NOTIFICATION_DATABASE_URL: env.TROPIO_NOTIFICATION_TEST_DATABASE_URL }
-        : env);
+      if (service === 'notifications' || service === 'messaging') {
+        const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
+        env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
+      }
+      if (service === 'notifications') {
+        env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
+      }
+      const code = await runPnpm(args, env);
       return code === 0 && service === 'publication'
         ? runPnpm([...vitest, 'test/completion-progress-shadow-http.test.ts'], env)
         : code;
@@ -168,6 +176,7 @@ const testCommands = {
   'test-travel': 'travel',
   'test-trip-lifecycle': 'trip-lifecycle',
   'test-notifications': 'notifications',
+  'test-messaging': 'messaging',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',

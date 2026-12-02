@@ -22,10 +22,9 @@ import {
   PhXCircle,
 } from '@phosphor-icons/vue';
 import { useNotificationCenter } from '../model/notification-center';
-import ApplicationEmailSetting from './ApplicationEmailSetting.vue';
-import MeetingPushSetting from './MeetingPushSetting.vue';
+import NotificationSettingsDialog from './NotificationSettingsDialog.vue';
 
-defineProps<{ backTo?: string; emailTarget?: boolean }>();
+const props = defineProps<{ backTo?: string; emailTarget?: 'email' | 'chat-email' }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const route = useRoute();
@@ -35,6 +34,11 @@ const {
   activate, deactivate, load, markRead, open, count, page, items, filter, loading, initialLoading, loadingMore, readError, writeError, writing,
 } = useNotificationCenter();
 const sectionId = useId();
+const settingsId = useId();
+const settingsTrigger = useTemplateRef<{ $el: HTMLButtonElement }>('settingsTrigger');
+const settingsOpen = ref(false);
+const settingsInitialized = ref(false);
+const settingsTarget = ref<typeof props.emailTarget>();
 const scroll = useTemplateRef<HTMLElement>('scroll');
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const notificationPresentation = {
@@ -49,6 +53,16 @@ const tabs = computed(() => [
   { value: 'all', label: t('notificationCenter.all') },
   { value: 'unread', label: t('notificationCenter.unread') },
 ]);
+
+function showSettings(target?: typeof props.emailTarget) {
+  settingsTarget.value = target;
+  settingsInitialized.value = true;
+  settingsOpen.value = true;
+}
+
+function restoreSettingsFocus() {
+  settingsTrigger.value?.$el.focus({ preventScroll: true });
+}
 
 async function openNotification(item: NotificationItem) {
   const staysOnTrip = await open(item);
@@ -67,7 +81,14 @@ watch([() => route.fullPath, items, loading, scroll], ([path, , pending, element
   invitationOrigin.value = null;
 }, { flush: 'post' });
 
-onMounted(activate);
+onMounted(() => {
+  activate();
+  watch(() => props.emailTarget, (target) => {
+    if (target) {
+      showSettings(target);
+    }
+  }, { immediate: true });
+});
 onBeforeUnmount(deactivate);
 </script>
 
@@ -80,27 +101,39 @@ onBeforeUnmount(deactivate);
         ref="heading"
         tabindex="-1"
       >{{ t('notificationCenter.title') }}</component>
-      <UiBackLink
-        v-if="backTo"
-        :aria-label="t('notificationCenter.close')"
-        class="tk-button tk-icon-button notifications-page-close"
-        :to="backTo"
-      >
-        <UiIcon name="close" />
-      </UiBackLink>
-      <UiButton
-        v-else
-        :aria-label="t('notificationCenter.close')"
-        class="notifications-close"
-        icon-only
-        variant="info"
-        @click="emit('close')"
-      >
-        <UiIcon name="close" />
-      </UiButton>
+      <div class="notifications-header-actions">
+        <UiButton
+          ref="settingsTrigger"
+          :aria-controls="settingsInitialized ? settingsId : undefined"
+          aria-haspopup="dialog"
+          :aria-label="t('notificationCenter.settings')"
+          class="notifications-settings-trigger"
+          icon-only
+          variant="info"
+          @click="showSettings()"
+        >
+          <UiIcon name="settings" />
+        </UiButton>
+        <UiBackLink
+          v-if="backTo"
+          :aria-label="t('notificationCenter.close')"
+          class="tk-button tk-icon-button notifications-page-close"
+          :to="backTo"
+        >
+          <UiIcon name="close" />
+        </UiBackLink>
+        <UiButton
+          v-else
+          :aria-label="t('notificationCenter.close')"
+          class="notifications-close"
+          icon-only
+          variant="info"
+          @click="emit('close')"
+        >
+          <UiIcon name="close" />
+        </UiButton>
+      </div>
     </header>
-    <MeetingPushSetting />
-    <ApplicationEmailSetting :anchor="!!backTo" :linked="emailTarget" />
     <div class="notifications-controls">
       <UiSegmented
         v-model="filter"
@@ -117,7 +150,6 @@ onBeforeUnmount(deactivate);
     </div>
     <div
       ref="scroll"
-      :aria-busy="loading || loadingMore || writing"
       class="notifications-content"
       :data-scroll-pending="initialLoading || undefined"
       data-scroll-region="notification-center"
@@ -140,7 +172,7 @@ onBeforeUnmount(deactivate);
         </div>
       </div>
       <template v-else>
-        <ul v-if="items.length" class="notifications-list">
+        <ul v-if="items.length" :aria-busy="loading || loadingMore || writing" class="notifications-list">
           <li
             v-for="item in items"
             :key="item.id"
@@ -206,6 +238,13 @@ onBeforeUnmount(deactivate);
         />
       </template>
     </div>
+    <NotificationSettingsDialog
+      v-if="settingsInitialized"
+      :id="settingsId"
+      v-model="settingsOpen"
+      :email-target="settingsTarget"
+      @closed="restoreSettingsFocus"
+    />
   </section>
 </template>
 
@@ -236,6 +275,12 @@ onBeforeUnmount(deactivate);
   line-height: 1.2;
 }
 
+.notifications-header-actions {
+  display: flex;
+  gap: var(--tk-space-1);
+}
+
+.notifications-settings-trigger,
 .notifications-close,
 .notifications-page-close {
   flex: 0 0 var(--tk-target);
@@ -249,6 +294,7 @@ onBeforeUnmount(deactivate);
 }
 
 .notifications-controls {
+  flex: none;
   flex-wrap: wrap;
   padding-block: var(--tk-space-2);
   border-block-end: 1px solid var(--tk-line);
@@ -266,7 +312,9 @@ onBeforeUnmount(deactivate);
 }
 
 .notifications-content {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-block-size: 0;
   overflow: auto;
   scrollbar-gutter: stable;
@@ -368,7 +416,7 @@ onBeforeUnmount(deactivate);
 }
 
 .notifications-empty {
-  min-block-size: 100%;
+  flex: 1;
 }
 
 .notifications-feedback {

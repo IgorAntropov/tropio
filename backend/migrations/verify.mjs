@@ -52,6 +52,12 @@ const completionReadMigrations = {
 };
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
+const chatRosterMigration = '0029_chat_roster_snapshots.sql';
+const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
+const messagingPlatformMigration = '0005_messaging.sql';
+const messagingActivityMigration = '0002_conversation_activity.sql';
+const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
+const chatNotificationsMigration = '0009_chat_notifications.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -61,6 +67,9 @@ const decisionMigrations = [
   ...Object.values(completionReadMigrations),
   completionRevocationMigration,
   completionProjectionMigration,
+  chatRosterMigration,
+  chatPublicationMigration,
+  chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -143,10 +152,173 @@ $fixture$;
 `);
 }
 
+function checkChatRosterSnapshots(sql) {
+  sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+DECLARE
+    trip uuid := gen_random_uuid();
+    other_trip uuid := gen_random_uuid();
+    organizer uuid := gen_random_uuid();
+    participant uuid := gen_random_uuid();
+    period uuid := gen_random_uuid();
+    other_period uuid := gen_random_uuid();
+    event uuid := gen_random_uuid();
+    other_event uuid := gen_random_uuid();
+BEGIN
+    IF EXISTS (SELECT FROM travel.trip_chat_roster_snapshots)
+       OR EXISTS (SELECT FROM travel.trip_chat_roster_members) THEN
+        RAISE EXCEPTION 'Chat roster migration must start without historical snapshots';
+    END IF;
+    IF has_table_privilege('travel.trip_chat_roster_snapshots', 'UPDATE, DELETE, TRUNCATE')
+       OR has_table_privilege('travel.trip_chat_roster_members', 'UPDATE, DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Runtime must not be able to change or remove historical chat rosters';
+    END IF;
+
+    INSERT INTO travel.trips (id, owner_user_id, created_by_user_id, title, lifecycle)
+    VALUES (trip, organizer, organizer, 'Chat roster fixture', 'completed'),
+           (other_trip, organizer, organizer, 'Other chat roster fixture', 'cancelled');
+    INSERT INTO travel.trip_participants (id, trip_id, user_id)
+    VALUES (period, trip, participant), (other_period, other_trip, participant);
+    INSERT INTO travel.trip_audit_events (id, trip_id, actor_user_id, action)
+    VALUES (event, trip, organizer, 'trip.lifecycle.completed'),
+           (other_event, other_trip, organizer, 'trip.lifecycle.cancelled');
+
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+        VALUES (trip, other_event, organizer);
+        RAISE EXCEPTION 'A chat roster accepted an audit event from another trip';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+    VALUES (trip, event, organizer);
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+        VALUES (trip, event, organizer);
+        RAISE EXCEPTION 'A trip accepted a second final chat roster';
+    EXCEPTION WHEN unique_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+        VALUES (trip, participant, other_period);
+        RAISE EXCEPTION 'A chat roster accepted a participation period from another trip';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+        VALUES (trip, organizer, period);
+        RAISE EXCEPTION 'A chat roster accepted a participation period for another user';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+        VALUES (other_trip, participant, other_period);
+        RAISE EXCEPTION 'A chat roster accepted a member without a snapshot';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+    VALUES (trip, participant, period);
+    IF NOT EXISTS (
+        SELECT FROM travel.trip_chat_roster_snapshots s JOIN travel.trip_chat_roster_members m USING (trip_id)
+        WHERE s.trip_id = trip AND s.audit_event_id = event AND s.organizer_user_id = organizer
+           AND m.user_id = participant AND m.participant_entry_id = period
+    ) THEN
+        RAISE EXCEPTION 'Travel runtime cannot read the final chat roster';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
+function checkMessaging(sql) {
+  sql(`
+DO $isolation$
+DECLARE
+    owner text;
+BEGIN
+    FOREACH owner IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
+        IF has_schema_privilege('tropio_messaging_runtime', owner, 'USAGE, CREATE')
+           OR has_schema_privilege('tropio_' || owner || '_runtime', 'messaging', 'USAGE, CREATE') THEN
+            RAISE EXCEPTION 'Messaging and % runtime roles are not isolated', owner;
+        END IF;
+    END LOOP;
+    IF NOT has_schema_privilege('tropio_messaging_runtime', 'messaging', 'USAGE')
+       OR has_schema_privilege('tropio_messaging_runtime', 'messaging', 'CREATE')
+       OR pg_has_role('tropio_messaging_runtime', 'tropio_messaging_owner', 'MEMBER') THEN
+        RAISE EXCEPTION 'Messaging runtime must be limited to data operations';
+    END IF;
+END;
+$isolation$;
+SET LOCAL ROLE tropio_messaging_runtime;
+DO $fixture$
+DECLARE
+    trip uuid := gen_random_uuid();
+    group_id uuid := gen_random_uuid();
+    direct_id uuid := gen_random_uuid();
+    first_user uuid := '00000000-0000-4000-8000-000000000001';
+    second_user uuid := '00000000-0000-4000-8000-000000000002';
+    command_id uuid := gen_random_uuid();
+BEGIN
+    IF EXISTS (SELECT FROM messaging.conversations) OR EXISTS (SELECT FROM messaging.messages)
+       OR EXISTS (SELECT FROM messaging.read_positions) THEN
+        RAISE EXCEPTION 'Messaging must start without inferred conversations or receipts';
+    END IF;
+    INSERT INTO messaging.conversations (id, kind, trip_id) VALUES (group_id, 'trip', trip);
+    INSERT INTO messaging.conversations (id, kind, direct_user_low_id, direct_user_high_id)
+    VALUES (direct_id, 'direct', first_user, second_user);
+    BEGIN
+        INSERT INTO messaging.conversations (kind, trip_id) VALUES ('trip', trip);
+        RAISE EXCEPTION 'A trip accepted a second conversation';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.conversations (kind, direct_user_low_id, direct_user_high_id)
+        VALUES ('direct', first_user, second_user);
+        RAISE EXCEPTION 'A user pair accepted a second conversation';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.conversations (kind, direct_user_low_id, direct_user_high_id)
+        VALUES ('direct', second_user, first_user);
+        RAISE EXCEPTION 'A direct conversation accepted a noncanonical pair';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    UPDATE messaging.conversations SET last_message_position = 1 WHERE id = group_id;
+    INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+    VALUES (group_id, 1, first_user, command_id, 'Message fixture');
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+        VALUES (group_id, 2, first_user, command_id, 'Duplicate message');
+        RAISE EXCEPTION 'A sender command accepted a second message';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.read_positions (conversation_id, user_id, message_position) VALUES (direct_id, second_user, 1);
+        RAISE EXCEPTION 'A read position accepted a message from another conversation';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO messaging.read_positions (conversation_id, user_id, message_position) VALUES (group_id, second_user, 1);
+    IF NOT EXISTS (SELECT FROM messaging.read_positions WHERE conversation_id = group_id AND message_position = 1)
+       OR has_table_privilege('messaging.messages', 'UPDATE, DELETE, TRUNCATE')
+       OR has_table_privilege('messaging.conversations', 'UPDATE, DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Unexpected Messaging runtime read or mutation privileges';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
   checkFriendInvitationNotifications(sql);
+  checkChatRosterSnapshots(sql);
+  checkMessaging(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -154,6 +326,171 @@ inTestDatabase((database, sql) => {
   assert.equal(sql(lifecycleRolloutQuery), enabledAt);
   checkHistory(sql, migrationCount);
   log('Чистая база без PostGIS, права владельцев, доменные ограничения и повторный запуск проверены.');
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-messaging-upgrade-'));
+  const owners = migrationOwners.filter(owner => owner !== 'messaging');
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration].includes(basename(entry)),
+    });
+    applyMigrations({ database, directory: prior, owners });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+INSERT INTO travel.trips (owner_user_id, created_by_user_id, title)
+VALUES (gen_random_uuid(), gen_random_uuid(), 'Messaging upgrade fixture');
+RESET ROLE;
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.friendships (first_user_id, second_user_id)
+VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002');
+`);
+    checkHistory(sql, countMigrations(prior, owners));
+    cpSync(join(migrationDirectory, 'platform', messagingPlatformMigration), join(prior, 'platform', messagingPlatformMigration));
+    applyMigrations({ database, directory: prior });
+    checkMessaging(sql);
+    sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+WITH advanced AS (
+    UPDATE messaging.conversations SET last_message_position = 2 WHERE kind = 'trip' RETURNING id
+)
+INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, created_at)
+SELECT id, 2, gen_random_uuid(), gen_random_uuid(), 'Latest message by position', '2000-01-01 11:00:00.123456 UTC'
+FROM advanced;
+`);
+    checkHistory(sql, countMigrations(prior, migrationOwners));
+    applyMigrations({ database });
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    sql(`
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (SELECT FROM travel.trips WHERE title = 'Messaging upgrade fixture')
+       OR NOT EXISTS (SELECT FROM social.friendships WHERE ended_at IS NULL)
+       OR (SELECT count(*) FROM messaging.messages) <> 2
+       OR (SELECT count(*) FROM messaging.read_positions) <> 1
+       OR EXISTS (SELECT FROM messaging.chat_notification_facts) THEN
+        RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
+    END IF;
+    IF NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'direct' AND last_message_at IS NULL)
+       OR NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'trip'
+                       AND last_message_at = '2000-01-01 11:00:00.123456 UTC')
+       OR has_column_privilege('tropio_messaging_runtime', 'messaging.conversations', 'last_message_at', 'UPDATE') THEN
+        RAISE EXCEPTION 'Messaging activity backfill must match the latest message position and preserve runtime privileges';
+    END IF;
+END;
+$fixture$;
+`);
+    log('Обновление Messaging сохраняет данные Travel, Social, переписку и отметки и восстанавливает время активности.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-chat-publication-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => basename(entry) !== chatPublicationMigration,
+    });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+DECLARE
+    fixture record;
+    trip uuid;
+    organizer uuid := gen_random_uuid();
+    revision uuid;
+    operation uuid;
+    publication uuid;
+    audit uuid;
+    snapshot_version integer;
+BEGIN
+    FOR fixture IN SELECT * FROM (VALUES
+        ('Active publication', 'planned', 'public', false, true, false),
+        ('Started publication', 'in_progress', 'public', false, true, false),
+        ('Unpublished trip', 'planned', 'public', false, false, false),
+        ('Archived trip', 'in_progress', 'public', true, false, false),
+        ('Private trip', 'planned', 'private', false, false, false),
+        ('Legacy completed trip', 'completed', 'public', false, true, false),
+        ('Legacy cancelled trip', 'cancelled', 'public', false, true, false),
+        ('Completed with final roster', 'completed', 'public', false, true, true),
+        ('Archived with final roster', 'completed', 'public', true, false, true)
+    ) AS state(title, lifecycle, visibility, archived, published, final_roster) LOOP
+        INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, lifecycle, visibility, archived_at, version)
+        VALUES (organizer, organizer, fixture.title, fixture.lifecycle, fixture.visibility,
+                CASE WHEN fixture.archived THEN statement_timestamp() END, 2)
+        RETURNING id, trip_revision_id INTO trip, revision;
+        FOR snapshot_version IN 1..2 LOOP
+            INSERT INTO travel.route_operations (trip_id, initiator_user_id, kind, status, expected_trip_revision_id,
+                idempotency_key, request_fingerprint, created_at, manifest_sealed_at, finished_at, deadline_at, result_trip_revision_id)
+            VALUES (trip, organizer, 'publish', 'succeeded', revision, gen_random_uuid(), 'fixture', statement_timestamp(),
+                statement_timestamp(), statement_timestamp(), statement_timestamp() + interval '1 minute', revision)
+            RETURNING id INTO operation;
+            INSERT INTO travel.trip_versions (trip_id, trip_version, operation_id, snapshot)
+            VALUES (trip, snapshot_version, operation, '{}') RETURNING publication_id INTO publication;
+        END LOOP;
+        IF fixture.published THEN
+            UPDATE travel.trips SET publication_id = publication WHERE id = trip;
+        END IF;
+        IF fixture.final_roster THEN
+            INSERT INTO travel.trip_audit_events (trip_id, action)
+            VALUES (trip, 'trip.lifecycle.completed') RETURNING id INTO audit;
+            INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+            VALUES (trip, audit, organizer);
+        END IF;
+    END LOOP;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount - 1);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM travel.trip_chat_publication_facts) <> 4
+       OR (SELECT count(*) FROM travel.trip_chat_publication_facts f
+           JOIN travel.trips t ON (t.id, t.publication_id) = (f.trip_id, f.publication_id)
+           WHERE t.title IN ('Active publication', 'Started publication') AND f.acknowledged_at IS NULL) <> 2
+       OR (SELECT count(*) FROM travel.trip_chat_publication_facts f
+           JOIN travel.trip_chat_roster_snapshots s ON s.trip_id = f.trip_id
+           JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (f.trip_id, f.publication_id)
+           WHERE v.trip_version = 2 AND f.acknowledged_at IS NULL) <> 2
+       OR (SELECT count(*) FROM travel.trip_chat_roster_snapshots) <> 2 THEN
+        RAISE EXCEPTION 'Chat publication upgrade must queue live publications and trips with saved final rosters';
+    END IF;
+    IF has_table_privilege('travel.trip_chat_publication_facts', 'DELETE, TRUNCATE')
+       OR has_column_privilege('travel.trip_chat_publication_facts', 'trip_id', 'UPDATE')
+       OR has_column_privilege('travel.trip_chat_publication_facts', 'publication_id', 'UPDATE') THEN
+        RAISE EXCEPTION 'Travel runtime may only change delivery status';
+    END IF;
+    BEGIN
+        INSERT INTO travel.trip_chat_publication_facts (trip_id, publication_id)
+        SELECT other.id, version.publication_id FROM travel.trip_versions version
+        JOIN travel.trips t ON t.id = version.trip_id
+        CROSS JOIN travel.trips other
+        WHERE t.title = 'Active publication' AND version.trip_version = 1 AND other.title = 'Started publication';
+        RAISE EXCEPTION 'A publication fact accepted a version from another trip';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+END;
+$fixture$;
+UPDATE travel.trip_chat_publication_facts SET acknowledged_at = statement_timestamp();
+`);
+    assert.equal(applyMigrations({ database }), '');
+    assert.equal(sql(`COPY (SELECT count(*) FROM travel.trip_chat_publication_facts WHERE acknowledged_at IS NOT NULL) TO STDOUT;`), '4');
+    checkHistory(sql, migrationCount);
+    log('Обновление Travel 0029 → 0030 добавляет факты действующих публикаций и поездок с итоговым составом.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
 });
 
 inTestDatabase((database, sql) => {
@@ -584,6 +921,29 @@ $fixture$;
     checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0024 → 0025 и Notifications 0007 → 0008 сохраняет прежнюю историю, время прочтения и проверяет повтор доставки приглашения.');
 
+    cpSync(join(migrationDirectory, 'notification', chatNotificationsMigration), join(prior, 'notification', chatNotificationsMigration));
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM notification.push_subscriptions s
+        JOIN notification.push_deliveries d ON d.subscription_id = s.id
+        JOIN notification.notifications n ON n.id = d.notification_id
+        WHERE s.endpoint = 'https://push.example.test/device' AND n.kind = 'trip_meeting_reminder'
+          AND s.reminders_enabled_at = s.created_at AND s.chat_enabled_at IS NULL
+    ) OR EXISTS (SELECT FROM notification.chat_message_facts)
+      OR EXISTS (SELECT FROM notification.chat_push_deliveries)
+      OR EXISTS (SELECT FROM notification.chat_email_preferences) THEN
+        RAISE EXCEPTION 'Chat notifications upgrade must keep existing push subscriptions for reminders and leave chat delivery disabled';
+    END IF;
+END;
+$fixture$;
+`);
+    checkHistory(sql, countMigrations(prior));
+    log('Обновление Notifications 0008 → 0009 сохраняет старую подписку для напоминаний о сборе. Уведомления о сообщениях выключены.');
+
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 INSERT INTO travel.trip_completions (id, trip_id, participant_id, participant_entry_id, organizer_id, confirmed_at)
@@ -685,7 +1045,10 @@ INSERT INTO social.completion_feed_entries (id, participant_id, completed, publi
 VALUES ('00000000-0000-4000-8000-000000000038', '00000000-0000-4000-8000-000000000034', 1,
         '2027-01-03 02:03:04.123456 UTC', ARRAY['00000000-0000-4000-8000-000000000035'::uuid]);
 `);
-    applyMigrations({ database });
+    for (const [owner, migration] of [['travel', completionRevocationMigration], ['social', completionProjectionMigration]]) {
+      cpSync(join(migrationDirectory, owner, migration), join(prior, owner, migration));
+    }
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -738,11 +1101,47 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount);
-    assert.equal(applyMigrations({ database }), '');
-    checkHistory(sql, migrationCount);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0027 → 0028 сохраняет факт и исходные байты, допускает только согласованные версии событий.');
     log('Обновление Social 0010 → 0011 сохраняет UUID и время карточки и начинает с пустой проекции.');
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+WITH finished AS (
+    UPDATE travel.trips SET lifecycle = 'completed' WHERE title = 'Participation confirmation upgrade'
+    RETURNING id, owner_user_id, trip_revision_id
+)
+INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+SELECT id, owner_user_id, 'trip.lifecycle.completed', trip_revision_id FROM finished;
+`);
+    cpSync(join(migrationDirectory, 'travel', chatRosterMigration), join(prior, 'travel', chatRosterMigration));
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM travel.trips t
+        JOIN travel.trip_audit_events audit ON audit.trip_id = t.id
+        JOIN travel.trip_participants p ON p.trip_id = t.id
+        JOIN travel.trip_completions f ON (f.participant_entry_id, f.trip_id) = (p.id, t.id)
+        WHERE t.title = 'Participation confirmation upgrade' AND t.lifecycle = 'completed'
+           AND audit.action = 'trip.lifecycle.completed' AND p.status = 'confirmed'
+           AND f.id = '00000000-0000-4000-8000-000000000026'
+           AND f.confirmed_at = '2027-01-03 02:03:04.123456 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trip_participants WHERE id = '00000000-0000-4000-8000-000000000024' AND status = 'removed'
+    ) OR (SELECT count(*) FROM travel.trip_applications WHERE status IN ('pending', 'declined')) <> 2
+      OR NOT EXISTS (SELECT FROM travel.trip_invitations WHERE id = '00000000-0000-4000-8000-000000000025') THEN
+        RAISE EXCEPTION 'Chat roster upgrade changed existing Travel trip history';
+    END IF;
+END;
+$fixture$;
+`);
+    checkChatRosterSnapshots(sql);
+    checkHistory(sql, countMigrations(prior));
+    assert.equal(applyMigrations({ database, directory: prior }), '');
+    checkHistory(sql, countMigrations(prior));
+    log('Обновление Travel 0028 → 0029 сохраняет состав, заявки, приглашения и подтверждения старого выезда без восстановления снимка.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });
@@ -751,7 +1150,7 @@ $fixture$;
 
 inTestDatabase((database, sql) => {
   sql('CREATE EXTENSION postgis WITH SCHEMA public;');
-  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification'].includes(owner));
+  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification', 'messaging'].includes(owner));
   const beforeCovers = mkdtempSync(join(tmpdir(), 'tropio-travel-upgrade-'));
   try {
     for (const owner of previousOwners) {
@@ -827,7 +1226,7 @@ SET LOCAL ROLE tropio_social_runtime;
 INSERT INTO social.friend_requests (id, sender_id, recipient_id)
 VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003');
 `);
-    const ownersBeforeNotifications = migrationOwners.filter(owner => owner !== 'notification');
+    const ownersBeforeNotifications = migrationOwners.filter(owner => !['notification', 'messaging'].includes(owner));
     for (const owner of ownersBeforeNotifications) {
       cpSync(join(migrationDirectory, owner), join(beforeCovers, owner), {
         recursive: true,

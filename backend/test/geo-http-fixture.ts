@@ -109,6 +109,7 @@ function encodeShape(points: Position[]): string {
 
 async function start(databaseUrl: string, identityUrl: string, travelUrl: string, routing: 'mock' | 'down' | 'pilot' = 'mock',
   travelOptions: Omit<TravelOptions, 'databaseUrl'> = {}) {
+  const workers = routing !== 'down' && !travelUrl.includes('127.0.0.1:1/');
   const app = await createApplication({ logger: false }, {
     databaseUrl: identityUrl,
     browserOrigin,
@@ -117,7 +118,7 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
       mail.push(item);
     } },
   }, {
-    publicationWorker: routing !== 'down' && !travelUrl.includes('127.0.0.1:1/'),
+    publicationWorker: workers,
     ...travelOptions,
     databaseUrl: travelUrl,
   }, {
@@ -148,7 +149,7 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
             } });
           },
         },
-  }, process.env.TROPIO_SOCIAL_TEST_DATABASE_URL, notificationOptions);
+  }, process.env.TROPIO_SOCIAL_TEST_DATABASE_URL, notificationOptions, { tripConversationIntakeWorker: workers });
   await app.listen(0, '127.0.0.1');
   const result = { app, origin: await app.getUrl() };
   servers.push(result);

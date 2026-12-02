@@ -17,10 +17,17 @@ import type {
 export const WEB_PUSH_CONFIGURATION = Symbol('Web Push configuration');
 export const WEB_PUSH_SENDER = Symbol('Web Push sender');
 
-interface PushSession {
+export interface PushSession {
   userId: string;
   sessionId: string;
 }
+
+const pushCategories = {
+  reminders: { enabledAt: 'reminders_enabled_at', otherEnabledAt: 'chat_enabled_at', deliveries: 'push_deliveries' },
+  chat: { enabledAt: 'chat_enabled_at', otherEnabledAt: 'reminders_enabled_at', deliveries: 'chat_push_deliveries' },
+} as const;
+
+export type PushCategory = keyof typeof pushCategories;
 
 interface Delivery {
   notification_id: string;
@@ -42,7 +49,7 @@ const deliveryKeys = 'notification_id = $1 AND subscription_id = $2';
 @Injectable()
 export class NotificationPush {
   readonly publicKey: string | null;
-  private readonly sender?: PushSender;
+  readonly sender?: PushSender;
 
   constructor(
     @Inject(NotificationDatabase) private readonly database: NotificationDatabase,
@@ -55,38 +62,41 @@ export class NotificationPush {
     this.sender = configuration && (sender ?? createPushSender(configuration));
   }
 
-  async enabled({ userId, sessionId }: PushSession, id: string) {
+  async enabled({ userId, sessionId }: PushSession, id: string, category: PushCategory = 'reminders') {
     if (!this.publicKey) {
       return false;
     }
     return this.database.transaction(async (client) => {
       const { rowCount } = await client.query(
         `SELECT 1 FROM notification.push_subscriptions
-         WHERE id = $1 AND recipient_user_id = $2 AND session_id = $3 AND vapid_public_key = $4`,
+         WHERE id = $1 AND recipient_user_id = $2 AND session_id = $3 AND vapid_public_key = $4
+           AND ${pushCategories[category].enabledAt} IS NOT NULL`,
         [id, userId, sessionId, this.publicKey],
       );
       return Boolean(rowCount);
     });
   }
 
-  async subscribe({ userId, sessionId }: PushSession, id: string, subscription: PushSubscription) {
+  async subscribe({ userId, sessionId }: PushSession, id: string, subscription: PushSubscription, category: PushCategory = 'reminders') {
     if (!this.publicKey) {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
     await this.database.transaction(async (client) => {
+      const { enabledAt } = pushCategories[category];
+      const identity = [id, userId, sessionId, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth, this.publicKey];
       const { rowCount } = await client.query(
         `INSERT INTO notification.push_subscriptions
-           (id, recipient_user_id, session_id, endpoint, p256dh, auth, vapid_public_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
-        [id, userId, sessionId, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth, this.publicKey],
+           (id, recipient_user_id, session_id, endpoint, p256dh, auth, vapid_public_key, reminders_enabled_at, chat_enabled_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7,
+           CASE WHEN $8 = 'reminders' THEN clock_timestamp() END, CASE WHEN $8 = 'chat' THEN clock_timestamp() END)
+         ON CONFLICT DO NOTHING`, [...identity, category],
       );
       if (rowCount) {
         return;
       }
       const existing = await client.query(
-        `SELECT 1 FROM notification.push_subscriptions WHERE (id, recipient_user_id, session_id, endpoint, p256dh, auth, vapid_public_key) =
-          ($1, $2, $3, $4, $5, $6, $7)`,
-        [id, userId, sessionId, subscription.endpoint, subscription.keys.p256dh, subscription.keys.auth, this.publicKey],
+        `UPDATE notification.push_subscriptions SET ${enabledAt} = coalesce(${enabledAt}, clock_timestamp())
+         WHERE (id, recipient_user_id, session_id, endpoint, p256dh, auth, vapid_public_key) = ($1, $2, $3, $4, $5, $6, $7)`, identity,
       );
       if (!existing.rowCount) {
         throw new BffProblem('PUSH_SUBSCRIPTION_CONFLICT');
@@ -94,12 +104,24 @@ export class NotificationPush {
     });
   }
 
-  async unsubscribe({ userId, sessionId }: PushSession, id: string) {
+  async unsubscribe({ userId, sessionId }: PushSession, id: string, category: PushCategory = 'reminders') {
     await this.database.transaction(async (client) => {
-      await client.query(
-        'DELETE FROM notification.push_subscriptions WHERE id = $1 AND recipient_user_id = $2 AND session_id = $3',
+      const { enabledAt, otherEnabledAt, deliveries } = pushCategories[category];
+      const { rows: [subscription] } = await client.query<{ other_enabled: boolean }>(
+        `SELECT ${otherEnabledAt} IS NOT NULL AS other_enabled FROM notification.push_subscriptions
+         WHERE id = $1 AND recipient_user_id = $2 AND session_id = $3 AND ${enabledAt} IS NOT NULL FOR NO KEY UPDATE`,
         [id, userId, sessionId],
       );
+      if (!subscription) {
+        return;
+      }
+      if (subscription.other_enabled) {
+        await client.query(`UPDATE notification.push_subscriptions SET ${enabledAt} = NULL WHERE id = $1`, [id]);
+        await client.query(`DELETE FROM notification.${deliveries} WHERE subscription_id = $1`, [id]);
+      }
+      else {
+        await client.query('DELETE FROM notification.push_subscriptions WHERE id = $1', [id]);
+      }
     });
   }
 
@@ -130,6 +152,7 @@ export class NotificationPush {
            JOIN notification.push_subscriptions s ON s.id = d.subscription_id
            JOIN notification.notifications n ON n.id = d.notification_id
            WHERE d.next_attempt_at <= $1 AND d.expires_at > $1 AND s.vapid_public_key = $2
+             AND s.reminders_enabled_at <= n.meeting_at - n.lead_hours * interval '1 hour'
            ORDER BY d.next_attempt_at, d.subscription_id, d.notification_id LIMIT 1 FOR NO KEY UPDATE OF s, d SKIP LOCKED`,
           [clock(), publicKey],
         );

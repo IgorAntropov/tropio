@@ -35,8 +35,10 @@ const friendInvitationCandidates = `/api/v1/trips/${routeId}/friend-invitation-c
 const friendInvitationManagement = `/api/v1/trips/${routeId}/friend-invitations`;
 const friendInvitationRead = `/api/v1/trip-friend-invitations/${invitationId}`;
 const applicationEmailPath = '/api/v1/notifications/email/preferences';
+const chatEmailPath = '/api/v1/notifications/chat-email/preferences';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
+const chatPushPath = `${pushConfigPath}/chat-messages/${routeId}/${invitationId}`;
 const catalogTripPath = `/api/v1/catalog/trips/${routeId}`;
 const routeContext = `publication_id=${revision}&route_revision_id=${dayId}`;
 const routeViewReads = [
@@ -139,6 +141,21 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"has_more":false}');
     return;
   }
+  if (request.url?.startsWith('/api/v1/conversations')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    if (request.url === `/api/v1/conversations/${routeId}/cover/${dayId}`) {
+      response.writeHead(200, { 'content-type': 'image/png' }).end(picture);
+    }
+    else if (request.url === '/api/v1/conversations/unread-count') {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"unread_count":56}');
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"next_cursor":null}');
+    }
+    return;
+  }
   if (request.url?.startsWith('/api/v1/notifications')) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -147,10 +164,17 @@ const upstream = createServer(async (request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' })
         .end(JSON.stringify({ available: true, application_requests: request.method === 'PUT' }));
     }
+    else if (request.url === chatEmailPath) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ available: true, enabled: request.method === 'PUT' }));
+    }
+    else if (request.url === chatPushPath) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ conversation_id: dayId }));
+    }
     else if (request.method === 'PATCH' || request.method === 'PUT' || request.method === 'DELETE') {
       response.writeHead(204).end();
     }
-    else if (request.url === pushConfigPath || request.url === pushSubscriptionPath) {
+    else if (request.url === pushConfigPath || request.url === pushSubscriptionPath || request.url === pushSubscriptionPath + '?category=chat') {
       response.writeHead(200, { 'content-type': 'application/json' })
         .end(JSON.stringify(request.url === pushConfigPath ? { public_key: 'key' } : { enabled: true }));
     }
@@ -625,12 +649,15 @@ it('preserves the participation destination on the sign-in link below registrati
 
 it.each([
   ['/feed', 'Лента', 'Загружаем ленту…'],
-  ['/chats', 'Беседы', 'Раздел в разработке, скоро будет'],
+  ['/chats', 'Беседы', 'Загружаем беседы'],
+  [`/chats/${routeId}`, 'Беседы', 'Загружаем переписку'],
 ])('renders the private start state and navigation at %s with an active session', async (path, label, content) => {
   const response = await fetch(path, { headers: { cookie: 'tropio_session=workspace-active' } });
   const html = await response.text();
 
   expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
   expect(html).toContain('>' + content + '</');
   expect(html).toContain(`<title>${label} · Тру-ла-ла</title>`);
   const navigation = html.match(/<nav\b[^>]*aria-label="Основная навигация"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? '';
@@ -644,6 +671,7 @@ it.each([
   ['/', '/catalog', null],
   ['/map', '/login', '/map'],
   ['/chats', '/login', '/chats'],
+  [`/chats/${routeId}`, '/login', `/chats/${routeId}`],
 ])('sends an expired SSR session at %s to %s', async (path, destination, returnTo) => {
   const response = await fetch(path, {
     headers: { cookie: 'tropio_session=workspace-expired' },
@@ -1348,6 +1376,57 @@ it('keeps all five addressed invitation operations private through the BFF proxy
   expect((await fetch(`${friendInvitationRead}/response`, { headers })).status).toBe(404);
 });
 
+it('proxies conversation routes with private headers and accepts a fully escaped text message', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  const root = '/api/v1/conversations';
+  const path = root + '/' + invitationId;
+  for (const target of [root + '?cursor=YWJj', root + '/unread-count', path, path + '/messages?cursor=YWJj']) {
+    const reply = await fetch(target, { headers });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('private, no-store');
+    expect(reply.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+    expect(forwardedRouteView).toBe(target);
+    expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  const escaped = '\\ud83e\\udd7e'.repeat(2000);
+  const sent = '{"client_message_id":"' + dayId + '","text":"' + escaped + '"}';
+  for (const [method, target, body] of [
+    ['POST', root + '/direct', JSON.stringify({ peer_id: dayId })],
+    ['POST', root + '/trip', JSON.stringify({ trip_id: dayId })],
+    ['POST', path + '/messages', sent],
+    ['PUT', path + '/read', JSON.stringify({ through_message_id: dayId })],
+  ] as const) {
+    const reply = await fetch(target, { method, headers: { ...headers, 'content-type': 'application/json' }, body });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('private, no-store');
+    expect(forwardedRouteView).toBe(target);
+    expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=workspace-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+    expect(forwardedBody).toBe(body);
+  }
+  expect((await fetch(path + '/messages', {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: sent + ' '.repeat(33 * 1024),
+  })).status).toBe(400);
+  expect((await fetch(path + '/admin', { headers })).status).toBe(404);
+  expect((await fetch(path, { method: 'DELETE', headers })).status).toBe(404);
+});
+
+it('proxies the authorized conversation cover as a private image', async () => {
+  const path = `/api/v1/conversations/${routeId}/cover/${dayId}`;
+  const response = await fetch(path, { headers: { cookie: 'tropio_session=active; ignored=other' } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(response.headers.get('content-type')).toBe('image/png');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(picture);
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect((await fetch(path + '/extra')).status).toBe(404);
+});
+
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {
   const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
   const list = `/api/v1/notifications?${kinds}&unread_only=true&limit=20`;
@@ -1440,13 +1519,46 @@ it('proxies application email preferences as private and forwards session and wr
   expect((await fetch('/api/v1/notifications/email')).status).toBe(404);
 });
 
-it.each(['/notifications#email', `/trips/${routeId}#requests`])('keeps the emailed destination %s when already signed in', async (destination) => {
+it('proxies private chat notification settings and validates the push route allowlist', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  for (const [path, data] of [[chatEmailPath, { available: true, enabled: false }], [chatPushPath, { conversation_id: dayId }], [pushSubscriptionPath + '?category=chat', { enabled: true }]] as const) {
+    const response = await fetch(path, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(data);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  const body = '{"enabled":true}';
+  const changed = await fetch(chatEmailPath, { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body });
+  expect(changed.status).toBe(200);
+  expect(await changed.json()).toEqual({ available: true, enabled: true });
+  expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=workspace-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+  expect(forwardedBody).toBe(body);
+  expect((await fetch(chatPushPath, { method: 'PUT', headers })).status).toBe(404);
+  expect((await fetch(chatPushPath + '/extra', { headers })).status).toBe(404);
+});
+
+it.each(['/chats', '/notifications#email', '/notifications#chat-email', `/trips/${routeId}#requests`])('keeps the emailed destination %s when already signed in', async (destination) => {
   const response = await fetch('/login?' + new URLSearchParams({ returnTo: destination }), {
     headers: { cookie: 'tropio_session=workspace-active' },
     redirect: 'manual',
   });
   expect(response.status).toBe(302);
   expect(response.headers.get('location')).toBe(destination);
+});
+
+it('renders stable email links before lazily opening the notification settings dialog', async () => {
+  const response = await fetch('/notifications', { headers: { cookie: 'tropio_session=workspace-active' } });
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain('id="email"');
+  expect(html).toContain('id="chat-email"');
+  expect(html).toContain('aria-label="Настройки уведомлений"');
+  expect(html).not.toContain('class="tk-dialog notification-settings-dialog"');
 });
 
 it('proxies invitation management and acceptance with session, origin and CSRF while keeping adjacent routes closed', async () => {

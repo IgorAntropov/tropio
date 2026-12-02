@@ -468,6 +468,9 @@ export class TripFriendInvitations {
         throw new BffProblem('NOT_FOUND');
       }
       await recordCommand(client, identity, invitation.invitation_id);
+      if (resultStatus === 'joined' && !invitation.joined_id) {
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', invitation.trip_id));
+      }
       return { invitation_id: invitation.invitation_id, status, result_status: resultStatus };
     });
   }

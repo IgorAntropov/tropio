@@ -81,3 +81,11 @@ export function notificationReadInput(raw: unknown, single: boolean) {
     expectedInvitationId: expected_invitation_id === undefined ? null : uuid(expected_invitation_id),
   };
 }
+
+export function pushCategoryInput(raw: unknown) {
+  const { category } = fields(raw, ['category']);
+  if (category !== undefined && category !== 'chat') {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return category === 'chat' ? 'chat' : 'reminders';
+}

@@ -8,11 +8,13 @@ import {
   useTemplateRef,
 } from 'vue';
 import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
+import { OpenConversationButton } from '@fsd/features/open-conversation';
 import { TripPublication } from '@fsd/features/publish-trip';
 import { OfflineTripDownload } from '@fsd/features/save-offline-trip';
 import { TripDraftDialog } from '@fsd/features/trip-draft-dialog';
 import { TripRoster } from '@fsd/features/trip-roster';
 import {
+  browserSession,
   canRetryRead,
   editorApi,
   readFailureStatus,
@@ -38,6 +40,18 @@ const { t } = useI18n();
 const route = useRoute();
 const returnPath = computed(() => accountTripsReturnPath(route.query.returnTo) ?? '/trips');
 const draft = shallowRef<TravelDraft | null>(null);
+const draftSession = ref<number>();
+const ownerId = computed(() => {
+  const viewerId = browserSession?.profile.value?.id;
+  return browserSession?.revision() === draftSession.value ? viewerId : undefined;
+});
+const chatTripId = computed(() => {
+  const trip = draft.value;
+  if (trip && ((trip.visibility === 'public' && trip.publication_id) || trip.lifecycle === 'completed' || trip.lifecycle === 'cancelled')) {
+    return trip.trip_id;
+  }
+  return undefined;
+});
 const offlineTrip = computed(() => {
   const trip = draft.value;
   if (trip?.trip_id === offlineTripId && trip.visibility === 'public' && trip.publication_id && trip.lifecycle !== 'completed') {
@@ -80,8 +94,11 @@ async function load() {
   issue.value = '';
   readStatus.value = undefined;
   signedOut.value = false;
+  const revision = browserSession?.revision();
+  draftSession.value = undefined;
   try {
     draft.value = await editorApi.getTrip(props.tripId, request.signal);
+    draftSession.value = revision;
   }
   catch (error) {
     failure(error);
@@ -123,13 +140,20 @@ onBeforeUnmount(() => request.abort());
       </header>
       <header v-else>
         <h1 class="workspace-page-title">{{ draft?.title || t('tripDrafts.programTitle') }}</h1>
-        <button
-          v-if="draft"
-          class="tk-button"
-          :disabled="publication?.locked"
-          type="button"
-          @click="editing = true"
-        >{{ t('tripDrafts.settings') }}</button>
+        <div v-if="draft" class="trip-workspace__actions">
+          <OpenConversationButton
+            v-if="chatTripId && ownerId"
+            kind="trip"
+            :target-id="chatTripId"
+            :viewer-id="ownerId"
+          />
+          <button
+            class="tk-button"
+            :disabled="publication?.locked"
+            type="button"
+            @click="editing = true"
+          >{{ t('tripDrafts.settings') }}</button>
+        </div>
       </header>
       <TripDraftDialog
         v-if="draft"
@@ -212,6 +236,7 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__unavailable { min-block-size: 100%; }
 .trip-workspace__content { container-type: inline-size; max-inline-size: 84rem; margin-inline: auto; overflow-wrap: anywhere; }
 .trip-workspace__content header { display: flex; justify-content: space-between; align-items: center; gap: var(--tk-space-4); flex-wrap: wrap; margin-block-end: var(--tk-space-5); }
+.trip-workspace__actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--tk-space-2); }
 .trip-workspace__layout, .trip-workspace__column { display: grid; align-content: start; min-inline-size: 0; gap: var(--tk-space-4); }
 .trip-workspace__placeholder { display: grid; align-content: start; gap: var(--tk-space-3); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .trip-workspace__loading { align-items: start; }

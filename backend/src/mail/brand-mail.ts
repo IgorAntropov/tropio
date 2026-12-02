@@ -3,6 +3,12 @@ import { URL } from 'node:url';
 export const brandLogoContentId = 'logo@trulala.test';
 export const brandLogoFile = new URL('../../../frontend/public/trulala-192.png', import.meta.url);
 
+export function workspaceMailLink(origin: string, returnTo: string) {
+  const url = new URL('/login', origin);
+  url.searchParams.set('returnTo', returnTo);
+  return url.href;
+}
+
 interface BrandMail {
   subject: string;
   preheader: string;

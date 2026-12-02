@@ -35,14 +35,19 @@ const editorRoutes = new Set([
   'GET me/friends/incoming-count',
   'GET notifications',
   'GET notifications/email/preferences',
+  'GET notifications/chat-email/preferences',
   'GET notifications/push',
+  'GET conversations',
   'PATCH notifications/read',
   'PUT notifications/email/preferences',
+  'PUT notifications/chat-email/preferences',
   'GET me/equipment',
   'POST me/equipment',
   'GET catalog/participation',
   'GET trips',
   'POST trips',
+  'POST conversations/direct',
+  'POST conversations/trip',
   'POST routing/calculate',
   'GET poi-categories',
   'GET pois',
@@ -58,8 +63,14 @@ const friendInvitationPaths = [
   /^GET trip-friend-invitations\/[^/]+$/,
   /^POST trip-friend-invitations\/[^/]+\/response$/,
 ];
+const conversationSendPath = /^POST conversations\/[^/]+\/messages$/u;
+const conversationCoverPath = /^GET conversations\/[^/]+\/cover\/[^/]+$/u;
 const editorPaths = [
   ...friendInvitationPaths,
+  /^GET conversations\/[^/]+(?:\/messages)?$/u,
+  conversationCoverPath,
+  conversationSendPath,
+  /^PUT conversations\/[^/]+\/read$/u,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
   /^GET feed\/media\/[^/]+$/,
   /^GET feed\/travel-media\/[^/]+\/[^/]+$/,
@@ -79,6 +90,7 @@ const editorPaths = [
   /^POST me\/friend-requests\/[^/]+\/[^/]+$/,
   /^PATCH notifications\/[^/]+\/read$/,
   /^(GET|PUT|DELETE) notifications\/push\/subscriptions\/[^/]+$/,
+  /^GET notifications\/push\/chat-messages\/[^/]+\/[^/]+$/,
   /^GET trips\/[^/]+\/roster$/,
   /^PUT trips\/[^/]+\/roster\/[^/]+$/,
   /^(GET|POST) trips\/[^/]+\/invitation$/,
@@ -122,6 +134,9 @@ function bodyLimit(methodPath: string) {
   }
   if (routeTextCommandPath.test(methodPath)) {
     return 64 * 1024;
+  }
+  if (conversationSendPath.test(methodPath)) {
+    return 32 * 1024;
   }
   return /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024
@@ -209,14 +224,15 @@ export default defineEventHandler(async (event) => {
   const feed = path === 'feed' || path.startsWith('feed/');
   const tripCompletion = /^trips\/[^/]+\/completion$/.test(path);
   const notifications = path === 'notifications' || path.startsWith('notifications/');
-  const account = feed || routeMedia || tripCompletion || notifications || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
+  const conversations = path === 'conversations' || path.startsWith('conversations/');
+  const account = feed || routeMedia || tripCompletion || notifications || conversations || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
   if (account || draftRouteRead || adminUsers) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
   if (participation || account || draftRouteRead || adminUsers) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (invitation || oauth || adminUsers || notifications) {
+  if (invitation || oauth || adminUsers || notifications || conversations) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
@@ -233,10 +249,10 @@ export default defineEventHandler(async (event) => {
   }
 
   const config = useRuntimeConfig(event);
-  const media = avatarImage || mediaPath.test(path) || privateMediaPath.test(path);
+  const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path);
   const accept = media ? imageTypes.join(', ') : 'application/json';
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
-  const allowedHeaders = publicRead || participation || ((invitation || notifications) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];
+  const allowedHeaders = publicRead || participation || ((invitation || notifications || conversations) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {
