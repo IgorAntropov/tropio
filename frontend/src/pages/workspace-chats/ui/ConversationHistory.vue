@@ -8,6 +8,7 @@ import {
 import type {
   ConversationMessage,
   ConversationReactions,
+  ConversationReceiptStatus,
 } from '@fsd/shared/api';
 import type { components } from '@fsd/shared/api/openapi';
 import {
@@ -26,6 +27,8 @@ const props = withDefaults(defineProps<{
   outgoing: Outgoing[];
   reactionSummaries: Map<string, ConversationReactions>;
   reactionPending: Set<string>;
+  receiptSummaries: Map<string, ConversationReceiptStatus>;
+  group: boolean;
   authorName: (id: string) => string;
   viewerId: string | undefined;
   readPosition: string | null;
@@ -55,6 +58,7 @@ const emit = defineEmits<{
   jump: [id: string];
   react: [id: string, emoji: string];
   people: [id: string];
+  readers: [id: string];
   listened: [id: string];
 }>();
 const { locale, t } = useI18n();
@@ -265,6 +269,7 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
           :author="row.author"
           :can-send="canSend"
           :conversation-id="conversationId"
+          :group="group"
           :highlight="row.message.id === anchor && highlighted"
           :listened="mediaListened.has(row.message.id)"
           :message="row.message"
@@ -272,11 +277,13 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
           :pending="reactionPending.has(row.message.id)"
           :quote-author="row.message.reply_to ? authorName(row.message.reply_to.sender_id) : ''"
           :reactions="reactionSummaries.get(row.message.id)"
+          :receipt="receiptSummaries.get(row.message.id)"
           :time="row.time"
           @jump="emit('jump', $event)"
           @listened="emit('listened', $event)"
           @people="emit('people', $event)"
           @react="(id, emoji) => emit('react', id, emoji)"
+          @readers="emit('readers', $event)"
           @reply="emit('reply', $event)"
         />
       </template>

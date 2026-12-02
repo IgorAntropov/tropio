@@ -119,7 +119,10 @@ export type {
   ConversationPage,
   ConversationReactionPeoplePage,
   ConversationReactions,
+  ConversationReadersPage,
   ConversationReadResult,
+  ConversationReceiptStatus,
+  ConversationReceiptSummary,
   ConversationReply,
   ConversationSummary,
 } from './conversations';

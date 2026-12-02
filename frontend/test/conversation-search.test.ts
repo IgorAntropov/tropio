@@ -13,12 +13,16 @@ import {
   searchPeriod,
 } from '../src/pages/workspace-chats/model/search-presentation';
 import { useConversationPanels } from '../src/pages/workspace-chats/model/use-conversation-panels';
-import type { ConversationHistoryWindow } from '../src/shared/api/conversations';
+import type {
+  ConversationHistoryWindow,
+  ConversationMessage,
+} from '../src/shared/api/conversations';
 
 const api = vi.hoisted(() => ({
   authors: vi.fn().mockResolvedValue({ items: [], next_cursor: null }),
   context: vi.fn(),
   details: vi.fn(),
+  searchMessages: vi.fn(),
 }));
 vi.mock('../src/shared/api/conversations', () => ({ conversationsApi: api }));
 
@@ -68,6 +72,54 @@ it('uses local calendar midnights and an exclusive end for the selected period',
 it('chooses the Russian noun form for singular, few and teen results', () => {
   expect([1, 2, 5, 11, 21].map(count => pluralCountForm(count, 'ru')))
     .toEqual(['one', 'few', 'other', 'other', 'one']);
+});
+
+it('accepts messages from opened and paged history windows without accepting search snippets', async () => {
+  const scope = effectScope();
+  const onMessages = vi.fn();
+  const state = scope.run(() => useConversationPanels({
+    allowed: ref(true),
+    conversationId: ref('conversation'),
+    viewerId: ref('viewer'),
+    csrf: ref('token'),
+    onDenied: vi.fn(),
+    onReadPosition: vi.fn(),
+    onMessages,
+  }))!;
+  const message: ConversationMessage = {
+    id: 'first',
+    position: '2',
+    sender_id: 'peer',
+    text: 'фонарь',
+    created_at: '2026-12-01T09:00:00.000Z',
+  };
+  const older = { ...message, id: 'older', position: '1' };
+  const page = {
+    items: [message],
+    authors: {},
+    read_position: '0',
+    older_cursor: 'older',
+    newer_cursor: null,
+  };
+  try {
+    api.searchMessages.mockResolvedValue({
+      items: [message],
+      authors: {},
+      total_count: 1,
+      next_cursor: null,
+    });
+    state.query.value = 'фонарь';
+    await state.search();
+    expect(state.results.value?.items).toEqual([message]);
+    expect(onMessages).not.toHaveBeenCalled();
+    api.context.mockResolvedValueOnce(page).mockResolvedValueOnce({ ...page, items: [older], older_cursor: null });
+    expect(await state.openResult('first')).toBe(true);
+    await state.pageContext('older');
+    expect(onMessages.mock.calls).toEqual([['conversation', [message]], ['conversation', [older]]]);
+  }
+  finally {
+    scope.stop();
+  }
 });
 
 it.each(['filters', 'close', 'revoke'] as const)('discards an old jump after %s and preserves only an authorized opened window', async (action) => {

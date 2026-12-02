@@ -328,6 +328,199 @@ describe('Chat notification facts', () => {
 });
 
 describe('Messaging REST', () => {
+  it('uses delivery acknowledgements and read positions for private outgoing statuses', async () => {
+    const [author, reader] = await Promise.all([actor(), actor()]);
+    await friend(author.id, reader.id);
+    const { id } = await conversations.openDirect(author.id, reader.id);
+    const other = await publishedTrip(author.id, reader.id);
+    const otherChat = await conversations.openTrip(author.id, other.id);
+    const path = '/conversations/' + id;
+    const first = await conversations.send(author.id, id, randomUUID(), 'First message');
+    const second = await conversations.send(author.id, id, randomUUID(), 'Second message');
+    const incoming = await conversations.send(reader.id, id, randomUUID(), 'Reply');
+    const foreign = await conversations.send(author.id, otherChat.id, randomUUID(), 'Another conversation');
+    const receiptUrl = path + '/receipts?message_ids=' + [first.id, second.id, incoming.id, foreign.id, randomUUID()].join(',');
+    const states = (viewer: Actor) => request('GET', receiptUrl, viewer).then(response => privateJson(response, 200));
+    const delivered = (viewer: Actor, ids: string[], overrides?: Record<string, string>) =>
+      request('POST', path + '/delivered', viewer, { message_ids: ids }, overrides);
+
+    expect(await states(author)).toEqual({ items: [
+      { message_id: first.id, status: 'sent' },
+      { message_id: second.id, status: 'sent' },
+    ] });
+    expect((await delivered(reader, [first.id], { 'x-csrf-token': '' })).status).toBe(403);
+    expect((await delivered(reader, [])).status).toBe(400);
+    expect((await delivered(reader, ['invalid'])).status).toBe(400);
+    expect((await delivered(reader, Array.from({ length: 51 }, () => first.id))).status).toBe(400);
+    expect((await request('GET', path + '/receipts?message_ids=invalid', author)).status).toBe(400);
+    expect((await request('GET', path + '/receipts?message_ids=' + first.id)).status).toBe(401);
+    expect((await delivered(author, [first.id])).status).toBe(204);
+    expect((await delivered(reader, [first.id, first.id, incoming.id, foreign.id, randomUUID()])).status).toBe(204);
+    expect((await delivered(reader, [first.id])).status).toBe(204);
+    expect(await states(author)).toEqual({ items: [
+      { message_id: first.id, status: 'delivered' },
+      { message_id: second.id, status: 'sent' },
+    ] });
+    expect(await states(reader)).toEqual({ items: [{ message_id: incoming.id, status: 'sent' }] });
+    expect(await privateJson(await request('GET', '/conversations/' + otherChat.id + '/receipts?message_ids=' + foreign.id, author), 200))
+      .toEqual({ items: [{ message_id: foreign.id, status: 'sent' }] });
+    expect(await privateJson(await request('PUT', path + '/read', reader, { through_message_id: second.id }), 200))
+      .toEqual({ read_position: second.position, latest_position: incoming.position, unread_count: 0 });
+    expect((await delivered(reader, [second.id])).status).toBe(204);
+    expect(await states(author)).toEqual({ items: [
+      { message_id: first.id, status: 'read' },
+      { message_id: second.id, status: 'read' },
+    ] });
+    const history = await privateJson<{ items: Array<{ id: string; receipt_status?: string }> }>(await request('GET', path + '/messages', author), 200);
+    expect(history.items.map(item => [item.id, item.receipt_status]))
+      .toEqual([[incoming.id, undefined], [second.id, 'read'], [first.id, 'read']]);
+    expect((await request('GET', path + '/messages/' + second.id + '/readers', author)).status).toBe(404);
+  });
+
+  it('keeps the original group recipients and first read times after membership changes', async () => {
+    const [author, firstReader, removed, late, stranger] = await Promise.all([actor(), actor(), actor(), actor(), actor()]);
+    const trip = await publishedTrip(author.id, firstReader.id);
+    await addParticipant(trip.id, removed.id);
+    const { id } = await conversations.openTrip(author.id, trip.id);
+    const first = await conversations.send(author.id, id, randomUUID(), 'Original message');
+    const second = await conversations.send(author.id, id, randomUUID(), 'Read through here');
+    const path = '/conversations/' + id;
+    const readersUrl = path + '/messages/' + first.id + '/readers';
+    const receiptUrl = path + '/receipts?message_ids=' + first.id;
+    const mark = (reader: Actor, messageId: string) => request('PUT', path + '/read', reader, { through_message_id: messageId });
+    expect(await privateJson(await request('GET', readersUrl, author), 200))
+      .toEqual({
+        recipient_count: 2,
+        read_count: 0,
+        items: [],
+        next_cursor: null,
+      });
+    expect((await request('GET', readersUrl, firstReader)).status).toBe(404);
+    expect((await request('GET', readersUrl, stranger)).status).toBe(404);
+    await addParticipant(trip.id, late.id);
+    expect((await request('POST', path + '/delivered', late, { message_ids: [first.id] })).status).toBe(204);
+    expect((await mark(late, second.id)).status).toBe(200);
+    expect(await privateJson(await request('GET', receiptUrl, author), 200)).toEqual({ items: [{ message_id: first.id, status: 'sent' }] });
+
+    const before = Date.now();
+    const reads = await Promise.all([mark(firstReader, first.id), mark(firstReader, second.id)]);
+    expect(reads.map(reply => reply.status)).toEqual([200, 200]);
+    const firstPage = await privateJson<{ items: Array<{ user_id: string; read_at: string }> }>(await request('GET', readersUrl, author), 200);
+    expect(firstPage).toEqual({ recipient_count: 2, read_count: 1, items: [
+      { user_id: firstReader.id, identity: expect.objectContaining({ id: firstReader.id }), read_at: expect.any(String) },
+    ], next_cursor: null });
+    expect(Date.parse(firstPage.items[0]!.read_at)).toBeGreaterThanOrEqual(before - 1000);
+    expect(Date.parse(firstPage.items[0]!.read_at)).toBeLessThanOrEqual(Date.now() + 1000);
+    expect((await mark(firstReader, first.id)).status).toBe(200);
+    expect(await privateJson(await request('GET', readersUrl, author), 200)).toEqual(firstPage);
+
+    await revokeParticipation(trip.id, firstReader.id);
+    await revokeParticipation(trip.id, removed.id);
+    expect((await request('GET', receiptUrl, firstReader)).status).toBe(404);
+    expect((await request('POST', path + '/delivered', removed, { message_ids: [first.id] })).status).toBe(404);
+    expect((await mark(removed, second.id)).status).toBe(404);
+    await recordLifecycle(travel, { userId: author.id, confirmSession: async () => {} }, trip.id, randomUUID(), trip.trip_revision_id, 'completed');
+    expect(await privateJson(await request('GET', path, author), 200)).toMatchObject({ can_send: false });
+    expect(await privateJson(await request('GET', readersUrl, author), 200)).toEqual(firstPage);
+    expect(await privateJson(await request('GET', receiptUrl, author), 200)).toEqual({ items: [{ message_id: first.id, status: 'read' }] });
+  });
+
+  it('distinguishes a known empty roster from an older group message with no saved roster', async () => {
+    const organizer = await actor();
+    const trip = await publishedTrip(organizer.id);
+    const { id } = await conversations.openTrip(organizer.id, trip.id);
+    const current = await conversations.send(organizer.id, id, randomUUID(), 'New message without recipients');
+    const { rows: [legacy] } = await messaging.transaction(client => client.query<{ id: string }>(
+      `WITH advanced AS (
+         UPDATE messaging.conversations SET last_message_position = last_message_position + 1
+         WHERE id = $1 RETURNING id, last_message_position
+       )
+       INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+       SELECT id, last_message_position, $2, gen_random_uuid(), 'Legacy message without a snapshot' FROM advanced RETURNING id`,
+      [id, organizer.id],
+    ));
+    const path = '/conversations/' + id + '/messages/';
+    expect(await privateJson(await request('GET', path + current.id + '/readers', organizer), 200))
+      .toEqual({
+        recipient_count: 0,
+        read_count: 0,
+        items: [],
+        next_cursor: null,
+      });
+    expect(await privateJson(await request('GET', path + legacy!.id + '/readers', organizer), 200))
+      .toEqual({
+        recipient_count: null,
+        read_count: null,
+        items: [],
+        next_cursor: null,
+      });
+  });
+
+  it('continues a reader page in first-read order after a new mark', async () => {
+    const [organizer, latest] = await Promise.all([actor(), actor()]);
+    const trip = await publishedTrip(organizer.id, latest.id);
+    const { id } = await conversations.openTrip(organizer.id, trip.id);
+    const other = await conversations.send(organizer.id, id, randomUUID(), 'Another message');
+    const readers = Array.from({ length: 51 }, () => randomUUID());
+    await travel.transaction(client => client.query(
+      'INSERT INTO travel.trip_participants (trip_id, user_id) SELECT $1, unnest($2::uuid[])',
+      [trip.id, readers],
+    ));
+    const sent = await conversations.send(organizer.id, id, randomUUID(), 'Message with 52 recipients');
+    await messaging.transaction(client => client.query(
+      'UPDATE messaging.chat_notification_facts SET acknowledged_at = statement_timestamp() WHERE conversation_id = $1',
+      [id],
+    ));
+    for (const reader of readers) {
+      await conversations.markRead(reader, id, sent.id);
+    }
+    const path = '/conversations/' + id;
+    const url = path + '/messages/' + sent.id + '/readers';
+    type Page = { recipient_count: number; read_count: number; items: Array<{ user_id: string }>; next_cursor: string | null };
+    const first = await privateJson<Page>(await request('GET', url, organizer), 200);
+    expect(first).toMatchObject({ recipient_count: 52, read_count: 51, next_cursor: expect.any(String) });
+    expect(first.items.map(item => item.user_id)).toEqual(readers.slice(0, 50));
+    const [scope, author, anchor] = Buffer.from(first.next_cursor!, 'base64url').toString().split('|');
+    expect(author).toBe(organizer.id);
+    expect(anchor).toBe(first.items.at(-1)?.user_id);
+    for (const invalid of [[author, randomUUID()], [author, latest.id], [latest.id, anchor]]) {
+      const cursor = Buffer.from([scope, ...invalid].join('|')).toString('base64url');
+      expect((await request('GET', url + '?cursor=' + cursor, organizer)).status).toBe(400);
+    }
+    expect((await request('PUT', path + '/read', latest, { through_message_id: sent.id })).status).toBe(200);
+    const second = await privateJson<Page>(await request('GET', url + '?cursor=' + first.next_cursor, organizer), 200);
+    expect(second).toMatchObject({ recipient_count: 52, read_count: 52, next_cursor: null });
+    expect(second.items.map(item => item.user_id)).toEqual([readers.at(-1), latest.id]);
+    expect((await request('GET', path + '/messages/' + other.id + '/readers?cursor=' + first.next_cursor, organizer)).status).toBe(400);
+  });
+
+  it.each(['delivered', 'read'] as const)('rejects %s if group access is revoked while waiting for the conversation lock', async (operation) => {
+    const [organizer, reader] = await Promise.all([actor(), actor()]);
+    const trip = await publishedTrip(organizer.id, reader.id);
+    const { id } = await conversations.openTrip(organizer.id, trip.id);
+    const sent = await conversations.send(organizer.id, id, randomUUID(), 'Before revocation');
+    const path = '/conversations/' + id;
+    let response: Promise<Response> | undefined;
+    await messaging.transaction(async (client) => {
+      await client.query('SELECT id FROM messaging.conversations WHERE id = $1 FOR NO KEY UPDATE', [id]);
+      response = operation === 'delivered'
+        ? request('POST', path + '/delivered', reader, { message_ids: [sent.id] })
+        : request('PUT', path + '/read', reader, { through_message_id: sent.id });
+      await vi.waitFor(async () => {
+        const { rows: [lock] } = await client.query<{ blocked: boolean }>(
+          'SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid))) AS blocked',
+        );
+        expect(lock?.blocked).toBe(true);
+      }, { timeout: 2000, interval: 20 });
+      await revokeParticipation(trip.id, reader.id);
+    });
+    expect(await privateJson(await response!, 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await privateJson(await request('GET', path + '/receipts?message_ids=' + sent.id, organizer), 200))
+      .toEqual({ items: [{ message_id: sent.id, status: 'sent' }] });
+    await addParticipant(trip.id, reader.id);
+    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ read_position: null });
+  });
+
   it('serves the cover from the published chat version and protects it after access changes', async () => {
     const organizer = await actor();
     const member = await actor();

@@ -164,6 +164,7 @@ interface DemoConversation {
     location?: { latitude: number; longitude: number };
     replyTo?: number;
     reactions?: { userId: string; emoji: string }[];
+    receipts?: { userId: string; status: 'delivered' | 'read' }[];
   }[];
 }
 
@@ -508,7 +509,7 @@ async function seedJourneyChats(
     }
     const scope = peerId ? `demo-chat/direct/${peerId}` : 'demo-chat/trip';
     const savedIds = new Map<number, string>();
-    for (const [index, { authorId, text, media, replyTo, reactions, attachments, location }] of messages.entries()) {
+    for (const [index, { authorId, text, media, replyTo, reactions, attachments, location, receipts }] of messages.entries()) {
       const target = replyTo === undefined ? undefined : savedIds.get(replyTo);
       if (replyTo !== undefined && !target) {
         continue;
@@ -555,6 +556,14 @@ async function seedJourneyChats(
         const state = await unlessTripChanged(conversations.reactions(userId, chat.id, [saved.id]), ['NOT_FOUND']);
         if (state?.items[0]?.own_emoji === null) {
           await unlessTripChanged(conversations.setReaction(userId, chat.id, saved.id, emoji), ['NOT_FOUND', 'CONVERSATION_READ_ONLY']);
+        }
+      }
+      for (const { userId, status } of receipts ?? []) {
+        if (status === 'read') {
+          await unlessTripChanged(conversations.markRead(userId, chat.id, saved.id), ['NOT_FOUND']);
+        }
+        else {
+          await unlessTripChanged(conversations.acknowledgeDelivery(userId, chat.id, [saved.id]), ['NOT_FOUND']);
         }
       }
     }

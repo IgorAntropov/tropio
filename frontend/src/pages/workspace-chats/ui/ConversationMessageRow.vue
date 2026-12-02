@@ -9,6 +9,7 @@ import {
 } from 'vue';
 import {
   PhArrowBendUpLeft,
+  PhChecks,
   PhDotsThree,
   PhUsers,
 } from '@phosphor-icons/vue';
@@ -16,6 +17,7 @@ import { conversationsApi } from '@fsd/shared/api';
 import type {
   ConversationMessage,
   ConversationReactions,
+  ConversationReceiptStatus,
 } from '@fsd/shared/api';
 import { EmojiPicker } from '@fsd/shared/ui/emoji';
 import { UiIcon } from '@fsd/shared/ui/icon';
@@ -35,6 +37,8 @@ const props = defineProps<{
   listened?: boolean;
   time: string;
   mine: boolean;
+  group: boolean;
+  receipt?: ConversationReceiptStatus;
   canSend: boolean;
   active: boolean;
   highlight?: boolean;
@@ -49,6 +53,7 @@ const emit = defineEmits<{
   jump: [id: string];
   react: [id: string, emoji: string];
   people: [id: string];
+  readers: [id: string];
   listened: [id: string];
 }>();
 const { t } = useI18n();
@@ -57,6 +62,10 @@ const panel = ref<HTMLElement>();
 const button = ref<InstanceType<typeof UiButton>>();
 const moreEmoji = ref(false);
 const popover = useChatPopover(panel, computed(() => button.value?.$el as HTMLElement | undefined));
+const canOpenReaders = computed(() => props.mine && props.group);
+const hasActions = computed(() => props.canSend || canOpenReaders.value);
+const receiptStatus = computed(() => props.receipt ?? props.message.receipt_status ?? 'sent');
+const receiptLabel = computed(() => t(`chats.${receiptStatus.value}`));
 const quickReactions = ['👍', '❤️', '😂', '😮', '😢'];
 let hold: { id: number; x: number; y: number; startedAt: number } | undefined;
 
@@ -65,7 +74,7 @@ function cancelHold() {
 }
 
 function openMenu(point?: { x: number; y: number }) {
-  if (props.active && props.canSend) {
+  if (props.active && hasActions.value) {
     void popover.show(point);
   }
 }
@@ -74,7 +83,7 @@ function contextMenu(event: MouseEvent) {
   if (event.target instanceof Element && event.target.closest('a, video')) {
     return;
   }
-  if (props.active && props.canSend) {
+  if (props.active && hasActions.value) {
     event.preventDefault();
     if (!hold) {
       openMenu(event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : undefined);
@@ -90,7 +99,7 @@ function showByKey(event: KeyboardEvent) {
 }
 
 function startHold(event: PointerEvent) {
-  if (event.pointerType !== 'touch' || !props.active || !props.canSend
+  if (event.pointerType !== 'touch' || !props.active || !hasActions.value
     || (event.target instanceof Element && Boolean(event.target.closest('button, a, video')))) {
     return;
   }
@@ -122,6 +131,15 @@ function reply() {
   emit('reply', props.message);
 }
 
+function showReaders() {
+  if (canOpenReaders.value && props.active) {
+    if (popover.open.value) {
+      popover.dismiss(true);
+    }
+    emit('readers', props.message.id);
+  }
+}
+
 function react(emoji: string) {
   if (popover.open.value) {
     popover.dismiss(true);
@@ -143,8 +161,8 @@ watch(popover.open, (open) => {
     moreEmoji.value = false;
   }
 });
-watch([() => props.active, () => props.canSend], ([active, canSend]) => {
-  if (!active || !canSend) {
+watch([() => props.active, hasActions, () => props.canSend], ([active, actions, canSend], [, , couldSend]) => {
+  if (!active || !actions || canSend !== couldSend) {
     popover.dismiss();
     cancelHold();
   }
@@ -202,18 +220,36 @@ onBeforeUnmount(cancelHold);
       />
       <div class="chat-message-meta">
         <time :datetime="message.created_at">{{ time }}</time>
-        <span v-if="mine" class="chat-message-status" :title="t('chats.sent')">
-          <UiIcon name="check" />
-          <span class="tk-sr-only">{{ t('chats.sent') }}</span>
-        </span>
+        <component
+          :is="canOpenReaders ? 'button' : 'span'"
+          v-if="mine"
+          :aria-haspopup="canOpenReaders ? 'dialog' : undefined"
+          :aria-label="canOpenReaders ? t('chats.receiptReadersAction', { status: receiptLabel }) : receiptLabel"
+          class="chat-message-status"
+          :data-receipt-status="receiptStatus"
+          :role="canOpenReaders ? undefined : 'img'"
+          :title="receiptLabel"
+          :type="canOpenReaders ? 'button' : undefined"
+          @click="showReaders"
+        >
+          <UiIcon v-if="receiptStatus === 'sent'" name="check" />
+          <PhChecks
+            v-else
+            aria-hidden="true"
+            focusable="false"
+            size="1em"
+            weight="regular"
+          />
+        </component>
         <UiButton
-          v-if="canSend"
+          v-if="hasActions"
           ref="button"
           :aria-controls="menuId"
           :aria-expanded="popover.open.value"
           aria-haspopup="dialog"
           :aria-label="t('chats.messageActions')"
           class="chat-actions-trigger"
+          :expand-hit-area="!canOpenReaders"
           icon-only
           size="2xs"
           :title="t('chats.messageActions')"
@@ -253,17 +289,23 @@ onBeforeUnmount(cancelHold);
       </div>
     </div>
     <div
-      v-if="canSend"
+      v-if="hasActions"
       :id="menuId"
       ref="panel"
       :aria-label="t('chats.messageActions')"
       class="chat-message-menu chat-interaction-popover"
+      :class="{ 'chat-interaction-popover-readonly': !canSend }"
       popover="auto"
       role="dialog"
       @keydown.esc="popover.onEscape"
       @toggle="popover.onToggle"
     >
-      <div :aria-label="t('chats.quickReactions')" class="chat-quick-reactions" role="group">
+      <div
+        v-if="canSend"
+        :aria-label="t('chats.quickReactions')"
+        class="chat-quick-reactions"
+        role="group"
+      >
         <UiButton
           v-for="emoji in quickReactions"
           :key="emoji"
@@ -284,9 +326,22 @@ onBeforeUnmount(cancelHold);
           @click="togglePicker"
         ><UiIcon class="chat-emoji-icon" name="emoji" /></UiButton>
       </div>
-      <EmojiPicker v-if="moreEmoji" @select="react" />
-      <UiButton class="chat-reply-action" variant="ghost" @click="reply">
+      <EmojiPicker v-if="canSend && moreEmoji" @select="react" />
+      <UiButton
+        v-if="canSend"
+        class="chat-reply-action"
+        variant="ghost"
+        @click="reply"
+      >
         <template #leading><PhArrowBendUpLeft aria-hidden="true" /></template>{{ t('chats.reply') }}
+      </UiButton>
+      <UiButton
+        v-if="canOpenReaders"
+        class="chat-readers-action"
+        variant="ghost"
+        @click="showReaders"
+      >
+        <template #leading><PhChecks aria-hidden="true" /></template>{{ t('chats.receiptReaders') }}
       </UiButton>
     </div>
   </article>

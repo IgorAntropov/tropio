@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4049,6 +4049,94 @@ paths:
         '403': {$ref: '#/components/responses/ConversationSendForbidden'}
         '404': {$ref: '#/components/responses/ConversationNotFound'}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/delivered:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      operationId: acknowledgeConversationDelivery
+      tags: [Messaging]
+      summary: Подтвердить получение сообщений приложением
+      description: Получатель подтверждает конкретные входящие сообщения. Повтор сохраняет первую отметку. Идентификаторы вне исходного состава и беседы пропускаются. Доставка сама по себе не меняет позицию прочтения.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AcknowledgeConversationDeliveryRequest'}
+      responses:
+        '204':
+          description: Отметки приняты.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/receipts:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      operationId: listConversationReceiptStatuses
+      tags: [Messaging]
+      summary: Получить статусы своих сообщений
+      description: Результат включает только сообщения текущего автора в доступной беседе.
+      security:
+        - session: []
+      parameters:
+        - name: message_ids
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema: {$ref: '#/components/schemas/ConversationReceiptMessageIds'}
+      responses:
+        '200':
+          description: Статусы найденных исходящих сообщений.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationReceiptPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/{messageId}/readers:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: messageId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: listConversationMessageReaders
+      tags: [Messaging]
+      summary: Получить список прочитавших сообщение в группе
+      description: Доступно автору сообщения с текущим правом чтения. Счётчик использует состав на момент отправки.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationCursor'
+      responses:
+        '200':
+          description: Счётчики и страница прочитавших. Для старого группового сообщения без снимка счётчики равны null.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationReadersPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/{conversationId}/messages/search:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -5276,6 +5364,60 @@ components:
         is_online:
           type: boolean
           description: Отсутствует, когда данные об активности временно недоступны.
+    ConversationReceiptStatus:
+      type: string
+      enum: [sent, delivered, read]
+    ConversationReceiptMessageIds:
+      type: array
+      minItems: 1
+      maxItems: 50
+      items: {$ref: '#/components/schemas/Uuid'}
+    AcknowledgeConversationDeliveryRequest:
+      type: object
+      additionalProperties: false
+      required: [message_ids]
+      properties:
+        message_ids: {$ref: '#/components/schemas/ConversationReceiptMessageIds'}
+    ConversationReceiptSummary:
+      type: object
+      additionalProperties: false
+      required: [message_id, status]
+      properties:
+        message_id: {$ref: '#/components/schemas/Uuid'}
+        status: {$ref: '#/components/schemas/ConversationReceiptStatus'}
+    ConversationReceiptPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/ConversationReceiptSummary'}
+    ConversationReadersPage:
+      type: object
+      additionalProperties: false
+      required: [recipient_count, read_count, items, next_cursor]
+      properties:
+        recipient_count: {type: [integer, 'null'], minimum: 0}
+        read_count: {type: [integer, 'null'], minimum: 0}
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, identity, read_at]
+            properties:
+              user_id: {$ref: '#/components/schemas/Uuid'}
+              identity:
+                anyOf:
+                  - $ref: '#/components/schemas/ConversationIdentity'
+                  - type: 'null'
+              read_at:
+                type: [string, 'null']
+                format: date-time
+                description: Время первого зафиксированного прочтения. Для исторической отметки время может быть неизвестно.
+        next_cursor: {type: [string, 'null']}
     ConversationMessage:
       type: object
       additionalProperties: false
@@ -5296,6 +5438,7 @@ components:
           type: string
           format: uuid
           description: Идентификатор команды отправки, возвращаемый только автору. В списке бесед поле может отсутствовать.
+        receipt_status: {$ref: '#/components/schemas/ConversationReceiptStatus', description: Статус выдаётся только автору сообщения.}
         reply_to: {$ref: '#/components/schemas/ConversationReply'}
         media: {$ref: '#/components/schemas/ConversationMedia'}
         attachments:

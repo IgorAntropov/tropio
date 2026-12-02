@@ -308,6 +308,31 @@ export class ConversationsController {
     }, true);
   }
 
+  @Post(':conversationId/delivered')
+  @HttpCode(204)
+  acknowledgeDelivery(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Body() body: unknown) {
+    return this.withActor(request, actor => this.conversations.acknowledgeDelivery(actor, conversationId, fields(body, ['message_ids']).message_ids), true);
+  }
+
+  @Get(':conversationId/receipts')
+  receiptStatuses(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Query() query: unknown) {
+    return this.withActor(request, (actor) => {
+      const { message_ids } = fields(query, ['message_ids']);
+      if (typeof message_ids !== 'string' || message_ids.length > 1849) {
+        throw new BffProblem('INVALID_REQUEST');
+      }
+      return this.conversations.receiptStatuses(actor, conversationId, message_ids.split(','));
+    });
+  }
+
+  @Get(':conversationId/messages/:messageId/readers')
+  messageReaders(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Query() query: unknown,
+  ) {
+    return this.withActor(request, actor => this.conversations.messageReaders(actor, conversationId, messageId, cursorInput(query)));
+  }
+
   private async withActor<T>(request: NodeRequest, operation: (actor: string) => Promise<T>, mutation = false) {
     const token = mutation ? mutationSession(request, this.settings.browserOrigin) : requireSession(request);
     const actor = await this.identity.authenticate(token);

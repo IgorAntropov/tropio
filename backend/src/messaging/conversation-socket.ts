@@ -30,6 +30,7 @@ import { Conversations } from './conversations.js';
 import type {
   ConversationMessageCreated,
   ConversationReactionChanged,
+  ConversationReceiptsChanged,
 } from './conversations.js';
 import { messageForViewer } from './conversations.js';
 
@@ -117,6 +118,7 @@ export class ConversationSocket implements OnModuleDestroy {
     this.social.chatAccessChanged.on('changed', this.friendsChanged);
     this.conversations.messageCreated.on('created', this.publish);
     this.conversations.reactionChanged.on('changed', this.publish);
+    this.conversations.receiptsChanged.on('changed', this.publish);
     this.timer = setInterval(() => this.maintainConnections(), maintenanceInterval);
     this.timer.unref();
   }
@@ -249,8 +251,14 @@ export class ConversationSocket implements OnModuleDestroy {
     return Boolean(rights) && !peer.closed;
   }
 
-  private readonly publish = (event: ConversationMessageCreated | ConversationReactionChanged) => {
+  private readonly publish = (
+    event: ConversationMessageCreated | ConversationReactionChanged | ConversationReceiptsChanged,
+    viewers?: ReadonlySet<string>,
+  ) => {
     for (const peer of this.peers) {
+      if (event.type === 'conversation.receipts_changed' && !viewers?.has(peer.session.actor)) {
+        continue;
+      }
       const id = event.conversation_id;
       const subscription = peer.subscriptions.get(id);
       if (subscription) {
@@ -337,7 +345,7 @@ export class ConversationSocket implements OnModuleDestroy {
     });
   }
 
-  private send(peer: Peer, event: AccessChanged | ConversationReactionChanged
+  private send(peer: Peer, event: AccessChanged | ConversationReactionChanged | ConversationReceiptsChanged
     | (Omit<ConversationMessageCreated, 'message'> & { message: ReturnType<typeof messageForViewer> })) {
     if (peer.closed || peer.socket.readyState !== WebSocket.OPEN) {
       return;
@@ -382,6 +390,7 @@ export class ConversationSocket implements OnModuleDestroy {
     this.social.chatAccessChanged.off('changed', this.friendsChanged);
     this.conversations.messageCreated.off('created', this.publish);
     this.conversations.reactionChanged.off('changed', this.publish);
+    this.conversations.receiptsChanged.off('changed', this.publish);
     for (const client of this.server?.clients ?? []) {
       client.terminate();
     }

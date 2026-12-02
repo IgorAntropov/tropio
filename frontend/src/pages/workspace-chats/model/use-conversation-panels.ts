@@ -11,6 +11,7 @@ import {
   type ConversationAuthor,
   type ConversationDetails,
   type ConversationHistoryWindow,
+  type ConversationMessage,
   type ConversationMessageSearchPage,
   type ConversationMessageSearchRequest,
   conversationsApi,
@@ -28,6 +29,7 @@ type Inputs = {
   onDenied: (id: string, error: unknown) => boolean;
   onMessageDenied?: (id: string, error: unknown, signal: AbortSignal) => Promise<boolean>;
   onReadPosition: (position: string | null) => void;
+  onMessages?: (id: string, messages: readonly ConversationMessage[]) => void;
 };
 
 const timeout = 10_000;
@@ -36,7 +38,7 @@ function signalFor(controller: AbortController) {
   return AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]);
 }
 
-export function useConversationPanels({ conversationId, viewerId, csrf, allowed, onDenied, onMessageDenied, onReadPosition }: Inputs) {
+export function useConversationPanels({ conversationId, viewerId, csrf, allowed, onDenied, onMessageDenied, onReadPosition, onMessages }: Inputs) {
   const panel = ref<Panel | null>(null);
   const query = ref('');
   const author = ref<readonly string[]>([]);
@@ -262,6 +264,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
         contextSource.value = source;
         contextRevision.value++;
         contextState.value = 'ready';
+        onMessages?.(id, page.items);
         return true;
       }
     }
@@ -312,6 +315,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
         [key]: page[key],
       };
       state.value = 'ready';
+      onMessages?.(id, page.items);
     }
     catch (error) {
       if (current(id, controller) && !onDenied(id, error)) {

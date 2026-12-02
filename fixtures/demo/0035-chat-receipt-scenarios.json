@@ -1,0 +1,45 @@
+{
+  "version": 35,
+  "journeys": [
+    {
+      "id": "e4b574e5-f7f4-4a2d-bb7f-7c03263b2018",
+      "ownerId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+      "title": "По тропе к Белому озеру",
+      "description": "Прогуляемся с Воскресенской горы до Белого озера.",
+      "startsInDays": 28,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "tomsk-walk.webp",
+      "stops": [
+        { "name": "Воскресенская гора", "lon": 84.9532, "lat": 56.4923 },
+        { "name": "Белое озеро", "lon": 84.9609, "lat": 56.4956 }
+      ],
+      "confirmed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261", "20109672-90c0-4fda-a883-82d0f26e1655"]
+    }
+  ],
+  "chats": {
+    "travelers": [],
+    "conversations": [
+      {
+        "tripId": "e4b574e5-f7f4-4a2d-bb7f-7c03263b2018",
+        "messages": [
+          { "authorId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71", "text": "Встречаемся на Воскресенской горе. У озера устроим привал." },
+          {
+            "authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+            "text": "Возьму термос и кружки на всех.",
+            "receipts": [{ "userId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71", "status": "read" }]
+          },
+          {
+            "authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+            "text": "Буду у озера за десять минут до встречи.",
+            "receipts": [{ "userId": "20109672-90c0-4fda-a883-82d0f26e1655", "status": "delivered" }]
+          },
+          { "authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "text": "Если изменится место встречи, напишите сюда." }
+        ]
+      }
+    ]
+  }
+}

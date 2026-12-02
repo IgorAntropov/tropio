@@ -5,6 +5,7 @@ import { messageAttachmentsColumn } from './conversation-attachments.js';
 import type { MessageAttachment } from './conversation-attachments.js';
 import type { MessageMedia } from './conversation-media.js';
 import { messageMediaColumns } from './conversation-media.js';
+import type { ConversationReceiptStatus } from './conversation-receipts.js';
 
 type MessageReply = { message_id: string; sender_id: string; text: string };
 
@@ -21,6 +22,7 @@ export type MessageRow = {
   media_id: string | null;
   attachments: MessageAttachment[] | null;
   location: ConversationLocation | null;
+  receipt_status?: ConversationReceiptStatus;
 };
 
 export const messageColumns = `m.id, m.sender_id, m.text, ${utcTimestamp('m.created_at')} AS created_at,
@@ -46,7 +48,7 @@ export function utcTimestamp(column: string) {
 }
 
 export function message(row: MessageRow) {
-  const { id, sender_id, text, created_at, position, client_message_id, reply_to, media, attachments, location } = row;
+  const { id, sender_id, text, created_at, position, client_message_id, reply_to, media, attachments, location, receipt_status } = row;
   return {
     id,
     sender_id,
@@ -58,6 +60,7 @@ export function message(row: MessageRow) {
     ...(media && { media }),
     ...(attachments && { attachments }),
     ...(location && { location }),
+    ...(receipt_status && { receipt_status }),
   };
 }
 
@@ -81,8 +84,11 @@ export function messageAuthorIds(rows: MessageRow[]) {
 }
 
 export function messageForViewer(saved: ReturnType<typeof message>, viewerId: string) {
-  const { client_message_id, ...publicMessage } = saved;
-  return { ...publicMessage, ...(saved.sender_id === viewerId && { client_message_id }) };
+  const { client_message_id, receipt_status, ...publicMessage } = saved;
+  return {
+    ...publicMessage,
+    ...(saved.sender_id === viewerId && { client_message_id, ...(receipt_status && { receipt_status }) }),
+  };
 }
 
 export async function requireConversationMessage(client: PoolClient, conversationId: string, messageId: string) {

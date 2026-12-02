@@ -34,12 +34,14 @@ import type { CapturedChatRecording } from '../model/chat-recording';
 import { quoteMessage } from '../model/conversation-interactions';
 import { useConversationPanels } from '../model/use-conversation-panels';
 import { useConversationReactions } from '../model/use-conversation-reactions';
+import { useConversationReceipts } from '../model/use-conversation-receipts';
 import { useConversations } from '../model/use-conversations';
 import ConversationAvatar from './ConversationAvatar.vue';
 import ConversationComposer from './ConversationComposer.vue';
 import ConversationDetailsPanel from './ConversationDetailsPanel.vue';
 import ConversationHistory from './ConversationHistory.vue';
 import ConversationReactionPeople from './ConversationReactionPeople.vue';
+import ConversationReaders from './ConversationReaders.vue';
 import ConversationSearchPanel from './ConversationSearchPanel.vue';
 import './workspace-chats.css';
 
@@ -74,6 +76,8 @@ const {
   replyDraft,
   outgoing,
   reactionEvent,
+  receiptEvent,
+  acceptHistory,
   canSend,
   connection,
   reloadList,
@@ -110,6 +114,7 @@ const panels = useConversationPanels({
   onDenied: reportRestrictedRead,
   onMessageDenied: reportMessageFailure,
   onReadPosition: advanceReadPosition,
+  onMessages: acceptHistory,
 });
 const { panel, details, detailsState, context, contextAnchor, contextSource, contextRevision, replyJumpIssue, olderState, newerState } = panels;
 const contextMessages = computed(() => context.value?.items.toReversed() ?? []);
@@ -124,6 +129,21 @@ const reactions = useConversationReactions({
   onDenied: reportMessageFailure,
 });
 const { summaries: reactionSummaries, pending: reactionPending, people, peopleOpen, peopleState, peopleCursor, syncError: reactionSyncError, writeError: reactionWriteError } = reactions;
+const receiptConversationId = computed(() => selectedId.value?.toLowerCase() ?? null);
+const receiptAllowed = computed(() => sessionAllowed.value && conversation.value?.id === receiptConversationId.value);
+const groupConversation = computed(() => conversation.value?.kind === 'trip');
+const receipts = useConversationReceipts({
+  conversationId: receiptConversationId,
+  viewerId,
+  csrf,
+  allowed: receiptAllowed,
+  group: groupConversation,
+  messages: computed(() => context.value ? contextMessages.value : history.value),
+  event: receiptEvent,
+  onDenied: reportRestrictedRead,
+  onMessageDenied: reportMessageFailure,
+});
+const { summaries: receiptSummaries, readers, readersOpen, readersState } = receipts;
 const listArea = ref<InstanceType<typeof UiScrollArea>>();
 const listPanel = computed(() => listArea.value?.viewport);
 const listHeading = ref<HTMLElement>();
@@ -556,6 +576,7 @@ watch(historyState, async (state, previous) => {
             :authors="authors"
             :can-send="canSend"
             :conversation-id="conversationId!"
+            :group="groupConversation"
             :load-older="loadMoreHistory"
             :media-listened="mediaListened"
             :messages="history"
@@ -567,12 +588,14 @@ watch(historyState, async (state, previous) => {
             :reaction-pending="reactionPending"
             :reaction-summaries="reactionSummaries"
             :read-position="readPosition"
+            :receipt-summaries="receiptSummaries"
             :viewer-id="viewerId"
             @cancel-upload="cancelAttachmentUpload"
             @jump="panels.openResult($event, 'reply')"
             @listened="markMediaListened"
             @people="reactions.openPeople"
             @react="reactions.toggle"
+            @readers="receipts.openReaders"
             @remove-attachment="removeOutgoingAttachment"
             @reply="replyTo"
             @retry="retryMessage"
@@ -597,6 +620,7 @@ watch(historyState, async (state, previous) => {
               :authors="context.authors"
               :can-send="canSend"
               :conversation-id="conversationId!"
+              :group="groupConversation"
               :load-newer="() => panels.pageContext('newer')"
               :load-older="() => panels.pageContext('older')"
               :media-listened="mediaListened"
@@ -612,11 +636,13 @@ watch(historyState, async (state, previous) => {
               :reaction-pending="reactionPending"
               :reaction-summaries="reactionSummaries"
               :read-position="readPosition"
+              :receipt-summaries="receiptSummaries"
               :viewer-id="viewerId"
               @jump="panels.openResult($event, 'reply')"
               @listened="markMediaListened"
               @people="reactions.openPeople"
               @react="reactions.toggle"
+              @readers="receipts.openReaders"
               @reply="replyTo"
               @visible="observeContext"
             />
@@ -709,6 +735,12 @@ watch(historyState, async (state, previous) => {
       :people="people"
       :state="peopleState"
       @load="reactions.loadPeople()"
+    />
+    <ConversationReaders
+      v-model="readersOpen"
+      :readers="readers"
+      :state="readersState"
+      @load="receipts.loadReaders()"
     />
   </WorkspacePage>
 </template>

@@ -27,6 +27,7 @@ import type {
   ChatFile,
 } from './chat-attachments';
 import type { CapturedChatRecording } from './chat-recording';
+import { createConversationDelivery } from './conversation-delivery';
 import type { ConversationQuote } from './conversation-interactions';
 
 type Inputs = {
@@ -147,6 +148,8 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   const pendingListened = new Map<string, Scope>();
   const attachmentUploads = new Map<string, AbortController>();
   const reactionEvent = shallowRef<{ conversationId: string; messageId?: string }>();
+  const receiptEvent = shallowRef<{ conversationId: string }>();
+  const delivery = createConversationDelivery(() => ({ viewer: viewerId.value, token: csrf.value }), reportRestrictedRead);
   const activeDraft = computed(() => available.value && historyState.value !== 'revoked' && selectedId.value
     ? drafts.value.get(selectedId.value)
     : undefined);
@@ -309,6 +312,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     denied.add(id);
     revocations.set(id, ++accessRevision);
     permissions.delete(id);
+    delivery.clear(id);
     liveMessages.delete(id);
     serverPositions.delete(id);
     readCountPositions.delete(id);
@@ -537,6 +541,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       advanceReadPosition(position);
       authors.value = { ...authors.value, ...names };
       mergeMessages(id, items);
+      acceptHistory(id, items);
       if (!more) {
         historySyncError.value = false;
         for (const item of items) {
@@ -639,6 +644,12 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     updateSummary(id, row => ({ ...row, can_send: canWrite }));
   }
 
+  function acceptHistory(id: string, items: readonly ConversationMessage[]) {
+    if (active?.id === id && !active.abort.signal.aborted && !denied.has(id)) {
+      delivery.accept(id, items);
+    }
+  }
+
   function refreshMissingAuthors(item: ConversationMessage) {
     const missing = (id: string) => id !== viewerId.value && !authors.value[id];
     if (missing(item.sender_id) || (item.reply_to && missing(item.reply_to.sender_id))) {
@@ -674,6 +685,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       accessChanged(id, event.can_read, event.can_send);
       if (firstAccess && event.can_read && active?.id === id) {
         reactionEvent.value = { conversationId: id };
+        receiptEvent.value = { conversationId: id };
         void loadHistory('catch-up');
       }
       if (refreshAfterAccess && awaitingAccess.size === 0) {
@@ -685,6 +697,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       && 'message' in event && isMessage(event.message)) {
       const item = event.message;
       recordLive(id, item);
+      delivery.accept(id, [item]);
       if (item.sender_id !== viewerId.value) {
         conversationUnreadChanges.dispatchEvent(new Event('change'));
       }
@@ -696,6 +709,10 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     if (event.type === 'message.reactions_changed' && active?.id === id && permissions.has(id) && !denied.has(id)
       && 'message_id' in event && typeof event.message_id === 'string') {
       reactionEvent.value = { conversationId: id, messageId: event.message_id };
+    }
+    if (event.type === 'conversation.receipts_changed' && active?.id === id && !active.abort.signal.aborted
+      && permissions.has(id) && !denied.has(id)) {
+      receiptEvent.value = { conversationId: id };
     }
   }
 
@@ -733,6 +750,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       if (current === socket) {
         reconnectDelay = 1000;
         connection.value = 'online';
+        delivery.resume();
         syncSubscriptions();
         void loadList('catch-up');
         if (historyState.value === 'revoked') {
@@ -1057,6 +1075,8 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   function clearSession() {
     disconnect();
     stopHistory();
+    delivery.reset();
+    receiptEvent.value = undefined;
     active = undefined;
     available.value = false;
     clearHistory();
@@ -1173,6 +1193,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     if (typeof window !== 'undefined') {
       listRefreshTimer = setInterval(refreshVisibleList, listRefreshInterval);
       window.addEventListener('focus', refreshVisibleList);
+      window.addEventListener('online', delivery.resume);
       document.addEventListener('visibilitychange', refreshVisibleList);
     }
   });
@@ -1183,10 +1204,12 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     clearTimeout(listSearchTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('focus', refreshVisibleList);
+      window.removeEventListener('online', delivery.resume);
       document.removeEventListener('visibilitychange', refreshVisibleList);
     }
     disconnect();
     stopHistory();
+    delivery.reset();
     listRequest?.abort();
     clearHistory();
     summaries.value = [];
@@ -1215,6 +1238,8 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     replyDraft,
     outgoing,
     reactionEvent,
+    receiptEvent,
+    acceptHistory,
     canSend,
     connection,
     reloadList,

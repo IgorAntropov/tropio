@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   history: vi.fn(),
   send: vi.fn(),
   markRead: vi.fn(),
+  acknowledgeDelivery: vi.fn(),
 }));
 vi.mock('../src/shared/api/conversations', () => ({ conversationsApi: api, conversationUnreadChanges: new EventTarget() }));
 
@@ -110,6 +111,7 @@ beforeEach(() => {
   api.get.mockImplementation(conversationId => Promise.resolve(summary(conversationId)));
   api.list.mockResolvedValue({ items: [summary(), summary(secondId)], next_cursor: null });
   api.history.mockResolvedValue(page([]));
+  api.acknowledgeDelivery.mockResolvedValue(undefined);
 });
 
 afterEach(() => scope.stop());
@@ -184,6 +186,133 @@ it('deduplicates history and live messages by id', async () => {
     next.position,
     '9007199254740994',
   ]));
+});
+
+it('confirms accepted incoming history and live deliveries once in batches of at most fifty', async () => {
+  const incoming = Array.from({ length: 51 }, (_, index) => ({
+    ...message(String(index + 1)),
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+  }));
+  const own = { ...message('52', viewer), id: '00000000-0000-4000-8000-000000000052' };
+  const live = { ...message('53'), id: '00000000-0000-4000-8000-000000000053' };
+  api.history.mockResolvedValue(page([...incoming, own]));
+  const state = await setup();
+  await vi.waitFor(() => expect(api.acknowledgeDelivery).toHaveBeenCalledTimes(2));
+  state.socket.message(incoming[0]!);
+  state.socket.message(own);
+  state.socket.message(live);
+  state.socket.message(live);
+  await vi.waitFor(() => expect(api.acknowledgeDelivery).toHaveBeenCalledTimes(3));
+  expect(api.acknowledgeDelivery.mock.calls).toEqual([
+    [id, incoming.slice(0, 50).map(item => item.id), 'csrf', expect.any(AbortSignal)],
+    [id, [incoming[50]!.id], 'csrf', expect.any(AbortSignal)],
+    [id, [live.id], 'csrf', expect.any(AbortSignal)],
+  ]);
+});
+
+it('aborts delivery and discards queued messages when access is revoked during an acknowledgement', async () => {
+  const pending = deferred<undefined>();
+  api.acknowledgeDelivery.mockReturnValueOnce(pending.promise);
+  const state = await setup();
+  const first = { ...message('1'), id: '00000000-0000-4000-8000-000000000001' };
+  const second = { ...message('2'), id: '00000000-0000-4000-8000-000000000002' };
+  state.socket.message(first);
+  await vi.waitFor(() => expect(api.acknowledgeDelivery).toHaveBeenCalledOnce());
+  const signal = api.acknowledgeDelivery.mock.lastCall?.at(-1) as AbortSignal;
+  state.socket.message(second);
+  state.socket.access(false, false);
+  expect(signal.aborted).toBe(true);
+  pending.resolve(undefined);
+  await pending.promise;
+  expect(api.acknowledgeDelivery).toHaveBeenCalledOnce();
+  expect(state.history.value).toEqual([]);
+});
+
+it('keeps accepted delivery queued when the user leaves an unsubscribed conversation', async () => {
+  api.list.mockResolvedValue({ items: [], next_cursor: null });
+  const state = await setup();
+  const incoming = { ...message('1'), id: '00000000-0000-4000-8000-000000000001' };
+  state.socket.message(incoming);
+  state.conversationId.value = secondId;
+  expect(state.socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'unsubscribe', conversation_id: id }));
+  await vi.waitFor(() => expect(api.acknowledgeDelivery).toHaveBeenCalledWith(id, [incoming.id], 'csrf', expect.any(AbortSignal)));
+});
+
+it.each(['reconnect', 'new message'] as const)('resumes dormant delivery after two temporary failures on %s', async (trigger) => {
+  api.acknowledgeDelivery.mockRejectedValueOnce({ status: 503 }).mockRejectedValueOnce({ status: 503 });
+  const state = await setup();
+  const first = { ...message('1'), id: '00000000-0000-4000-8000-000000000001' };
+  const second = { ...message('2'), id: '00000000-0000-4000-8000-000000000002' };
+  vi.useFakeTimers();
+  try {
+    state.socket.message(first);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.acknowledgeDelivery).toHaveBeenCalledTimes(2);
+    if (trigger === 'reconnect') {
+      state.reconnect();
+      sockets.at(-1)!.open();
+    }
+    else {
+      state.socket.message(second);
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    expect(api.acknowledgeDelivery).toHaveBeenCalledTimes(3);
+    expect(api.acknowledgeDelivery).toHaveBeenLastCalledWith(id, trigger === 'reconnect' ? [first.id] : [first.id, second.id], 'csrf', expect.any(AbortSignal));
+  }
+  finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps the reconnect wake-up when the second delivery attempt is still in flight', async () => {
+  const pending = deferred<undefined>();
+  const unavailable = { status: 503 };
+  api.acknowledgeDelivery.mockRejectedValueOnce(unavailable)
+    .mockImplementationOnce(async () => {
+      await pending.promise;
+      throw unavailable;
+    })
+    .mockRejectedValueOnce(unavailable)
+    .mockRejectedValueOnce(unavailable);
+  const state = await setup();
+  const incoming = { ...message('1'), id: '00000000-0000-4000-8000-000000000001' };
+  vi.useFakeTimers();
+  try {
+    state.socket.message(incoming);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.acknowledgeDelivery).toHaveBeenCalledTimes(2);
+    state.reconnect();
+    sockets.at(-1)!.open();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(api.acknowledgeDelivery).toHaveBeenCalledTimes(2);
+    pending.resolve(undefined);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.acknowledgeDelivery.mock.calls.map(([, ids]) => ids)).toEqual([
+      [incoming.id], [incoming.id], [incoming.id], [incoming.id],
+    ]);
+  }
+  finally {
+    vi.useRealTimers();
+  }
+});
+
+it('refreshes receipts only after a live invalidation or a confirmed active subscription', async () => {
+  const state = await setup();
+  const initial = state.receiptEvent.value;
+  state.socket.access(true, false, secondId);
+  state.socket.emit({ type: 'conversation.receipts_changed', conversation_id: secondId });
+  expect(state.receiptEvent.value).toBe(initial);
+  state.socket.emit({ type: 'conversation.receipts_changed', conversation_id: id });
+  expect(state.receiptEvent.value).not.toBe(initial);
+  const latest = state.receiptEvent.value;
+  state.reconnect();
+  const reconnected = sockets.at(-1)!;
+  reconnected.open();
+  reconnected.emit({ type: 'conversation.receipts_changed', conversation_id: id });
+  expect(state.receiptEvent.value).toBe(latest);
+  reconnected.access(true, true);
+  expect(state.receiptEvent.value).toEqual({ conversationId: id });
+  expect(state.receiptEvent.value).not.toBe(latest);
 });
 
 it('reconciles reaction state after the server acknowledges each active chat subscription', async () => {

@@ -161,6 +161,23 @@ a.chat-row[aria-current="page"] { border-color: var(--tk-line); background: var(
   font-variant-numeric: tabular-nums;
 }
 .chat-message-status, .chat-retry-icon { display: inline-flex; align-items: center; font-size: 13px; }
+.chat-message-status[data-receipt-status] { font-size: .9375rem; }
+.chat-message-status[data-receipt-status="read"] { color: var(--tk-accent); }
+button.chat-message-status {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--tk-button-height-2xs);
+  block-size: var(--tk-button-height-2xs);
+  padding: 0;
+  border: 0;
+  border-radius: var(--tk-radius);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+button.chat-message-status:hover { background: var(--tk-surface); }
+button.chat-message-status:focus-visible { outline: 2px solid var(--tk-focus); outline-offset: 1px; }
 .chat-message[data-failed] :is(.chat-message-status, .chat-retry-icon) { color: var(--tk-danger); }
 .chat-retry-icon { position: relative; border: 0; padding: 0; background: transparent; font-size: 16px; cursor: pointer; }
 .chat-retry-icon::after { content: ''; position: absolute; inset: 50% auto auto 50%; inline-size: 44px; block-size: 44px; transform: translate(-50%, -50%); }
@@ -178,9 +195,10 @@ a.chat-row[aria-current="page"] { border-color: var(--tk-line); background: var(
 .chat-message-menu button { display: block; min-block-size: 44px; padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
 .chat-message-menu button:is(:hover, :focus-visible) { background: var(--tk-raised); }
 .chat-message-menu.chat-interaction-popover { inline-size: min(22rem, calc(100vw - 16px)); max-block-size: calc(100dvh - 16px); overflow: auto; }
+.chat-message-menu.chat-interaction-popover-readonly { inline-size: min(14rem, calc(100vw - 16px)); }
 .chat-quick-reactions > button.tk-ui-button { display: grid; place-items: center; padding: 0; min-block-size: var(--tk-target); }
 .chat-emoji-icon { display: block; font-size: 1.25rem; }
-.chat-interaction-popover .chat-reply-action { padding-inline: var(--tk-space-2); }
+.chat-interaction-popover :is(.chat-reply-action, .chat-readers-action) { padding-inline: var(--tk-space-2); }
 .chat-quick-reactions { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 2px; }
 .chat-quick-reactions .tk-ui-button { min-inline-size: 0; font-size: 1.15rem; }
 .chat-quick-reactions .tk-ui-button[aria-pressed="true"], .chat-reactions .tk-ui-button[aria-pressed="true"] { border-color: var(--tk-accent); background: var(--tk-selected); color: var(--tk-accent); }
@@ -216,6 +234,29 @@ button.chat-quote:focus-visible { outline: 2px solid var(--tk-focus); outline-of
 .chat-reaction-people-skeleton { display: grid; gap: var(--tk-space-2); }
 .chat-reaction-people-skeleton .tk-skeleton { block-size: var(--tk-target); }
 .chat-reaction-people-more { margin-block-start: var(--tk-space-2); }
+.chat-readers-dialog .tk-dialog-inner, .chat-readers-body { display: grid; gap: var(--tk-space-3); }
+.chat-readers-body { min-block-size: calc(2 * var(--tk-target) + var(--tk-space-5)); align-content: start; }
+.chat-readers-count, .chat-readers-note { margin: 0; color: var(--tk-muted); font-size: var(--tk-text-sm); }
+.chat-readers-count { font-variant-numeric: tabular-nums; }
+.chat-readers-list { max-block-size: min(48dvh, 23rem); }
+.chat-readers-list ul { display: grid; gap: var(--tk-space-2); margin: 0; padding: 0; list-style: none; }
+.chat-readers-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--tk-space-2);
+  min-block-size: var(--tk-target);
+}
+.chat-readers-list .tk-avatar { inline-size: 2rem; block-size: 2rem; font-size: var(--tk-text-xs); }
+.chat-readers-name { font-size: var(--tk-text-sm); overflow-wrap: anywhere; }
+.chat-readers-time { color: var(--tk-muted); font-size: var(--tk-text-xs); font-variant-numeric: tabular-nums; }
+.chat-readers-skeleton { display: grid; gap: var(--tk-space-2); }
+.chat-readers-skeleton .tk-skeleton { block-size: var(--tk-target); }
+@media (max-width: 359px) {
+  .chat-readers-list li { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--tk-space-2); row-gap: 0; }
+  .chat-readers-list .tk-avatar { grid-row: span 2; }
+  .chat-readers-time { grid-column: 2; }
+}
 .chat-date, .chat-unread-divider {
   color: var(--tk-muted);
   font-size: var(--tk-text-xs);

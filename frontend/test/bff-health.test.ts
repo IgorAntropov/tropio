@@ -199,6 +199,9 @@ const upstream = createServer(async (request, response) => {
     else if (request.url === '/api/v1/conversations/unread-count') {
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"unread_count":56}');
     }
+    else if (request.url === `/api/v1/conversations/${routeId}/delivered`) {
+      response.writeHead(204).end();
+    }
     else {
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"next_cursor":null}');
     }
@@ -1533,6 +1536,35 @@ it('proxies reaction summaries, people and changes with the chat authorization h
   expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=chat-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
   expect(forwardedBody).toBe(body);
   expect((await fetch(message + '/reaction/extra', { method: 'PUT', headers, body })).status).toBe(404);
+});
+
+it('keeps delivery acknowledgements and author receipt reads behind the private conversation routes', async () => {
+  const root = `/api/v1/conversations/${routeId}`;
+  const readers = `${root}/messages/${dayId}/readers`;
+  const headers = {
+    'cookie': 'tropio_session=chat-active; unrelated=other',
+    'origin': 'https://trulala.test',
+    'x-csrf-token': 'receipt-csrf',
+    'content-type': 'application/json',
+  };
+  for (const endpoint of [`${root}/receipts?message_ids=${dayId}%2C${revision}`, `${readers}?cursor=YWJj`]) {
+    const response = await fetch(endpoint, { headers });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(forwardedRouteView).toBe(endpoint);
+    expect(forwarded.cookie).toBe('tropio_session=chat-active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  const body = JSON.stringify({ message_ids: [dayId, revision] });
+  const acknowledgement = await fetch(root + '/delivered', { method: 'POST', headers, body });
+  expect(acknowledgement.status).toBe(204);
+  expect(acknowledgement.headers.get('cache-control')).toBe('private, no-store');
+  expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=chat-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+  expect(forwardedBody).toBe(body);
+  expect((await fetch(readers, { method: 'POST', headers, body })).status).toBe(404);
+  expect((await fetch(root + '/delivered', { headers })).status).toBe(404);
 });
 
 it('proxies only the approved binary upload and playback routes with private headers and byte ranges', async () => {

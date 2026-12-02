@@ -48,6 +48,7 @@ import chatSearchScenariosVersion from '../../fixtures/demo/0031-chat-search-sce
 import chatInteractionsVersion from '../../fixtures/demo/0032-chat-interactions-scenarios.json' with { type: 'json' };
 import chatRecordingVersion from '../../fixtures/demo/0033-chat-recording-scenarios.json' with { type: 'json' };
 import chatAttachmentVersion from '../../fixtures/demo/0034-chat-attachment-scenarios.json' with { type: 'json' };
+import chatReceiptVersion from '../../fixtures/demo/0035-chat-receipt-scenarios.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -1997,6 +1998,72 @@ it('adds ordered downloadable attachments, a point and filename search to an exi
   expect(await history()).toEqual(before);
 }, 120_000);
 
+it('adds distinct message receipts to an existing demo and preserves later reads on replay', async () => {
+  const [trip] = chatReceiptVersion.journeys;
+  const [organizer] = chatInteractionsVersion.chats.travelers;
+  const [reader] = chatScenariosVersion.chats.travelers;
+  const ids = async (path: string) => (await read<{ items: { trip_id: string }[] }>(path, auth)).items.map(item => item.trip_id).sort();
+  const catalog = '/catalog/trips?limit=100';
+  const joined = '/me/trips?collection=joined&limit=100';
+  const created = '/me/trips?collection=created&limit=100';
+  const [catalogBefore, joinedBefore, createdBefore] = await Promise.all([ids(catalog), ids(joined), ids(created)]);
+  const filename = '0035-chat-receipt-scenarios.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await Promise.all([ids(catalog), ids(joined), ids(created)])).toEqual([
+    [...catalogBefore, trip!.id].sort(), [...joinedBefore, trip!.id].sort(), createdBefore,
+  ]);
+
+  const { items: chats } = await read<{ items: { id: string; trip_id: string | null }[] }>('/conversations', auth);
+  const chat = chats.find(item => item.trip_id === trip!.id)!;
+  const path = '/conversations/' + chat.id;
+  type Reader = { user_id: string; identity: { display_name: string } | null; read_at: string | null };
+  type History = { items: { id: string; receipt_status?: string }[] };
+  const history = (headers = auth) => read<History>(path + '/messages', headers);
+  const before = await history();
+  expect(before.items.map(item => item.receipt_status)).toEqual(['sent', 'delivered', 'read', undefined]);
+  const firstRead = before.items[2]!;
+  const readersPath = path + '/messages/' + firstRead.id + '/readers';
+  const readers = () => read<{ recipient_count: number; read_count: number; items: Reader[]; next_cursor: string | null }>(readersPath, auth);
+  const initial = await readers();
+  expect(initial).toMatchObject({
+    recipient_count: 2,
+    read_count: 1,
+    items: [{ user_id: organizer!.id, identity: { display_name: organizer!.displayName }, read_at: expect.any(String) }],
+    next_cursor: null,
+  });
+
+  const readerAuth = await session({ ...reader!, password: account.password });
+  expect((await history(readerAuth)).items.find(item => item.id === firstRead.id)).not.toHaveProperty('receipt_status');
+  const readThrough = await fetch(base + path + '/read', {
+    method: 'PUT',
+    headers: { ...readerAuth, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ through_message_id: firstRead.id }),
+  });
+  expect(readThrough.status).toBe(200);
+  const advanced = await readers();
+  expect(advanced).toMatchObject({
+    recipient_count: 2,
+    read_count: 2,
+    items: [initial.items[0]!, { user_id: reader!.id, identity: { display_name: reader!.displayName }, read_at: expect.any(String) }],
+    next_cursor: null,
+  });
+
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [chatReceiptVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await history()).toEqual(before);
+  expect(await readers()).toEqual(advanced);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2006,7 +2073,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = chatAttachmentVersion.version + 1;
+  const version = chatReceiptVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2070,7 +2137,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = chatAttachmentVersion.version + 2;
+  const version = chatReceiptVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

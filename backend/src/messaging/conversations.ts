@@ -61,6 +61,14 @@ import {
   messageReactions,
   reactionUsers,
 } from './conversation-reactions.js';
+import {
+  acknowledgeMessageDelivery,
+  addOwnReceiptStatuses,
+  canonicalReceiptIds,
+  messageReaderPage,
+  messageReceiptStatuses,
+  recordMessageReads,
+} from './conversation-receipts.js';
 import type {
   ListSearch,
   MessageSearch,
@@ -179,7 +187,11 @@ async function committedMessage(client: PoolClient, conversationId: string, send
   if (previous && !commandMatches(previous, contents)) {
     throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
   }
-  return previous && message(previous);
+  return previous && message({ ...previous, receipt_status: 'sent' });
+}
+
+async function lockConversation(client: PoolClient, id: string) {
+  await client.query('SELECT id FROM messaging.conversations WHERE id = $1 FOR NO KEY UPDATE', [id]);
 }
 
 async function activity(client: PoolClient, actorId: string, chats: { id: string }[]) {
@@ -254,10 +266,16 @@ export type ConversationReactionChanged = {
   message_id: string;
 };
 
+export type ConversationReceiptsChanged = {
+  type: 'conversation.receipts_changed';
+  conversation_id: string;
+};
+
 @Injectable()
 export class Conversations {
   readonly messageCreated = new EventEmitter<{ created: [ConversationMessageCreated] }>();
   readonly reactionChanged = new EventEmitter<{ changed: [ConversationReactionChanged] }>();
+  readonly receiptsChanged = new EventEmitter<{ changed: [ConversationReceiptsChanged, ReadonlySet<string>] }>();
   private activeMediaUploads = 0;
 
   constructor(
@@ -511,6 +529,7 @@ export class Conversations {
         [id, position, pageSize + 1],
       );
       await addMessageListens(client, actor, rows);
+      await addOwnReceiptStatuses(client, id, actor, rows.slice(0, pageSize));
       return { rows, read_position: await readPosition(client, id, actor) };
     });
     const page = rows.slice(0, pageSize);
@@ -532,6 +551,7 @@ export class Conversations {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const results = await searchConversationMessages(client, actor, id, input);
       await addMessageListens(client, actor, results.page);
+      await addOwnReceiptStatuses(client, id, actor, results.page);
       return results;
     });
     const { page, ...pagination } = result;
@@ -552,6 +572,7 @@ export class Conversations {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const results = await conversationMessageWindow(client, actor, id, target, cursor);
       await addMessageListens(client, actor, results.page);
+      await addOwnReceiptStatuses(client, id, actor, results.page);
       return results;
     });
     const authors = await this.access.identities(messageAuthorIds(page));
@@ -616,7 +637,7 @@ export class Conversations {
     const canSend = peer === null ? group?.access === 'write' : await this.directWrite(actor, peer);
     const recipients = peer === null ? group!.recipients : [{ recipient_user_id: peer, participant_id: null }];
     return this.database.transaction(async (client) => {
-      await client.query('SELECT id FROM messaging.conversations WHERE id = $1 FOR NO KEY UPDATE', [id]);
+      await lockConversation(client, id);
       const concurrent = await committedMessage(client, id, actor, command, contents);
       if (concurrent) {
         return concurrent;
@@ -635,12 +656,18 @@ export class Conversations {
            UPDATE messaging.conversations SET last_message_position = last_message_position + 1
            WHERE id = $1 RETURNING id, last_message_position
          ), saved AS (
-           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, reply_to_message_id, media_id, attachment_count, location)
-           SELECT id, last_message_position, $2, $3, $4, $6, $7, $8, $9::jsonb FROM advanced RETURNING *
+           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text,
+             reply_to_message_id, media_id, attachment_count, location, receipt_recipients_known)
+           SELECT id, last_message_position, $2, $3, $4, $6, $7, $8, $9::jsonb, true FROM advanced RETURNING *
+         ), recipients AS (
+           SELECT * FROM jsonb_to_recordset($5::jsonb) AS recipient(recipient_user_id uuid, participant_id uuid)
          ), facts AS (
            INSERT INTO messaging.chat_notification_facts (conversation_id, message_id, recipient_user_id, participant_id, occurred_at)
            SELECT saved.conversation_id, saved.id, recipient.recipient_user_id, recipient.participant_id, saved.created_at
-           FROM saved CROSS JOIN jsonb_to_recordset($5::jsonb) AS recipient(recipient_user_id uuid, participant_id uuid)
+           FROM saved CROSS JOIN recipients recipient
+         ), receipts AS (
+           INSERT INTO messaging.message_receipts (conversation_id, message_id, recipient_user_id)
+           SELECT saved.conversation_id, saved.id, recipient.recipient_user_id FROM saved CROSS JOIN recipients recipient
          )
          SELECT ${messageColumns} FROM saved m`,
         [id, actor, command, body, JSON.stringify(recipients), replyTo, recording, attachmentIds.length, location],
@@ -649,7 +676,7 @@ export class Conversations {
       if (attachmentIds.length) {
         row.attachments = await publishMessageAttachments(client, id, actor, row.id, attachmentIds);
       }
-      const saved = message(row);
+      const saved = message({ ...row, receipt_status: 'sent' });
       this.database.afterCommit(client, () => {
         this.messageCreated.emit('created', { type: 'message.created', conversation_id: id, message: saved });
       });
@@ -786,8 +813,10 @@ export class Conversations {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
     const through = canonicalId(throughMessageId);
-    await this.readable(actor, id);
+    const { chat } = await this.readable(actor, id);
     return this.database.transaction(async (client) => {
+      await this.lockReadableConversation(client, actor, chat);
+      const previous = await readPosition(client, id, actor);
       const { rows: [read] } = await client.query<{ message_position: string }>(
         `INSERT INTO messaging.read_positions (conversation_id, user_id, message_position)
          SELECT conversation_id, $2, position FROM messaging.messages WHERE conversation_id = $1 AND id = $3
@@ -799,6 +828,10 @@ export class Conversations {
       if (!read) {
         throw new BffProblem('NOT_FOUND');
       }
+      if (read.message_position !== previous) {
+        const authors = await recordMessageReads(client, id, actor, previous, read.message_position);
+        this.publishReceiptsChanged(client, id, authors);
+      }
       const { rows: [snapshot] } = await client.query<{ unread_count: number; latest_position: string }>(
         `SELECT c.last_message_position AS latest_position,
            (SELECT count(*)::integer FROM messaging.messages m
@@ -808,6 +841,65 @@ export class Conversations {
       );
       return { ...snapshot!, read_position: read.message_position };
     });
+  }
+
+  async acknowledgeDelivery(actorId: string, conversationId: string, messageIds: unknown) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const ids = canonicalReceiptIds(messageIds);
+    const { chat } = await this.readable(actor, id);
+    await this.database.transaction(async (client) => {
+      await this.lockReadableConversation(client, actor, chat);
+      const authors = await acknowledgeMessageDelivery(client, id, actor, ids);
+      this.publishReceiptsChanged(client, id, authors);
+    });
+  }
+
+  async receiptStatuses(actorId: string, conversationId: string, messageIds: unknown) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const ids = canonicalReceiptIds(messageIds);
+    await this.readable(actor, id);
+    return { items: await this.database.transaction(client => messageReceiptStatuses(client, id, actor, ids)) };
+  }
+
+  async messageReaders(actorId: string, conversationId: string, messageId: string, cursor?: string) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const target = canonicalId(messageId);
+    const { chat } = await this.readable(actor, id);
+    if (chat.kind !== 'trip') {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const scope = scopeFor('message-readers', id, target);
+    const after = cursor === undefined ? null : canonicalId(cursorParts(cursor, scope, actor, 1)[0]!);
+    const { counts, readers } = await this.database.transaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return messageReaderPage(client, id, actor, target, after, pageSize + 1);
+    });
+    const page = readers.slice(0, pageSize);
+    const identities = await this.access.identities(page.map(row => row.user_id));
+    return {
+      ...counts,
+      items: page.map(({ user_id, read_at }) => ({ user_id, identity: identities.get(user_id) ?? null, read_at })),
+      next_cursor: readers.length > pageSize ? encodeCursor(scope, actor, page.at(-1)!.user_id) : null,
+    };
+  }
+
+  private async lockReadableConversation(client: PoolClient, actor: string, chat: ConversationRow) {
+    await lockConversation(client, chat.id);
+    if (chat.kind === 'trip') {
+      await this.groupWrite(actor, chat.trip_id);
+    }
+  }
+
+  private publishReceiptsChanged(client: PoolClient, id: string, authors: string[]) {
+    if (authors.length) {
+      const viewers = new Set(authors);
+      this.database.afterCommit(client, () => {
+        this.receiptsChanged.emit('changed', { type: 'conversation.receipts_changed', conversation_id: id }, viewers);
+      });
+    }
   }
 
   private async summarize(actor: string, chat: ConversationRow, canSend: boolean | null) {

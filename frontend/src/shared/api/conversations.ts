@@ -15,6 +15,9 @@ export type ConversationPage = Schemas['ConversationPage'];
 export type ConversationMessage = Schemas['ConversationMessage'];
 export type ConversationMessagePage = Schemas['ConversationMessagePage'];
 export type ConversationReadResult = Schemas['ConversationReadResult'];
+export type ConversationReceiptStatus = Schemas['ConversationReceiptStatus'];
+export type ConversationReceiptSummary = Schemas['ConversationReceiptSummary'];
+export type ConversationReadersPage = Schemas['ConversationReadersPage'];
 export type ConversationListSearchRequest = Schemas['ConversationListSearchRequest'];
 export type ConversationMessageSearchRequest = Schemas['ConversationMessageSearchRequest'];
 export type ConversationMessageSearchPage = Schemas['ConversationMessageSearchPage'];
@@ -206,5 +209,21 @@ export const conversationsApi = {
       csrf,
       signal,
     });
+  },
+  acknowledgeDelivery(id: string, messageIds: readonly string[], csrf: string, signal: AbortSignal) {
+    const body: Schemas['AcknowledgeConversationDeliveryRequest'] = { message_ids: [...messageIds] };
+    return identityRequest<undefined>(conversationPath(id) + '/delivered', {
+      method: 'POST',
+      body,
+      csrf,
+      signal,
+    });
+  },
+  receiptStatuses(id: string, messageIds: readonly string[], signal: AbortSignal) {
+    const query = new URLSearchParams({ message_ids: messageIds.join(',') });
+    return identityRequest<Schemas['ConversationReceiptPage']>(conversationPath(id) + '/receipts?' + query, { signal });
+  },
+  messageReaders(id: string, messageId: string, cursor: string | undefined, signal: AbortSignal) {
+    return identityRequest<ConversationReadersPage>(pagePath(messagePath(id, messageId) + '/readers', cursor), { signal });
   },
 };

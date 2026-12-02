@@ -84,6 +84,8 @@ const editorPaths = [
   conversationSendPath,
   conversationSearchPath,
   /^PUT conversations\/[^/]+\/read$/u,
+  /^POST conversations\/[^/]+\/delivered$/u,
+  /^GET conversations\/[^/]+\/(?:receipts|messages\/[^/]+\/readers)$/u,
   /^PUT conversations\/[^/]+\/messages\/[^/]+\/reaction$/u,
   /^PUT conversations\/[^/]+\/messages\/[^/]+\/listened$/u,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,

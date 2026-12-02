@@ -278,6 +278,34 @@ async function reachBarrier(barrier: Promise<void>) {
 }
 
 describe('Messaging WebSocket', () => {
+  it('sends receipt updates only to the subscribed author and suppresses repeated acknowledgements', async () => {
+    const { organizer, reader, id, path } = await fixture();
+    const [authorClient, readerClient] = await Promise.all([subscribe(organizer, id), subscribe(reader, id)]);
+    const sent = await privateJson<Message>(await sendMessage(path, organizer), 200);
+    expect(await authorClient.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
+    expect(await readerClient.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(sent) });
+    const acknowledge = () => request('POST', path + '/delivered', reader, { message_ids: [sent.id] });
+    const update = { type: 'conversation.receipts_changed', conversation_id: id };
+    expect((await acknowledge()).status).toBe(204);
+    expect(await authorClient.next()).toEqual(update);
+    expect((await acknowledge()).status).toBe(204);
+    expect((await request('PUT', path + '/read', reader, { through_message_id: sent.id })).status).toBe(200);
+    expect(await authorClient.next()).toEqual(update);
+    const next = await privateJson<Message>(await sendMessage(path, organizer), 200);
+    expect(await authorClient.next()).toEqual({ type: 'message.created', conversation_id: id, message: next });
+    expect(await readerClient.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(next) });
+  });
+
+  it('rechecks the author’s access before sending a receipt update', async () => {
+    const { organizer, reader, id, path, trip } = await fixture();
+    const client = await subscribe(reader, id);
+    const sent = await privateJson<Message>(await sendMessage(path, reader), 200);
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
+    await revokeParticipation(trip.id, reader.id);
+    expect((await request('POST', path + '/delivered', organizer, { message_ids: [sent.id] })).status).toBe(204);
+    expect(await client.next()).toEqual(access(id, false, false));
+  });
+
   it('saves replies with a scoped quotation and delivers the same reply after retry', async () => {
     const { organizer, reader, id, path } = await fixture();
     const other = await fixture();

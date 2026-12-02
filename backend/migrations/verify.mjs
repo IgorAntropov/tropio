@@ -60,6 +60,7 @@ const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
 const messageInteractionsMigration = '0004_message_interactions.sql';
 const messageMediaMigration = '0005_message_media.sql';
 const messageAttachmentsMigration = '0006_message_attachments.sql';
+const messageReceiptsMigration = '0007_message_receipts.sql';
 const chatNotificationsMigration = '0009_chat_notifications.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
@@ -518,7 +519,7 @@ inTestDatabase((database, sql) => {
       recursive: true,
       filter: entry => ![
         messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration,
-        messageInteractionsMigration, messageMediaMigration, messageAttachmentsMigration,
+        messageInteractionsMigration, messageMediaMigration, messageAttachmentsMigration, messageReceiptsMigration,
       ].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior, owners });
@@ -595,7 +596,10 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-attachment-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== messageAttachmentsMigration });
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => ![messageAttachmentsMigration, messageReceiptsMigration].includes(basename(entry)),
+    });
     applyMigrations({ database, directory: prior });
     checkMessaging(sql);
     checkMessageMedia(sql);
@@ -605,13 +609,78 @@ inTestDatabase((database, sql) => {
     ) TO STDOUT;`;
     const before = sql(snapshot);
     assert(before.includes('voice'));
-    applyMigrations({ database });
+    cpSync(join(migrationDirectory, 'messaging', messageAttachmentsMigration), join(prior, 'messaging', messageAttachmentsMigration));
+    applyMigrations({ database, directory: prior });
     assert.equal(sql(snapshot), before);
     assert.equal(sql(`COPY (SELECT count(*) FROM messaging.messages WHERE attachment_count <> 0 OR location IS NOT NULL) TO STDOUT;`).trim(), '0');
-    assert.equal(applyMigrations({ database }), '');
-    checkHistory(sql, migrationCount);
+    assert.equal(applyMigrations({ database, directory: prior }), '');
+    checkHistory(sql, countMigrations(prior));
     checkMessageAttachments(sql);
     log('Обновление Messaging 0005 → 0006 сохраняет сообщения и записи и проверяет связи файлов и точек.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-receipts-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== messageReceiptsMigration });
+    applyMigrations({ database, directory: prior });
+    const author = '00000000-0000-4000-8000-000000000001';
+    const reader = '00000000-0000-4000-8000-000000000002';
+    const late = '00000000-0000-4000-8000-000000000003';
+    const group = '00000000-0000-4000-8000-000000000010';
+    const direct = '00000000-0000-4000-8000-000000000011';
+    sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+INSERT INTO messaging.conversations (id, kind, trip_id, direct_user_low_id, direct_user_high_id, last_message_position)
+VALUES ('${group}', 'trip', gen_random_uuid(), NULL, NULL, 3), ('${direct}', 'direct', NULL, '${author}', '${reader}', 2);
+INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+VALUES ('${group}', 1, '${author}', gen_random_uuid(), 'group-read'),
+       ('${group}', 2, '${author}', gen_random_uuid(), 'group-unknown'),
+       ('${group}', 3, '${author}', gen_random_uuid(), 'group-sent'),
+       ('${direct}', 1, '${author}', gen_random_uuid(), 'direct-read'),
+       ('${direct}', 2, '${author}', gen_random_uuid(), 'direct-sent');
+INSERT INTO messaging.read_positions (conversation_id, user_id, message_position)
+VALUES ('${group}', '${reader}', 2), ('${group}', '${late}', 3), ('${direct}', '${reader}', 1);
+INSERT INTO messaging.chat_notification_facts (conversation_id, message_id, recipient_user_id, occurred_at, acknowledged_at)
+SELECT conversation_id, id, '${reader}', created_at, clock_timestamp() FROM messaging.messages
+WHERE text IN ('group-read', 'group-sent');
+`);
+    const original = 'COPY (SELECT id, conversation_id, position, text FROM messaging.messages ORDER BY text) TO STDOUT;';
+    const before = sql(original);
+    applyMigrations({ database });
+    assert.equal(sql(original), before);
+    assert.equal(sql(`COPY (
+      SELECT m.text, m.receipt_recipients_known::integer, r.recipient_user_id,
+             (r.read_order IS NOT NULL)::integer, (r.read_at IS NOT NULL)::integer, (r.delivered_at IS NOT NULL)::integer
+      FROM messaging.messages m LEFT JOIN messaging.message_receipts r ON r.message_id = m.id ORDER BY m.text
+    ) TO STDOUT WITH (FORMAT CSV);`).trim(), [
+      `direct-read,1,${reader},1,0,0`,
+      `direct-sent,1,${reader},0,0,0`,
+      `group-read,1,${reader},1,0,0`,
+      `group-sent,1,${reader},0,0,0`,
+      'group-unknown,0,,0,0,0',
+    ].join('\n'));
+    sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+DO $fixture$
+BEGIN
+    IF NOT has_sequence_privilege('messaging.message_read_order', 'USAGE')
+       OR has_sequence_privilege('messaging.message_read_order', 'UPDATE')
+       OR has_column_privilege('messaging.messages', 'receipt_recipients_known', 'UPDATE')
+       OR has_column_privilege('messaging.message_receipts', 'recipient_user_id', 'UPDATE')
+       OR has_table_privilege('messaging.message_receipts', 'DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Unexpected runtime rights for receipt snapshots';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Messaging 0006 → 0007 сохраняет состав, отметки без времени и исходные сообщения.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });
