@@ -53,6 +53,7 @@ const completionReadMigrations = {
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
+const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
@@ -64,6 +65,7 @@ const decisionMigrations = [
   completionRevocationMigration,
   completionProjectionMigration,
   chatRosterMigration,
+  chatPublicationMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -358,6 +360,110 @@ END;
 $fixture$;
 `);
     log('Добавление Messaging сохраняет данные Travel и Social, а повтор миграций сохраняет переписку и отметки.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-chat-publication-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => basename(entry) !== chatPublicationMigration,
+    });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+DECLARE
+    fixture record;
+    trip uuid;
+    organizer uuid := gen_random_uuid();
+    revision uuid;
+    operation uuid;
+    publication uuid;
+    audit uuid;
+    snapshot_version integer;
+BEGIN
+    FOR fixture IN SELECT * FROM (VALUES
+        ('Active publication', 'planned', 'public', false, true, false),
+        ('Started publication', 'in_progress', 'public', false, true, false),
+        ('Unpublished trip', 'planned', 'public', false, false, false),
+        ('Archived trip', 'in_progress', 'public', true, false, false),
+        ('Private trip', 'planned', 'private', false, false, false),
+        ('Legacy completed trip', 'completed', 'public', false, true, false),
+        ('Legacy cancelled trip', 'cancelled', 'public', false, true, false),
+        ('Completed with final roster', 'completed', 'public', false, true, true),
+        ('Archived with final roster', 'completed', 'public', true, false, true)
+    ) AS state(title, lifecycle, visibility, archived, published, final_roster) LOOP
+        INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, lifecycle, visibility, archived_at, version)
+        VALUES (organizer, organizer, fixture.title, fixture.lifecycle, fixture.visibility,
+                CASE WHEN fixture.archived THEN statement_timestamp() END, 2)
+        RETURNING id, trip_revision_id INTO trip, revision;
+        FOR snapshot_version IN 1..2 LOOP
+            INSERT INTO travel.route_operations (trip_id, initiator_user_id, kind, status, expected_trip_revision_id,
+                idempotency_key, request_fingerprint, created_at, manifest_sealed_at, finished_at, deadline_at, result_trip_revision_id)
+            VALUES (trip, organizer, 'publish', 'succeeded', revision, gen_random_uuid(), 'fixture', statement_timestamp(),
+                statement_timestamp(), statement_timestamp(), statement_timestamp() + interval '1 minute', revision)
+            RETURNING id INTO operation;
+            INSERT INTO travel.trip_versions (trip_id, trip_version, operation_id, snapshot)
+            VALUES (trip, snapshot_version, operation, '{}') RETURNING publication_id INTO publication;
+        END LOOP;
+        IF fixture.published THEN
+            UPDATE travel.trips SET publication_id = publication WHERE id = trip;
+        END IF;
+        IF fixture.final_roster THEN
+            INSERT INTO travel.trip_audit_events (trip_id, action)
+            VALUES (trip, 'trip.lifecycle.completed') RETURNING id INTO audit;
+            INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+            VALUES (trip, audit, organizer);
+        END IF;
+    END LOOP;
+END;
+$fixture$;
+`);
+    checkHistory(sql, migrationCount - 1);
+    applyMigrations({ database });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM travel.trip_chat_publication_facts) <> 4
+       OR (SELECT count(*) FROM travel.trip_chat_publication_facts f
+           JOIN travel.trips t ON (t.id, t.publication_id) = (f.trip_id, f.publication_id)
+           WHERE t.title IN ('Active publication', 'Started publication') AND f.acknowledged_at IS NULL) <> 2
+       OR (SELECT count(*) FROM travel.trip_chat_publication_facts f
+           JOIN travel.trip_chat_roster_snapshots s ON s.trip_id = f.trip_id
+           JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (f.trip_id, f.publication_id)
+           WHERE v.trip_version = 2 AND f.acknowledged_at IS NULL) <> 2
+       OR (SELECT count(*) FROM travel.trip_chat_roster_snapshots) <> 2 THEN
+        RAISE EXCEPTION 'Chat publication upgrade must queue live publications and trips with saved final rosters';
+    END IF;
+    IF has_table_privilege('travel.trip_chat_publication_facts', 'DELETE, TRUNCATE')
+       OR has_column_privilege('travel.trip_chat_publication_facts', 'trip_id', 'UPDATE')
+       OR has_column_privilege('travel.trip_chat_publication_facts', 'publication_id', 'UPDATE') THEN
+        RAISE EXCEPTION 'Travel runtime may only change delivery status';
+    END IF;
+    BEGIN
+        INSERT INTO travel.trip_chat_publication_facts (trip_id, publication_id)
+        SELECT other.id, version.publication_id FROM travel.trip_versions version
+        JOIN travel.trips t ON t.id = version.trip_id
+        CROSS JOIN travel.trips other
+        WHERE t.title = 'Active publication' AND version.trip_version = 1 AND other.title = 'Started publication';
+        RAISE EXCEPTION 'A publication fact accepted a version from another trip';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+END;
+$fixture$;
+UPDATE travel.trip_chat_publication_facts SET acknowledged_at = statement_timestamp();
+`);
+    assert.equal(applyMigrations({ database }), '');
+    assert.equal(sql(`COPY (SELECT count(*) FROM travel.trip_chat_publication_facts WHERE acknowledged_at IS NOT NULL) TO STDOUT;`), '4');
+    checkHistory(sql, migrationCount);
+    log('Обновление Travel 0029 → 0030 добавляет факты действующих публикаций и поездок с итоговым составом.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });
@@ -986,9 +1092,9 @@ END;
 $fixture$;
 `);
     checkChatRosterSnapshots(sql);
-    checkHistory(sql, migrationCount);
-    assert.equal(applyMigrations({ database }), '');
-    checkHistory(sql, migrationCount);
+    checkHistory(sql, countMigrations(prior));
+    assert.equal(applyMigrations({ database, directory: prior }), '');
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0028 → 0029 сохраняет состав, заявки, приглашения и подтверждения старого выезда без восстановления снимка.');
   }
   finally {

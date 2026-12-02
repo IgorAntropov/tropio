@@ -66,14 +66,19 @@ async function testService(service) {
     if (service === 'travel') {
       args.push('test/equipment-library-http.test.ts');
     }
+    if (service === 'messaging') {
+      args.push('test/messaging-publication-http.test.ts');
+    }
     if (service === 'publication') {
       args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');
     }
     const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
     return await withDatabaseRoles(database, required, true, async (env) => {
-      const code = await runPnpm(args, service === 'notifications'
-        ? { ...env, TROPIO_NOTIFICATION_DATABASE_URL: env.TROPIO_NOTIFICATION_TEST_DATABASE_URL }
-        : env);
+      if (service === 'notifications' || service === 'messaging') {
+        const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
+        env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
+      }
+      const code = await runPnpm(args, env);
       return code === 0 && service === 'publication'
         ? runPnpm([...vitest, 'test/completion-progress-shadow-http.test.ts'], env)
         : code;

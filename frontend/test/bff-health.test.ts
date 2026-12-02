@@ -139,6 +139,13 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"has_more":false}');
     return;
   }
+  if (request.url?.startsWith('/api/v1/conversations')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"next_cursor":null}');
+    return;
+  }
   if (request.url?.startsWith('/api/v1/notifications')) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -1346,6 +1353,43 @@ it('keeps all five addressed invitation operations private through the BFF proxy
     }
   }
   expect((await fetch(`${friendInvitationRead}/response`, { headers })).status).toBe(404);
+});
+
+it('proxies conversation routes with private headers and accepts a fully escaped text message', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  const root = '/api/v1/conversations';
+  const path = root + '/' + invitationId;
+  for (const target of [root + '?cursor=YWJj', path, path + '/messages?cursor=YWJj']) {
+    const reply = await fetch(target, { headers });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('private, no-store');
+    expect(reply.headers.get('vary')?.toLowerCase().split(/,\s*/)).toContain('cookie');
+    expect(forwardedRouteView).toBe(target);
+    expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  const escaped = '\\ud83e\\udd7e'.repeat(2000);
+  const sent = '{"client_message_id":"' + dayId + '","text":"' + escaped + '"}';
+  for (const [method, target, body] of [
+    ['POST', root + '/direct', JSON.stringify({ peer_id: dayId })],
+    ['POST', root + '/trip', JSON.stringify({ trip_id: dayId })],
+    ['POST', path + '/messages', sent],
+    ['PUT', path + '/read', JSON.stringify({ through_message_id: dayId })],
+  ] as const) {
+    const reply = await fetch(target, { method, headers: { ...headers, 'content-type': 'application/json' }, body });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('private, no-store');
+    expect(forwardedRouteView).toBe(target);
+    expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=workspace-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+    expect(forwardedBody).toBe(body);
+  }
+  expect((await fetch(path + '/messages', {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: sent + ' '.repeat(33 * 1024),
+  })).status).toBe(400);
+  expect((await fetch(path + '/admin', { headers })).status).toBe(404);
+  expect((await fetch(path, { method: 'DELETE', headers })).status).toBe(404);
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {

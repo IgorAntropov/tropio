@@ -13,8 +13,9 @@ import type { NotificationOptions } from './notification/notification.module.js'
 import type { TravelOptions } from './travel/travel.config.js';
 
 const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
+const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 
-function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large' | 'route-text' | 'default' | undefined {
+function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large' | 'route-text' | 'chat-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -39,6 +40,9 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large
   if (method === 'PATCH' && /^\/api\/v1\/routes\/[^/]+$/.test(path)) {
     return 'route-text';
   }
+  if (method === 'POST' && /^\/api\/v1\/conversations\/[^/]+\/messages$/u.test(path)) {
+    return 'chat-text';
+  }
 
   if (method === 'PATCH' || method === 'PUT' || (method === 'DELETE' && /^\/api\/v1\/pois\/[^/]+$/.test(path))
     || (method === 'POST' && path !== '/api/v1/auth/refresh' && path !== '/api/v1/auth/logout')) {
@@ -53,12 +57,12 @@ export async function createApplication(
   geo: GeoOptions = {},
   socialUrl?: string,
   notification: NotificationOptions = {},
-  messaging: { databaseUrl?: string } = {},
+  messaging: { databaseUrl?: string; tripConversationIntakeWorker?: boolean } = {},
 ) {
   const adapter = new NodeAdapter();
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
-    if (friendInvitationPath.test(request.path)) {
+    if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }
@@ -69,7 +73,7 @@ export async function createApplication(
   });
 
   const app = await NestFactory.create<NestNodeApplication>(
-    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl),
+    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl, messaging.tripConversationIntakeWorker),
     adapter,
     { ...options, bodyParser: false },
   );
@@ -93,6 +97,11 @@ export async function createApplication(
     limit: '64kb',
     inflate: false,
     type: request => jsonBodyKind(request) === 'route-text',
+  });
+  app.useBodyParser('json', {
+    limit: '32kb',
+    inflate: false,
+    type: request => jsonBodyKind(request) === 'chat-text',
   });
   app.useBodyParser('json', {
     limit: '8kb',

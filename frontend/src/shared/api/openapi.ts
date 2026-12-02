@@ -1,5 +1,45 @@
 export interface components {
     schemas: {
+        OpenDirectConversationRequest: {
+            peer_id: components["schemas"]["Uuid"];
+        };
+        OpenTripConversationRequest: {
+            trip_id: components["schemas"]["Uuid"];
+        };
+        SendConversationMessageRequest: {
+            client_message_id: components["schemas"]["Uuid"];
+            text: string;
+        };
+        MarkConversationReadRequest: {
+            through_message_id: components["schemas"]["Uuid"];
+        };
+        ConversationReadResult: {
+            unread_count: number;
+        };
+        ConversationMessage: {
+            id: components["schemas"]["Uuid"];
+            sender_id: components["schemas"]["Uuid"];
+            text: string;
+            created_at: string;
+        };
+        ConversationSummary: {
+            id: components["schemas"]["Uuid"];
+            kind: "direct" | "trip";
+            trip_id: string | null;
+            peer_id: string | null;
+            can_send: boolean | null;
+            unread_count: number;
+            last_message: components["schemas"]["ConversationMessage"] | null;
+        };
+        ConversationPage: {
+            items: components["schemas"]["ConversationSummary"][];
+            next_cursor: string | null;
+            groups_unavailable?: true;
+        };
+        ConversationMessagePage: {
+            items: components["schemas"]["ConversationMessage"][];
+            next_cursor: string | null;
+        };
         AdminUserStatus: "active" | "blocked" | "unverified";
         AdminUser: {
             id: components["schemas"]["Uuid"];
@@ -1088,6 +1128,97 @@ export interface components {
         };
     };
     responses: {
+        ConversationInvalidRequest: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 400;
+                    code?: "INVALID_REQUEST";
+                };
+            };
+        };
+        ConversationSessionRequired: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 401;
+                    code?: "SESSION_REQUIRED";
+                };
+            };
+        };
+        ConversationCsrfRejected: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 403;
+                    code?: "CSRF_REJECTED";
+                };
+            };
+        };
+        ConversationSendForbidden: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 403;
+                    code?: "CSRF_REJECTED" | "CONVERSATION_READ_ONLY";
+                };
+            };
+        };
+        ConversationNotFound: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 404;
+                    code?: "NOT_FOUND";
+                };
+            };
+        };
+        ConversationMessageConflict: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        ConversationUnavailable: {
+            headers: {
+                "Cache-Control": components["headers"]["ConversationCacheControl"];
+                Vary: components["headers"]["ConversationVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 503;
+                    code?: "DEPENDENCY_UNAVAILABLE";
+                };
+            };
+        };
         NotificationPushSubscriptionConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1681,6 +1812,8 @@ export interface components {
         };
     };
     parameters: {
+        ConversationId: components["schemas"]["Uuid"];
+        ConversationCursor: string;
         IncludeApplicationNotifications: boolean;
         IncludeParticipationConfirmations: boolean;
         IncludeApplicationDeclines: boolean;
@@ -1711,6 +1844,8 @@ export interface components {
         };
     };
     headers: {
+        ConversationCacheControl: "private, no-store";
+        ConversationVary: "Cookie";
         TripFriendInvitationCacheControl: "private, no-store";
         TripFriendInvitationVary: "Cookie";
     };
@@ -3486,6 +3621,221 @@ export interface operations {
             401: components["responses"]["IdentitySessionRequired"];
             403: components["responses"]["IdentityCsrfRejected"];
             503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listConversations: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["ConversationCursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationPage"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    openDirectConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenDirectConversationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationCsrfRejected"];
+            404: components["responses"]["ConversationNotFound"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    openTripConversation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenTripConversationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationCsrfRejected"];
+            404: components["responses"]["ConversationNotFound"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    getConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSummary"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            404: components["responses"]["ConversationNotFound"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    listConversationMessages: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["ConversationCursor"];
+            };
+            header?: never;
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessagePage"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            404: components["responses"]["ConversationNotFound"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    sendConversationMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendConversationMessageRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessage"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationSendForbidden"];
+            404: components["responses"]["ConversationNotFound"];
+            409: components["responses"]["ConversationMessageConflict"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    markConversationRead: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkConversationReadRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationReadResult"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationCsrfRejected"];
+            404: components["responses"]["ConversationNotFound"];
+            503: components["responses"]["ConversationUnavailable"];
         };
     };
     createTripDraft: {

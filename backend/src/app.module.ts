@@ -26,12 +26,15 @@ export class AppModule {
     socialUrl = process.env.TROPIO_SOCIAL_DATABASE_URL,
     notification: NotificationOptions = {},
     messagingDatabaseUrl = process.env.TROPIO_MESSAGING_DATABASE_URL,
+    tripConversationIntakeWorker = true,
   ): DynamicModule {
     const identityModule = IdentityModule.configure(identity);
     const travelModule = TravelModule.configure(travel, identityModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
     const socialModule = SocialModule.configure(socialUrl);
-    const workerEnabled = Boolean(travelDatabaseUrl(travel)) && travel.publicationWorker !== false;
+    const hasTravelDatabase = Boolean(travelDatabaseUrl(travel));
+    const workerEnabled = hasTravelDatabase && travel.publicationWorker !== false;
+    const intakeEnabled = hasTravelDatabase && Boolean(messagingDatabaseUrl) && tripConversationIntakeWorker;
     const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, workerEnabled);
     const notifications = NotificationModule.configure(identityModule, travelModule, publication, {
       databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,
@@ -49,7 +52,7 @@ export class AppModule {
       imports: [
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
         notifications,
-        MessagingModule.configure(travelModule, socialModule, messagingDatabaseUrl),
+        MessagingModule.configure(identityModule, travelModule, socialModule, messagingDatabaseUrl, intakeEnabled),
       ],
     };
   }

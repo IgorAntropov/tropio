@@ -3422,8 +3422,205 @@ paths:
         '503':
           $ref: '#/components/responses/GeoUnavailable'
 
+  /conversations:
+    get:
+      operationId: listConversations
+      tags: [Messaging]
+      summary: Получить список бесед
+      description: Выдача содержит только доступные беседы. При groups_unavailable повтори текущую страницу с тем же входным курсором или начни список заново.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationCursor'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/direct:
+    post:
+      operationId: openDirectConversation
+      tags: [Messaging]
+      summary: Открыть личную беседу
+      description: Действующее право отправки позволяет создать беседу. Существующая беседа остаётся доступной участникам пары после потери права отправки.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OpenDirectConversationRequest'}
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationSummary'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/trip:
+    post:
+      operationId: openTripConversation
+      tags: [Messaging]
+      summary: Открыть беседу поездки
+      description: Сервер проверяет право текущего состава или доступ по итоговому составу поездки.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OpenTripConversationRequest'}
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationSummary'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      operationId: getConversation
+      tags: [Messaging]
+      summary: Получить состояние беседы
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationSummary'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      operationId: listConversationMessages
+      tags: [Messaging]
+      summary: Получить историю беседы
+      description: Сообщения идут от новых к старым. Отметку прочтения меняет отдельная операция PUT.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationCursor'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationMessagePage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+    post:
+      operationId: sendConversationMessage
+      tags: [Messaging]
+      summary: Отправить сообщение
+      description: После потери ответа повтор с тем же client_message_id и текстом возвращает сохранённое сообщение при действующем доступе на чтение.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SendConversationMessageRequest'}
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationMessage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationSendForbidden'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '409': {$ref: '#/components/responses/ConversationMessageConflict'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/read:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    put:
+      operationId: markConversationRead
+      tags: [Messaging]
+      summary: Отметить сообщения прочитанными
+      description: Отметка охватывает указанное сообщение и все предшествующие сообщения беседы, включая пропущенные. Повтор и поздняя отметка по более раннему сообщению сохраняют достигнутую позицию.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MarkConversationReadRequest'}
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationReadResult'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
 components:
   headers:
+    ConversationCacheControl:
+      required: true
+      schema: {type: string, const: 'private, no-store'}
+    ConversationVary:
+      required: true
+      schema: {type: string, const: Cookie}
     TripFriendInvitationCacheControl:
       required: true
       schema: {type: string, const: 'private, no-store'}
@@ -3453,6 +3650,16 @@ components:
       name: tropio_registration
       description: HttpOnly cookie браузера, в котором началась регистрация.
   parameters:
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
+    ConversationCursor:
+      name: cursor
+      in: query
+      description: Непрозрачный курсор предыдущей страницы. Курсор списка относится к текущему аккаунту, курсор истории — к указанной беседе.
+      schema: {type: string, minLength: 1, maxLength: 256}
     IncludeApplicationNotifications:
       name: include_applications
       in: query
@@ -3595,6 +3802,104 @@ components:
         maximum: 100
         default: 30
   responses:
+    ConversationInvalidRequest:
+      description: Недопустимый формат запроса.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 400}
+                  code: {const: INVALID_REQUEST}
+    ConversationSessionRequired:
+      description: Требуется действующая сессия.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 401}
+                  code: {const: SESSION_REQUIRED}
+    ConversationCsrfRejected:
+      description: Origin или CSRF-токен отклонён.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 403}
+                  code: {const: CSRF_REJECTED}
+    ConversationSendForbidden:
+      description: Origin или CSRF-токен отклонён либо беседа доступна только для чтения.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 403}
+                  code: {enum: [CSRF_REJECTED, CONVERSATION_READ_ONLY]}
+    ConversationNotFound:
+      description: Ресурс отсутствует или недоступен.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 404}
+                  code: {const: NOT_FOUND}
+    ConversationMessageConflict:
+      description: Ключ сообщения уже связан с другим текстом.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: IDEMPOTENCY_KEY_REUSED}
+    ConversationUnavailable:
+      description: Проверка прав или хранилище временно недоступны.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+        Vary: {$ref: '#/components/headers/ConversationVary'}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 503}
+                  code: {const: DEPENDENCY_UNAVAILABLE}
     TripCoverImage:
       description: Изображение обложки размером до 2 МиБ.
       headers:
@@ -4310,6 +4615,89 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    OpenDirectConversationRequest:
+      type: object
+      additionalProperties: false
+      required: [peer_id]
+      properties:
+        peer_id: {$ref: '#/components/schemas/Uuid'}
+    OpenTripConversationRequest:
+      type: object
+      additionalProperties: false
+      required: [trip_id]
+      properties:
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+    SendConversationMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [client_message_id, text]
+      properties:
+        client_message_id: {$ref: '#/components/schemas/Uuid'}
+        text:
+          type: string
+          description: После обрезки краевых пробелов текст содержит от 1 до 2 000 символов Unicode. Тело запроса ограничено 32 КиБ.
+    MarkConversationReadRequest:
+      type: object
+      additionalProperties: false
+      required: [through_message_id]
+      properties:
+        through_message_id: {$ref: '#/components/schemas/Uuid'}
+    ConversationReadResult:
+      type: object
+      additionalProperties: false
+      required: [unread_count]
+      properties:
+        unread_count: {type: integer, minimum: 0}
+    ConversationMessage:
+      type: object
+      additionalProperties: false
+      required: [id, sender_id, text, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        sender_id: {$ref: '#/components/schemas/Uuid'}
+        text: {type: string, minLength: 1, maxLength: 2000}
+        created_at: {type: string, format: date-time}
+    ConversationSummary:
+      type: object
+      additionalProperties: false
+      required: [id, kind, trip_id, peer_id, can_send, unread_count, last_message]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {type: string, enum: [direct, trip]}
+        trip_id: {type: [string, 'null'], format: uuid}
+        peer_id: {type: [string, 'null'], format: uuid}
+        can_send:
+          type: [boolean, 'null']
+          description: null означает временно неподтверждённое право отправки.
+        unread_count: {type: integer, minimum: 0}
+        last_message:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationMessage'
+            - type: 'null'
+    ConversationPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/ConversationSummary'}
+        next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
+        groups_unavailable:
+          type: boolean
+          const: true
+          description: Часть групп временно недоступна для проверки. Личные беседы остаются в списке.
+    ConversationMessagePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/ConversationMessage'}
+        next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
     AdminUserStatus:
       type: string
       enum: [active, blocked, unverified]

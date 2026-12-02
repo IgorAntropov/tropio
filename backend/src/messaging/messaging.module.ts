@@ -2,22 +2,32 @@ import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { ConversationAccess } from './conversation-access.js';
 import { Conversations } from './conversations.js';
+import { ConversationsController } from './conversations.controller.js';
 import {
   MESSAGING_DATABASE_URL,
   MessagingDatabase,
 } from './messaging-database.js';
+import {
+  TRIP_CONVERSATION_INTAKE_ENABLED,
+  TripConversationIntake,
+  TripConversationIntakeWorker,
+} from './trip-conversation-intake.js';
 
 @Module({})
 export class MessagingModule {
-  static configure(travel: DynamicModule, social: DynamicModule, databaseUrl?: string): DynamicModule {
+  static configure(identity: DynamicModule, travel: DynamicModule, social: DynamicModule, databaseUrl?: string, intakeEnabled = false): DynamicModule {
     return {
       module: MessagingModule,
-      imports: [travel, social],
+      imports: [identity, travel, social],
+      controllers: [ConversationsController],
       providers: [
         { provide: MESSAGING_DATABASE_URL, useValue: databaseUrl },
+        { provide: TRIP_CONVERSATION_INTAKE_ENABLED, useValue: intakeEnabled },
         MessagingDatabase,
         ConversationAccess,
         Conversations,
+        TripConversationIntake,
+        TripConversationIntakeWorker,
       ],
       exports: [Conversations],
     };

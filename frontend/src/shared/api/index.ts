@@ -96,6 +96,14 @@ export {
 export { applicationEmailApi } from './application-email';
 export type { ApplicationEmailPreferences } from './application-email';
 export { notificationsApi } from './notifications';
+export { conversationsApi } from './conversations';
+export type {
+  ConversationMessage,
+  ConversationMessagePage,
+  ConversationPage,
+  ConversationReadResult,
+  ConversationSummary,
+} from './conversations';
 export { meetingPushApi } from './meeting-push';
 export type {
   NotificationItem,
