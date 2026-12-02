@@ -17,6 +17,7 @@ import {
 import type { TravelOptions } from './travel.config.js';
 import { TravelService } from './travel.service.js';
 import { TripApplications } from './trip-applications.js';
+import { TripChatAccess } from './trip-chat-access.js';
 import { TripCompletionRevocations } from './trip-completion-revocations.js';
 import { TripFriendInvitations } from './trip-friend-invitations.js';
 import { TripInvitations } from './trip-invitations.js';
@@ -46,13 +47,14 @@ export class TravelModule {
         ProfileTrips,
         PublicCatalog,
         TripApplications,
+        TripChatAccess,
         TripCompletionRevocations,
         TripFriendInvitations,
         TripInvitations,
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

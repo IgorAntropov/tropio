@@ -52,6 +52,7 @@ const completionReadMigrations = {
 };
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
+const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -61,6 +62,7 @@ const decisionMigrations = [
   ...Object.values(completionReadMigrations),
   completionRevocationMigration,
   completionProjectionMigration,
+  chatRosterMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -143,10 +145,94 @@ $fixture$;
 `);
 }
 
+function checkChatRosterSnapshots(sql) {
+  sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+DECLARE
+    trip uuid := gen_random_uuid();
+    other_trip uuid := gen_random_uuid();
+    organizer uuid := gen_random_uuid();
+    participant uuid := gen_random_uuid();
+    period uuid := gen_random_uuid();
+    other_period uuid := gen_random_uuid();
+    event uuid := gen_random_uuid();
+    other_event uuid := gen_random_uuid();
+BEGIN
+    IF EXISTS (SELECT FROM travel.trip_chat_roster_snapshots)
+       OR EXISTS (SELECT FROM travel.trip_chat_roster_members) THEN
+        RAISE EXCEPTION 'Chat roster migration must start without historical snapshots';
+    END IF;
+    IF has_table_privilege('travel.trip_chat_roster_snapshots', 'UPDATE, DELETE, TRUNCATE')
+       OR has_table_privilege('travel.trip_chat_roster_members', 'UPDATE, DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Runtime must not be able to change or remove historical chat rosters';
+    END IF;
+
+    INSERT INTO travel.trips (id, owner_user_id, created_by_user_id, title, lifecycle)
+    VALUES (trip, organizer, organizer, 'Chat roster fixture', 'completed'),
+           (other_trip, organizer, organizer, 'Other chat roster fixture', 'cancelled');
+    INSERT INTO travel.trip_participants (id, trip_id, user_id)
+    VALUES (period, trip, participant), (other_period, other_trip, participant);
+    INSERT INTO travel.trip_audit_events (id, trip_id, actor_user_id, action)
+    VALUES (event, trip, organizer, 'trip.lifecycle.completed'),
+           (other_event, other_trip, organizer, 'trip.lifecycle.cancelled');
+
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+        VALUES (trip, other_event, organizer);
+        RAISE EXCEPTION 'A chat roster accepted an audit event from another trip';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+    VALUES (trip, event, organizer);
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+        VALUES (trip, event, organizer);
+        RAISE EXCEPTION 'A trip accepted a second final chat roster';
+    EXCEPTION WHEN unique_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+        VALUES (trip, participant, other_period);
+        RAISE EXCEPTION 'A chat roster accepted a participation period from another trip';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+        VALUES (trip, organizer, period);
+        RAISE EXCEPTION 'A chat roster accepted a participation period for another user';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+        VALUES (other_trip, participant, other_period);
+        RAISE EXCEPTION 'A chat roster accepted a member without a snapshot';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+    VALUES (trip, participant, period);
+    IF NOT EXISTS (
+        SELECT FROM travel.trip_chat_roster_snapshots s JOIN travel.trip_chat_roster_members m USING (trip_id)
+        WHERE s.trip_id = trip AND s.audit_event_id = event AND s.organizer_user_id = organizer
+           AND m.user_id = participant AND m.participant_entry_id = period
+    ) THEN
+        RAISE EXCEPTION 'Travel runtime cannot read the final chat roster';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
   checkFriendInvitationNotifications(sql);
+  checkChatRosterSnapshots(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -685,7 +771,10 @@ INSERT INTO social.completion_feed_entries (id, participant_id, completed, publi
 VALUES ('00000000-0000-4000-8000-000000000038', '00000000-0000-4000-8000-000000000034', 1,
         '2027-01-03 02:03:04.123456 UTC', ARRAY['00000000-0000-4000-8000-000000000035'::uuid]);
 `);
-    applyMigrations({ database });
+    for (const [owner, migration] of [['travel', completionRevocationMigration], ['social', completionProjectionMigration]]) {
+      cpSync(join(migrationDirectory, owner, migration), join(prior, owner, migration));
+    }
+    applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
 DO $fixture$
@@ -738,11 +827,47 @@ BEGIN
 END;
 $fixture$;
 `);
+    checkHistory(sql, countMigrations(prior));
+    log('Обновление Travel 0027 → 0028 сохраняет факт и исходные байты, допускает только согласованные версии событий.');
+    log('Обновление Social 0010 → 0011 сохраняет UUID и время карточки и начинает с пустой проекции.');
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+WITH finished AS (
+    UPDATE travel.trips SET lifecycle = 'completed' WHERE title = 'Participation confirmation upgrade'
+    RETURNING id, owner_user_id, trip_revision_id
+)
+INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+SELECT id, owner_user_id, 'trip.lifecycle.completed', trip_revision_id FROM finished;
+`);
+    cpSync(join(migrationDirectory, 'travel', chatRosterMigration), join(prior, 'travel', chatRosterMigration));
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM travel.trips t
+        JOIN travel.trip_audit_events audit ON audit.trip_id = t.id
+        JOIN travel.trip_participants p ON p.trip_id = t.id
+        JOIN travel.trip_completions f ON (f.participant_entry_id, f.trip_id) = (p.id, t.id)
+        WHERE t.title = 'Participation confirmation upgrade' AND t.lifecycle = 'completed'
+           AND audit.action = 'trip.lifecycle.completed' AND p.status = 'confirmed'
+           AND f.id = '00000000-0000-4000-8000-000000000026'
+           AND f.confirmed_at = '2027-01-03 02:03:04.123456 UTC'
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trip_participants WHERE id = '00000000-0000-4000-8000-000000000024' AND status = 'removed'
+    ) OR (SELECT count(*) FROM travel.trip_applications WHERE status IN ('pending', 'declined')) <> 2
+      OR NOT EXISTS (SELECT FROM travel.trip_invitations WHERE id = '00000000-0000-4000-8000-000000000025') THEN
+        RAISE EXCEPTION 'Chat roster upgrade changed existing Travel trip history';
+    END IF;
+END;
+$fixture$;
+`);
+    checkChatRosterSnapshots(sql);
     checkHistory(sql, migrationCount);
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
-    log('Обновление Travel 0027 → 0028 сохраняет факт и исходные байты, допускает только согласованные версии событий.');
-    log('Обновление Social 0010 → 0011 сохраняет UUID и время карточки и начинает с пустой проекции.');
+    log('Обновление Travel 0028 → 0029 сохраняет состав, заявки, приглашения и подтверждения старого выезда без восстановления снимка.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

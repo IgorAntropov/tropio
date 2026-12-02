@@ -1,0 +1,66 @@
+import {
+  Inject,
+  Injectable,
+} from '@nestjs/common';
+import { TravelDatabase } from './travel-database.js';
+
+export type GroupChatAccess = 'write' | 'read' | 'none';
+
+const liveTripSql = `t.lifecycle IN ('planned', 'in_progress')
+  AND t.visibility = 'public' AND t.publication_id IS NOT NULL AND t.archived_at IS NULL`;
+
+@Injectable()
+export class TripChatAccess {
+  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+
+  async groupAccess(userId: string, tripIds: readonly string[]): Promise<Map<string, GroupChatAccess>> {
+    if (!tripIds.length) {
+      return new Map();
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string; access: GroupChatAccess }>(
+        `SELECT requested.id, CASE
+           WHEN ${liveTripSql} AND (t.owner_user_id = $1 OR EXISTS (
+             SELECT FROM travel.trip_participants p WHERE p.trip_id = t.id AND p.user_id = $1 AND p.status = 'confirmed'
+           )) THEN 'write'
+           WHEN s.organizer_user_id = $1 OR EXISTS (
+             SELECT FROM travel.trip_chat_roster_members m WHERE m.trip_id = s.trip_id AND m.user_id = $1
+           ) THEN 'read'
+           ELSE 'none' END AS access
+         FROM (SELECT DISTINCT unnest($2::text[]) AS id) requested
+         LEFT JOIN travel.trips t ON t.id = requested.id::uuid
+         LEFT JOIN travel.trip_chat_roster_snapshots s ON s.trip_id = t.id AND t.lifecycle IN ('completed', 'cancelled')`,
+        [userId, tripIds],
+      );
+      return new Map(rows.map(({ id, access }) => [id, access]));
+    });
+  }
+
+  async activeTripPeers(userId: string, peerIds: readonly string[]): Promise<Set<string>> {
+    if (!peerIds.length) {
+      return new Set();
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ user_id: string }>(
+        `WITH active_trips AS (
+           SELECT t.id, t.owner_user_id FROM travel.trips t WHERE t.owner_user_id = $1 AND ${liveTripSql}
+           UNION ALL
+           SELECT t.id, t.owner_user_id FROM travel.trip_participants viewer
+           JOIN travel.trips t ON t.id = viewer.trip_id
+           WHERE viewer.user_id = $1 AND viewer.status = 'confirmed' AND t.owner_user_id <> $1 AND ${liveTripSql}
+         )
+         SELECT DISTINCT requested.id AS user_id FROM active_trips trip
+         CROSS JOIN LATERAL (
+           SELECT trip.owner_user_id AS user_id WHERE trip.owner_user_id = ANY ($2::text[]::uuid[])
+           UNION ALL
+           SELECT p.user_id FROM travel.trip_participants p
+           WHERE p.trip_id = trip.id AND p.user_id = ANY ($2::text[]::uuid[]) AND p.status = 'confirmed'
+         ) peer
+         JOIN unnest($2::text[]) AS requested(id) ON requested.id::uuid = peer.user_id
+         WHERE peer.user_id <> $1`,
+        [userId, peerIds],
+      );
+      return new Set(rows.map(({ user_id }) => user_id));
+    });
+  }
+}

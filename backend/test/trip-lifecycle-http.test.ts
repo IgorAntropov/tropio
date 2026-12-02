@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   afterAll,
   describe,
@@ -6,8 +7,12 @@ import {
   vi,
 } from 'vitest';
 import { TravelDatabase } from '../src/travel/travel-database.js';
+import { TripChatAccess } from '../src/travel/trip-chat-access.js';
 import { TripLifecycleWorker } from '../src/travel/trip-lifecycle-worker.js';
-import { runTripLifecycleTick } from '../src/travel/trip-lifecycle.js';
+import {
+  recordLifecycle,
+  runTripLifecycleTick,
+} from '../src/travel/trip-lifecycle.js';
 import type { TripLifecycle } from '../src/travel/trip-lifecycle.js';
 import {
   draftBody,
@@ -38,6 +43,11 @@ type Bounds = { starts_at: Date; ends_at: Date };
 type Schedule = Bounds & { publication_id: string };
 type Feed = { items: { id: string; trip?: { trip_id: string; completed: boolean } }[] };
 type LifecycleEvent = { id: string; action: string; actor_user_id: string | null };
+type ChatRoster = {
+  audit_event_id: string;
+  organizer_user_id: string;
+  members: { user_id: string; participant_entry_id: string }[];
+};
 type FriendInvitation = { id: string; status: string; resolved_at: Date | null };
 
 const hour = 60 * 60 * 1000;
@@ -96,6 +106,64 @@ function lifecycleEvents(tripId: string) {
     );
     return rows;
   });
+}
+
+function finalChatRoster(tripId: string) {
+  return database().transaction(async (client) => {
+    const { rows } = await client.query<ChatRoster>(
+      `SELECT snapshot.audit_event_id, snapshot.organizer_user_id, ARRAY(
+          SELECT jsonb_build_object('user_id', member.user_id, 'participant_entry_id', member.participant_entry_id)
+          FROM travel.trip_chat_roster_members member WHERE member.trip_id = snapshot.trip_id ORDER BY member.user_id
+        ) AS members
+       FROM travel.trip_chat_roster_snapshots snapshot WHERE snapshot.trip_id = $1`,
+      [tripId],
+    );
+    expect(rows.length).toBeLessThanOrEqual(1);
+    return rows[0];
+  });
+}
+
+function seedParticipant(tripId: string, userId: string, status: 'confirmed' | 'removed' = 'confirmed') {
+  return database().transaction(async (client) => {
+    const { rows: [member] } = await client.query<ChatRoster['members'][number]>(
+      `INSERT INTO travel.trip_participants (trip_id, user_id, status)
+       VALUES ($1, $2, $3) RETURNING user_id, id AS participant_entry_id`,
+      [tripId, userId, status],
+    );
+    return member!;
+  });
+}
+
+function participantPeriod(tripId: string, userId: string) {
+  return database().transaction(async (client) => {
+    const { rows: [member] } = await client.query<ChatRoster['members'][number]>(
+      `SELECT user_id, id AS participant_entry_id
+       FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $2 AND status = 'confirmed'`,
+      [tripId, userId],
+    );
+    return member!;
+  });
+}
+
+function seedPendingApplication(tripId: string, userId: string) {
+  return database().transaction(client => client.query(
+    'INSERT INTO travel.trip_applications (trip_id, applicant_user_id) VALUES ($1, $2)', [tripId, userId],
+  ));
+}
+
+function waitForTripRequests(blocker: number, count: number) {
+  return expect.poll(() => database().transaction(async (client) => {
+    const { rows: [locks] } = await client.query<{ waiting: number }>(
+      `WITH RECURSIVE blocked(pid) AS (
+         SELECT $1::integer
+         UNION
+         SELECT activity.pid FROM pg_stat_activity activity JOIN blocked ON blocked.pid = ANY(pg_blocking_pids(activity.pid))
+         WHERE activity.datname = current_database()
+       ) SELECT count(*)::int - 1 AS waiting FROM blocked`,
+      [blocker],
+    );
+    return locks?.waiting;
+  }), { timeout: 3_000, interval: 40 }).toBe(count);
 }
 
 function seedFriendInvitation(tripId: string, status: 'sent' | 'accepted' | 'declined' | 'revoked' = 'sent') {
@@ -228,6 +296,7 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     const addressed = await seedFriendInvitation(id);
     await json(await send('POST', path + '/applications', visitor, { admission_mode: 'open' }), 200);
     const accepted = await seedFriendInvitation(id, 'accepted');
+    const member = await participantPeriod(id, visitor.id);
     expect(await runTripLifecycleTick(database(), immediatelyBefore(start))).toBe(0);
     expect(await readCard(id)).toMatchObject({ lifecycle: 'planned' });
     expect(await friendInvitation(addressed.id)).toEqual(addressed);
@@ -238,6 +307,7 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     const closed = await friendInvitation(addressed.id);
     expect(closed).toMatchObject({ status: 'closed', resolved_at: expect.any(Date) });
     expect(await friendInvitation(accepted.id)).toEqual(accepted);
+    expect(await finalChatRoster(id)).toBeUndefined();
     const accounts = await json<{ items: { trip_id: string }[] }>(await send('GET', '/me/trips?status=in_progress&collection=created', owner), 200);
     expect(accounts.items.map(item => item.trip_id)).toContain(id);
     expect(await runTripLifecycleTick(database(), immediatelyBefore(end))).toBe(0);
@@ -255,6 +325,14 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
       { action: 'trip.lifecycle.in_progress', actor_user_id: null },
       { action: 'trip.lifecycle.completed', actor_user_id: null },
     ]);
+    expect(await finalChatRoster(id)).toEqual({
+      audit_event_id: events[1]!.id,
+      organizer_user_id: owner.id,
+      members: [member],
+    });
+    const access = server.app.get(TripChatAccess);
+    expect(await access.groupAccess(visitor.id, [id])).toEqual(new Map([[id, 'read']]));
+    expect(await access.activeTripPeers(visitor.id, [owner.id])).toEqual(new Set());
     const feed = await json<Feed>(await send('GET', '/feed?audience=world&limit=50', visitor), 200);
     expect(feed.items.filter(item => item.trip?.trip_id === id && item.trip.completed)).toMatchObject([{ id: events[1]!.id }]);
   }, 30_000);
@@ -381,6 +459,193 @@ describe('Automatic trip lifecycle through Travel and the BFF', () => {
     expect(events).toMatchObject([{ action: 'trip.lifecycle.completed', actor_user_id: completion.ok ? owner.id : null }]);
     const feed = await json<Feed>(await send('GET', '/feed?audience=world&limit=50', visitor), 200);
     expect(feed.items.filter(item => item.trip?.trip_id === id && item.trip.completed)).toMatchObject([{ id: events[0]!.id }]);
+  }, 30_000);
+
+  it.each(['remove', 'complete'] as const)('freezes the final chat roster once when %s gets the trip lock first', async (first) => {
+    const { future_date, timezone } = await currentCalendar();
+    const { draft, path, route } = await prepareTrip({ start_date: future_date, timezone });
+    const id = draft.trip_id;
+    await publish(path, draft, route);
+    const removable = await seedParticipant(id, visitor.id);
+    const retained = await seedParticipant(id, randomUUID());
+    await seedParticipant(id, retained.user_id, 'removed');
+    await seedParticipant(id, randomUUID(), 'removed');
+    await seedPendingApplication(id, randomUUID());
+    const body = { trip_revision_id: (await readDraft(path)).trip_revision_id };
+    const key = randomUUID();
+    const complete = () => send('POST', path + '/complete', owner, body, { key });
+    const remove = () => send('PUT', path + '/roster/' + removable.participant_entry_id, owner, { action: 'remove' });
+    let announceLock!: (pid: number) => void;
+    let releaseLock!: () => void;
+    const locked = new Promise<number>((resolve) => {
+      announceLock = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    const blocker = database().transaction(async (client) => {
+      await client.query('SELECT FROM travel.trips WHERE id = $1 FOR UPDATE', [id]);
+      const { rows: [connection] } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      announceLock(connection!.pid);
+      await released;
+    });
+    const requests: Promise<Response>[] = [];
+
+    try {
+      const pid = await Promise.race([locked, blocker.then(() => {
+        throw new Error('Trip lock released before both commands were queued');
+      })]);
+      requests.push(first === 'remove' ? remove() : complete());
+      await waitForTripRequests(pid, 1);
+      requests.push(first === 'remove' ? complete() : remove());
+      await waitForTripRequests(pid, 2);
+    }
+    finally {
+      releaseLock();
+      await Promise.allSettled([blocker, ...requests]);
+    }
+    const responses = await Promise.all(requests);
+    const [completion, removal] = first === 'remove' ? [responses[1]!, responses[0]!] : responses;
+    expect(completion?.status).toBe(200);
+    expect(removal?.status).toBe(first === 'remove' ? 204 : 409);
+    expect((await complete()).status).toBe(200);
+    const events = await lifecycleEvents(id);
+    expect(events).toMatchObject([{ action: 'trip.lifecycle.completed', actor_user_id: owner.id }]);
+    const roster = await finalChatRoster(id);
+    expect(roster).toEqual({
+      audit_event_id: events[0]!.id,
+      organizer_user_id: owner.id,
+      members: first === 'remove' ? [retained] : expect.arrayContaining([retained, removable]),
+    });
+    expect(roster?.members).toHaveLength(first === 'remove' ? 1 : 2);
+  }, 30_000);
+
+  it('evaluates live and historical chat access independently', async () => {
+    const access = server.app.get(TripChatAccess);
+    const { future_date, timezone } = await currentCalendar();
+    const calendar = { start_date: future_date, timezone };
+    const first = await prepareTrip(calendar);
+    const second = await prepareTrip(calendar);
+    const legacy = await prepareTrip(calendar);
+    const firstId = first.draft.trip_id;
+    const secondId = second.draft.trip_id;
+    const legacyId = legacy.draft.trip_id;
+    const missing = randomUUID();
+    const pending = randomUUID();
+    const removed = randomUUID();
+    const otherMember = 'e89a09be-3e94-466e-a6e3-7fec4780ca3a';
+    const tripIds = [firstId, secondId, legacyId, missing, firstId];
+    const peerIds = [owner.id, otherMember, pending, removed, visitor.id, owner.id];
+    const publicationId = await publish(first.path, first.draft, first.route);
+    await publish(second.path, second.draft, second.route);
+    await seedParticipant(firstId, visitor.id);
+    await seedParticipant(secondId, visitor.id);
+    await seedParticipant(firstId, otherMember);
+    await seedParticipant(firstId, removed, 'removed');
+    await seedPendingApplication(firstId, pending);
+    await seedParticipant(legacyId, visitor.id);
+    await database().transaction(client => client.query(
+      `UPDATE travel.trips SET lifecycle = 'completed' WHERE id = $1`, [legacyId],
+    ));
+
+    expect(await access.groupAccess(visitor.id, tripIds)).toEqual(new Map([
+      [firstId, 'write'], [secondId, 'write'], [legacyId, 'none'], [missing, 'none'],
+    ]));
+    expect(await access.groupAccess(owner.id, tripIds)).toEqual(new Map([
+      [firstId, 'write'], [secondId, 'write'], [legacyId, 'none'], [missing, 'none'],
+    ]));
+    expect(await access.groupAccess(pending, [firstId])).toEqual(new Map([[firstId, 'none']]));
+    expect(await access.groupAccess(removed, [firstId])).toEqual(new Map([[firstId, 'none']]));
+    expect(await access.activeTripPeers(visitor.id, peerIds)).toEqual(new Set([owner.id, otherMember]));
+    expect(await access.activeTripPeers(owner.id, [visitor.id, otherMember, pending, removed])).toEqual(new Set([visitor.id, otherMember]));
+    const upperTripId = firstId.toUpperCase();
+    const upperPeerId = otherMember.toUpperCase();
+    expect.soft(await access.groupAccess(visitor.id, [firstId, upperTripId])).toEqual(new Map([[firstId, 'write'], [upperTripId, 'write']]));
+    expect.soft(await access.activeTripPeers(visitor.id, [otherMember, upperPeerId])).toEqual(new Set([otherMember, upperPeerId]));
+    expect(await access.groupAccess(visitor.id, [])).toEqual(new Map());
+    expect(await access.activeTripPeers(visitor.id, [])).toEqual(new Set());
+
+    const unpublish = (id: string) => readDraft(first.path).then(draft => send('POST', first.path + '/unpublish', owner, {
+      trip_revision_id: draft.trip_revision_id,
+      publication_id: id,
+    }));
+    expect((await unpublish(publicationId)).status).toBe(200);
+    expect(await access.groupAccess(visitor.id, [firstId, secondId])).toEqual(new Map([[firstId, 'none'], [secondId, 'write']]));
+    expect(await access.activeTripPeers(visitor.id, peerIds)).toEqual(new Set([owner.id]));
+
+    const newPublicationId = await publish(first.path, await readDraft(first.path), first.route);
+    const editor = { userId: owner.id, confirmSession: async () => {} };
+    const revision = (await readDraft(first.path)).trip_revision_id;
+    const startKey = randomUUID();
+    const start = () => recordLifecycle(database(), editor, firstId, startKey, revision, 'in_progress');
+    await start();
+    await start();
+    expect(await access.groupAccess(visitor.id, [firstId])).toEqual(new Map([[firstId, 'write']]));
+    expect(await access.activeTripPeers(visitor.id, peerIds)).toEqual(new Set([owner.id, otherMember]));
+
+    const cancelledRevision = (await readDraft(first.path)).trip_revision_id;
+    await expect(recordLifecycle(database(), editor, firstId, randomUUID(), cancelledRevision, 'in_progress'))
+      .rejects.toMatchObject({ code: 'PUBLICATION_PRECONDITION_FAILED' });
+
+    const cancelledKey = randomUUID();
+    const cancel = () => recordLifecycle(database(), editor, firstId, cancelledKey, cancelledRevision, 'cancelled');
+    await cancel();
+    await cancel();
+    const events = await lifecycleEvents(firstId);
+    expect(events.map(event => event.action)).toEqual(['trip.lifecycle.in_progress', 'trip.lifecycle.cancelled']);
+    expect(await finalChatRoster(firstId)).toMatchObject({ audit_event_id: events[1]!.id, organizer_user_id: owner.id });
+    expect(await access.groupAccess(visitor.id, [firstId, secondId])).toEqual(new Map([[firstId, 'read'], [secondId, 'write']]));
+    expect(await access.activeTripPeers(visitor.id, peerIds)).toEqual(new Set([owner.id]));
+
+    expect((await unpublish(newPublicationId)).status).toBe(200);
+    expect(await access.groupAccess(visitor.id, [firstId])).toEqual(new Map([[firstId, 'read']]));
+    await database().transaction(client => client.query(
+      `UPDATE travel.trip_participants SET status = 'removed' WHERE trip_id = $1 AND user_id = $2`, [firstId, visitor.id],
+    ));
+    const lateMember = randomUUID();
+    await seedParticipant(firstId, lateMember);
+    const archive = async (path: string) => send('POST', path + '/archive', owner, {
+      trip_revision_id: (await readDraft(path)).trip_revision_id,
+    });
+    expect((await archive(first.path)).status).toBe(200);
+    expect((await archive(second.path)).status).toBe(200);
+    expect(await access.groupAccess(visitor.id, tripIds)).toEqual(new Map([
+      [firstId, 'read'], [secondId, 'none'], [legacyId, 'none'], [missing, 'none'],
+    ]));
+    expect(await access.groupAccess(owner.id, tripIds)).toEqual(new Map([
+      [firstId, 'read'], [secondId, 'none'], [legacyId, 'none'], [missing, 'none'],
+    ]));
+    expect(await access.groupAccess(otherMember, [firstId])).toEqual(new Map([[firstId, 'read']]));
+    expect(await access.groupAccess(lateMember, [firstId])).toEqual(new Map([[firstId, 'none']]));
+    expect(await access.groupAccess(removed, [firstId])).toEqual(new Map([[firstId, 'none']]));
+    expect(await access.groupAccess(pending, [firstId])).toEqual(new Map([[firstId, 'none']]));
+    expect(await access.activeTripPeers(visitor.id, peerIds)).toEqual(new Set());
+  }, 30_000);
+
+  it.each(['completed', 'cancelled'] as const)('keeps the final chat roster read-only when a %s trip is started again', async (lifecycle) => {
+    const { future_date, timezone } = await currentCalendar();
+    const { draft, path, route } = await prepareTrip({ start_date: future_date, timezone });
+    const id = draft.trip_id;
+    await publish(path, draft, route);
+    const member = await seedParticipant(id, visitor.id);
+    const editor = { userId: owner.id, confirmSession: async () => {} };
+    const revision = (await readDraft(path)).trip_revision_id;
+    await recordLifecycle(database(), editor, id, randomUUID(), revision, lifecycle);
+
+    const finished = await readDraft(path);
+    const events = await lifecycleEvents(id);
+    const roster = await finalChatRoster(id);
+    expect(roster).toEqual({ audit_event_id: events[0]!.id, organizer_user_id: owner.id, members: [member] });
+
+    await expect(recordLifecycle(database(), editor, id, randomUUID(), finished.trip_revision_id, 'in_progress'))
+      .rejects.toMatchObject({ code: 'PUBLICATION_PRECONDITION_FAILED' });
+
+    expect(await lifecycleEvents(id)).toEqual(events);
+    expect(await readDraft(path)).toMatchObject({ lifecycle, trip_revision_id: finished.trip_revision_id });
+    expect(await finalChatRoster(id)).toEqual(roster);
+    const access = server.app.get(TripChatAccess);
+    expect(await access.groupAccess(visitor.id, [id])).toEqual(new Map([[id, 'read']]));
+    expect(await access.activeTripPeers(visitor.id, [owner.id])).toEqual(new Set());
   }, 30_000);
 
   it('starts due trips through the scheduled worker without a request to the trip', async () => {

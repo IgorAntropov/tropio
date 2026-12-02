@@ -33,7 +33,19 @@ async function applyLifecycle(
   );
   await closeActiveTripInvitations(client, tripId);
   await client.query(
-    'INSERT INTO travel.trip_audit_events (command_key, trip_id, actor_user_id, action, object_id, occurred_at) VALUES ($1, $2, $3, $4, $5, clock_timestamp())',
+    `WITH audited AS (
+       INSERT INTO travel.trip_audit_events (command_key, trip_id, actor_user_id, action, object_id, occurred_at)
+       VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+       RETURNING id, trip_id, action
+     ), snapshot AS (
+       INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+       SELECT t.id, audit.id, t.owner_user_id FROM audited audit JOIN travel.trips t ON t.id = audit.trip_id
+       WHERE audit.action IN ('trip.lifecycle.completed', 'trip.lifecycle.cancelled')
+       RETURNING trip_id
+     )
+     INSERT INTO travel.trip_chat_roster_members (trip_id, user_id, participant_entry_id)
+     SELECT p.trip_id, p.user_id, p.id FROM snapshot s JOIN travel.trip_participants p ON p.trip_id = s.trip_id
+     WHERE p.status = 'confirmed'`,
     [key, tripId, actor, 'trip.lifecycle.' + lifecycle, revision],
   );
 }
@@ -83,11 +95,11 @@ export async function recordLifecycle(
       throw new BffProblem('NOT_FOUND');
     }
     checkRevision(trip, expectedRevision);
-    if (lifecycle === 'completed') {
-      const { rows: [current] } = await client.query<{ lifecycle: TripLifecycle }>('SELECT lifecycle FROM travel.trips WHERE id = $1', [tripId]);
-      if (current?.lifecycle !== 'planned' && current?.lifecycle !== 'in_progress') {
-        throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
-      }
+    const { rows: [current] } = await client.query<{ lifecycle: TripLifecycle }>('SELECT lifecycle FROM travel.trips WHERE id = $1', [tripId]);
+    const canTransition = current?.lifecycle === 'planned'
+      || (current?.lifecycle === 'in_progress' && lifecycle !== 'in_progress');
+    if (!canTransition) {
+      throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
     }
     await applyLifecycle(client, { trip_id: tripId, trip_revision_id: expectedRevision, lifecycle }, editor.userId, key);
   });
