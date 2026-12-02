@@ -102,6 +102,9 @@ export const conversationsApi = {
   unreadCount(signal: AbortSignal) {
     return identityRequest<Schemas['ConversationUnreadCount']>('/conversations/unread-count', { signal });
   },
+  directAccess(peerId: string, signal: AbortSignal) {
+    return identityRequest<Schemas['DirectConversationAccess']>('/conversations/direct/' + encodeURIComponent(peerId) + '/access', { signal });
+  },
   openDirect(peerId: string, csrf: string, signal: AbortSignal) {
     const body: Schemas['OpenDirectConversationRequest'] = { peer_id: peerId };
     return identityRequest<ConversationSummary>('/conversations/direct', {

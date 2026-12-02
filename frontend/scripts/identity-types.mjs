@@ -94,6 +94,7 @@ const editorOperations = [
   'searchConversations',
   'getConversationsUnreadCount',
   'openDirectConversation',
+  'getDirectConversationAccess',
   'openTripConversation',
   'getConversation',
   'getConversationTripCover',

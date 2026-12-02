@@ -128,6 +128,9 @@ export interface components {
         ConversationUnreadCount: {
             unread_count: number;
         };
+        DirectConversationAccess: {
+            can_send: boolean | null;
+        };
         ConversationSummary: {
             id: components["schemas"]["Uuid"];
             kind: "direct" | "trip";
@@ -4019,6 +4022,32 @@ export interface operations {
             401: components["responses"]["ConversationSessionRequired"];
             403: components["responses"]["ConversationCsrfRejected"];
             404: components["responses"]["ConversationNotFound"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    getDirectConversationAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                peerId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectConversationAccess"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
             503: components["responses"]["ConversationUnavailable"];
         };
     };

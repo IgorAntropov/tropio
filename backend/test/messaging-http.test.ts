@@ -328,6 +328,48 @@ describe('Chat notification facts', () => {
 });
 
 describe('Messaging REST', () => {
+  it('reads the current direct send permission without creating or exposing a conversation', async () => {
+    const [viewer, peer, stranger] = await Promise.all([actor(), actor(), actor()]);
+    const url = '/conversations/direct/' + peer.id + '/access';
+    const access = (user: Actor, path = url) => request('GET', path, user, undefined, { 'x-csrf-token': '' }).then(response => privateJson(response, 200));
+
+    expect(await privateJson(await request('GET', url), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await privateJson(await request('GET', '/conversations/direct/invalid/access', viewer), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await access(peer)).toEqual({ can_send: false });
+    expect(await access(viewer, '/conversations/direct/' + randomUUID() + '/access')).toEqual({ can_send: false });
+    expect(await access(viewer)).toEqual({ can_send: false });
+
+    const friendship = await friend(viewer.id, peer.id);
+    expect(await access(viewer, '/conversations/direct/' + peer.id.toUpperCase() + '/access')).toEqual({ can_send: true });
+    expect(await access(stranger)).toEqual({ can_send: false });
+    expect(await privateJson(await request('GET', url + '?actor_id=' + viewer.id, stranger), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await privateJson(await request('GET', '/conversations', viewer), 200)).toEqual({ items: [], next_cursor: null });
+
+    const { id } = await conversations.openDirect(viewer.id, peer.id);
+    const message = await conversations.send(viewer.id, id, randomUUID(), 'История личной беседы');
+    const trip = await publishedTrip(peer.id, viewer.id);
+    await friendships.endFriendship(viewer.id, friendship);
+    expect(await access(viewer)).toEqual({ can_send: true });
+
+    const socialError = vi.spyOn(friendships, 'activeFriendshipIds').mockRejectedValue(new Error('Social unavailable'));
+    try {
+      expect(await access(viewer)).toEqual({ can_send: true });
+      expect(await access(stranger)).toEqual({ can_send: null });
+    }
+    finally {
+      socialError.mockRestore();
+    }
+
+    await revokeParticipation(trip.id, viewer.id);
+    expect(await access(viewer)).toEqual({ can_send: false });
+    expect(await privateJson(await request('GET', '/conversations', viewer), 200))
+      .toMatchObject({ items: [{ id, can_send: false }] });
+    expect(await privateJson(await request('GET', '/conversations/' + id + '/messages', viewer), 200))
+      .toMatchObject({ items: [visibleMessage(message)] });
+  });
+
   it('uses delivery acknowledgements and read positions for private outgoing statuses', async () => {
     const [author, reader] = await Promise.all([actor(), actor()]);
     await friend(author.id, reader.id);

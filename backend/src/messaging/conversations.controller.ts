@@ -87,6 +87,14 @@ export class ConversationsController {
     }, true);
   }
 
+  @Get('direct/:peerId/access')
+  directAccess(@Req() request: NodeRequest, @Param('peerId') peerId: string, @Query() query: unknown) {
+    return this.withActor(request, (actor) => {
+      fields(query, []);
+      return this.conversations.directAccess(actor, peerId);
+    });
+  }
+
   @Post('trip')
   @HttpCode(200)
   openTrip(@Req() request: NodeRequest, @Body() body: unknown) {

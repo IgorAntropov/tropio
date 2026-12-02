@@ -76,6 +76,7 @@ const conversationAttachmentReadPath = /^GET conversations\/[^/]+\/messages\/[^/
 const editorPaths = [
   ...friendInvitationPaths,
   /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,
+  /^GET conversations\/direct\/[^/]+\/access$/u,
   conversationCoverPath,
   conversationMediaUploadPath,
   conversationMediaReadPath,

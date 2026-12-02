@@ -298,6 +298,12 @@ export class Conversations {
     return this.summarize(actor, chat, canSend);
   }
 
+  async directAccess(actorId: string, peerId: string) {
+    const actor = canonicalId(actorId);
+    const peer = canonicalId(peerId);
+    return { can_send: actor === peer ? false : await this.directWrite(actor, peer) };
+  }
+
   async openDirect(actorId: string, peerId: string) {
     const actor = canonicalId(actorId);
     const peer = canonicalId(peerId);
