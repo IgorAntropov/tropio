@@ -45,7 +45,6 @@
     "details": "О беседе",
     "detailsLoading": "Загружаем сведения о беседе",
     "detailsError": "Не удалось загрузить сведения о беседе",
-    "detailsOpenProfile": "Открыть профиль",
     "detailsOpenTrip": "Открыть путешествие",
     "currentRoster": "Состав поездки",
     "finalRoster": "Итоговый состав",
@@ -64,7 +63,6 @@
     "personal": "Личная беседа",
     "traveler": "Путешественник",
     "online": "В сети",
-    "offline": "Не в сети",
     "yourMessagePrefix": "Вы: ",
     "yesterday": "Вчера",
     "showConversation": "Выберите беседу",
@@ -868,6 +866,7 @@
   },
   "profileOverview": {
     "backToProfile": "В профиль",
+    "backToChat": "К беседе",
     "presence": {
       "online": "В сети",
       "offline": "Не в сети"

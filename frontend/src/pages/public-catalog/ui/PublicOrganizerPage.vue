@@ -43,6 +43,13 @@ const fromFeed = computed(() => {
   const path = workspaceReturnPath(route.query.returnTo);
   return props.sessionConfirmed && path && ['/feed', '/feed/people'].includes(router.resolve(path).path) ? path : undefined;
 });
+const fromChats = computed(() => {
+  const path = workspaceReturnPath(route.query.returnTo);
+  return props.sessionConfirmed && path && /^\/chats(?:\/|$)/i.test(router.resolve(path).path) ? path : undefined;
+});
+const chatReturnLabel = computed(() => fromChats.value && router.resolve(fromChats.value).params.conversationId
+  ? 'profileOverview.backToChat'
+  : 'workspace.chats');
 const previousRoute = ref<string>();
 const fromProfile = computed(() => {
   const path = workspaceReturnPath(route.query.returnTo);
@@ -212,9 +219,9 @@ if (import.meta.server) {
         </template>
         <template #footer>
           <footer class="public-profile-footer">
-            <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? previousCatalog ?? '/catalog'">
+            <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? fromChats ?? previousCatalog ?? '/catalog'">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
-              {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : 'catalog.title') }}
+              {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : fromChats ? chatReturnLabel : 'catalog.title') }}
             </UiBackLink>
             <div v-if="!profileError && profile && viewer && viewer !== profile.id" class="public-profile-actions">
               <OpenConversationButton kind="direct" :target-id="profile.id" :viewer-id="viewer" />

@@ -1,36 +1,97 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { ConversationDetails } from '@fsd/shared/api';
+import {
+  computed,
+  shallowRef,
+  watch,
+} from 'vue';
+import { TravelerRating } from '@fsd/entities/traveler';
+import type {
+  ConversationDetails,
+  PublicProfileOverview,
+} from '@fsd/shared/api';
 import { UiIcon } from '@fsd/shared/ui/icon';
-import { UiAvatar } from '@fsd/shared/ui/kit';
+import {
+  UiAvatar,
+  UiSkeleton,
+} from '@fsd/shared/ui/kit';
 import { pluralCountForm } from '../model/search-presentation';
 import ConversationAvatar from './ConversationAvatar.vue';
 
 const props = defineProps<{ data: ConversationDetails; viewerId?: string }>();
 const { locale, t } = useI18n();
 const conversation = computed(() => props.data.conversation);
+const peer = computed(() => conversation.value.peer);
 const name = computed(() => conversation.value.kind === 'trip'
   ? conversation.value.trip_title || t('chats.openTrip')
-  : conversation.value.peer?.display_name || t('chats.personal'));
+  : peer.value?.display_name || t('chats.personal'));
 const presence = computed(() => {
-  const online = conversation.value.peer?.is_online;
+  const online = peer.value?.is_online;
   return online === undefined ? undefined : online ? 'online' as const : 'offline' as const;
 });
 const returnTo = computed(() => '/chats/' + conversation.value.id);
 const peerUrl = computed(() => {
-  const id = conversation.value.peer?.id;
+  const id = peer.value?.id;
   return id ? { path: '/organizers/' + id, query: { returnTo: returnTo.value } } : undefined;
 });
+const rating = shallowRef<PublicProfileOverview['rating'] | null>();
+
+watch(() => peer.value?.id, (id, _, onCleanup) => {
+  rating.value = undefined;
+  if (!id) {
+    return;
+  }
+  const request = new AbortController();
+  onCleanup(() => request.abort());
+  void $fetch<PublicProfileOverview>('/api/v1/users/' + encodeURIComponent(id) + '/overview', {
+    cache: 'no-store',
+    credentials: 'omit',
+    retry: 0,
+    signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
+  }).then((profile) => {
+    if (!request.signal.aborted) {
+      rating.value = profile.rating;
+    }
+  }, () => {
+    if (!request.signal.aborted) {
+      rating.value = null;
+    }
+  });
+}, { immediate: true });
 </script>
 
 <template>
   <div class="chat-info-overview">
-    <ConversationAvatar :conversation="conversation" :name="name" :presence="presence" />
-    <div class="chat-info-name">
-      <h3>{{ name }}</h3>
-      <p v-if="data.trip">{{ t('chats.participantCount.' + pluralCountForm(data.trip.participants.length, locale), { count: data.trip.participants.length }) }}</p>
-      <p v-else>{{ t(presence === 'online' ? 'chats.online' : presence === 'offline' ? 'chats.offline' : 'chats.personal') }}</p>
-    </div>
+    <NuxtLink
+      v-if="peerUrl"
+      class="chat-info-profile"
+      :prefetch="false"
+      :to="peerUrl"
+    >
+      <ConversationAvatar
+        aria-hidden="true"
+        :conversation="conversation"
+        :name="name"
+        :presence="presence"
+      />
+      <div class="chat-info-name">
+        <h3>{{ name }}</h3>
+        <TravelerRating
+          v-if="rating"
+          compact
+          hide-votes
+          :rating="rating"
+        />
+        <UiSkeleton v-else-if="rating === undefined" class="chat-info-rating-placeholder" />
+        <span v-if="presence" class="tk-sr-only">{{ t('profileOverview.presence.' + presence) }}</span>
+      </div>
+    </NuxtLink>
+    <template v-else>
+      <ConversationAvatar :conversation="conversation" :name="name" :presence="presence" />
+      <div class="chat-info-name">
+        <h3>{{ name }}</h3>
+        <p v-if="data.trip">{{ t('chats.participantCount.' + pluralCountForm(data.trip.participants.length, locale), { count: data.trip.participants.length }) }}</p>
+      </div>
+    </template>
     <div v-if="conversation.can_send === false" class="chat-info-mode">
       <UiIcon name="lock" />{{ t('chats.readOnly') }}
     </div>
@@ -41,14 +102,6 @@ const peerUrl = computed(() => {
       :to="'/catalog/' + conversation.trip_id"
     >
       {{ t('chats.detailsOpenTrip') }}
-    </NuxtLink>
-    <NuxtLink
-      v-else-if="peerUrl"
-      class="tk-button chat-info-link"
-      :prefetch="false"
-      :to="peerUrl"
-    >
-      {{ t('chats.detailsOpenProfile') }}
     </NuxtLink>
   </div>
   <section v-if="data.trip" aria-labelledby="chat-roster-title" class="chat-info-roster">

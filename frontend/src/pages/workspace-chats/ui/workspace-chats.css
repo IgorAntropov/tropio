@@ -259,7 +259,12 @@ a.chat-row[aria-current="page"] { border-color: var(--tk-line); background: var(
 .chat-result-status { margin: 0; padding: 0 10px var(--tk-space-2); color: var(--tk-muted); font-size: var(--tk-text-sm); }
 .chat-message[data-search-highlight] .chat-bubble { border-color: var(--tk-focus); background: var(--tk-selected); }
 .chat-message[data-search-anchor]:focus-visible { outline: 2px solid var(--tk-focus); outline-offset: 3px; border-radius: var(--tk-radius); }
-.chat-info-overview { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tk-space-3); }
+.chat-info-overview, .chat-info-profile { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--tk-space-3); }
+.chat-info-profile { grid-column: 1 / -1; justify-self: start; max-inline-size: 100%; color: var(--tk-ink); text-decoration: none; }
+.chat-info-profile:hover h3 { color: var(--tk-accent); text-decoration: underline; text-underline-offset: .18em; }
+.chat-info-profile:focus-visible { border-radius: var(--tk-radius); outline: 2px solid var(--tk-focus); outline-offset: 3px; }
+.chat-info-profile .chat-info-name { display: grid; gap: var(--tk-space-1); }
+.chat-info-rating-placeholder { inline-size: min(100%, 7rem); block-size: 1rem; }
 .chat-info-overview .chat-face { inline-size: 3.5rem; block-size: 3.5rem; }
 .chat-info-name h3, .chat-info-name p, .chat-info-roster h3, .chat-info-members p { margin: 0; }
 .chat-info-name h3 { font-size: 1rem; overflow-wrap: anywhere; }

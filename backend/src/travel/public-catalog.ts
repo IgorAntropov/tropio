@@ -194,6 +194,7 @@ export class PublicCatalog {
       const distance = `COALESCE(round(public.ST_Distance(c.start_geog, ${origin}))::int, 0)`;
       const { rows } = await client.query<Candidate & { distance_m: number }>(
         `SELECT * FROM (${candidateQuery(distance)}
+         AND t.lifecycle = 'planned'
          AND ($2::text IS NULL OR strpos(lower(c.search_text), lower($2)) > 0)
          AND (cardinality($3::text[]) = 0 OR c.trip_type = ANY($3))
          AND ($4::date IS NULL OR COALESCE((v.snapshot->>'end_date')::date, c.first_local_date) >= $4)

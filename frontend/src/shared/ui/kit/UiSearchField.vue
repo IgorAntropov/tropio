@@ -87,5 +87,9 @@ button.tk-search-icon { border-color: transparent; background: transparent; colo
 button.tk-search-icon:hover:not(:disabled) { background: var(--tk-raised); }
 button.tk-search-icon:focus-visible { outline-offset: -3px; }
 .tk-search-clear { position: absolute; inset-inline-end: 0; inset-block-start: 50%; inline-size: var(--tk-target); transform: translateY(-50%); }
+.tk-search-clear.tk-ui-button[data-variant="ghost"]:hover:not(:disabled) { background: transparent; }
+@media (hover: hover) {
+  .tk-search-clear:hover :deep(.tk-icon) { scale: 1.15; }
+}
 .tk-search-clear:focus-visible { outline-offset: -3px; }
 </style>

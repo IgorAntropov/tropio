@@ -2638,6 +2638,7 @@ paths:
       operationId: listPublicTrips
       tags: [Travel publications]
       summary: Получить общий набор результатов для списка и карты
+      description: В выдачу входят опубликованные поездки со статусом «Запланировано».
       security: []
       parameters:
         - name: near
