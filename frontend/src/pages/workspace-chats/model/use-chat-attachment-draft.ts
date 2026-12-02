@@ -133,6 +133,10 @@ export function useChatAttachmentDraft(enabled: Ref<boolean>) {
     fileIssues.value = [];
   }
 
+  function dismissLocationIssue() {
+    locationIssue.value = undefined;
+  }
+
   function clearSelection() {
     stopFindingLocation();
     for (const { preview } of files.value) {
@@ -169,6 +173,7 @@ export function useChatAttachmentDraft(enabled: Ref<boolean>) {
     pasteFiles,
     checkDuration,
     chooseLocation,
+    dismissLocationIssue,
     removeFile,
     removeLocation,
     clearSelection,

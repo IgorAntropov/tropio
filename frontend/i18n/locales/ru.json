@@ -167,23 +167,25 @@
     "attachmentUploadCancelled": "Загрузка отменена.",
     "cancelAttachmentUpload": "Отменить загрузку",
     "downloadAttachment": "Скачать «{name}»",
-    "downloadAttachmentAction": "Скачать",
     "removeAttachment": "Убрать «{name}»",
     "previewAttachment": "Посмотреть «{name}»",
     "openAttachmentPhoto": "Открыть фото «{name}»",
     "attachmentPreviewUnavailable": "Не удалось открыть фото.",
     "attachmentPhotoGallery": "Фото",
-    "attachmentPhotoPrevious": "Предыдущее фото",
-    "attachmentPhotoNext": "Следующее фото",
-    "attachmentPhotoPosition": "{index} из {total}",
     "myLocation": "Моя геопозиция",
     "locationLabel": "Геопозиция",
     "openLocationMap": "Открыть на карте",
-    "openLocationExternalMap": "Открыть в OpenStreetMap",
+    "openLocationApp": "Открыть в приложении",
+    "otherLocationMaps": "Другие карты",
+    "locationAppleMaps": "Карты Apple",
+    "locationGoogleMaps": "Google Карты",
+    "locationYandexMaps": "Яндекс Карты",
     "removeLocation": "Убрать геопозицию",
     "locationLoading": "Определяем геопозицию…",
     "locationDenied": "Нет доступа к геопозиции. Проверь разрешения браузера.",
-    "locationUnavailable": "Не удалось определить геопозицию. Попробуй снова.",
+    "locationUnavailable": "Не удалось определить геопозицию.",
+    "retryLocation": "Повторить определение геопозиции",
+    "dismissLocationNotice": "Закрыть оповещение",
     "locationMapUnavailable": "Карта недоступна. Координаты указаны над ней."
   },
   "admin": {
@@ -727,14 +729,16 @@
     "more": "Показать ещё",
     "blog": "Публикации"
   },
-  "feedGallery": {
+  "photoViewer": {
     "photos": "Фотографии",
     "open": "{name}, фото {position} из {count}. Открыть",
     "previous": "Предыдущее фото",
     "next": "Следующее фото",
     "zoomOut": "Уменьшить",
     "zoomIn": "Увеличить",
-    "close": "Закрыть просмотр"
+    "close": "Закрыть просмотр",
+    "download": "Скачать фото",
+    "unavailable": "Не удалось открыть фото"
   },
   "notificationCenter": {
     "title": "Уведомления",

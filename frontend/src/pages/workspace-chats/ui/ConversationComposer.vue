@@ -4,9 +4,11 @@ import {
   nextTick,
   ref,
   useId,
+  useTemplateRef,
   watch,
 } from 'vue';
 import {
+  PhArrowClockwise,
   PhFilePdf,
   PhImage,
   PhPaperclip,
@@ -18,6 +20,7 @@ import {
   UiButton,
   UiDialog,
   UiImage,
+  UiPhotoViewer,
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import { chatFileAccept } from '../model/chat-attachments';
@@ -57,11 +60,16 @@ const fileInput = ref<HTMLInputElement>();
 const attaching = computed(() => props.canSend && props.active && !recordingBusy.value);
 const {
   files, fileIssues, location, locationIssue, pickingLocation, hasSelection, canAddLocation, tooLong,
-  selectFiles, dragFiles, dropFiles, pasteFiles, checkDuration, chooseLocation, removeFile, removeLocation, clearSelection,
+  selectFiles, dragFiles, dropFiles, pasteFiles, checkDuration, chooseLocation, dismissLocationIssue, removeFile, removeLocation, clearSelection,
 } = useChatAttachmentDraft(attaching);
 const readyToSend = computed(() => props.validDraft && !tooLong.value.size && !pickingLocation.value
   && Boolean(hasSelection.value || draft.value.trim()));
 const previewId = ref<string>();
+const photoIndex = ref(0);
+const photoViewer = useTemplateRef('photoViewer');
+const photos = computed(() => files.value.flatMap(item => item.kind === 'photo' && item.preview
+  ? [{ id: item.id, src: item.preview, alt: item.file.name }]
+  : []));
 const preview = computed(() => files.value.find(item => item.id === previewId.value));
 const previewOpen = computed({
   get: () => Boolean(preview.value) && attaching.value,
@@ -124,6 +132,26 @@ function chooseFiles() {
 function shareCurrentLocation() {
   attachmentMenu.dismiss(true);
   chooseLocation();
+}
+
+function retryLocation() {
+  chooseLocation();
+  attachmentButton.value?.$el.focus({ preventScroll: true });
+}
+
+function dismissLocationNotice() {
+  dismissLocationIssue();
+  attachmentButton.value?.$el.focus({ preventScroll: true });
+}
+
+function openPreview(id: string, event: MouseEvent) {
+  const index = photos.value.findIndex(photo => photo.id === id);
+  if (index >= 0) {
+    photoViewer.value?.open(event.currentTarget as HTMLElement, index);
+  }
+  else {
+    previewId.value = id;
+  }
 }
 
 function send() {
@@ -217,10 +245,31 @@ defineExpose({ focus });
       ><UiIcon name="close" /></UiButton>
     </div>
     <p v-if="limitNotice" class="chat-compose-notice" role="status">{{ t('chats.emojiLimit') }}</p>
-    <div v-if="pickingLocation || locationIssue || fileIssues.length" class="chat-compose-notice" role="status">
-      <p v-if="pickingLocation">{{ t('chats.locationLoading') }}</p>
-      <p v-if="locationIssue">{{ t(locationIssue === 'denied' ? 'chats.locationDenied' : 'chats.locationUnavailable') }}</p>
-      <ul v-if="fileIssues.length" class="chat-attachment-issues">
+    <div v-if="pickingLocation || locationIssue || fileIssues.length" class="chat-compose-notice">
+      <p v-if="pickingLocation" role="status">{{ t('chats.locationLoading') }}</p>
+      <div v-if="locationIssue" class="chat-location-notice">
+        <p role="status">{{ t(locationIssue === 'denied' ? 'chats.locationDenied' : 'chats.locationUnavailable') }}</p>
+        <div class="chat-location-notice-actions">
+          <UiButton
+            :aria-label="t('chats.retryLocation')"
+            :disabled="!attaching || !canAddLocation"
+            icon-only
+            size="sm"
+            :title="t('chats.retryLocation')"
+            variant="ghost"
+            @click="retryLocation"
+          ><PhArrowClockwise aria-hidden="true" /></UiButton>
+          <UiButton
+            :aria-label="t('chats.dismissLocationNotice')"
+            icon-only
+            size="sm"
+            :title="t('chats.dismissLocationNotice')"
+            variant="ghost"
+            @click="dismissLocationNotice"
+          ><UiIcon name="close" /></UiButton>
+        </div>
+      </div>
+      <ul v-if="fileIssues.length" aria-live="polite" class="chat-attachment-issues">
         <li v-for="(issue, index) in fileIssues" :key="index">{{ t(fileIssueLabels[issue.reason], { name: issue.name }) }}</li>
       </ul>
     </div>
@@ -238,7 +287,7 @@ defineExpose({ focus });
           icon-only
           :title="t('chats.previewAttachment', { name: item.file.name })"
           variant="ghost"
-          @click="previewId = item.id"
+          @click="openPreview(item.id, $event)"
         >
           <UiImage
             v-if="item.kind === 'photo'"
@@ -280,20 +329,21 @@ defineExpose({ focus });
         </UiButton>
       </li>
     </ul>
+    <UiPhotoViewer
+      v-if="photos.length"
+      ref="photoViewer"
+      v-model:index="photoIndex"
+      :active="attaching"
+      :images="photos"
+      :label="t('chats.attachmentPhotoGallery')"
+    />
     <UiDialog v-model="previewOpen" size="large" :title="preview?.file.name ?? t('chats.attachmentSelection')">
-      <template v-if="previewOpen && preview?.preview">
-        <div v-if="preview.kind === 'photo'" class="chat-attachment-gallery-stage">
-          <UiImage :alt="preview.file.name" fit="contain" :src="preview.preview">
-            <template #error><span class="chat-attachment-media-unavailable">{{ t('chats.attachmentPreviewUnavailable') }}</span></template>
-          </UiImage>
-        </div>
-        <ConversationAttachmentVideo
-          v-else
-          :active="attaching"
-          :name="preview.file.name"
-          :url="preview.preview"
-        />
-      </template>
+      <ConversationAttachmentVideo
+        v-if="previewOpen && preview?.preview"
+        :active="attaching"
+        :name="preview.file.name"
+        :url="preview.preview"
+      />
     </UiDialog>
     <UiButton
       ref="attachmentButton"
