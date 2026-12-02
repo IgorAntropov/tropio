@@ -11,7 +11,11 @@ const liveTripSql = `t.lifecycle IN ('planned', 'in_progress')
 
 @Injectable()
 export class TripChatAccess {
-  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+  readonly chatAccessChanged: TravelDatabase['chatAccessChanged'];
+
+  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {
+    this.chatAccessChanged = database.chatAccessChanged;
+  }
 
   async groupAccess(userId: string, tripIds: readonly string[]): Promise<Map<string, GroupChatAccess>> {
     if (!tripIds.length) {

@@ -10,6 +10,16 @@ tru-la-la.ru {
 
 app.tru-la-la.ru {
 	header X-Robots-Tag "noindex, nofollow"
+	@conversation_socket {
+		path /api/v1/conversations/socket
+		header_regexp Connection (?i)(^|,)\s*upgrade\s*(,|$)
+		header_regexp Upgrade (?i)^websocket$
+	}
+	handle @conversation_socket {
+		reverse_proxy 127.0.0.1:3001 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
 	@offline_assets path /system-pages/screen.css /trulala-logo.svg /system-pages/radio.webp
 	handle @offline_assets {
 		reverse_proxy 127.0.0.1:3000

@@ -8,6 +8,7 @@ type RuntimeRole = 'tropio_identity_runtime' | 'tropio_travel_runtime' | 'tropio
 
 export class ServiceDatabase implements OnModuleDestroy {
   private readonly pool?: pg.Pool;
+  private readonly commitCallbacks = new WeakMap<PoolClient, Array<() => void>>();
 
   constructor(databaseUrl: string | undefined, private readonly role: RuntimeRole) {
     if (databaseUrl) {
@@ -22,6 +23,14 @@ export class ServiceDatabase implements OnModuleDestroy {
     }
   }
 
+  afterCommit(client: PoolClient, callback: () => void): void {
+    const callbacks = this.commitCallbacks.get(client);
+    if (!callbacks) {
+      throw new Error('No active transaction for commit callback');
+    }
+    callbacks.push(callback);
+  }
+
   async transaction<T>(execute: (client: PoolClient) => Promise<T>): Promise<T> {
     if (!this.pool) {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
@@ -33,13 +42,18 @@ export class ServiceDatabase implements OnModuleDestroy {
     };
     client.on('error', disconnected);
 
+    const callbacks: Array<() => void> = [];
+    this.commitCallbacks.set(client, callbacks);
+    let result: T;
     try {
       await client.query('BEGIN');
       await client.query(`SET LOCAL ROLE ${this.role}`);
       await client.query('SET LOCAL search_path TO pg_catalog');
-      const result = await execute(client);
-      await client.query('COMMIT');
-      return result;
+      result = await execute(client);
+      const commit = await client.query('COMMIT');
+      if (commit.command !== 'COMMIT') {
+        return result;
+      }
     }
     catch (error) {
       try {
@@ -51,9 +65,20 @@ export class ServiceDatabase implements OnModuleDestroy {
       throw error;
     }
     finally {
+      this.commitCallbacks.delete(client);
       client.off('error', disconnected);
       client.release(discardClient);
     }
+
+    for (const callback of callbacks) {
+      try {
+        callback();
+      }
+      catch {
+        continue;
+      }
+    }
+    return result;
   }
 
   async onModuleDestroy(): Promise<void> {

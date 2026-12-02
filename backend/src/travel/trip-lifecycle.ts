@@ -66,6 +66,9 @@ export async function runTripLifecycleTick(database: TravelDatabase, at?: Date):
     );
     for (const transition of transitions) {
       await applyLifecycle(client, transition, null, null);
+      if (transition.lifecycle === 'completed') {
+        database.afterCommit(client, () => database.chatAccessChanged.emit('changed', transition.trip_id));
+      }
     }
     return transitions.length;
   });
@@ -102,5 +105,8 @@ export async function recordLifecycle(
       throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
     }
     await applyLifecycle(client, { trip_id: tripId, trip_revision_id: expectedRevision, lifecycle }, editor.userId, key);
+    if (lifecycle !== 'in_progress') {
+      database.afterCommit(client, () => database.chatAccessChanged.emit('changed', tripId));
+    }
   });
 }

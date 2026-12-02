@@ -1,6 +1,7 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { ConversationAccess } from './conversation-access.js';
+import { ConversationSocket } from './conversation-socket.js';
 import { Conversations } from './conversations.js';
 import { ConversationsController } from './conversations.controller.js';
 import {
@@ -25,6 +26,7 @@ export class MessagingModule {
         { provide: TRIP_CONVERSATION_INTAKE_ENABLED, useValue: intakeEnabled },
         MessagingDatabase,
         ConversationAccess,
+        ConversationSocket,
         Conversations,
         TripConversationIntake,
         TripConversationIntakeWorker,

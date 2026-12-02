@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import {
   Inject,
   Injectable,
@@ -151,6 +152,8 @@ async function ownerAccess(client: PoolClient, id: string): Promise<boolean> {
 
 @Injectable()
 export class IdentityService {
+  public readonly sessionChanged = new EventEmitter<{ changed: [userId: string] }>();
+
   private readonly logger = new Logger(IdentityService.name);
 
   constructor(
@@ -518,6 +521,7 @@ export class IdentityService {
         'UPDATE identity.sessions SET refresh_token_hash = $1 WHERE id = $2',
         [tokenHash(next), session.session_id],
       );
+      this.database.afterCommit(client, () => this.sessionChanged.emit('changed', session.id));
       return {
         token: next,
         expiresAt: session.expires_at,
@@ -530,6 +534,7 @@ export class IdentityService {
   async logout(token: string): Promise<void> {
     await this.mutateSession(token, async (client, session) => {
       await client.query('UPDATE identity.sessions SET revoked_at = now() WHERE id = $1', [session.session_id]);
+      this.database.afterCommit(client, () => this.sessionChanged.emit('changed', session.id));
     });
   }
 
@@ -818,6 +823,7 @@ export class IdentityService {
         'UPDATE identity.sessions SET revoked_at = clock_timestamp() WHERE user_id = $1 AND revoked_at IS NULL',
         [initial.user_id],
       );
+      this.database.afterCommit(client, () => this.sessionChanged.emit('changed', initial.user_id));
     });
   }
 }

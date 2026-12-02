@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import {
   Inject,
   Injectable,
@@ -97,11 +98,12 @@ async function activeFriendship(client: PoolClient, firstUserId: string, secondU
 }
 
 async function closeFriendship(client: PoolClient, friendshipId: string) {
-  await client.query(
+  const { rowCount } = await client.query(
     `UPDATE social.friendships SET ended_at = greatest(confirmed_at, clock_timestamp())
      WHERE id = $1 AND ended_at IS NULL`,
     [friendshipId],
   );
+  return rowCount === 1;
 }
 
 async function recordRequest(client: PoolClient, senderId: string, recipientId: string, requestId?: string) {
@@ -146,6 +148,8 @@ async function pairHasHistory(client: PoolClient, userId: string, otherId: strin
 
 @Injectable()
 export class SocialFriendships {
+  public readonly chatAccessChanged = new EventEmitter<{ changed: [firstUserId: string, secondUserId: string] }>();
+
   constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
 
   state(userId: string, otherId: string) {
@@ -185,6 +189,7 @@ export class SocialFriendships {
       }
       await recordRequest(client, senderId, recipientId, period.requestId);
       await resolveRequest(client, period.requestId, { sender_id: senderId, recipient_id: recipientId }, 'accept', period.friendshipId);
+      this.database.afterCommit(client, () => this.chatAccessChanged.emit('changed', senderId, recipientId));
       return true;
     });
   }
@@ -215,7 +220,9 @@ export class SocialFriendships {
       }
 
       await lockPair(client, friendship.first_user_id, friendship.second_user_id);
-      await closeFriendship(client, friendshipId);
+      if (await closeFriendship(client, friendshipId)) {
+        this.database.afterCommit(client, () => this.chatAccessChanged.emit('changed', friendship.first_user_id, friendship.second_user_id));
+      }
     });
   }
 
@@ -353,6 +360,9 @@ export class SocialFriendships {
         await guard?.confirmAvailable(request.sender_id);
       }
       await resolveRequest(client, requestId, request, action);
+      if (action === 'accept') {
+        this.database.afterCommit(client, () => this.chatAccessChanged.emit('changed', request.sender_id, request.recipient_id));
+      }
     });
   }
 }

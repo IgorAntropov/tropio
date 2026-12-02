@@ -9,6 +9,7 @@ import { AppModule } from './app.module.js';
 import type { GeoOptions } from './geo/geo.config.js';
 import { BffProblemFilter } from './http/bff-problem.js';
 import type { IdentityOptions } from './identity/identity.config.js';
+import { ConversationSocket } from './messaging/conversation-socket.js';
 import type { NotificationOptions } from './notification/notification.module.js';
 import type { TravelOptions } from './travel/travel.config.js';
 
@@ -111,5 +112,6 @@ export async function createApplication(
   app.useGlobalFilters(new BffProblemFilter());
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+  app.get(ConversationSocket).attach(app.getHttpServer());
   return app;
 }

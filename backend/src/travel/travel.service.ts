@@ -459,6 +459,7 @@ export class TravelService {
       }
       if (updated.visibility === 'private' && trip.visibility === 'public') {
         await revokePublication(client, trip, editor.userId, key, 'private');
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
       }
       await client.query(
         `UPDATE travel.trips SET title = $2, description = $3, start_date = $4, end_date = $5, timezone = $6,

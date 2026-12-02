@@ -221,6 +221,9 @@ export class PublicationService {
          VALUES ($1,$2,$3,'unpublish','succeeded',$4,$5,$6,$7,$8,clock_timestamp())`,
         [id, tripId, editor.userId, trip.trip_revision_id, trip.publication_id, key, hash, revision],
       );
+      if (trip.publication_id) {
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
+      }
       return { publication_id: null, trip_revision_id: revision };
     });
   }
@@ -255,6 +258,7 @@ export class PublicationService {
         `INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id) VALUES ($1,$2,'trip.archive',$1)`,
         [tripId, editor.userId],
       );
+      this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
       return response;
     });
   }
@@ -367,6 +371,7 @@ export class PublicationService {
         [trip.trip_id, publicationId, verified.start.lon, verified.start.lat, draft.title, draft.start_date, verified.tripType, draft.difficulty],
       );
       await publicationEvent(client, trip.trip_id, op.initiator_user_id, job.id, 'trip.published', publicationId);
+      this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', trip.trip_id));
     });
   }
 }

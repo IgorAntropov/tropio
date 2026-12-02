@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { EventEmitter } from 'node:events';
 import {
   Inject,
   Injectable,
@@ -167,8 +168,16 @@ function summary(chat: ConversationRow, actorId: string, canSend: boolean | null
   };
 }
 
+export type ConversationMessageCreated = {
+  type: 'message.created';
+  conversation_id: string;
+  message: ReturnType<typeof message>;
+};
+
 @Injectable()
 export class Conversations {
+  readonly messageCreated = new EventEmitter<{ created: [ConversationMessageCreated] }>();
+
   constructor(
     @Inject(MessagingDatabase) private readonly database: MessagingDatabase,
     @Inject(ConversationAccess) private readonly access: ConversationAccess,
@@ -273,6 +282,16 @@ export class Conversations {
     return summary(chat, actor, canSend, rows[0]!);
   }
 
+  async subscriptionAccess(actorId: string, conversationId: string) {
+    const actor = canonicalId(actorId);
+    const { chat, groupWrite } = await this.readable(actor, canonicalId(conversationId));
+    if (chat.kind === 'trip') {
+      return { tripId: chat.trip_id, peerId: null, canSend: groupWrite };
+    }
+    const peer = peerId(chat, actor);
+    return { tripId: null, peerId: peer, canSend: await this.directWrite(actor, peer) };
+  }
+
   async history(actorId: string, conversationId: string, cursor?: string) {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
@@ -323,7 +342,11 @@ export class Conversations {
          SELECT id, last_message_position, $2, $3, $4 FROM advanced RETURNING ${messageColumns}`,
         [id, actor, command, body],
       );
-      return message(rows[0]!);
+      const saved = message(rows[0]!);
+      this.database.afterCommit(client, () => {
+        this.messageCreated.emit('created', { type: 'message.created', conversation_id: id, message: saved });
+      });
+      return saved;
     });
   }
 
