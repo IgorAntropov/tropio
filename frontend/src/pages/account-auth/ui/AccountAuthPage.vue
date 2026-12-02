@@ -28,6 +28,7 @@ import AccountOAuthRegistration from './AccountOAuthRegistration.vue';
 import yandexSignIn from './assets/yandex-sign-in.svg';
 
 type Credentials = { email: string; password: string };
+type RegistrationDocuments = Awaited<ReturnType<typeof identityApi.registrationDocuments>>;
 const props = defineProps<{
   mode: 'login' | 'register' | 'recovery' | 'verify' | 'reset';
 }>();
@@ -81,9 +82,13 @@ const email = ref(props.mode === 'recovery' ? prefilledEmail.value : '');
 const password = ref('');
 const showPassword = ref(false);
 const acceptedTerms = ref(false);
-const termsDocuments = shallowRef<{ terms_version: string; terms_url: string; privacy_url: string }>();
-const termsLoadFailed = ref(false);
-const documentsMissing = computed(() => props.mode === 'register' && yandexEnabled && !termsDocuments.value);
+const termsDocuments = shallowRef<RegistrationDocuments>();
+const termsChanged = ref(false);
+const { pending: termsLoading, message: termsLoadError, run: runTerms } = useIdentityAction();
+const documentsRequired = computed(() => props.mode === 'register'
+  && (config.public.registrationDocumentsRequired || yandexEnabled));
+const documentsMissing = computed(() => documentsRequired.value
+  && (!termsDocuments.value || termsLoading.value || !!termsLoadError.value));
 const view = ref<'form' | 'sent' | 'done'>('form');
 const token = ref('');
 const findingToken = ref(props.mode === 'verify' || props.mode === 'reset');
@@ -171,16 +176,23 @@ useHead(() => ({
   ],
 }));
 
+function loadTermsDocuments() {
+  return runTerms(identityApi.registrationDocuments, (documents) => {
+    if (termsDocuments.value && termsDocuments.value.terms_version !== documents.terms_version) {
+      acceptedTerms.value = false;
+      termsChanged.value = true;
+      reset();
+    }
+    termsDocuments.value = documents;
+  });
+}
+
 onMounted(() => {
-  if (documentsMissing.value && !oauthConfirm.value) {
-    void $fetch<typeof termsDocuments.value>('/api/v1/auth/registration-documents', { retry: 0 })
-      .then((value) => {
-        termsDocuments.value = value;
-      })
-      .catch(() => {
-        termsLoadFailed.value = true;
-      });
-  }
+  watch(() => documentsRequired.value && !oauthConfirm.value, (showDocuments) => {
+    if (showDocuments && !termsDocuments.value) {
+      void loadTermsDocuments();
+    }
+  }, { immediate: true });
   if (props.mode === 'recovery') {
     prefilledEmail.value = '';
   }
@@ -223,8 +235,8 @@ async function submit() {
         }
       }
       break;
-    case 'register':
-      await run(signal => identityApi.register({
+    case 'register': {
+      const completed = await run(signal => identityApi.register({
         ...credentials,
         accepted_terms: true,
         ...(termsDocuments.value ? { terms_version: termsDocuments.value.terms_version } : {}),
@@ -236,7 +248,11 @@ async function submit() {
         resent.value = false;
         view.value = 'sent';
       });
+      if (!completed && documentsRequired.value && problem.value?.code === 'INVALID_REQUEST') {
+        await loadTermsDocuments();
+      }
       break;
+    }
     case 'recovery':
       await run(signal => identityApi.requestPasswordReset({ email: normalizedEmail }, signal), () => {
         rememberReturn();
@@ -375,27 +391,37 @@ function rememberEmail() {
         <label class="account-check">
           <input
             v-model="acceptedTerms"
-            :aria-describedby="errors.terms ? 'terms-error' : undefined"
-            :aria-invalid="errors.terms ? true : undefined"
+            :aria-describedby="termsChanged ? 'terms-changed' : errors.terms ? 'terms-error' : undefined"
+            :aria-invalid="errors.terms && !termsChanged ? true : undefined"
             :disabled="pending || documentsMissing"
             name="terms"
             required
             type="checkbox"
             @blur="touch('terms')"
+            @change="termsChanged = false"
           >
           <span>{{ t('identity.register.terms') }} <span aria-hidden="true" class="tk-required">*</span></span>
         </label>
-        <nav v-if="termsDocuments" :aria-label="t('identity.oauth.documents')" class="account-links account-terms-documents">
+        <div v-if="termsLoadError" class="account-terms-retry">
+          <p class="account-notice" role="alert">{{ t('identity.oauth.documentsUnavailable') }}</p>
+          <button class="tk-button tk-button-text" type="button" @click="loadTermsDocuments">{{ t('identity.retry') }}</button>
+        </div>
+        <nav v-else-if="termsDocuments" :aria-label="t('identity.oauth.documents')" class="account-links account-terms-documents">
           <a :href="termsDocuments.terms_url" rel="noopener noreferrer" target="_blank">{{ t('identity.oauth.termsDocument') }}</a>
           <a :href="termsDocuments.privacy_url" rel="noopener noreferrer" target="_blank">{{ t('identity.oauth.privacyDocument') }}</a>
         </nav>
-        <p v-else-if="termsLoadFailed" class="account-notice" role="alert">{{ t('identity.oauth.documentsUnavailable') }}</p>
-        <div v-else-if="documentsMissing" class="account-terms-placeholder">
+        <div v-else-if="documentsMissing" aria-hidden="true" class="account-terms-placeholder">
           <UiSkeleton />
           <UiSkeleton />
         </div>
         <p
-          v-if="errors.terms"
+          v-if="termsChanged"
+          id="terms-changed"
+          class="account-notice"
+          role="status"
+        >{{ t('identity.register.termsUpdated') }}</p>
+        <p
+          v-else-if="errors.terms"
           id="terms-error"
           class="tk-field-error"
           role="alert"
@@ -464,6 +490,13 @@ function rememberEmail() {
     margin-inline: 0;
     padding-inline: 0;
   }
+}
+
+.account-terms-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tk-space-2);
 }
 
 .account-terms-placeholder {

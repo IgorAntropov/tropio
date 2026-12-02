@@ -2032,6 +2032,30 @@ export interface components {
     };
 }
 export interface operations {
+    readIdentityRegistrationDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        terms_version: string;
+                        terms_url: string;
+                        privacy_url: string;
+                    };
+                };
+            };
+            404: components["responses"]["IdentityNotFound"];
+        };
+    };
     listEquipmentLibrary: {
         parameters: {
             query?: never;

@@ -44,6 +44,8 @@ test('grants only domain runtime privileges and limits the secrets present in ea
       ...env,
       TROPIO_MAILOPOST_API_TOKEN: 'test-mail-token',
       TROPIO_MAILOPOST_FROM_EMAIL: 'no-reply@tru-la-la.ru',
+      TROPIO_REGISTRATION_TERMS_URL: 'https://tru-la-la.ru/landing/conditions-public-beta-v1.txt',
+      TROPIO_REGISTRATION_PRIVACY_URL: 'https://tru-la-la.ru/landing/privacy-policy-v1.txt',
       TROPIO_WEB_PUSH_PUBLIC_KEY: 'test-push-public',
       TROPIO_WEB_PUSH_PRIVATE_KEY: 'test-push-private',
       TROPIO_WEB_PUSH_SUBJECT: 'mailto:push@example.test',
@@ -87,6 +89,8 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   assert.equal(backend.TROPIO_MAILOPOST_API_TOKEN, 'test-mail-token');
   assert.equal(backend.TROPIO_MAILOPOST_FROM_EMAIL, 'no-reply@tru-la-la.ru');
   assert.equal(events.TROPIO_MAILOPOST_API_TOKEN, undefined);
+  assert.equal(backend.TROPIO_REGISTRATION_TERMS_URL, 'https://tru-la-la.ru/landing/conditions-public-beta-v1.txt');
+  assert.equal(backend.TROPIO_REGISTRATION_PRIVACY_URL, 'https://tru-la-la.ru/landing/privacy-policy-v1.txt');
   assert.equal(backend.TROPIO_WEB_PUSH_PUBLIC_KEY, 'test-push-public');
   assert.equal(backend.TROPIO_WEB_PUSH_PRIVATE_KEY, 'test-push-private');
   assert.equal(backend.TROPIO_WEB_PUSH_SUBJECT, 'mailto:push@example.test');
@@ -102,6 +106,7 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   assert.deepEqual(nuxt, {
     NUXT_BFF_PROXY_SECRET: 'test-proxy-secret',
     NUXT_PUBLIC_OAUTH_PROVIDERS: 'yandex,mail,vk',
+    NUXT_PUBLIC_REGISTRATION_DOCUMENTS_REQUIRED: 'true',
   });
 });
 

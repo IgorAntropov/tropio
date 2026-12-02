@@ -24,6 +24,7 @@ const identitySchemas = [
 ];
 
 const editorOperations = [
+  'readIdentityRegistrationDocuments',
   'listEquipmentLibrary',
   'createPersonalEquipment',
   'listMyTripDrafts',

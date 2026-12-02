@@ -3,25 +3,53 @@ import type {
   OAuthProviderConfig,
 } from './identity-oauth-providers.js';
 
-export interface OAuthLaunch {
-  choices: OAuthChoice[];
-  providers: OAuthProviderConfig;
+export interface RegistrationDocuments {
   termsVersion: string;
   termsUrl: string;
   privacyUrl: string;
+}
+
+export interface OAuthLaunch extends RegistrationDocuments {
+  choices: OAuthChoice[];
+  providers: OAuthProviderConfig;
 }
 
 export function isOAuthChoice(value: string): value is OAuthChoice {
   return value === 'yandex' || value === 'mail' || value === 'vk';
 }
 
-function documentUrl(value: string | undefined, origin: URL): string {
-  const url = new URL(value ?? '');
-  if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash
-    || (url.hostname !== origin.hostname && `app.${url.hostname}` !== origin.hostname)) {
-    throw new Error('OAuth documents must use HTTPS on the application or landing domain');
+function documentUrl(value: string, origin: URL): URL | undefined {
+  if (!URL.canParse(value)) {
+    return;
   }
-  return url.href;
+  const url = new URL(value);
+  if (url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.search && !url.hash
+    && (url.hostname === origin.hostname || `app.${url.hostname}` === origin.hostname)) {
+    return url;
+  }
+}
+
+export function publishedRegistrationDocuments(
+  env: Record<string, string | undefined>,
+  browserOrigin: string,
+  termsVersion?: string,
+): RegistrationDocuments | undefined {
+  const terms = env.TROPIO_REGISTRATION_TERMS_URL?.trim() || env.TROPIO_OAUTH_TERMS_URL?.trim();
+  const privacy = env.TROPIO_REGISTRATION_PRIVACY_URL?.trim() || env.TROPIO_OAUTH_PRIVACY_URL?.trim();
+  if (!terms || !privacy || !termsVersion || termsVersion.length > 128 || termsVersion === 'preview-v1') {
+    return;
+  }
+
+  const origin = new URL(browserOrigin);
+  const termsUrl = documentUrl(terms, origin);
+  const privacyUrl = documentUrl(privacy, origin);
+  if (termsUrl && privacyUrl && termsUrl.href !== privacyUrl.href && !termsUrl.pathname.endsWith('/conditions-preview-v1.txt')) {
+    return { termsVersion, termsUrl: termsUrl.href, privacyUrl: privacyUrl.href };
+  }
+}
+
+export function registrationDocumentsView({ termsVersion, termsUrl, privacyUrl }: RegistrationDocuments) {
+  return { terms_version: termsVersion, terms_url: termsUrl, privacy_url: privacyUrl };
 }
 
 export function oauthLaunch(env: Record<string, string | undefined>, browserOrigin: string, termsVersion?: string): OAuthLaunch | undefined {
@@ -31,13 +59,18 @@ export function oauthLaunch(env: Record<string, string | undefined>, browserOrig
   }
 
   const choices = [...new Set(enabled.split(',').map(value => value.trim()))];
-  if (!choices.every(isOAuthChoice) || !termsVersion || termsVersion === 'preview-v1') {
-    throw new Error('OAuth requires known providers and a public terms version');
+  if (!choices.every(isOAuthChoice)) {
+    throw new Error('OAuth requires known providers');
   }
 
   const origin = new URL(browserOrigin);
   if (origin.protocol !== 'https:') {
     throw new Error('OAuth requires an HTTPS browser origin');
+  }
+
+  const documents = publishedRegistrationDocuments(env, browserOrigin, termsVersion);
+  if (!documents) {
+    throw new Error('OAuth requires public registration documents');
   }
 
   const providers: OAuthProviderConfig = {};
@@ -57,18 +90,7 @@ export function oauthLaunch(env: Record<string, string | undefined>, browserOrig
     providers.vk = { clientId };
   }
 
-  const termsUrl = documentUrl(env.TROPIO_OAUTH_TERMS_URL, origin);
-  const privacyUrl = documentUrl(env.TROPIO_OAUTH_PRIVACY_URL, origin);
-  if (termsUrl === privacyUrl || new URL(termsUrl).pathname.endsWith('/conditions-preview-v1.txt')) {
-    throw new Error('OAuth requires separate public terms and privacy documents');
-  }
-  return {
-    choices,
-    providers,
-    termsVersion,
-    termsUrl,
-    privacyUrl,
-  };
+  return { ...documents, choices, providers };
 }
 
 const localOrigin = 'https://tropio.invalid';

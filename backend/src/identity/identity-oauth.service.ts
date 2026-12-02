@@ -12,6 +12,7 @@ import { IdentityDatabase } from './identity-database.js';
 import {
   isOAuthChoice,
   oauthReturnPath,
+  registrationDocumentsView,
 } from './identity-oauth-launch.js';
 import {
   oauthAuthorizationUrl,
@@ -139,7 +140,7 @@ export class IdentityOAuthService {
   }
 
   async registration(proof: string | undefined) {
-    const documents = this.registrationDocuments();
+    const documents = registrationDocumentsView(this.launch);
     if (!proof) {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
@@ -155,11 +156,6 @@ export class IdentityOAuthService {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
     return documents;
-  }
-
-  registrationDocuments() {
-    const { termsVersion, termsUrl, privacyUrl } = this.launch;
-    return { terms_version: termsVersion, terms_url: termsUrl, privacy_url: privacyUrl };
   }
 
   async complete(proof: string | undefined, body: unknown, source: string) {

@@ -22,6 +22,7 @@ root=/srv/trulala
 shared=$root/shared
 release=$root/releases/$1
 services=(trulala-backend trulala-events trulala-app trulala-landing)
+runtime_files=(backend.env events.env nuxt.env)
 install -d -m 0755 "$root/releases"
 exec 9>/run/lock/trulala-deploy.lock
 flock -w 600 9
@@ -71,6 +72,9 @@ if [[ $previous == "$root/releases/"* && $previous != "$release" ]]; then
     cmp -s "$previous/infra/deploy/compose.production.yml" "$release/infra/deploy/compose.production.yml" &&
     diff -qr "$previous/infra/kafka" "$release/infra/kafka" >/dev/null &&
     diff -qr "$previous/backend/migrations" "$release/backend/migrations" >/dev/null; then
+    for runtime_file in "${runtime_files[@]}"; do
+      install -m 0600 "$shared/$runtime_file" "$incoming/$runtime_file"
+    done
     rollback=1
   else
     systemctl stop "${services[@]}"
@@ -87,7 +91,19 @@ chmod 0440 "$shared/kafka/broker.pem"
 docker compose up -d --wait --wait-timeout 240 postgres redis kafka clickhouse seaweedfs
 bin/node --env-file="$COMPOSE_ENV_FILES" backend/migrations/migrate.mjs
 bin/node --env-file="$COMPOSE_ENV_FILES" backend/migrations/clickhouse.mjs
-bin/node --env-file="$COMPOSE_ENV_FILES" infra/deploy/prepare-runtime.mjs
+restore_runtime() {
+  for runtime_file in "${runtime_files[@]}"; do
+    install -m 0600 "$incoming/$runtime_file" "$shared/.rollback-$runtime_file"
+    mv -Tf "$shared/.rollback-$runtime_file" "$shared/$runtime_file"
+  done
+}
+
+if ! bin/node --env-file="$COMPOSE_ENV_FILES" infra/deploy/prepare-runtime.mjs; then
+  if [[ $rollback == 1 ]]; then
+    restore_runtime
+  fi
+  exit 1
+fi
 
 switch_release() {
   ln -sfn "$1" "$root/.current-next"
@@ -122,6 +138,7 @@ if systemctl restart "${services[@]}" && check_release; then
 fi
 
 if [[ $rollback == 1 ]]; then
+  restore_runtime
   switch_release "$previous"
   if systemctl restart "${services[@]}" && check_release; then
     printf 'Restored previous release %s\n' "$(basename "$previous")" >&2

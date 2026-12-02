@@ -1,4 +1,7 @@
-import type { components } from './openapi';
+import type {
+  components,
+  operations,
+} from './openapi';
 import { forgetMeetingPushOnSessionChange } from '../session/meeting-push-device';
 import {
   browserSession,
@@ -7,6 +10,7 @@ import {
 } from './session-store';
 
 type Schemas = components['schemas'];
+type RegistrationDocuments = operations['readIdentityRegistrationDocuments']['responses'][200]['content']['application/json'];
 
 export type AdminUserList = Schemas['AdminUserList'];
 export type AdminUserStatus = Schemas['AdminUserStatus'];
@@ -105,7 +109,25 @@ async function saveProfile(path: '/me' | '/me/avatar', body: Schemas['UpdateIden
   return result;
 }
 
+function isRegistrationDocumentUrl(value: unknown) {
+  if (typeof value !== 'string' || !URL.canParse(value)) {
+    return false;
+  }
+  const url = new URL(value);
+  return url.protocol === 'https:' && !url.username && !url.password;
+}
+
 export const identityApi = {
+  async registrationDocuments(signal: AbortSignal) {
+    const documents = await call<RegistrationDocuments>('/auth/registration-documents', {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    });
+    if (!documents || typeof documents.terms_version !== 'string' || !documents.terms_version.trim()
+      || !isRegistrationDocumentUrl(documents.terms_url) || !isRegistrationDocumentUrl(documents.privacy_url)) {
+      throw new Error('Invalid registration documents');
+    }
+    return documents;
+  },
   async login(body: Schemas['LoginIdentityRequest'], signal: AbortSignal) {
     const result = await call<IdentityProfile>('/auth/login', { method: 'POST', body, signal });
     await forgetMeetingPushOnSessionChange();

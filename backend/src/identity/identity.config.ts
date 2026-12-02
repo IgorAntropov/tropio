@@ -9,8 +9,14 @@ import process from 'node:process';
 import { BffProblem } from '../http/bff-problem.js';
 import { emailInput } from './identity-input.js';
 import { identityActionUrl } from './identity-link.js';
-import { oauthLaunch } from './identity-oauth-launch.js';
-import type { OAuthLaunch } from './identity-oauth-launch.js';
+import {
+  oauthLaunch,
+  publishedRegistrationDocuments,
+} from './identity-oauth-launch.js';
+import type {
+  OAuthLaunch,
+  RegistrationDocuments,
+} from './identity-oauth-launch.js';
 import { mailopostMailer } from './mailopost-mailer.js';
 import { mailpitMailer } from './mailpit-mailer.js';
 
@@ -30,6 +36,7 @@ export interface IdentityOptions {
   proxySecret?: string;
   secureCookies?: boolean;
   termsVersion?: string;
+  registrationDocuments?: RegistrationDocuments;
   mailer?: IdentityMailer;
   rateLimit?: { source: number; email: number };
   oauth?: OAuthLaunch;
@@ -86,8 +93,10 @@ export function identitySettings(options: IdentityOptions) {
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password) {
     throw new Error('Invalid Identity browser origin configuration');
   }
-  const termsVersion = options.termsVersion?.trim() || process.env.TROPIO_TERMS_VERSION?.trim()
-    || (production ? undefined : 'local-development');
+  const configuredTermsVersion = options.termsVersion?.trim() || process.env.TROPIO_TERMS_VERSION?.trim() || undefined;
+  const oauth = options.oauth ?? oauthLaunch(process.env, origin.origin, configuredTermsVersion);
+  const registrationDocuments = oauth ?? options.registrationDocuments
+    ?? publishedRegistrationDocuments(process.env, origin.origin, configuredTermsVersion);
 
   return {
     browserOrigin: origin.origin,
@@ -95,8 +104,10 @@ export function identitySettings(options: IdentityOptions) {
     databaseUrl: options.databaseUrl ?? process.env.TROPIO_IDENTITY_DATABASE_URL,
     secureCookies: production || options.secureCookies === true,
     mailer: options.mailer ?? (production ? productionMailer(origin) : localMailer(origin.origin)),
-    termsVersion,
-    oauth: options.oauth ?? oauthLaunch(process.env, origin.origin, termsVersion),
+    termsVersion: registrationDocuments?.termsVersion ?? configuredTermsVersion ?? (production ? undefined : 'local-development'),
+    registrationDocuments,
+    registrationDocumentsRequired: production && origin.protocol === 'https:',
+    oauth,
     oauthFetch: options.oauthFetch,
     rateLimit: options.rateLimit ?? { source: 180, email: 8 },
   };

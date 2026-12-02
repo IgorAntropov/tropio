@@ -6,6 +6,7 @@ import {
 import {
   oauthLaunch,
   oauthReturnPath,
+  publishedRegistrationDocuments,
 } from '../src/identity/identity-oauth-launch.js';
 
 const origin = 'https://app.tru-la-la.ru';
@@ -37,6 +38,33 @@ describe('OAuth launch settings', () => {
   it('rejects unrelated policy sites and incomplete credentials', () => {
     expect(() => oauthLaunch({ ...config, TROPIO_OAUTH_PRIVACY_URL: 'https://other.invalid/privacy' }, origin, 'public-v1')).toThrow();
     expect(() => oauthLaunch({ ...config, TROPIO_OAUTH_YANDEX_CLIENT_SECRET: '' }, origin, 'public-v1')).toThrow();
+  });
+});
+
+describe('Public registration documents', () => {
+  const registration = {
+    TROPIO_REGISTRATION_TERMS_URL: 'https://tru-la-la.ru/landing/conditions-public-beta-v1.txt',
+    TROPIO_REGISTRATION_PRIVACY_URL: 'https://app.tru-la-la.ru/landing/privacy-policy-v1.txt',
+  };
+
+  it('uses the public email settings independently of OAuth', () => {
+    expect(oauthLaunch(registration, origin, 'public-beta-v1')).toBeUndefined();
+    expect(publishedRegistrationDocuments(registration, origin, 'public-beta-v1')).toEqual({
+      termsVersion: 'public-beta-v1',
+      termsUrl: registration.TROPIO_REGISTRATION_TERMS_URL,
+      privacyUrl: registration.TROPIO_REGISTRATION_PRIVACY_URL,
+    });
+  });
+
+  it('keeps unpublished, incomplete, and unsafe documents unavailable', () => {
+    expect(publishedRegistrationDocuments(registration, origin, 'preview-v1')).toBeUndefined();
+    expect(publishedRegistrationDocuments(registration, origin)).toBeUndefined();
+    for (const privacy of ['', 'https://unrelated.invalid/privacy', registration.TROPIO_REGISTRATION_TERMS_URL]) {
+      expect(publishedRegistrationDocuments({
+        ...registration,
+        TROPIO_REGISTRATION_PRIVACY_URL: privacy,
+      }, origin, 'public-beta-v1')).toBeUndefined();
+    }
   });
 });
 

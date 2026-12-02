@@ -32,6 +32,7 @@ import {
   uuid,
 } from './identity-input.js';
 import { registrationLifetimeSeconds } from './identity-link.js';
+import { registrationDocumentsView } from './identity-oauth-launch.js';
 import {
   IdentityOAuthService,
   oauthFlowCookie,
@@ -155,8 +156,13 @@ export class IdentityController {
   }
 
   @Get('auth/registration-documents')
+  @Header('Cache-Control', 'no-store')
   registrationDocuments() {
-    return this.oauth.registrationDocuments();
+    const { registrationDocuments } = this.settings;
+    if (!registrationDocuments) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return registrationDocumentsView(registrationDocuments);
   }
 
   @Post('auth/oauth/registration')
@@ -184,7 +190,11 @@ export class IdentityController {
     checkOrigin(request, this.settings.browserOrigin);
     requireJson(request);
     const { email, password, termsVersion } = registerInput(body);
-    if (this.settings.oauth && termsVersion !== this.settings.oauth.termsVersion) {
+    const { registrationDocuments, registrationDocumentsRequired } = this.settings;
+    if (registrationDocumentsRequired && !registrationDocuments) {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    }
+    if (registrationDocuments && termsVersion !== registrationDocuments.termsVersion) {
       throw new BffProblem('INVALID_REQUEST');
     }
     await this.identity.limit('register', source(request, this.settings.proxySecret), email);

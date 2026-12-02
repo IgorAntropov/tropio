@@ -476,6 +476,7 @@ paths:
       operationId: readIdentityRegistrationDocuments
       tags: [Identity]
       summary: Получить документы для публичной регистрации по почте
+      description: Доступно гостю независимо от настроек OAuth. Ответ 404 означает, что публичные документы не настроены.
       security: []
       responses:
         '200':
@@ -5806,7 +5807,7 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-          description: Версия документа, обязательная в режиме публичной регистрации.
+          description: Точная версия условий из GET /auth/registration-documents. Обязательна для публичной регистрации. Отсутствующая или устаревшая версия отклоняется.
     LoginIdentityRequest:
       type: object
       additionalProperties: false

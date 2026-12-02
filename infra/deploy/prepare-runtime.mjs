@@ -64,6 +64,7 @@ function runtimeConfig(env, directory) {
       ...copyEnvironment(env, 'TROPIO_S3_', ['URL', 'PORT', 'BUCKET', 'REGION']),
       ...copyEnvironment(env, 'TROPIO_MAILOPOST_', ['API_TOKEN', 'FROM_EMAIL']),
       ...copyEnvironment(env, 'TROPIO_WEB_PUSH_', ['PUBLIC_KEY', 'PRIVATE_KEY', 'SUBJECT']),
+      ...copyEnvironment(env, 'TROPIO_REGISTRATION_', ['TERMS_URL', 'PRIVACY_URL']),
       ...copyEnvironment(env, 'TROPIO_OAUTH_', ['ENABLED_PROVIDERS', 'TERMS_URL', 'PRIVACY_URL', 'YANDEX_CLIENT_ID', 'YANDEX_CLIENT_SECRET', 'VK_CLIENT_ID']),
       ...copyEnvironment(env, 'TROPIO_', ['DEM_MANIFEST', 'TERMS_VERSION', 'VALHALLA_URL', 'VALHALLA_GRAPH_VERSION', 'VALHALLA_COVERAGE', 'VALHALLA_SNAP_LIMIT_M']),
     },
@@ -229,6 +230,7 @@ export async function prepareRuntime({
     writePrivateFile(directory, 'nuxt.env', environmentText({
       NUXT_BFF_PROXY_SECRET: config.proxySecret,
       NUXT_PUBLIC_OAUTH_PROVIDERS: config.appEnvironment.TROPIO_OAUTH_ENABLED_PROVIDERS ?? '',
+      NUXT_PUBLIC_REGISTRATION_DOCUMENTS_REQUIRED: 'true',
     }), true),
   ]);
 }

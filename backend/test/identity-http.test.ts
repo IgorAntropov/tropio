@@ -12,6 +12,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 import { parse } from 'yaml';
 import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' };
@@ -82,14 +83,19 @@ const servers: Server[] = [];
 let server: Server;
 let databaseUrl: string;
 
-async function start(database: string, rateLimit?: { source: number; email: number }, proxySecret?: string, oauthOptions?: Pick<IdentityOptions, 'oauth' | 'oauthFetch' | 'termsVersion'>) {
+async function start(
+  database: string,
+  rateLimit?: { source: number; email: number },
+  proxySecret?: string,
+  options?: Pick<IdentityOptions, 'browserOrigin' | 'oauth' | 'oauthFetch' | 'termsVersion' | 'registrationDocuments'>,
+) {
   const app = await createApplication({ logger: false }, {
     databaseUrl: database,
     browserOrigin: origin,
     secureCookies: false,
     proxySecret,
     rateLimit,
-    ...oauthOptions,
+    ...options,
     mailer: { send: async (message: Mail) => {
       mail.push(message);
     } },
@@ -155,6 +161,121 @@ function responseCookie(response: Response, name: string) {
   expect(value).toBeDefined();
   return value!.split(';', 1)[0]!;
 }
+
+describe('Public email registration documents', () => {
+  it('keeps production email registration closed until public documents are configured', async () => {
+    const browserOrigin = 'https://app.tru-la-la.ru';
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('TROPIO_REGISTRATION_TERMS_URL', 'https://tru-la-la.ru/landing/conditions-public-beta-v1.txt');
+    vi.stubEnv('TROPIO_REGISTRATION_PRIVACY_URL', '');
+    vi.stubEnv('TROPIO_OAUTH_PRIVACY_URL', '');
+    let production: Server;
+    try {
+      production = await start(databaseUrl, undefined, undefined, {
+        browserOrigin,
+        termsVersion: 'unpublished',
+      });
+    }
+    finally {
+      vi.unstubAllEnvs();
+    }
+
+    expect((await send('/auth/registration-documents', {}, production)).status).toBe(404);
+    const email = testEmail();
+    const response = await send('/auth/register', {
+      method: 'POST',
+      origin: browserOrigin,
+      body: {
+        email,
+        password,
+        accepted_terms: true,
+        terms_version: 'unpublished',
+      },
+    }, production);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(mail.find(message => message.email === email)).toBeUndefined();
+
+    const reset = await send('/auth/request-password-reset', {
+      method: 'POST',
+      origin: browserOrigin,
+      body: { email },
+    }, production);
+    expect(reset.status).toBe(202);
+  });
+
+  it('requires the displayed version with OAuth disabled', async () => {
+    const registration = await start(databaseUrl, undefined, undefined, {
+      registrationDocuments: {
+        termsVersion: 'public-beta-v1',
+        termsUrl: 'https://tru-la-la.ru/landing/conditions-public-beta-v1.txt',
+        privacyUrl: 'https://tru-la-la.ru/landing/privacy-policy-v1.txt',
+      },
+    });
+    const documents = await send('/auth/registration-documents', {}, registration);
+    expect(documents.status).toBe(200);
+    expect(documents.headers.get('cache-control')).toBe('no-store');
+    expect(await documents.json()).toEqual({
+      terms_version: 'public-beta-v1',
+      terms_url: 'https://tru-la-la.ru/landing/conditions-public-beta-v1.txt',
+      privacy_url: 'https://tru-la-la.ru/landing/privacy-policy-v1.txt',
+    });
+    expect((await send('/auth/oauth/yandex/start', {}, registration)).status).toBe(404);
+
+    const email = testEmail();
+    const form = { email, password, accepted_terms: true };
+    for (const body of [form, { ...form, terms_version: 'superseded' }]) {
+      const rejected = await send('/auth/register', { method: 'POST', body }, registration);
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+      expect(rejected.headers.getSetCookie()).toEqual([]);
+    }
+    expect(mail.find(message => message.email === email)).toBeUndefined();
+
+    const accepted = await send('/auth/register', {
+      method: 'POST',
+      body: { ...form, terms_version: 'public-beta-v1' },
+    }, registration);
+    expect(accepted.status).toBe(202);
+    const cookie = responseCookie(accepted, 'tropio_registration');
+    const message = mail.find(item => item.email === email && item.kind === 'verify-email');
+    expect(message).toBeDefined();
+    const verified = await send('/auth/verify-email', {
+      method: 'POST',
+      cookie,
+      body: { token: message!.token },
+    }, registration);
+    expect(verified.status).toBe(204);
+
+    const signedIn = await send('/auth/login', {
+      method: 'POST',
+      body: { email, password },
+    }, registration);
+    expect(signedIn.status).toBe(200);
+    const session = responseCookie(signedIn, 'tropio_session');
+    const profile = await send('/me', { cookie: session }, registration);
+    expect(profile.status).toBe(200);
+    expect(await profile.json()).toMatchObject({ display_name: 'Путешественник' });
+
+    const database = new ServiceDatabase(databaseUrl, 'tropio_identity_runtime');
+    try {
+      const consent = await database.transaction(async (client) => {
+        const { rows } = await client.query(
+          `SELECT c.document_version FROM identity.user_consents c
+           JOIN identity.users u ON u.id = c.user_id
+           WHERE u.email_normalized = $1 AND c.document_code = 'terms'`,
+          [email],
+        );
+        return rows;
+      });
+      expect(consent).toEqual([{ document_version: 'public-beta-v1' }]);
+    }
+    finally {
+      await database.onModuleDestroy();
+    }
+  });
+});
 
 describe('Identity OAuth HTTP flow', () => {
   it('does not start a disabled provider', async () => {

@@ -140,6 +140,7 @@ export default defineNuxtConfig({
     public: {
       appUrl: '',
       oauthProviders: '',
+      registrationDocumentsRequired: false,
       landingUrl: '',
       routeMapStyle: '',
       siteMode: 'combined',
