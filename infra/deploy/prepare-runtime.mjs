@@ -23,7 +23,8 @@ const database = 'tropio';
 const writer = 'trulala_analytics_writer';
 const shared = '/srv/trulala/shared';
 const existingOwners = ['identity', 'travel', 'geo', 'social', 'analytics'];
-const owners = [...existingOwners, 'notification'];
+const addedOwners = ['notification', 'messaging'];
+const owners = [...existingOwners, ...addedOwners];
 const credentialsName = 'database-credentials.json';
 const environmentNames = ['backend.env', 'events.env', 'nuxt.env'];
 
@@ -87,7 +88,7 @@ async function readCredentials(path) {
     throw new Error('Database credentials must be a private regular file');
   }
   const credentials = JSON.parse(await readFile(path, 'utf8'));
-  const requiredOwners = Object.hasOwn(credentials ?? {}, 'notification') ? owners : existingOwners;
+  const requiredOwners = [...existingOwners, ...addedOwners.filter(name => Object.hasOwn(credentials ?? {}, name))];
   if (![...requiredOwners, 'clickhouse'].every(name => typeof credentials?.[name] === 'string' && /^[0-9a-f]{64}$/u.test(credentials[name]))) {
     throw new Error('Invalid saved database credentials');
   }
@@ -102,10 +103,11 @@ async function credentialsFor(directory) {
     }
   });
   if (existing) {
-    if (Object.hasOwn(existing, 'notification')) {
+    const missing = addedOwners.filter(name => !Object.hasOwn(existing, name));
+    if (!missing.length) {
       return existing;
     }
-    const updated = { ...existing, notification: randomBytes(32).toString('hex') };
+    const updated = { ...existing, ...Object.fromEntries(missing.map(name => [name, randomBytes(32).toString('hex')])) };
     await writePrivateFile(directory, credentialsName, JSON.stringify(updated) + '\n', true);
     return updated;
   }
@@ -208,7 +210,7 @@ export async function prepareRuntime({
   await configureKafka(config.kafkaDirectory);
   const connection = owner => databaseEnvironment(owner, credentials, config);
   const backend = {
-    ...Object.fromEntries(['identity', 'travel', 'geo', 'social', 'notification'].map(connection)),
+    ...Object.fromEntries(['identity', 'travel', 'geo', 'social', 'notification', 'messaging'].map(connection)),
     ...config.appEnvironment,
     TROPIO_BFF_PROXY_SECRET: config.proxySecret,
   };

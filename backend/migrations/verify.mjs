@@ -53,6 +53,7 @@ const completionReadMigrations = {
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
+const messagingPlatformMigration = '0005_messaging.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -228,11 +229,90 @@ $fixture$;
 `);
 }
 
+function checkMessaging(sql) {
+  sql(`
+DO $isolation$
+DECLARE
+    owner text;
+BEGIN
+    FOREACH owner IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
+        IF has_schema_privilege('tropio_messaging_runtime', owner, 'USAGE, CREATE')
+           OR has_schema_privilege('tropio_' || owner || '_runtime', 'messaging', 'USAGE, CREATE') THEN
+            RAISE EXCEPTION 'Messaging and % runtime roles are not isolated', owner;
+        END IF;
+    END LOOP;
+    IF NOT has_schema_privilege('tropio_messaging_runtime', 'messaging', 'USAGE')
+       OR has_schema_privilege('tropio_messaging_runtime', 'messaging', 'CREATE')
+       OR pg_has_role('tropio_messaging_runtime', 'tropio_messaging_owner', 'MEMBER') THEN
+        RAISE EXCEPTION 'Messaging runtime must be limited to data operations';
+    END IF;
+END;
+$isolation$;
+SET LOCAL ROLE tropio_messaging_runtime;
+DO $fixture$
+DECLARE
+    trip uuid := gen_random_uuid();
+    group_id uuid := gen_random_uuid();
+    direct_id uuid := gen_random_uuid();
+    first_user uuid := '00000000-0000-4000-8000-000000000001';
+    second_user uuid := '00000000-0000-4000-8000-000000000002';
+    command_id uuid := gen_random_uuid();
+BEGIN
+    IF EXISTS (SELECT FROM messaging.conversations) OR EXISTS (SELECT FROM messaging.messages)
+       OR EXISTS (SELECT FROM messaging.read_positions) THEN
+        RAISE EXCEPTION 'Messaging must start without inferred conversations or receipts';
+    END IF;
+    INSERT INTO messaging.conversations (id, kind, trip_id) VALUES (group_id, 'trip', trip);
+    INSERT INTO messaging.conversations (id, kind, direct_user_low_id, direct_user_high_id)
+    VALUES (direct_id, 'direct', first_user, second_user);
+    BEGIN
+        INSERT INTO messaging.conversations (kind, trip_id) VALUES ('trip', trip);
+        RAISE EXCEPTION 'A trip accepted a second conversation';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.conversations (kind, direct_user_low_id, direct_user_high_id)
+        VALUES ('direct', first_user, second_user);
+        RAISE EXCEPTION 'A user pair accepted a second conversation';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.conversations (kind, direct_user_low_id, direct_user_high_id)
+        VALUES ('direct', second_user, first_user);
+        RAISE EXCEPTION 'A direct conversation accepted a noncanonical pair';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    UPDATE messaging.conversations SET last_message_position = 1 WHERE id = group_id;
+    INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+    VALUES (group_id, 1, first_user, command_id, 'Message fixture');
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+        VALUES (group_id, 2, first_user, command_id, 'Duplicate message');
+        RAISE EXCEPTION 'A sender command accepted a second message';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.read_positions (conversation_id, user_id, message_position) VALUES (direct_id, second_user, 1);
+        RAISE EXCEPTION 'A read position accepted a message from another conversation';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO messaging.read_positions (conversation_id, user_id, message_position) VALUES (group_id, second_user, 1);
+    IF NOT EXISTS (SELECT FROM messaging.read_positions WHERE conversation_id = group_id AND message_position = 1)
+       OR has_table_privilege('messaging.messages', 'UPDATE, DELETE, TRUNCATE')
+       OR has_table_privilege('messaging.conversations', 'UPDATE, DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Unexpected Messaging runtime read or mutation privileges';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
   checkFriendInvitationNotifications(sql);
   checkChatRosterSnapshots(sql);
+  checkMessaging(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -240,6 +320,48 @@ inTestDatabase((database, sql) => {
   assert.equal(sql(lifecycleRolloutQuery), enabledAt);
   checkHistory(sql, migrationCount);
   log('Чистая база без PostGIS, права владельцев, доменные ограничения и повторный запуск проверены.');
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-messaging-upgrade-'));
+  const owners = migrationOwners.filter(owner => owner !== 'messaging');
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => basename(entry) !== messagingPlatformMigration,
+    });
+    applyMigrations({ database, directory: prior, owners });
+    sql(`
+SET LOCAL ROLE tropio_travel_runtime;
+INSERT INTO travel.trips (owner_user_id, created_by_user_id, title)
+VALUES (gen_random_uuid(), gen_random_uuid(), 'Messaging upgrade fixture');
+RESET ROLE;
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.friendships (first_user_id, second_user_id)
+VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002');
+`);
+    checkHistory(sql, countMigrations(prior, owners));
+    applyMigrations({ database });
+    checkMessaging(sql);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    sql(`
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (SELECT FROM travel.trips WHERE title = 'Messaging upgrade fixture')
+       OR NOT EXISTS (SELECT FROM social.friendships WHERE ended_at IS NULL)
+       OR (SELECT count(*) FROM messaging.messages) <> 1
+       OR (SELECT count(*) FROM messaging.read_positions) <> 1 THEN
+        RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
+    END IF;
+END;
+$fixture$;
+`);
+    log('Добавление Messaging сохраняет данные Travel и Social, а повтор миграций сохраняет переписку и отметки.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
 });
 
 inTestDatabase((database, sql) => {
@@ -876,7 +998,7 @@ $fixture$;
 
 inTestDatabase((database, sql) => {
   sql('CREATE EXTENSION postgis WITH SCHEMA public;');
-  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification'].includes(owner));
+  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification', 'messaging'].includes(owner));
   const beforeCovers = mkdtempSync(join(tmpdir(), 'tropio-travel-upgrade-'));
   try {
     for (const owner of previousOwners) {
@@ -952,7 +1074,7 @@ SET LOCAL ROLE tropio_social_runtime;
 INSERT INTO social.friend_requests (id, sender_id, recipient_id)
 VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003');
 `);
-    const ownersBeforeNotifications = migrationOwners.filter(owner => owner !== 'notification');
+    const ownersBeforeNotifications = migrationOwners.filter(owner => !['notification', 'messaging'].includes(owner));
     for (const owner of ownersBeforeNotifications) {
       cpSync(join(migrationDirectory, owner), join(beforeCovers, owner), {
         recursive: true,

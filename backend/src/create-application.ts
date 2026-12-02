@@ -53,6 +53,7 @@ export async function createApplication(
   geo: GeoOptions = {},
   socialUrl?: string,
   notification: NotificationOptions = {},
+  messaging: { databaseUrl?: string } = {},
 ) {
   const adapter = new NodeAdapter();
   adapter.setOnRequestHook((request, response, done) => {
@@ -68,7 +69,7 @@ export async function createApplication(
   });
 
   const app = await NestFactory.create<NestNodeApplication>(
-    AppModule.configure(identity, travel, geo, socialUrl, notification),
+    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl),
     adapter,
     { ...options, bodyParser: false },
   );

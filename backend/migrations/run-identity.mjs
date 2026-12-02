@@ -22,7 +22,7 @@ import {
 import { applyMigrations } from './migrate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const services = ['identity', 'travel', 'geo', 'social', 'notification'];
+const services = ['identity', 'travel', 'geo', 'social', 'notification', 'messaging'];
 
 function startLocalContainers() {
   const mailpit = process.env.TROPIO_AUTH_OUTBOX_DIR ? [] : ['--profile', 'mailpit'];
@@ -168,6 +168,7 @@ const testCommands = {
   'test-travel': 'travel',
   'test-trip-lifecycle': 'trip-lifecycle',
   'test-notifications': 'notifications',
+  'test-messaging': 'messaging',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',

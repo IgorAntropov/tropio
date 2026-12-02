@@ -64,6 +64,7 @@ test('grants only domain runtime privileges and limits the secrets present in ea
     ['tropio_social_runtime', 'trulala_social'],
     ['tropio_analytics_runtime', 'trulala_analytics'],
     ['tropio_notification_runtime', 'trulala_notification'],
+    ['tropio_messaging_runtime', 'trulala_messaging'],
   ]);
   assert.deepEqual(clickhouseQueries.map(([database, query]) => [database, query.replace(/[0-9a-f]{64}/g, 'hash')]), [
     ['tropio', 'CREATE USER IF NOT EXISTS trulala_analytics_writer IDENTIFIED WITH sha256_hash BY \'hash\''],
@@ -96,13 +97,15 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   assert.equal(events.TROPIO_IDENTITY_DATABASE_URL, undefined);
   assert.match(backend.TROPIO_NOTIFICATION_DATABASE_URL, /^postgresql:\/\/trulala_notification:[\da-f]{64}@127\.0\.0\.1:15432\/tropio$/);
   assert.equal(events.TROPIO_NOTIFICATION_DATABASE_URL, undefined);
+  assert.match(backend.TROPIO_MESSAGING_DATABASE_URL, /^postgresql:\/\/trulala_messaging:[\da-f]{64}@127\.0\.0\.1:15432\/tropio$/);
+  assert.equal(events.TROPIO_MESSAGING_DATABASE_URL, undefined);
   assert.deepEqual(nuxt, {
     NUXT_BFF_PROXY_SECRET: 'test-proxy-secret',
     NUXT_PUBLIC_OAUTH_PROVIDERS: 'yandex,mail,vk',
   });
 });
 
-test('adds only the notification password to an existing private runtime', async (t) => {
+test('upgrades a private runtime from before Notifications', async (t) => {
   const directory = await workspace(t);
   const legacy = {
     identity: '1'.repeat(64),
@@ -132,7 +135,8 @@ test('adds only the notification password to an existing private runtime', async
     },
   }), { message: 'Could not provision PostgreSQL domain logins' });
   assert.equal(await readFile(join(directory, 'backend.env'), 'utf8'), oldBackend);
-  const { notification, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
+  const { messaging, notification, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
+  assert.match(messaging, /^[0-9a-f]{64}$/u);
   assert.match(notification, /^[0-9a-f]{64}$/u);
   assert.deepEqual(preserved, legacy);
   assert.equal((await stat(credentialsPath)).mode & 0o777, 0o600);
@@ -142,8 +146,35 @@ test('adds only the notification password to an existing private runtime', async
   const backend = await readEnv(directory, 'backend.env');
   assert.equal(backend.TROPIO_TRAVEL_DATABASE_URL, parseEnv(oldBackend).TROPIO_TRAVEL_DATABASE_URL);
   assert.equal(backend.TROPIO_NOTIFICATION_DATABASE_URL, 'postgresql://trulala_notification:' + notification + '@127.0.0.1:15432/tropio');
-  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), { ...legacy, notification });
+  assert.equal(backend.TROPIO_MESSAGING_DATABASE_URL, 'postgresql://trulala_messaging:' + messaging + '@127.0.0.1:15432/tropio');
+  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), { ...legacy, messaging, notification });
   assert.equal(new Set(postgresQueries).size, 1);
+});
+
+test('adds only the Messaging password to an existing Notifications runtime', async (t) => {
+  const directory = await workspace(t);
+  const existing = Object.fromEntries(
+    ['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'clickhouse'].map((owner, index) => [owner, String(index).repeat(64)]),
+  );
+  const credentialsPath = join(directory, 'database-credentials.json');
+  await writeFile(credentialsPath, JSON.stringify(existing), { mode: 0o600 });
+  const config = {
+    directory,
+    env,
+    postgres: () => {},
+    clickhouse: () => {},
+    configureKafka: () => {},
+  };
+
+  await prepareRuntime(config);
+  const { messaging, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
+  assert.match(messaging, /^[0-9a-f]{64}$/u);
+  assert.deepEqual(preserved, existing);
+
+  await prepareRuntime(config);
+  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), { ...existing, messaging });
+  const backend = await readEnv(directory, 'backend.env');
+  assert.equal(backend.TROPIO_MESSAGING_DATABASE_URL, 'postgresql://trulala_messaging:' + messaging + '@127.0.0.1:15432/tropio');
 });
 
 test('reuses credentials after a partial database failure and across repeated applies', async (t) => {

@@ -7,6 +7,7 @@ import { HealthController } from './health/health.controller.js';
 import type { IdentityOptions } from './identity/identity.config.js';
 import { IdentityModule } from './identity/identity.module.js';
 import { configuredApplicationEmailSender } from './mail/application-request-mail.js';
+import { MessagingModule } from './messaging/messaging.module.js';
 import { NotificationModule } from './notification/notification.module.js';
 import type { NotificationOptions } from './notification/notification.module.js';
 import { ProfileModule } from './profile/profile.module.js';
@@ -18,7 +19,14 @@ import { TravelModule } from './travel/travel.module.js';
 
 @Module({ controllers: [HealthController] })
 export class AppModule {
-  static configure(identity: IdentityOptions, travel: TravelOptions, geo: GeoOptions, socialUrl = process.env.TROPIO_SOCIAL_DATABASE_URL, notification: NotificationOptions = {}): DynamicModule {
+  static configure(
+    identity: IdentityOptions,
+    travel: TravelOptions,
+    geo: GeoOptions,
+    socialUrl = process.env.TROPIO_SOCIAL_DATABASE_URL,
+    notification: NotificationOptions = {},
+    messagingDatabaseUrl = process.env.TROPIO_MESSAGING_DATABASE_URL,
+  ): DynamicModule {
     const identityModule = IdentityModule.configure(identity);
     const travelModule = TravelModule.configure(travel, identityModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
@@ -38,7 +46,11 @@ export class AppModule {
     });
     return {
       module: AppModule,
-      imports: [ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule), notifications],
+      imports: [
+        ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
+        notifications,
+        MessagingModule.configure(travelModule, socialModule, messagingDatabaseUrl),
+      ],
     };
   }
 }

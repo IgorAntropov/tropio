@@ -21,6 +21,7 @@
         <li><a href="#completion-feed-backfill">Заполнение индекса личного прогресса</a></li>
         <li><a href="#completion-projection">Проекция завершений Social</a></li>
         <li><a href="#trip-chat-roster-snapshots">Итоговый состав чата поездки</a></li>
+        <li><a href="#messaging-storage">Хранилище бесед Messaging</a></li>
         <li><a href="#catalog">Справочники каталога и участие</a></li>
         <li><a href="#history">История, транзакция и сбои</a></li>
         <li><a href="#checks">Проверочные базы</a></li>
@@ -128,6 +129,13 @@
       <p>Travel <code>0029</code> создаёт таблицы <code>trip_chat_roster_snapshots</code> и <code>trip_chat_roster_members</code>. При ручном и автоматическом завершении Travel под блокировкой поездки записывает UUID организатора и UUID записей подтверждённого участия в одной транзакции с переходом. Снимок привязан к UUID записи аудита этого перехода. Ранее завершённые и отменённые поездки сохраняются без снимка. Travel не восстанавливает их итоговый состав по текущим участникам. <a href="../../backend/migrations/travel/0029_chat_roster_snapshots.sql">Миграция Travel 0029</a> · <a href="../../backend/src/travel/trip-lifecycle.ts">Переход и запись снимка</a></p>
       <p>Внутреннее чтение Travel пакетно различает право отправки для действующего состава, право чтения по сохранённому итоговому составу и отсутствие доступа. Отдельная операция определяет собеседников с общим активным выездом. <a href="../../backend/src/travel/trip-chat-access.ts">Проверки доступа в Travel</a></p>
       <p>При обновлении с <code>0028</code> останови процессы предыдущего выпуска, которые могут выполнить переход Travel, затем примени миграцию и запусти новый код. Такой порядок сохраняет итоговый состав для всех новых завершений. На VPS сценарий активации соблюдает этот порядок при изменении миграций. <a href="../../infra/deploy/activate-release.sh">Порядок активации выпуска</a></p>
+    </section>
+
+    <section aria-labelledby="messaging-storage">
+      <h2 id="messaging-storage">Хранилище бесед Messaging</h2>
+      <p>Platform <code>0005</code> создаёт схему <code>messaging</code>, роль владельца и отдельную прикладную роль <code>tropio_messaging_runtime</code>. Прикладная роль работает с данными своей схемы. Схему меняют миграции владельца. Messaging <code>0001</code> добавляет беседы, сообщения и отметки прочтения. <a href="../../backend/migrations/platform/0005_messaging.sql">Схема и роли</a> · <a href="../../backend/migrations/messaging/0001_conversations.sql">Миграция Messaging 0001</a></p>
+      <p>Хранилище допускает одну групповую беседу на поездку и одну личную беседу на пару пользователей независимо от порядка их UUID. Ключ беседы, отправителя и UUID команды ограничивает повтор отправки одной записью. Отметка прочтения привязана к пользователю и позиции сообщения в той же беседе. Повтор и запоздавшая отметка сохраняют наиболее позднюю прочитанную позицию. <a href="../../backend/migrations/verify.mjs">Проверки схемы и обновления</a></p>
+      <p>При обновлении VPS подготовка окружения сохраняет пароли существующих ролей и добавляет реквизиты Messaging. <code>TROPIO_MESSAGING_DATABASE_URL</code> получает только backend. Для проверки хранилища с запущенным PostgreSQL выполни <code>pnpm db:test:messaging</code> из корня проекта. <a href="../../infra/deploy/prepare-runtime.mjs">Подготовка окружения</a> · <a href="../../backend/migrations/run-identity.mjs">Запуск проверки</a></p>
     </section>
 
     <section aria-labelledby="catalog">
