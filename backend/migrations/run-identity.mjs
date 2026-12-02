@@ -67,7 +67,7 @@ async function testService(service) {
       args.push('test/equipment-library-http.test.ts');
     }
     if (service === 'messaging') {
-      args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts');
+      args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts', 'test/messaging-search-http.test.ts');
     }
     if (service === 'publication') {
       args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');

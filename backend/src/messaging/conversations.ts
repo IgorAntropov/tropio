@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { EventEmitter } from 'node:events';
 import {
   Inject,
@@ -10,20 +9,34 @@ import { uuid } from '../identity/identity-input.js';
 import type { GroupChatMetadata } from '../travel/trip-chat-access.js';
 import type { ConversationIdentity } from './conversation-access.js';
 import { ConversationAccess } from './conversation-access.js';
+import {
+  cursorParts,
+  encodeCursor,
+  messagePosition,
+  scopeFor,
+} from './conversation-cursor.js';
+import type { MessageRow } from './conversation-message.js';
+import {
+  message,
+  messageColumns,
+  messageForViewer,
+  readPosition,
+  utcTimestamp,
+} from './conversation-message.js';
+import {
+  conversationMessageWindow,
+  searchConversationMessages,
+} from './conversation-message-search.js';
+import type {
+  ListSearch,
+  MessageSearch,
+} from './conversation-search-input.js';
 import { MessagingDatabase } from './messaging-database.js';
 
 type ConversationRow = { id: string } & (
   { kind: 'trip'; trip_id: string; direct_user_low_id: null; direct_user_high_id: null }
   | { kind: 'direct'; trip_id: null; direct_user_low_id: string; direct_user_high_id: string }
 );
-type MessageRow = {
-  id: string;
-  sender_id: string;
-  text: string;
-  created_at: string;
-  position: string;
-  client_message_id: string;
-};
 type ActivityRow = {
   activity_at: string;
   read_position: string | null;
@@ -41,11 +54,8 @@ const conversationColumns = 'id, kind, trip_id, direct_user_low_id, direct_user_
 const activityTimestamp = 'coalesce(c.last_message_at, c.created_at)';
 const activityColumn = `${utcTimestamp(activityTimestamp)} AS activity_at`;
 const listCursorScope = 'list-activity-v1';
-const messageColumns = `id, sender_id, text, ${utcTimestamp('created_at')} AS created_at, position, client_message_id`;
 
-function utcTimestamp(column: string) {
-  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-}
+export { messageForViewer } from './conversation-message.js';
 
 function canonicalId(value: string) {
   return uuid(value).toLowerCase();
@@ -55,24 +65,8 @@ function peerId(chat: Extract<ConversationRow, { kind: 'direct' }>, actorId: str
   return chat.direct_user_low_id === actorId ? chat.direct_user_high_id : chat.direct_user_low_id;
 }
 
-function encodeCursor(...parts: string[]) {
-  return Buffer.from(parts.join('|')).toString('base64url');
-}
-
-function cursorParts(cursor: string, scope: string, id: string, size: number) {
-  if (!/^[\w-]{1,256}$/u.test(cursor)) {
-    throw new BffProblem('INVALID_REQUEST');
-  }
-  const bytes = Buffer.from(cursor, 'base64url');
-  const [kind, owner, ...parts] = bytes.toString().split('|');
-  if (bytes.toString('base64url') !== cursor || kind !== scope || owner !== id || parts.length !== size) {
-    throw new BffProblem('INVALID_REQUEST');
-  }
-  return parts;
-}
-
-function listPosition(cursor: string, actorId: string): ListPosition {
-  const [id, at] = cursorParts(cursor, listCursorScope, actorId, 2);
+function listPosition(cursor: string, actorId: string, scope = listCursorScope): ListPosition {
+  const [id, at] = cursorParts(cursor, scope, actorId, 2);
   const millis = at!.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})\d{3}Z$/u)?.[1];
   const date = new Date(millis + 'Z');
   if (!millis || !Number.isFinite(date.valueOf()) || date.toISOString() !== millis + 'Z') {
@@ -82,11 +76,7 @@ function listPosition(cursor: string, actorId: string): ListPosition {
 }
 
 function historyPosition(cursor: string, conversationId: string) {
-  const [position] = cursorParts(cursor, 'history', conversationId, 1);
-  if (!/^[1-9]\d{0,18}$/u.test(position!) || BigInt(position!) > 9223372036854775807n) {
-    throw new BffProblem('INVALID_REQUEST');
-  }
-  return position;
+  return messagePosition(cursorParts(cursor, 'history', conversationId, 1)[0]);
 }
 
 function messageText(value: string) {
@@ -98,22 +88,6 @@ function messageText(value: string) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return text;
-}
-
-function message(row: MessageRow) {
-  return {
-    id: row.id,
-    sender_id: row.sender_id,
-    text: row.text,
-    created_at: row.created_at,
-    position: row.position,
-    client_message_id: row.client_message_id,
-  };
-}
-
-export function messageForViewer(saved: ReturnType<typeof message>, viewerId: string) {
-  const { client_message_id, ...publicMessage } = saved;
-  return { ...publicMessage, ...(saved.sender_id === viewerId && { client_message_id }) };
 }
 
 function writeAllowed(decision: boolean | null) {
@@ -269,15 +243,7 @@ export class Conversations {
     let after = cursor === undefined ? null : listPosition(cursor, actor);
     let groupsUnavailable = false;
     while (visible.length <= pageSize) {
-      const { rows } = await this.database.transaction(client => client.query<ListedConversation>(
-        `SELECT ${conversationColumns},
-           ${activityColumn}
-         FROM messaging.conversations c
-         WHERE (($5::boolean AND kind = 'trip') OR (kind = 'direct' AND $1::uuid IN (direct_user_low_id, direct_user_high_id)))
-           AND ($2::timestamptz IS NULL OR (${activityTimestamp}, id) < ($2, $3::uuid))
-         ORDER BY ${activityTimestamp} DESC, id DESC LIMIT $4`,
-        [actor, after?.activity_at ?? null, after?.id ?? null, pageSize, !groupsUnavailable],
-      ));
+      const { rows } = await this.listCandidates(actor, after, groupsUnavailable ? [] : undefined);
       const trips = rows.flatMap(chat => chat.kind === 'trip' ? [chat.trip_id] : []);
       const groups = await this.access.groups(actor, trips).catch((error: unknown) => {
         if (!(error instanceof BffProblem) || error.code !== 'DEPENDENCY_UNAVAILABLE') {
@@ -318,6 +284,71 @@ export class Conversations {
     };
   }
 
+  async searchList(actorId: string, { q, unreadOnly, cursor }: ListSearch) {
+    const actor = canonicalId(actorId);
+    const scope = scopeFor('conversation-search', q, unreadOnly);
+    let after = cursor === undefined ? null : listPosition(cursor, actor, scope);
+    const tripIds = await this.access.readableTripIds(actor);
+    const matches: ReturnType<typeof summary>[] = [];
+    while (matches.length <= pageSize) {
+      const { rows } = await this.listCandidates(actor, after, tripIds);
+      const batch = await this.searchListBatch(actor, rows, q, unreadOnly);
+      matches.push(...batch);
+      if (rows.length < pageSize) {
+        break;
+      }
+      after = rows.at(-1)!;
+    }
+    const page = matches.slice(0, pageSize);
+    const last = page.at(-1);
+    return {
+      items: page,
+      next_cursor: last && matches.length > pageSize ? encodeCursor(scope, actor, last.id, last.activity_at) : null,
+    };
+  }
+
+  private listCandidates(actor: string, after: ListPosition | null, tripIds?: string[]) {
+    return this.database.transaction(client => client.query<ListedConversation>(
+      `SELECT ${conversationColumns}, ${activityColumn}
+       FROM messaging.conversations c
+       WHERE ((kind = 'trip' AND ($5::uuid[] IS NULL OR trip_id = ANY ($5)))
+           OR (kind = 'direct' AND $1::uuid IN (direct_user_low_id, direct_user_high_id)))
+         AND ($2::timestamptz IS NULL OR (${activityTimestamp}, id) < ($2, $3::uuid))
+       ORDER BY ${activityTimestamp} DESC, id DESC LIMIT $4`,
+      [actor, after?.activity_at ?? null, after?.id ?? null, pageSize, tripIds ?? null],
+    ));
+  }
+
+  private async searchListBatch(actor: string, rows: ListedConversation[], q: string, unreadOnly: boolean) {
+    const trips = rows.flatMap(chat => chat.kind === 'trip' ? [chat.trip_id] : []);
+    const peers = rows.flatMap(chat => chat.kind === 'direct' ? [peerId(chat, actor)] : []);
+    const [access, metadata, identities] = await Promise.all([
+      this.access.groups(actor, trips),
+      this.access.groupMetadata(actor, trips, true),
+      this.access.identities(peers, true),
+    ]);
+    const matching = rows.filter((chat) => {
+      if (chat.kind === 'direct') {
+        return identities.get(peerId(chat, actor))?.display_name.toLowerCase().includes(q);
+      }
+      const permission = access.get(chat.trip_id);
+      return (permission === 'read' || permission === 'write') && metadata.get(chat.trip_id)?.title?.toLowerCase().includes(q);
+    });
+    if (!matching.length) {
+      return [];
+    }
+    const statistics = await this.database.transaction(client => activity(client, actor, matching));
+    const visible = matching.flatMap((chat, index) => {
+      const stat = statistics[index]!;
+      return !unreadOnly || stat.unread_count > 0 ? [{ chat, stat }] : [];
+    });
+    const direct = await this.access.directWrites(actor, visible.flatMap(({ chat }) => chat.kind === 'direct' ? [peerId(chat, actor)] : []));
+    return visible.map(({ chat, stat }) => {
+      const canSend = chat.kind === 'trip' ? access.get(chat.trip_id) === 'write' : direct.get(peerId(chat, actor)) ?? null;
+      return summary(chat, actor, canSend, stat, identities, metadata, chat.activity_at);
+    });
+  }
+
   async unreadCount(actorId: string) {
     const actor = canonicalId(actorId);
     const tripIds = await this.access.readableTripIds(actor);
@@ -344,6 +375,33 @@ export class Conversations {
     const { chat, groupWrite } = await this.readable(actor, id);
     const canSend = chat.kind === 'trip' ? groupWrite : await this.directWrite(actor, peerId(chat, actor));
     return this.summarize(actor, chat, canSend);
+  }
+
+  async details(actorId: string, conversationId: string) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const chat = await this.conversationForActor(actor, id);
+    if (chat.kind === 'direct') {
+      const canSend = await this.directWrite(actor, peerId(chat, actor));
+      return { conversation: await this.summarize(actor, chat, canSend), trip: null };
+    }
+    const group = await this.access.groupDetails(actor, chat.trip_id);
+    if (!group) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const { roster_kind, catalog_available, participants } = group;
+    const [stats, identities] = await Promise.all([
+      this.database.transaction(client => activity(client, actor, [chat])),
+      this.access.identities(participants.map(member => member.user_id)),
+    ]);
+    return {
+      conversation: summary(chat, actor, roster_kind === 'current', stats[0]!, identities, new Map([[chat.trip_id, group]])),
+      trip: {
+        roster_kind,
+        catalog_available,
+        participants: participants.map(member => ({ ...member, identity: identities.get(member.user_id) ?? null })),
+      },
+    };
   }
 
   async cover(actorId: string, conversationId: string, coverId: string) {
@@ -376,18 +434,14 @@ export class Conversations {
     const id = canonicalId(conversationId);
     await this.readable(actor, id);
     const position = cursor === undefined ? null : historyPosition(cursor, id);
-    const { rows, readPosition } = await this.database.transaction(async (client) => {
+    const { rows, read_position } = await this.database.transaction(async (client) => {
       const { rows } = await client.query<MessageRow>(
         `SELECT ${messageColumns} FROM messaging.messages
          WHERE conversation_id = $1 AND ($2::bigint IS NULL OR position < $2)
          ORDER BY position DESC LIMIT $3`,
         [id, position, pageSize + 1],
       );
-      const { rows: [read] } = await client.query<{ message_position: string }>(
-        'SELECT message_position FROM messaging.read_positions WHERE conversation_id = $1 AND user_id = $2',
-        [id, actor],
-      );
-      return { rows, readPosition: read?.message_position ?? null };
+      return { rows, read_position: await readPosition(client, id, actor) };
     });
     const page = rows.slice(0, pageSize);
     const last = page.at(-1);
@@ -396,7 +450,60 @@ export class Conversations {
       items: page.map(row => messageForViewer(message(row), actor)),
       next_cursor: last && rows.length > pageSize ? encodeCursor('history', id, last.position) : null,
       authors: Object.fromEntries(authors),
-      read_position: readPosition,
+      read_position,
+    };
+  }
+
+  async searchMessages(actorId: string, conversationId: string, input: MessageSearch) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    await this.readable(actor, id);
+    const result = await this.database.transaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return searchConversationMessages(client, actor, id, input);
+    });
+    const { page, ...pagination } = result;
+    const authors = await this.access.identities(page.map(row => row.sender_id));
+    return {
+      ...pagination,
+      items: page.map(row => messageForViewer(message(row), actor)),
+      authors: Object.fromEntries(authors),
+    };
+  }
+
+  async context(actorId: string, conversationId: string, messageId: string, cursor?: string) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const target = canonicalId(messageId);
+    await this.readable(actor, id);
+    const { page, ...pagination } = await this.database.transaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return conversationMessageWindow(client, actor, id, target, cursor);
+    });
+    const authors = await this.access.identities(page.map(row => row.sender_id));
+    return {
+      ...pagination,
+      items: page.map(row => messageForViewer(message(row), actor)),
+      authors: Object.fromEntries(authors),
+    };
+  }
+
+  async authors(actorId: string, conversationId: string, cursor?: string) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    await this.readable(actor, id);
+    const scope = scopeFor('message-authors', id);
+    const after = cursor === undefined ? null : canonicalId(cursorParts(cursor, scope, actor, 1)[0]!);
+    const { rows } = await this.database.transaction(client => client.query<{ sender_id: string }>(
+      `SELECT DISTINCT sender_id FROM messaging.messages WHERE conversation_id = $1 AND ($2::uuid IS NULL OR sender_id > $2)
+       ORDER BY sender_id LIMIT $3`,
+      [id, after, pageSize + 1],
+    ));
+    const ids = rows.slice(0, pageSize).map(row => row.sender_id);
+    const identities = await this.access.identities(ids, true);
+    return {
+      items: ids.map(user_id => ({ user_id, identity: identities.get(user_id) ?? null })),
+      next_cursor: rows.length > pageSize ? encodeCursor(scope, actor, ids.at(-1)!) : null,
     };
   }
 

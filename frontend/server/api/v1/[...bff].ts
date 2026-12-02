@@ -64,12 +64,14 @@ const friendInvitationPaths = [
   /^POST trip-friend-invitations\/[^/]+\/response$/,
 ];
 const conversationSendPath = /^POST conversations\/[^/]+\/messages$/u;
+const conversationSearchPath = /^POST conversations\/(?:search|[^/]+\/messages\/search)$/u;
 const conversationCoverPath = /^GET conversations\/[^/]+\/cover\/[^/]+$/u;
 const editorPaths = [
   ...friendInvitationPaths,
-  /^GET conversations\/[^/]+(?:\/messages)?$/u,
+  /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|messages\/around\/[^/]+))?$/u,
   conversationCoverPath,
   conversationSendPath,
+  conversationSearchPath,
   /^PUT conversations\/[^/]+\/read$/u,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
   /^GET feed\/media\/[^/]+$/,
@@ -135,7 +137,7 @@ function bodyLimit(methodPath: string) {
   if (routeTextCommandPath.test(methodPath)) {
     return 64 * 1024;
   }
-  if (conversationSendPath.test(methodPath)) {
+  if (conversationSendPath.test(methodPath) || conversationSearchPath.test(methodPath)) {
     return 32 * 1024;
   }
   return /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)

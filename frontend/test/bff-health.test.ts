@@ -1427,6 +1427,39 @@ it('proxies the authorized conversation cover as a private image', async () => {
   expect((await fetch(path + '/extra')).status).toBe(404);
 });
 
+it('proxies conversation searches, history windows and details as private reads', async () => {
+  const root = '/api/v1/conversations';
+  const path = `${root}/${routeId}`;
+  const headers = {
+    'cookie': 'tropio_session=search-active; unrelated=other',
+    'origin': 'https://trulala.test',
+    'x-csrf-token': 'search-csrf',
+    'content-type': 'application/json',
+  };
+  for (const [endpoint, body] of [
+    [root + '/search', '{"q":"Томь","unread_only":true}'],
+    [path + '/messages/search', '{"q":"' + '\\ud83e\\udd7e'.repeat(2000) + '","author_id":"' + dayId + '"}'],
+  ] as const) {
+    const reply = await fetch(endpoint, { method: 'POST', headers, body });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('private, no-store');
+    expect(reply.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(forwardedRouteView).toBe(endpoint);
+    expect(forwardedBody).toBe(body);
+    expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=search-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+  }
+  for (const endpoint of [path + '/details', path + '/message-authors?cursor=YWJj', `${path}/messages/around/${dayId}?cursor=YWJj`]) {
+    const reply = await fetch(endpoint, { headers });
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('private, no-store');
+    expect(reply.headers.get('vary')).toBe('Cookie');
+    expect(forwardedRouteView).toBe(endpoint);
+    expect(forwarded.cookie).toBe('tropio_session=search-active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+  }
+  expect((await fetch(path + '/messages/search/extra', { method: 'POST', headers, body: '{}' })).status).toBe(404);
+});
+
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {
   const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
   const list = `/api/v1/notifications?${kinds}&unread_only=true&limit=20`;

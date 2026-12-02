@@ -8,6 +8,12 @@ export type ConversationPage = Schemas['ConversationPage'];
 export type ConversationMessage = Schemas['ConversationMessage'];
 export type ConversationMessagePage = Schemas['ConversationMessagePage'];
 export type ConversationReadResult = Schemas['ConversationReadResult'];
+export type ConversationListSearchRequest = Schemas['ConversationListSearchRequest'];
+export type ConversationMessageSearchRequest = Schemas['ConversationMessageSearchRequest'];
+export type ConversationMessageSearchPage = Schemas['ConversationMessageSearchPage'];
+export type ConversationHistoryWindow = Schemas['ConversationHistoryWindow'];
+export type ConversationAuthor = Schemas['ConversationAuthor'];
+export type ConversationDetails = Schemas['ConversationDetails'];
 export const conversationUnreadChanges = new EventTarget();
 
 function conversationPath(id: string) {
@@ -21,6 +27,14 @@ function pagePath(path: string, cursor?: string) {
 export const conversationsApi = {
   list(cursor: string | undefined, signal: AbortSignal) {
     return identityRequest<ConversationPage>(pagePath('/conversations', cursor), { signal });
+  },
+  searchList(body: ConversationListSearchRequest, csrf: string, signal: AbortSignal) {
+    return identityRequest<ConversationPage>('/conversations/search', {
+      method: 'POST',
+      body,
+      csrf,
+      signal,
+    });
   },
   unreadCount(signal: AbortSignal) {
     return identityRequest<Schemas['ConversationUnreadCount']>('/conversations/unread-count', { signal });
@@ -48,6 +62,24 @@ export const conversationsApi = {
   },
   history(id: string, cursor: string | undefined, signal: AbortSignal) {
     return identityRequest<ConversationMessagePage>(pagePath(conversationPath(id) + '/messages', cursor), { signal });
+  },
+  searchMessages(id: string, body: ConversationMessageSearchRequest, csrf: string, signal: AbortSignal) {
+    return identityRequest<ConversationMessageSearchPage>(conversationPath(id) + '/messages/search', {
+      method: 'POST',
+      body,
+      csrf,
+      signal,
+    });
+  },
+  context(id: string, messageId: string, cursor: string | undefined, signal: AbortSignal) {
+    const path = conversationPath(id) + '/messages/around/' + encodeURIComponent(messageId);
+    return identityRequest<ConversationHistoryWindow>(pagePath(path, cursor), { signal });
+  },
+  authors(id: string, cursor: string | undefined, signal: AbortSignal) {
+    return identityRequest<Schemas['ConversationAuthorsPage']>(pagePath(conversationPath(id) + '/message-authors', cursor), { signal });
+  },
+  details(id: string, signal: AbortSignal) {
+    return identityRequest<ConversationDetails>(conversationPath(id) + '/details', { signal });
   },
   send(id: string, body: Schemas['SendConversationMessageRequest'], csrf: string, signal: AbortSignal) {
     return identityRequest<ConversationMessage>(conversationPath(id) + '/messages', {

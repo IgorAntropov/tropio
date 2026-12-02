@@ -3513,6 +3513,35 @@ paths:
         '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
         '401': {$ref: '#/components/responses/ConversationSessionRequired'}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/search:
+    post:
+      operationId: searchConversations
+      tags: [Messaging]
+      summary: Найти доступные беседы по имени собеседника или названию выезда
+      description: Порядок совпадений соответствует списку бесед. Фильтры и пользователь привязаны к курсору. Чтение не изменяет отметки.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConversationListSearchRequest'}
+      responses:
+        '200':
+          description: Страница совпадений.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/unread-count:
     get:
       operationId: getConversationsUnreadCount
@@ -3694,6 +3723,115 @@ paths:
         '403': {$ref: '#/components/responses/ConversationSendForbidden'}
         '404': {$ref: '#/components/responses/ConversationNotFound'}
         '409': {$ref: '#/components/responses/ConversationMessageConflict'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/search:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      operationId: searchConversationMessages
+      tags: [Messaging]
+      summary: Найти текст внутри доступной беседы
+      description: Поиск буквального фрагмента без учёта регистра. Фильтры по желанию ограничивают автора и UTC-период. Чтение результатов сохраняет позицию прочтения.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConversationMessageSearchRequest'}
+      responses:
+        '200':
+          description: Совпадения от новых к старым.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationMessageSearchPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/around/{messageId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: messageId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: getConversationMessageWindow
+      tags: [Messaging]
+      summary: Открыть непрерывное окно истории вокруг сообщения
+      description: Курсоры догружают соседние страницы в обе стороны. Окно привязано к исходному сообщению, беседе и пользовательской сессии по идентификатору пользователя. Операция сохраняет позицию прочтения.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationCursor'
+      responses:
+        '200':
+          description: Фрагмент от новых к старым.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationHistoryWindow'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/message-authors:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      operationId: listConversationAuthors
+      tags: [Messaging]
+      summary: Получить авторов доступной истории для фильтра поиска
+      description: Учитываются авторы сохранённых сообщений, включая бывших участников выезда. Выдаются доступные публичные поля.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/ConversationCursor'
+      responses:
+        '200':
+          description: Страница авторов.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationAuthorsPage'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/details:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      operationId: getConversationDetails
+      tags: [Messaging]
+      summary: Получить сведения о собеседнике или составе выезда
+      description: Для завершённого или отменённого выезда выдаётся итоговый состав, подтверждённый Travel.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Доступные сведения.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationDetails'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/{conversationId}/read:
     parameters:
@@ -4873,6 +5011,106 @@ components:
           description: Доступные публичные профили авторов сообщений на этой странице по их идентификаторам.
           additionalProperties: {$ref: '#/components/schemas/ConversationIdentity'}
         read_position: {$ref: '#/components/schemas/ConversationReadPosition'}
+    ConversationListSearchRequest:
+      type: object
+      additionalProperties: false
+      required: [q]
+      properties:
+        q: {type: string, minLength: 1, maxLength: 2000}
+        unread_only: {type: boolean}
+        cursor: {type: string, minLength: 1, maxLength: 256}
+    ConversationMessageSearchRequest:
+      type: object
+      additionalProperties: false
+      required: [q]
+      properties:
+        q:
+          type: string
+          maxLength: 2000
+          description: Пустая строка допустима вместе с заданным фильтром.
+        author_id: {$ref: '#/components/schemas/Uuid'}
+        from: {type: string, format: date-time, description: Включённое начало периода.}
+        until: {type: string, format: date-time, description: Исключённый конец периода.}
+        cursor: {type: string, minLength: 1, maxLength: 256}
+    ConversationMessageSearchPage:
+      type: object
+      additionalProperties: false
+      required: [items, authors, next_cursor, total_count]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/ConversationMessage'}
+        authors:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/ConversationIdentity'}
+        next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
+        total_count: {type: integer, minimum: 0}
+    ConversationHistoryWindow:
+      type: object
+      additionalProperties: false
+      required: [items, authors, read_position, older_cursor, newer_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ConversationMessage'}
+        authors:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/ConversationIdentity'}
+        read_position: {$ref: '#/components/schemas/ConversationReadPosition'}
+        older_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
+        newer_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
+    ConversationAuthor:
+      type: object
+      additionalProperties: false
+      required: [user_id, identity]
+      properties:
+        user_id: {$ref: '#/components/schemas/Uuid'}
+        identity:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationIdentity'
+            - type: 'null'
+    ConversationAuthorsPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/ConversationAuthor'}
+        next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
+    ConversationParticipant:
+      type: object
+      additionalProperties: false
+      required: [user_id, identity, role]
+      properties:
+        user_id: {$ref: '#/components/schemas/Uuid'}
+        identity:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationIdentity'
+            - type: 'null'
+        role: {type: string, enum: [organizer, participant]}
+    ConversationTripDetails:
+      type: object
+      additionalProperties: false
+      required: [roster_kind, participants, catalog_available]
+      properties:
+        roster_kind: {type: string, enum: [current, final]}
+        participants:
+          type: array
+          items: {$ref: '#/components/schemas/ConversationParticipant'}
+        catalog_available: {type: boolean}
+    ConversationDetails:
+      type: object
+      additionalProperties: false
+      required: [conversation, trip]
+      properties:
+        conversation: {$ref: '#/components/schemas/ConversationSummary'}
+        trip:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationTripDetails'
+            - type: 'null'
     AdminUserStatus:
       type: string
       enum: [active, blocked, unverified]

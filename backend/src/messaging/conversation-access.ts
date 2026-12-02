@@ -47,8 +47,17 @@ export class ConversationAccess {
     });
   }
 
-  async groupMetadata(actorId: string, tripIds: string[]) {
+  async groupMetadata(actorId: string, tripIds: string[], strict = false) {
+    if (strict) {
+      return this.travel.groupMetadata(actorId, tripIds);
+    }
     return this.travel.groupMetadata(actorId, tripIds).catch(() => new Map<string, GroupChatMetadata>());
+  }
+
+  async groupDetails(actorId: string, tripId: string) {
+    return this.travel.groupDetails(actorId, tripId).catch(() => {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    });
   }
 
   async groupCover(actorId: string, tripId: string, coverId: string) {
@@ -57,13 +66,18 @@ export class ConversationAccess {
     });
   }
 
-  async identities(userIds: readonly string[]): Promise<Map<string, ConversationIdentity>> {
+  async identities(userIds: readonly string[], strict = false): Promise<Map<string, ConversationIdentity>> {
     const ids = [...new Set(userIds)];
     if (!ids.length) {
       return new Map();
     }
     const [profiles, active] = await Promise.all([
-      this.identity.publicOrganizers(ids).catch(() => new Map<string, PublicOrganizer>()),
+      this.identity.publicOrganizers(ids).catch((error: unknown) => {
+        if (strict) {
+          throw error;
+        }
+        return new Map<string, PublicOrganizer>();
+      }),
       this.identity.activeTravelers(ids).catch(() => null),
     ]);
     return new Map([...profiles].map(([id, profile]) => [

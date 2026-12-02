@@ -24,15 +24,12 @@ import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
 import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
+import {
+  cursorInput,
+  listSearchInput,
+  messageSearchInput,
+} from './conversation-search-input.js';
 import { Conversations } from './conversations.js';
-
-function cursorInput(query: unknown) {
-  const { cursor } = fields(query, ['cursor']);
-  if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length < 1 || cursor.length > 256)) {
-    throw new BffProblem('INVALID_REQUEST');
-  }
-  return cursor;
-}
 
 @Controller('conversations')
 export class ConversationsController {
@@ -45,6 +42,12 @@ export class ConversationsController {
   @Get()
   list(@Req() request: NodeRequest, @Query() query: unknown) {
     return this.withActor(request, actor => this.conversations.list(actor, cursorInput(query)));
+  }
+
+  @Post('search')
+  @HttpCode(200)
+  searchList(@Req() request: NodeRequest, @Body() body: unknown) {
+    return this.withActor(request, actor => this.conversations.searchList(actor, listSearchInput(body)), true);
   }
 
   @Get('unread-count')
@@ -75,6 +78,11 @@ export class ConversationsController {
     return this.withActor(request, actor => this.conversations.get(actor, conversationId));
   }
 
+  @Get(':conversationId/details')
+  details(@Req() request: NodeRequest, @Param('conversationId') conversationId: string) {
+    return this.withActor(request, actor => this.conversations.details(actor, conversationId));
+  }
+
   @Get(':conversationId/cover/:coverId')
   @Header('X-Content-Type-Options', 'nosniff')
   async cover(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Param('coverId') coverId: string) {
@@ -85,6 +93,25 @@ export class ConversationsController {
   @Get(':conversationId/messages')
   history(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Query() query: unknown) {
     return this.withActor(request, actor => this.conversations.history(actor, conversationId, cursorInput(query)));
+  }
+
+  @Post(':conversationId/messages/search')
+  @HttpCode(200)
+  searchMessages(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Body() body: unknown) {
+    return this.withActor(request, actor => this.conversations.searchMessages(actor, conversationId, messageSearchInput(body)), true);
+  }
+
+  @Get(':conversationId/messages/around/:messageId')
+  context(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Query() query: unknown,
+  ) {
+    return this.withActor(request, actor => this.conversations.context(actor, conversationId, messageId, cursorInput(query)));
+  }
+
+  @Get(':conversationId/message-authors')
+  authors(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Query() query: unknown) {
+    return this.withActor(request, actor => this.conversations.authors(actor, conversationId, cursorInput(query)));
   }
 
   @Post(':conversationId/messages')

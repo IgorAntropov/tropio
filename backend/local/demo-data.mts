@@ -48,7 +48,7 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
   if ('chats' in data) {
-    return filename.endsWith('-chat-scenarios.json') && Array.isArray(data.journeys)
+    return /-chat(?:-search)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
       && Object.keys(data).every(key => ['version', 'journeys', 'chats'].includes(key));
   }
   if ('friendInvitations' in data) {

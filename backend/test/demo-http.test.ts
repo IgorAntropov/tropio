@@ -44,6 +44,7 @@ import friendInvitationVersion from '../../fixtures/demo/0027-friend-invitations
 import completionVisibilityVersion from '../../fixtures/demo/0028-personal-profile.json' with { type: 'json' };
 import populatedProfileVersion from '../../fixtures/demo/0029-personal-profile.json' with { type: 'json' };
 import chatScenariosVersion from '../../fixtures/demo/0030-chat-scenarios.json' with { type: 'json' };
+import chatSearchScenariosVersion from '../../fixtures/demo/0031-chat-search-scenarios.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -1792,6 +1793,64 @@ it('seeds three chat scenarios through Travel and Messaging while preserving man
   expect(chatEmailSender).not.toHaveBeenCalled();
 }, 120_000);
 
+it('adds a searchable message beyond the first history page and preserves history on replay', async () => {
+  type Chat = { id: string; trip_id: string | null };
+  type Message = { id: string; sender_id: string; text: string; position: string };
+  type History = { items: Message[]; next_cursor: string | null; read_position: string | null };
+  const [trip] = chatSearchScenariosVersion.journeys;
+  const [example] = chatSearchScenariosVersion.chats.conversations;
+  const list = async () => (await read<{ items: Chat[] }>('/conversations', auth)).items;
+  const previous = await list();
+  const filename = '0031-chat-search-scenarios.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const current = await list();
+  const active = current.find(chat => chat.trip_id === trip!.id)!;
+  expect(current.filter(chat => chat.trip_id !== trip!.id).map(chat => chat.id)).toEqual(previous.map(chat => chat.id));
+  expect(active).toMatchObject({ kind: 'trip', trip_title: trip!.title, can_send: true });
+  const path = `/conversations/${active.id}/messages`;
+  const loadPages = async () => {
+    const first = await read<History>(path, auth);
+    expect(first.items).toHaveLength(50);
+    expect(first.next_cursor).toEqual(expect.any(String));
+    const older = await read<History>(`${path}?cursor=${encodeURIComponent(first.next_cursor!)}`, auth);
+    expect(older.next_cursor).toBeNull();
+    return { latest: first.items, older: older.items, readPosition: older.read_position };
+  };
+  const seeded = await loadPages();
+  const oldest = seeded.older.at(-1)!;
+  expect(oldest).toMatchObject({ text: expect.stringContaining('ориентир %_') });
+  expect(seeded.latest.some(message => message.text.includes('ориентир %_'))).toBe(false);
+  expect([...seeded.latest, ...seeded.older].map(item => ({ authorId: item.sender_id, text: item.text }))).toEqual(example!.messages.toReversed());
+
+  const headers = { ...auth, origin, 'content-type': 'application/json' };
+  expect((await fetch(base + `/conversations/${active.id}/read`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ through_message_id: oldest.id }),
+  })).status).toBe(200);
+  const manual = { client_message_id: randomUUID(), text: 'Увидимся на следующей прогулке.' };
+  expect((await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(manual) })).status).toBe(200);
+  const beforeReplay = await loadPages();
+  expect(beforeReplay.readPosition).toBe(oldest.position);
+  expect(beforeReplay.latest[0]?.text).toBe(manual.text);
+
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [chatSearchScenariosVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await loadPages()).toEqual(beforeReplay);
+  expect(await list()).toHaveLength(previous.length + 1);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -1801,9 +1860,9 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = chatScenariosVersion.version + 1;
+  const version = chatSearchScenariosVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
-  const file = join(fixtureDirectory, '0031-add-trip.json');
+  const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
   const missingGeo = new URL(databases.geoUrl);
   missingGeo.pathname = '/unavailable_demo_' + randomUUID().replaceAll('-', '');
@@ -1827,7 +1886,8 @@ it('resumes an interrupted new version and rejects changes to its original file'
       { version: 23, applied_at: expect.any(Date) }, { version: 24, applied_at: expect.any(Date) },
       { version: 25, applied_at: expect.any(Date) }, { version: 26, applied_at: expect.any(Date) },
       { version: 27, applied_at: expect.any(Date) }, { version: 28, applied_at: expect.any(Date) },
-      { version: 29, applied_at: expect.any(Date) }, { version: 30, applied_at: expect.any(Date) }, { version, applied_at: null },
+      { version: 29, applied_at: expect.any(Date) }, { version: 30, applied_at: expect.any(Date) },
+      { version: 31, applied_at: expect.any(Date) }, { version, applied_at: null },
     ]);
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
       .toEqual([{ id: trip.id }]);
@@ -1877,7 +1937,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = chatScenariosVersion.version + 2;
+  const version = chatSearchScenariosVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;
@@ -1931,7 +1991,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
       body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, ...(!archive && { title }) }),
     })).status).toBe(200);
   }
-  await writeFile(join(fixtureDirectory, '0032-personal-journeys.json'), JSON.stringify({ version, journeys: [...interrupted, remaining] }));
+  await writeFile(join(fixtureDirectory, `${String(version).padStart(4, '0')}-personal-journeys.json`), JSON.stringify({ version, journeys: [...interrupted, remaining] }));
   expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
   const after = await read<{ items: Entry[] }>(rosterPath, auth);
   expect(after.items).toEqual(items.filter(entry => entry.id !== removed.id && entry.id !== declined.id));

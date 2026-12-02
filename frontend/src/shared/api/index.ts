@@ -102,8 +102,14 @@ export {
   conversationUnreadChanges,
 } from './conversations';
 export type {
+  ConversationAuthor,
+  ConversationDetails,
+  ConversationHistoryWindow,
+  ConversationListSearchRequest,
   ConversationMessage,
   ConversationMessagePage,
+  ConversationMessageSearchPage,
+  ConversationMessageSearchRequest,
   ConversationPage,
   ConversationReadResult,
   ConversationSummary,

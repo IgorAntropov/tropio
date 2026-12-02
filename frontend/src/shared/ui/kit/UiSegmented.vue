@@ -6,12 +6,13 @@ defineProps<{
   label: string;
   options: readonly { value: string; label: string }[];
   glass?: boolean;
+  variant?: 'tabs';
 }>();
 const model = defineModel<string>({ required: true });
 </script>
 
 <template>
-  <fieldset class="tk-segmented" :class="{ 'tk-segmented-glass': glass }">
+  <fieldset class="tk-segmented" :class="{ 'tk-segmented-glass': glass && !variant, 'tk-segmented-tabs': variant === 'tabs' }">
     <legend class="tk-sr-only">{{ label }}</legend>
     <label v-for="option in options" :key="option.value" class="tk-segment">
       <input

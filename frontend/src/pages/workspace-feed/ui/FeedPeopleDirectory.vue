@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   PhClock,
-  PhMagnifyingGlass,
   PhUserCheck,
   PhUserPlus,
 } from '@phosphor-icons/vue';
@@ -21,9 +20,9 @@ import type { WorkspaceMember } from '@fsd/shared/session';
 import {
   UiAvatar,
   UiButton,
+  UiSearchField,
   UiSegmented,
   UiSkeleton,
-  UiTextField,
 } from '@fsd/shared/ui/kit';
 
 const props = defineProps<{ compact?: boolean }>();
@@ -169,9 +168,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="feed-people-directory">
-    <UiTextField v-model="search" :label="t('feedPeople.search')" :maxlength="100">
-      <template #trailing><PhMagnifyingGlass aria-hidden="true" /></template>
-    </UiTextField>
+    <UiSearchField v-model="search" :label="t('feedPeople.search')" :maxlength="100" />
     <UiSegmented
       v-if="!compact"
       v-model="selected"
@@ -233,7 +230,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .feed-people-directory { display: grid; gap: var(--tk-space-2); min-inline-size: 0; }
-.feed-people-directory :deep(.tk-text-trailing) { color: var(--tk-accent); pointer-events: none; }
 .feed-people-directory :deep(.tk-segmented) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block-end: var(--tk-space-2); }
 .feed-people-heading { margin-block-start: var(--tk-space-1); font-size: var(--tk-text-sm); }
 .feed-people-list { margin: 0; padding: 0; list-style: none; }

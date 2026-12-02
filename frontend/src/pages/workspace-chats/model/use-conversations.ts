@@ -26,6 +26,8 @@ type Inputs = {
   conversationId: Ref<string | null>;
   viewerId: Ref<string | undefined>;
   csrf: Ref<string | undefined>;
+  listQuery?: Ref<string>;
+  listUnreadOnly?: Ref<boolean>;
 };
 type Outgoing = {
   clientId: string;
@@ -78,7 +80,7 @@ function signalFor(controller: AbortController) {
   return AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeout)]);
 }
 
-export function useConversations({ conversationId, viewerId, csrf }: Inputs, runtime = browser) {
+export function useConversations({ conversationId, viewerId, csrf, listQuery = ref(''), listUnreadOnly = ref(false) }: Inputs, runtime = browser) {
   const summaries = shallowRef<ConversationSummary[]>([]);
   const listState = ref<'loading' | 'ready' | 'error'>('loading');
   const groupsUnavailable = ref(false);
@@ -96,6 +98,9 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
   const historySyncError = ref(false);
   const connection = ref<'connecting' | 'online' | 'reconnecting'>('connecting');
   const available = ref(false);
+  const sessionAllowed = ref(true);
+  const searchQuery = computed(() => listQuery.value.trim());
+  const searchUnread = computed(() => Boolean(searchQuery.value) && listUnreadOnly.value);
   const selectedId = computed(() => conversationId.value?.toLowerCase() ?? null);
   const drafts = shallowRef(new Map<string, string>());
   const attempts = shallowRef(new Map<string, Outgoing[]>());
@@ -127,6 +132,7 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
   const readCountPositions = new Map<string, string>();
   let active: Scope | undefined;
   let listRequest: AbortController | undefined;
+  let listSearchTimer: ReturnType<typeof setTimeout> | undefined;
   let historyRequest: AbortController | undefined;
   let historySettled = Promise.resolve();
   let restBoundary: ConversationMessage | undefined;
@@ -271,7 +277,14 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
   }
 
   async function loadList(mode: LoadMode) {
-    if (!running || !viewerId.value || (mode === 'more' && (!nextListCursor.value || listMorePending.value || listState.value !== 'ready'))) {
+    if (!running || !sessionAllowed.value || !viewerId.value || listSearchTimer
+      || (mode === 'more' && (!nextListCursor.value || listMorePending.value || listState.value !== 'ready'))) {
+      return;
+    }
+    const q = searchQuery.value;
+    const unread_only = searchUnread.value;
+    const token = csrf.value;
+    if (q && !token) {
       return;
     }
     listRequest?.abort();
@@ -291,7 +304,9 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     }
     try {
       do {
-        const page = await conversationsApi.list(cursor ?? undefined, signal);
+        const page = q && token
+          ? await conversationsApi.searchList({ q, unread_only, cursor: cursor ?? undefined }, token, signal)
+          : await conversationsApi.list(cursor ?? undefined, signal);
         signal.throwIfAborted();
         for (const row of page.items) {
           rows.set(row.id, row);
@@ -334,9 +349,12 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
       }
       syncSubscriptions();
     }
-    catch {
+    catch (error) {
       if (!controller.signal.aborted) {
-        if (more) {
+        if (readFailureStatus(error) === 401) {
+          denySession();
+        }
+        else if (more) {
           listMoreError.value = true;
         }
         else if (listState.value !== 'ready') {
@@ -455,10 +473,10 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     }
     catch (error) {
       if (!controller.signal.aborted && !scope.abort.signal.aborted) {
-        if ([401, 404].includes(readFailureStatus(error))) {
-          revoke(id);
+        if (reportRestrictedRead(id, error)) {
+          return;
         }
-        else if (more) {
+        if (more) {
           historyMoreError.value = true;
         }
         else if (historyState.value !== 'ready') {
@@ -486,9 +504,9 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     }
     clearHistory();
     const id = selectedId.value;
-    active = running && id && viewerId.value ? { id, abort: new AbortController() } : undefined;
+    active = running && sessionAllowed.value && id && viewerId.value ? { id, abort: new AbortController() } : undefined;
     available.value = Boolean(active);
-    historyState.value = 'loading';
+    historyState.value = sessionAllowed.value ? 'loading' : 'revoked';
     if (active) {
       void loadHistory('initial');
     }
@@ -608,7 +626,7 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
   }
 
   function connect() {
-    if (!running || !viewerId.value) {
+    if (!running || !sessionAllowed.value || !viewerId.value) {
       return;
     }
     let current: Socket;
@@ -673,8 +691,7 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
       if (scope.abort.signal.aborted) {
         return;
       }
-      if ([401, 404].includes(readFailureStatus(error))) {
-        revoke(scope.id);
+      if (reportRestrictedRead(scope.id, error)) {
         return;
       }
       setAttempts(scope.id, (attempts.value.get(scope.id) ?? []).map(other =>
@@ -747,10 +764,7 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     catch (error) {
       if (!scope.abort.signal.aborted) {
         const status = readFailureStatus(error);
-        if (status === 401 || status === 404) {
-          revoke(scope.id);
-        }
-        else if (canRetryRead(status) && !visible && retriedRead !== target.id) {
+        if (!reportRestrictedRead(scope.id, error) && canRetryRead(status) && !visible && retriedRead !== target.id) {
           retriedRead = target.id;
           visible = target;
           delay = readRetryDelay;
@@ -778,7 +792,13 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
 
   function markVisible(message: ConversationMessage) {
     const item = history.value.find(candidate => candidate.id === message.id);
-    if (!active || active.abort.signal.aborted || !item || item.sender_id === viewerId.value
+    if (item) {
+      markContextVisible(item);
+    }
+  }
+
+  function markContextVisible(item: ConversationMessage) {
+    if (!active || active.abort.signal.aborted || item.sender_id === viewerId.value
       || comparePosition(item.position, readPosition.value) <= 0) {
       return;
     }
@@ -788,10 +808,14 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     }
   }
 
-  function resetSession() {
+  function clearSession() {
     disconnect();
     stopHistory();
     active = undefined;
+    available.value = false;
+    clearHistory();
+    clearTimeout(listSearchTimer);
+    listSearchTimer = undefined;
     listRequest?.abort();
     summaries.value = [];
     drafts.value = new Map();
@@ -810,9 +834,38 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     listMoreError.value = false;
     connection.value = 'connecting';
     reconnectDelay = 1000;
+  }
+
+  function denySession() {
+    sessionAllowed.value = false;
+    clearSession();
+    historyState.value = 'revoked';
+    listState.value = 'error';
+  }
+
+  function reportRestrictedRead(id: string, error: unknown) {
+    const status = readFailureStatus(error);
+    if (status === 401) {
+      denySession();
+    }
+    else if (status === 404) {
+      revoke(id);
+    }
+    return status === 401 || status === 404;
+  }
+
+  function resetSession() {
+    clearSession();
+    sessionAllowed.value = true;
     openRoute();
     void loadList('initial');
     connect();
+  }
+
+  function reloadList() {
+    clearTimeout(listSearchTimer);
+    listSearchTimer = undefined;
+    return loadList('initial');
   }
 
   watch(selectedId, () => {
@@ -823,6 +876,30 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
   watch([viewerId, csrf], () => {
     if (running) {
       resetSession();
+    }
+  }, { flush: 'sync' });
+  watch([searchQuery, searchUnread], ([query]) => {
+    if (!running || !sessionAllowed.value) {
+      return;
+    }
+    listRequest?.abort();
+    clearTimeout(listSearchTimer);
+    listSearchTimer = undefined;
+    summaries.value = [];
+    listState.value = 'loading';
+    listDepth = 0;
+    nextListCursor.value = null;
+    groupsUnavailable.value = false;
+    listMorePending.value = false;
+    listMoreError.value = false;
+    if (query) {
+      listSearchTimer = setTimeout(() => {
+        listSearchTimer = undefined;
+        void loadList('initial');
+      }, 250);
+    }
+    else {
+      void loadList('initial');
     }
   }, { flush: 'sync' });
   runtime.start(() => {
@@ -838,6 +915,7 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     running = false;
     available.value = false;
     clearInterval(listRefreshTimer);
+    clearTimeout(listSearchTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('focus', refreshVisibleList);
       document.removeEventListener('visibilitychange', refreshVisibleList);
@@ -858,6 +936,7 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     nextListCursor,
     listMorePending,
     listMoreError,
+    sessionAllowed,
     conversation,
     history,
     historyState,
@@ -871,13 +950,16 @@ export function useConversations({ conversationId, viewerId, csrf }: Inputs, run
     outgoing,
     canSend,
     connection,
-    reloadList: () => loadList('initial'),
+    reloadList,
     loadMoreList: () => loadList('more'),
     reloadHistory,
     loadMoreHistory: () => loadHistory('more'),
     sendDraft,
     retryMessage,
     markVisible,
+    markContextVisible,
+    advanceReadPosition,
+    reportRestrictedRead,
     reconnect,
   };
 }

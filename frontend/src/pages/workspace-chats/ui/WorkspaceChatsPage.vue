@@ -2,6 +2,8 @@
 import {
   computed,
   nextTick,
+  onMounted,
+  onUnmounted,
   ref,
   toRef,
   watch,
@@ -16,20 +18,29 @@ import {
   UiButton,
   UiScrollArea,
   UiScrollPagination,
+  UiSearchField,
   UiSegmented,
   UiSkeleton,
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import { useConversationPanels } from '../model/use-conversation-panels';
 import { useConversations } from '../model/use-conversations';
 import ConversationAvatar from './ConversationAvatar.vue';
+import ConversationDetailsPanel from './ConversationDetailsPanel.vue';
 import ConversationHistory from './ConversationHistory.vue';
+import ConversationSearchPanel from './ConversationSearchPanel.vue';
 import './workspace-chats.css';
 
 const props = defineProps<{ conversationId: string | null }>();
 const { locale, t } = useI18n();
 const viewerId = computed(() => browserSession?.profile.value?.id);
 const csrf = computed(() => browserSession?.profile.value?.csrf_token);
+const listQuery = ref('');
+const listFilter = ref('all');
+const listUnreadOnly = computed(() => listFilter.value === 'unread');
+const searchingList = computed(() => Boolean(listQuery.value.trim()));
+const selectedId = toRef(props, 'conversationId');
 const {
   summaries,
   listState,
@@ -37,6 +48,7 @@ const {
   nextListCursor,
   listMorePending,
   listMoreError,
+  sessionAllowed,
   conversation,
   history,
   historyState,
@@ -57,14 +69,43 @@ const {
   sendDraft,
   retryMessage,
   markVisible,
+  markContextVisible,
+  advanceReadPosition,
+  reportRestrictedRead,
   reconnect,
-} = useConversations({ conversationId: toRef(props, 'conversationId'), viewerId, csrf });
+} = useConversations({
+  conversationId: selectedId,
+  viewerId,
+  csrf,
+  listQuery,
+  listUnreadOnly,
+});
 
-const listFilter = ref('all');
+const panelAllowed = computed(() => sessionAllowed.value && historyState.value === 'ready' && Boolean(conversation.value));
+const panels = useConversationPanels({
+  conversationId: selectedId,
+  viewerId,
+  csrf,
+  allowed: panelAllowed,
+  onDenied: reportRestrictedRead,
+  onReadPosition: advanceReadPosition,
+});
+const { panel, details, detailsState, context, contextAnchor, contextRevision, olderState, newerState } = panels;
+const contextMessages = computed(() => context.value?.items.toReversed() ?? []);
 const listArea = ref<InstanceType<typeof UiScrollArea>>();
 const listPanel = computed(() => listArea.value?.viewport);
 const listHeading = ref<HTMLElement>();
 const detailHeading = ref<HTMLElement>();
+const panelHeading = ref<HTMLElement>();
+const panelArea = ref<InstanceType<typeof UiScrollArea>>();
+const panelViewport = computed(() => panelArea.value?.viewport);
+const searchButton = ref<InstanceType<typeof UiButton>>();
+const detailsButton = ref<InstanceType<typeof UiButton>>();
+const ordinaryHistory = ref<InstanceType<typeof ConversationHistory>>();
+const wide = ref(false);
+const showConversation = computed(() => wide.value || !panel.value);
+let layout: MediaQueryList | undefined;
+let searchOffset = 0;
 let lastListOffset = 0;
 const filterOptions = computed(() => [
   { value: 'all', label: t('chats.all') },
@@ -121,8 +162,72 @@ function closeConversation() {
   void navigateTo('/chats', { replace: true });
 }
 
+function updateLayout() {
+  wide.value = layout?.matches ?? false;
+}
+
+function rememberPanelOffset() {
+  if (panel.value === 'search') {
+    searchOffset = panelViewport.value?.scrollTop ?? 0;
+  }
+}
+
+async function openPanel(mode: 'search' | 'details') {
+  rememberPanelOffset();
+  panels.openPanel(mode);
+  await nextTick();
+  if (panelViewport.value) {
+    panelViewport.value.scrollTop = mode === 'search' ? searchOffset : 0;
+  }
+  panelHeading.value?.focus({ preventScroll: true });
+}
+
+async function closePanel() {
+  const origin = panel.value === 'search' ? searchButton : detailsButton;
+  rememberPanelOffset();
+  panel.value = null;
+  await nextTick();
+  origin.value?.$el.focus({ preventScroll: true });
+}
+
+function closePanelOnEscape(event: KeyboardEvent) {
+  if (!event.defaultPrevented) {
+    event.stopPropagation();
+    void closePanel();
+  }
+}
+
+async function selectResult(id: string) {
+  if (await panels.openResult(id) && !wide.value && panel.value === 'search') {
+    rememberPanelOffset();
+    panel.value = null;
+  }
+}
+
+async function returnToLatest(moveFocus = true) {
+  panels.clearContext();
+  await nextTick();
+  ordinaryHistory.value?.scrollToLatest(moveFocus);
+}
+
+function observeContext(message: Parameters<typeof markContextVisible>[0]) {
+  if (showConversation.value && context.value?.items.some(item => item.id === message.id)) {
+    markContextVisible(message);
+  }
+}
+
+onMounted(() => {
+  layout = window.matchMedia('(min-width: 1200px)');
+  layout.addEventListener('change', updateLayout);
+  updateLayout();
+});
+onUnmounted(() => layout?.removeEventListener('change', updateLayout));
+
 function send() {
   if (canSend.value && validDraft.value) {
+    if (context.value) {
+      void returnToLatest(false);
+    }
     void sendDraft();
   }
 }
@@ -136,6 +241,7 @@ function sendOnEnter(event: KeyboardEvent) {
 }
 
 watch(() => props.conversationId, async (id, previous) => {
+  searchOffset = 0;
   if (id && !previous) {
     lastListOffset = listPanel.value?.scrollTop ?? 0;
   }
@@ -145,10 +251,30 @@ watch(() => props.conversationId, async (id, previous) => {
   }
   if (!id && listPanel.value) {
     listPanel.value.scrollTop = lastListOffset;
-    listHeading.value?.focus({ preventScroll: true });
+    const previousRow = previous
+      ? listPanel.value.querySelector<HTMLAnchorElement>(`a[href="/chats/${CSS.escape(previous)}"]`)
+      : null;
+    const focusTarget = previousRow ?? listHeading.value;
+    focusTarget?.focus({ preventScroll: true });
   }
   else {
     detailHeading.value?.focus({ preventScroll: true });
+  }
+});
+watch([listQuery, listFilter], () => {
+  if (listPanel.value) {
+    listPanel.value.scrollTop = 0;
+  }
+});
+watch([sessionAllowed, viewerId], ([allowed, viewer], [, previous]) => {
+  if (!allowed || viewer !== previous) {
+    listQuery.value = '';
+    listFilter.value = 'all';
+  }
+});
+watch(() => conversation.value?.can_send, (access, previous) => {
+  if (panel.value === 'details' && typeof access === 'boolean' && access !== previous) {
+    void panels.loadDetails();
   }
 });
 watch(historyState, async (state, previous) => {
@@ -161,11 +287,31 @@ watch(historyState, async (state, previous) => {
 
 <template>
   <WorkspacePage>
-    <div class="workspace-chats" :data-open="Boolean(conversationId)">
+    <div class="workspace-chats" :data-open="Boolean(conversationId)" :data-pane="panel || undefined">
       <section aria-labelledby="chats-list-title" class="chat-list-panel">
         <header class="chat-list-heading">
-          <h1 id="chats-list-title" ref="listHeading" tabindex="-1">{{ t('workspace.chats') }}</h1>
-          <UiSegmented v-model="listFilter" :label="t('chats.filter')" :options="filterOptions" />
+          <h1
+            id="chats-list-title"
+            ref="listHeading"
+            class="tk-sr-only"
+            tabindex="-1"
+          >{{ t('workspace.chats') }}</h1>
+          <UiSearchField
+            v-model="listQuery"
+            class="chat-list-search"
+            :disabled="!sessionAllowed"
+            :label="t('chats.searchList')"
+            :maxlength="160"
+            @confirm="reloadList()"
+          />
+          <UiScrollArea class="chat-list-filters">
+            <UiSegmented
+              v-model="listFilter"
+              :label="t('chats.filter')"
+              :options="filterOptions"
+              variant="tabs"
+            />
+          </UiScrollArea>
         </header>
         <UiScrollArea
           ref="listArea"
@@ -187,9 +333,9 @@ watch(historyState, async (state, previous) => {
             v-else-if="listState === 'error'"
             illustration="chats"
             size="compact"
-            :title="t('chats.listError')"
+            :title="t(searchingList ? 'chats.searchListError' : 'chats.listError')"
           >
-            <UiButton variant="ghost" @click="reloadList()">{{ t('chats.retry') }}</UiButton>
+            <UiButton v-if="sessionAllowed" variant="ghost" @click="reloadList()">{{ t('chats.retry') }}</UiButton>
           </UiEmptyState>
           <template v-else>
             <div v-if="groupsUnavailable" class="chat-list-note" role="status">
@@ -222,12 +368,13 @@ watch(historyState, async (state, previous) => {
             </ul>
             <UiEmptyState
               v-else-if="!nextListCursor && !groupsUnavailable"
-              :description="listFilter === 'all' ? t('chats.noConversationsHint') : undefined"
-              illustration="chats"
+              :description="!searchingList && listFilter === 'all' ? t('chats.noConversationsHint') : undefined"
+              :illustration="searchingList ? 'search' : 'chats'"
               size="compact"
-              :title="t(listFilter === 'unread' ? 'chats.noUnread' : 'chats.noConversations')"
+              :title="t(searchingList ? 'chats.searchNoConversations' : listFilter === 'unread' ? 'chats.noUnread' : 'chats.noConversations')"
             >
-              <UiButton v-if="listFilter === 'unread'" variant="ghost" @click="listFilter = 'all'">{{ t('chats.showAll') }}</UiButton>
+              <UiButton v-if="searchingList" variant="ghost" @click="listQuery = ''">{{ t('chats.clearSearch') }}</UiButton>
+              <UiButton v-else-if="listFilter === 'unread'" variant="ghost" @click="listFilter = 'all'">{{ t('chats.showAll') }}</UiButton>
             </UiEmptyState>
             <div v-if="listMoreError" class="chat-list-note" role="status">
               <span>{{ t('chats.listMoreError') }}</span>
@@ -244,7 +391,7 @@ watch(historyState, async (state, previous) => {
         </UiScrollArea>
       </section>
 
-      <section :aria-label="t('chats.conversation')" class="chat-detail-panel">
+      <section v-show="showConversation" :aria-label="t('chats.conversation')" class="chat-detail-panel">
         <div
           v-if="!conversationId || historyState === 'revoked'"
           ref="detailHeading"
@@ -290,13 +437,35 @@ watch(historyState, async (state, previous) => {
               <UiSkeleton v-if="historyState === 'loading'" class="chat-detail-title-skeleton" />
               <h2 v-else>{{ t('chats.conversation') }}</h2>
             </div>
-            <UiButton
-              :aria-label="t('chats.close')"
-              class="chat-close"
-              icon-only
-              variant="ghost"
-              @click="closeConversation"
-            ><UiIcon name="close" /></UiButton>
+            <div class="chat-heading-actions">
+              <template v-if="panelAllowed">
+                <UiButton
+                  ref="searchButton"
+                  :aria-controls="panel === 'search' ? 'chat-context-panel' : undefined"
+                  :aria-expanded="panel === 'search'"
+                  :aria-label="t('chats.searchInConversation')"
+                  icon-only
+                  variant="ghost"
+                  @click="panel === 'search' ? closePanel() : openPanel('search')"
+                ><UiIcon name="search" /></UiButton>
+                <UiButton
+                  ref="detailsButton"
+                  :aria-controls="panel === 'details' ? 'chat-context-panel' : undefined"
+                  :aria-expanded="panel === 'details'"
+                  :aria-label="t('chats.details')"
+                  icon-only
+                  variant="ghost"
+                  @click="panel === 'details' ? closePanel() : openPanel('details')"
+                ><UiIcon name="users" /></UiButton>
+              </template>
+              <UiButton
+                :aria-label="t('chats.close')"
+                class="chat-close"
+                icon-only
+                variant="ghost"
+                @click="closeConversation"
+              ><UiIcon name="close" /></UiButton>
+            </div>
           </header>
           <div v-if="needsReconnect" class="chat-reconnect" role="status">
             <span>{{ t('chats.reconnecting') }}</span>
@@ -317,12 +486,15 @@ watch(historyState, async (state, previous) => {
           </div>
           <ConversationHistory
             v-else
+            v-show="!context"
             :key="conversationId"
+            ref="ordinaryHistory"
             :authors="authors"
             :can-send="canSend"
             :load-older="loadMoreHistory"
             :messages="history"
             :next-cursor="nextHistoryCursor"
+            :observe-visible="showConversation && !context"
             :older-error="historyMoreError"
             :older-pending="historyMorePending"
             :outgoing="outgoing"
@@ -331,6 +503,39 @@ watch(historyState, async (state, previous) => {
             @retry="retryMessage"
             @visible="markVisible"
           />
+          <template v-if="context">
+            <div class="chat-context-actions">
+              <UiButton
+                v-if="panel !== 'search'"
+                size="sm"
+                variant="ghost"
+                @click="openPanel('search')"
+              >
+                <template #leading><UiIcon name="arrowLeft" /></template>{{ t('chats.backToSearch') }}
+              </UiButton>
+              <UiButton size="sm" variant="ghost" @click="returnToLatest()">{{ t('chats.latestMessages') }}</UiButton>
+            </div>
+            <ConversationHistory
+              :key="contextRevision"
+              :anchor="contextAnchor"
+              :authors="context.authors"
+              :can-send="false"
+              :load-newer="() => panels.pageContext('newer')"
+              :load-older="() => panels.pageContext('older')"
+              :messages="contextMessages"
+              :newer-cursor="context.newer_cursor"
+              :newer-error="newerState === 'error'"
+              :newer-pending="newerState === 'loading'"
+              :next-cursor="context.older_cursor"
+              :observe-visible="showConversation"
+              :older-error="olderState === 'error'"
+              :older-pending="olderState === 'loading'"
+              :outgoing="[]"
+              :read-position="readPosition"
+              :viewer-id="viewerId"
+              @visible="observeContext"
+            />
+          </template>
           <div v-if="historyState === 'loading'" aria-hidden="true" class="chat-compose chat-compose-skeleton">
             <UiSkeleton />
             <UiSkeleton />
@@ -367,6 +572,53 @@ watch(historyState, async (state, previous) => {
             </form>
           </template>
         </template>
+      </section>
+      <section
+        v-if="panel && panelAllowed"
+        id="chat-context-panel"
+        aria-labelledby="chat-context-title"
+        class="chat-context-panel"
+        @keydown.esc="closePanelOnEscape"
+      >
+        <header class="chat-panel-heading">
+          <h2 id="chat-context-title" ref="panelHeading" tabindex="-1">{{ t(panel === 'search' ? 'chats.searchInConversation' : 'chats.details') }}</h2>
+          <UiButton
+            :aria-label="t('chats.backToConversation')"
+            icon-only
+            variant="ghost"
+            @click="closePanel"
+          >
+            <UiIcon :name="wide ? 'close' : 'arrowLeft'" />
+          </UiButton>
+        </header>
+        <UiScrollArea ref="panelArea" class="chat-panel-scroll" data-scroll-region="chat-context-panel">
+          <ConversationSearchPanel
+            v-if="panel === 'search'"
+            :model="panels"
+            :viewport="panelViewport"
+            @select="selectResult"
+          />
+          <template v-else>
+            <div
+              v-if="detailsState === 'loading'"
+              aria-busy="true"
+              class="chat-panel-skeleton"
+              role="status"
+            >
+              <span class="tk-sr-only">{{ t('chats.detailsLoading') }}</span>
+              <UiSkeleton v-for="index in 3" :key="index" />
+            </div>
+            <UiEmptyState
+              v-else-if="detailsState === 'error'"
+              illustration="chats"
+              size="compact"
+              :title="t('chats.detailsError')"
+            >
+              <UiButton variant="ghost" @click="panels.loadDetails">{{ t('chats.retry') }}</UiButton>
+            </UiEmptyState>
+            <ConversationDetailsPanel v-else-if="details" :data="details" :viewer-id="viewerId" />
+          </template>
+        </UiScrollArea>
       </section>
     </div>
   </WorkspacePage>

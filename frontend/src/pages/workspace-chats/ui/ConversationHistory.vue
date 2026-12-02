@@ -15,7 +15,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import ConversationOutgoing from './ConversationOutgoing.vue';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   messages: ConversationMessage[];
   authors: Record<string, components['schemas']['ConversationIdentity']>;
   outgoing: { clientId: string; text: string; createdAt: string; state: 'pending' | 'failed' }[];
@@ -26,7 +26,18 @@ const props = defineProps<{
   olderError: boolean;
   canSend: boolean;
   loadOlder: () => Promise<unknown>;
-}>();
+  anchor?: string;
+  newerCursor?: string | null;
+  newerPending?: boolean;
+  newerError?: boolean;
+  loadNewer?: () => Promise<unknown>;
+  observeVisible?: boolean;
+}>(), {
+  anchor: undefined,
+  newerCursor: null,
+  loadNewer: undefined,
+  observeVisible: true,
+});
 const emit = defineEmits<{
   retry: [clientId: string];
   visible: [message: ConversationMessage];
@@ -35,6 +46,7 @@ const { locale, t } = useI18n();
 const historyArea = ref<InstanceType<typeof UiScrollArea>>();
 const viewport = computed(() => historyArea.value?.viewport);
 const firstUnread = ref<string>();
+const highlighted = ref(false);
 const currentRead = computed(() => BigInt(props.readPosition ?? 0));
 const initialPlacement = ref(false);
 let followEnd = true;
@@ -88,16 +100,18 @@ function visibleRows(panel: HTMLElement) {
   });
 }
 
-async function more() {
+async function more(direction: 'older' | 'newer') {
   const panel = viewport.value;
-  if (!panel || paging || !props.nextCursor || props.olderPending) {
+  const cursor = direction === 'older' ? props.nextCursor : props.newerCursor;
+  const load = direction === 'older' ? props.loadOlder : props.loadNewer;
+  if (!panel || paging || !cursor || !load || props.olderPending || props.newerPending) {
     return;
   }
   paging = true;
   const anchor = visibleRows(panel)[0];
   const offset = anchor ? offsetInside(panel, anchor) : undefined;
   try {
-    await props.loadOlder();
+    await load();
     await nextTick();
     if (anchor?.isConnected && offset !== undefined) {
       panel.scrollTop += offsetInside(panel, anchor) - offset;
@@ -109,28 +123,61 @@ async function more() {
   }
 }
 
-watch([viewport, () => props.messages, () => props.outgoing], ([panel, messages, pending], previous) => {
-  if (!panel) {
+function anchorElement(panel: HTMLElement, id?: string) {
+  return id ? panel.querySelector<HTMLElement>('[data-chat-message="' + CSS.escape(id) + '"]') : undefined;
+}
+
+function scrollToLatest(moveFocus = true) {
+  const panel = viewport.value;
+  if (panel) {
+    panel.scrollTop = panel.scrollHeight;
+    trackScroll();
+    if (moveFocus) {
+      panel.focus({ preventScroll: true });
+    }
+  }
+}
+
+defineExpose({ scrollToLatest });
+
+watch([viewport, () => props.messages, () => props.outgoing, () => props.observeVisible], ([panel, messages, pending, observe], previous) => {
+  if (!panel || observe === false) {
     return;
   }
   firstUnread.value ??= messages.find(isUnread)?.id;
   if (!initialPlacement.value) {
-    initialPlacement.value = true;
-    const unread = [...panel.querySelectorAll<HTMLElement>('[data-chat-message]')]
-      .find(row => row.dataset.chatMessage === firstUnread.value);
-    panel.scrollTop = unread ? panel.scrollTop + offsetInside(panel, unread) - 24 : panel.scrollHeight;
+    const anchor = anchorElement(panel, props.anchor);
+    const unread = anchorElement(panel, firstUnread.value);
+    if (anchor) {
+      panel.scrollTop += offsetInside(panel, anchor) - Math.max(12, (panel.clientHeight - anchor.offsetHeight) / 2);
+      anchor.focus({ preventScroll: true });
+    }
+    else {
+      panel.scrollTop = unread ? panel.scrollTop + offsetInside(panel, unread) - 24 : panel.scrollHeight;
+    }
     trackScroll();
+    initialPlacement.value = true;
     return;
   }
   const last = messages.at(-1)?.id;
   const oldLast = previous?.[1]?.at(-1)?.id;
-  if (!paging && ((last !== oldLast && followEnd) || pending.length > (previous?.[2]?.length ?? 0))) {
+  if (!props.anchor && !paging && ((last !== oldLast && followEnd) || pending.length > (previous?.[2]?.length ?? 0))) {
     panel.scrollTop = panel.scrollHeight;
   }
 }, { flush: 'post', immediate: true });
 
-watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, placed, messages], _, cleanup) => {
-  if (!panel || !placed || typeof IntersectionObserver !== 'function') {
+watch(initialPlacement, (placed, _, cleanup) => {
+  if (placed && props.anchor) {
+    highlighted.value = true;
+    const timer = setTimeout(() => {
+      highlighted.value = false;
+    }, 2500);
+    cleanup(() => clearTimeout(timer));
+  }
+});
+
+watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead.value, props.observeVisible] as const, ([panel, placed, messages, , observeVisible], _, cleanup) => {
+  if (!panel || !placed || observeVisible === false || typeof IntersectionObserver !== 'function') {
     return;
   }
   const candidates = new Map(messages.filter(isUnread).map(message => [message.id, message]));
@@ -138,7 +185,7 @@ watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, 
     return;
   }
   const observer = new IntersectionObserver((entries) => {
-    if (document.visibilityState !== 'visible') {
+    if (document.visibilityState !== 'visible' || props.observeVisible === false || !panel.getClientRects().length) {
       return;
     }
     let latest: ConversationMessage | undefined;
@@ -191,13 +238,20 @@ watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, 
         <UiButton
           :loading="olderPending"
           variant="ghost"
-          @click="more"
+          @click="more('older')"
         >{{ t(olderError ? 'chats.retry' : 'chats.older') }}</UiButton>
       </div>
       <template v-for="row in rows" :key="row.message.id">
         <div v-if="row.showDate" class="chat-date">{{ row.date }}</div>
         <div v-if="row.message.id === firstUnread" class="chat-unread-divider">{{ t('chats.newMessages') }}</div>
-        <article class="chat-message" :class="{ 'chat-message-own': row.mine }" :data-chat-message="row.message.id">
+        <article
+          class="chat-message"
+          :class="{ 'chat-message-own': row.mine }"
+          :data-chat-message="row.message.id"
+          :data-search-anchor="row.message.id === anchor || undefined"
+          :data-search-highlight="row.message.id === anchor && highlighted || undefined"
+          :tabindex="row.message.id === anchor ? -1 : undefined"
+        >
           <UiAvatar
             v-if="!row.mine"
             class="chat-history-avatar"
@@ -228,6 +282,10 @@ watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, 
         :time="clock.format(new Date(message.createdAt))"
         @retry="retryFromHistory(message.clientId)"
       />
+      <div v-if="newerCursor" class="chat-history-more">
+        <p v-if="newerError" role="status">{{ t('chats.historyNewerError') }}</p>
+        <UiButton :loading="newerPending" variant="ghost" @click="more('newer')">{{ t(newerError ? 'chats.retry' : 'chats.newer') }}</UiButton>
+      </div>
     </div>
     <div v-else class="chat-history-empty">
       <h3>{{ t('chats.emptyHistory') }}</h3>

@@ -10,6 +10,11 @@ export type GroupChatMetadata = { title: string | null; cover_id: string | null 
 export type TripChatRecipient = { recipient_user_id: string; participant_id: string | null };
 export type TripChatRecipientCheck = TripChatRecipient & { id: string; trip_id: string };
 type GroupSendSnapshot = { access: GroupChatAccess; recipients: TripChatRecipient[] };
+export type GroupChatDetails = GroupChatMetadata & {
+  roster_kind: 'current' | 'final';
+  participants: { user_id: string; role: 'organizer' | 'participant' }[];
+  catalog_available: boolean;
+};
 
 const liveTripSql = `t.lifecycle IN ('planned', 'in_progress')
   AND t.visibility = 'public' AND t.publication_id IS NOT NULL AND t.archived_at IS NULL`;
@@ -35,10 +40,10 @@ const groupTripsSql = `FROM (SELECT DISTINCT unnest($2::text[]) AS id) requested
          LEFT JOIN travel.trip_chat_roster_snapshots s ON s.trip_id = t.id AND ${historicalTripSql}`;
 
 const groupDecisionJoinSql = `CROSS JOIN LATERAL (SELECT ${groupDecisionSql} AS access) decision`;
-const groupVersionSql = `${groupTripsSql}
+const groupDecisionVersionSql = `${groupTripsSql}
   LEFT JOIN travel.trip_audit_events audit ON audit.id = s.audit_event_id
-  ${groupDecisionJoinSql}
-  JOIN LATERAL (
+  ${groupDecisionJoinSql}`;
+const groupVersionJoinSql = `LATERAL (
     SELECT v.snapshot, v.cover_id FROM travel.trip_versions v
     WHERE v.trip_id = t.id AND (
       (decision.access = 'write' AND v.publication_id = t.publication_id)
@@ -46,6 +51,8 @@ const groupVersionSql = `${groupTripsSql}
     )
     ORDER BY v.trip_version DESC LIMIT 1
   ) version ON true`;
+const groupVersionSql = `${groupDecisionVersionSql} JOIN ${groupVersionJoinSql}`;
+const groupTitleSql = `CASE WHEN jsonb_typeof(version.snapshot->'title') = 'string' THEN version.snapshot->>'title' END AS title`;
 
 @Injectable()
 export class TripChatAccess {
@@ -140,12 +147,36 @@ export class TripChatAccess {
     }
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ id: string } & GroupChatMetadata>(
-        `SELECT requested.id, version.cover_id,
-           CASE WHEN jsonb_typeof(version.snapshot->'title') = 'string' THEN version.snapshot->>'title' END AS title
-         ${groupVersionSql}`,
+        `SELECT requested.id, version.cover_id, ${groupTitleSql} ${groupVersionSql}`,
         [userId, tripIds],
       );
       return new Map(rows.map(({ id, ...metadata }) => [id, metadata]));
+    });
+  }
+
+  async groupDetails(userId: string, tripId: string): Promise<GroupChatDetails | undefined> {
+    return this.database.transaction(async (client) => {
+      const { rows: [details] } = await client.query<GroupChatDetails>(
+        `SELECT version.cover_id, ${groupTitleSql},
+           CASE WHEN decision.access = 'write' THEN 'current' ELSE 'final' END AS roster_kind,
+           (t.visibility = 'public' AND t.archived_at IS NULL AND EXISTS (
+             SELECT FROM travel.trip_catalog_entries c WHERE (c.trip_id, c.publication_id) = (t.id, t.publication_id)
+           )) AS catalog_available,
+           (SELECT jsonb_agg(member ORDER BY member.role, member.user_id) FROM (
+             SELECT CASE WHEN decision.access = 'write' THEN t.owner_user_id ELSE s.organizer_user_id END AS user_id,
+               'organizer'::text AS role
+             UNION ALL
+             SELECT p.user_id, 'participant' FROM travel.trip_participants p
+             WHERE decision.access = 'write' AND p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> t.owner_user_id
+             UNION ALL
+             SELECT m.user_id, 'participant' FROM travel.trip_chat_roster_members m
+             WHERE decision.access = 'read' AND m.trip_id = s.trip_id AND m.user_id <> s.organizer_user_id
+           ) member) AS participants
+         ${groupDecisionVersionSql} LEFT JOIN ${groupVersionJoinSql}
+         WHERE decision.access IN ('read', 'write')`,
+        [userId, [tripId]],
+      );
+      return details;
     });
   }
 

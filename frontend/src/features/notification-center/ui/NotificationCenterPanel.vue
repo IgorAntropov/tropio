@@ -9,6 +9,7 @@ import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiBackLink,
   UiButton,
+  UiScrollArea,
   UiScrollPagination,
   UiSegmented,
   UiSkeleton,
@@ -135,12 +136,15 @@ onBeforeUnmount(deactivate);
       </div>
     </header>
     <div class="notifications-controls">
-      <UiSegmented
-        v-model="filter"
-        :disabled="writing"
-        :label="t('notificationCenter.filter')"
-        :options="tabs"
-      />
+      <UiScrollArea class="notifications-filters">
+        <UiSegmented
+          v-model="filter"
+          :disabled="writing"
+          :label="t('notificationCenter.filter')"
+          :options="tabs"
+          variant="tabs"
+        />
+      </UiScrollArea>
       <UiButton
         :aria-disabled="readAllDisabled || undefined"
         class="notifications-read-all"
@@ -295,12 +299,19 @@ onBeforeUnmount(deactivate);
 
 .notifications-controls {
   flex: none;
-  flex-wrap: wrap;
-  padding-block: var(--tk-space-2);
+  align-items: end;
+  padding-block-start: var(--tk-space-2);
   border-block-end: 1px solid var(--tk-line);
 }
 
+.notifications-controls > .notifications-filters.tk-scroll-area {
+  overflow-y: hidden;
+}
+
 .notifications-read-all {
+  --tk-control-padding: var(--tk-space-2);
+  --tk-control-font: var(--tk-text-sm);
+  flex: none;
   inline-size: auto;
   margin-inline-start: auto;
   white-space: nowrap;
@@ -461,16 +472,6 @@ onBeforeUnmount(deactivate);
 @media (max-width: 767px) {
   .notifications-panel {
     padding: var(--tk-space-3);
-  }
-
-  .notifications-controls :deep(.tk-segment > span) {
-    padding-inline: var(--tk-space-3);
-    font-size: var(--tk-text-base);
-  }
-
-  .notifications-read-all {
-    --tk-control-padding: var(--tk-space-2);
-    --tk-control-font: var(--tk-text-base);
   }
 }
 </style>
