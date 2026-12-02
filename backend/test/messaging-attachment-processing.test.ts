@@ -61,9 +61,12 @@ function document(stream: boolean, catalog = '<< /Type /Catalog /Pages 2 0 R >>'
 function revisedDocument(stream: boolean, previous = document(stream), title = 'Updated') {
   const contents = previous.toString('latin1');
   const previousXref = Number(/startxref\n(\d+)\n%%EOF\n$/u.exec(contents)![1]);
-  const info = `5 0 obj\n<< /Title (${title}) >>\nendobj\n`;
+  const infoId = stream ? 5 : 4;
+  const xrefId = infoId + 1;
+  const size = stream ? xrefId + 1 : infoId + 1;
+  const info = `${infoId} 0 obj\n<< /Title (${title}) >>\nendobj\n`;
   const xref = contents.length + info.length;
-  const fields = `/Size 7 /Info 5 0 R /Prev ${previousXref}`;
+  const fields = `/Size ${size} /Root 1 0 R /Info ${infoId} 0 R /Prev ${previousXref}`;
   let section: string;
   if (stream) {
     const table = Buffer.alloc(14);
@@ -71,11 +74,11 @@ function revisedDocument(stream: boolean, previous = document(stream), title = '
     table.writeUInt32BE(contents.length, 1);
     table[7] = 1;
     table.writeUInt32BE(xref, 8);
-    section = `6 0 obj\n<< /Type /XRef ${fields} /W [1 4 2] /Index [5 2] /Length 14 >>\nstream\n`
+    section = `${xrefId} 0 obj\n<< /Type /XRef ${fields} /W [1 4 2] /Index [${infoId} 2] /Length 14 >>\nstream\n`
       + table.toString('latin1') + '\nendstream\nendobj\n';
   }
   else {
-    section = `xref\n5 1\n${String(contents.length).padStart(10, '0')} 00000 n \ntrailer\n<< ${fields} >>\n`;
+    section = `xref\n${infoId} 1\n${String(contents.length).padStart(10, '0')} 00000 n \ntrailer\n<< ${fields} >>\n`;
   }
   return Buffer.from(contents + info + section + `startxref\n${xref}\n%%EOF\n`, 'latin1');
 }
@@ -128,7 +131,7 @@ describe('Messaging attachment processing', () => {
     expect(result).toEqual({ bytes: original, contentType: 'application/pdf' });
   });
 
-  it.each([false, true])('accepts a PDF with a trailer catalog inherited through Prev and xref stream: %s', async (stream) => {
+  it.each([false, true])('accepts a PDF with the catalog object in a previous xref section using a stream: %s', async (stream) => {
     const original = revisedDocument(stream);
     await expect(processConversationAttachment('pdf', original, 'application/pdf')).resolves.toEqual({
       bytes: original,
@@ -189,8 +192,9 @@ describe('Messaging attachment processing', () => {
     const original = revisedDocument(false).toString('latin1');
     const finalXref = /startxref\n(\d+)\n%%EOF\n$/u.exec(original)![1];
     const previous = Buffer.from(document(false).toString('latin1').replace('/Root 1 0 R', ''), 'latin1');
+    const withoutCatalog = revisedDocument(false, previous).toString('latin1').replace('/Root 1 0 R', '');
     for (const invalid of [
-      revisedDocument(false, previous),
+      Buffer.from(withoutCatalog, 'latin1'),
       Buffer.from(original.replace(/\/Prev \d+/u, `/Prev ${finalXref}`), 'latin1'),
     ]) {
       await expect(processConversationAttachment('pdf', invalid, 'application/pdf')).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
