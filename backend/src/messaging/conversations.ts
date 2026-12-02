@@ -10,7 +10,7 @@ import { uuid } from '../identity/identity-input.js';
 import { ConversationAccess } from './conversation-access.js';
 import { MessagingDatabase } from './messaging-database.js';
 
-type ConversationRow = { id: string; created_at: Date } & (
+type ConversationRow = { id: string } & (
   { kind: 'trip'; trip_id: string; direct_user_low_id: null; direct_user_high_id: null }
   | { kind: 'direct'; trip_id: null; direct_user_low_id: string; direct_user_high_id: string }
 );
@@ -25,11 +25,14 @@ type ActivityRow = { unread_count: number } & (
   { message_id: string; sender_id: string; text: string; message_at: Date }
   | { message_id: null; sender_id: null; text: null; message_at: null }
 );
-type VisibleConversation = { conversation: ConversationRow; groupWrite: boolean };
-type ListPosition = { id: string; created_at: Date };
+type ListPosition = { id: string; activity_at: string };
+type ListedConversation = ConversationRow & ListPosition;
+type VisibleConversation = { conversation: ListedConversation; groupWrite: boolean };
 
 const pageSize = 50;
-const conversationColumns = 'id, kind, trip_id, direct_user_low_id, direct_user_high_id, created_at';
+const conversationColumns = 'id, kind, trip_id, direct_user_low_id, direct_user_high_id';
+const activityTimestamp = 'coalesce(last_message_at, created_at)';
+const listCursorScope = 'list-activity-v1';
 const messageColumns = 'id, sender_id, text, created_at, position';
 
 function canonicalId(value: string) {
@@ -57,12 +60,13 @@ function cursorParts(cursor: string, scope: string, id: string, size: number) {
 }
 
 function listPosition(cursor: string, actorId: string): ListPosition {
-  const [id, at] = cursorParts(cursor, 'list', actorId, 2);
-  const created_at = new Date(at!);
-  if (!Number.isFinite(created_at.valueOf()) || created_at.toISOString() !== at) {
+  const [id, at] = cursorParts(cursor, listCursorScope, actorId, 2);
+  const millis = at!.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})\d{3}Z$/u)?.[1];
+  const date = new Date(millis + 'Z');
+  if (!millis || !Number.isFinite(date.valueOf()) || date.toISOString() !== millis + 'Z') {
     throw new BffProblem('INVALID_REQUEST');
   }
-  return { id: canonicalId(id!), created_at };
+  return { id: canonicalId(id!), activity_at: at! };
 }
 
 function historyPosition(cursor: string, conversationId: string) {
@@ -231,12 +235,14 @@ export class Conversations {
     let after = cursor === undefined ? null : listPosition(cursor, actor);
     let groupsUnavailable = false;
     while (visible.length <= pageSize) {
-      const { rows } = await this.database.transaction(client => client.query<ConversationRow>(
-        `SELECT ${conversationColumns} FROM messaging.conversations
+      const { rows } = await this.database.transaction(client => client.query<ListedConversation>(
+        `SELECT ${conversationColumns},
+           to_char(${activityTimestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS activity_at
+         FROM messaging.conversations
          WHERE (($5::boolean AND kind = 'trip') OR (kind = 'direct' AND $1::uuid IN (direct_user_low_id, direct_user_high_id)))
-           AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid))
-         ORDER BY created_at DESC, id DESC LIMIT $4`,
-        [actor, after?.created_at ?? null, after?.id ?? null, pageSize, !groupsUnavailable],
+           AND ($2::timestamptz IS NULL OR (${activityTimestamp}, id) < ($2, $3::uuid))
+         ORDER BY ${activityTimestamp} DESC, id DESC LIMIT $4`,
+        [actor, after?.activity_at ?? null, after?.id ?? null, pageSize, !groupsUnavailable],
       ));
       const trips = rows.flatMap(chat => chat.kind === 'trip' ? [chat.trip_id] : []);
       const groups = await this.access.groups(actor, trips).catch((error: unknown) => {
@@ -268,7 +274,7 @@ export class Conversations {
     const last = page.at(-1)?.conversation;
     return {
       items,
-      next_cursor: last && visible.length > pageSize ? encodeCursor('list', actor, last.id, last.created_at.toISOString()) : null,
+      next_cursor: last && visible.length > pageSize ? encodeCursor(listCursorScope, actor, last.id, last.activity_at) : null,
       ...(groupsUnavailable ? { groups_unavailable: true as const } : {}),
     };
   }

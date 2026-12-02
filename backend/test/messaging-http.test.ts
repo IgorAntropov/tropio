@@ -164,6 +164,92 @@ afterAll(async () => {
 });
 
 describe('Messaging REST', () => {
+  it('lists recent activity first and pages timestamp ties without reordering on read or replay', async () => {
+    const author = await actor();
+    const reader = await actor();
+    await friend(author.id, reader.id);
+    const { rows } = await messaging.transaction(client => client.query<{ id: string; created_at: Date }>(
+      `INSERT INTO messaging.conversations (kind, direct_user_low_id, direct_user_high_id, created_at)
+       SELECT 'direct', least($1::uuid, peer), greatest($1::uuid, peer), created_at
+       FROM (
+         SELECT $2::uuid AS peer, '2000-01-01 10:00 UTC'::timestamptz AS created_at
+         UNION ALL
+         SELECT gen_random_uuid(), '2000-01-01 11:00 UTC' FROM generate_series(1, 51)
+       ) AS fixture
+       RETURNING id, created_at`,
+      [reader.id, author.id],
+    ));
+    const active = rows.find(row => row.created_at.getUTCHours() === 10)!.id;
+    const empty = rows.filter(row => row.id !== active).map(row => row.id).sort().reverse();
+    const path = '/conversations/' + active;
+    const body = { client_message_id: randomUUID(), text: 'Новая активность' };
+    const sent = await privateJson<Message>(await request('POST', path + '/messages', author, body), 200);
+    const list = async (cursor?: string) => privateJson<{
+      items: { id: string; unread_count: number; last_message: Message | null }[];
+      next_cursor: string | null;
+    }>(await request('GET', '/conversations' + (cursor ? '?cursor=' + cursor : ''), reader), 200);
+    const first = await list();
+    expect(first.items.map(chat => chat.id)).toEqual([active, ...empty.slice(0, 49)]);
+    expect(first.items[0]).toMatchObject({ unread_count: 1, last_message: sent });
+    expect(first.items[1]).toMatchObject({ unread_count: 0, last_message: null });
+    expect(first.next_cursor).toEqual(expect.any(String));
+    const second = await list(first.next_cursor!);
+    expect(second.items.map(chat => chat.id)).toEqual(empty.slice(49));
+    expect(second.next_cursor).toBeNull();
+
+    expect(await privateJson(await request('PUT', path + '/read', reader, { through_message_id: sent.id }), 200)).toEqual({ unread_count: 0 });
+    const refreshed = await list();
+    expect(refreshed.items.map(chat => chat.id)).toEqual(first.items.map(chat => chat.id));
+    expect(refreshed.items[0]).toMatchObject({ unread_count: 0, last_message: sent });
+    expect(refreshed.next_cursor).toBe(first.next_cursor);
+
+    const peer = randomUUID();
+    await friend(reader.id, peer);
+    const newer = await conversations.openDirect(reader.id, peer);
+    await privateJson(await request('POST', '/conversations/' + newer.id + '/messages', reader, {
+      client_message_id: randomUUID(),
+      text: 'Более новое сообщение',
+    }), 200);
+    expect(await privateJson(await request('POST', path + '/messages', author, body), 200)).toEqual(sent);
+    expect((await list()).items.slice(0, 2).map(chat => chat.id)).toEqual([newer.id, active]);
+  });
+
+  it('keeps microseconds in list cursors across pages', async () => {
+    const reader = await actor();
+    const { rows } = await messaging.transaction(async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `WITH fixture AS (
+           SELECT n, gen_random_uuid() AS peer FROM generate_series(1, 51) AS n
+         )
+         INSERT INTO messaging.conversations (id, kind, direct_user_low_id, direct_user_high_id, created_at, last_message_position)
+         SELECT ('a0000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+                'direct', least($1::uuid, peer), greatest($1::uuid, peer), '2000-01-01 10:00 UTC', 1
+         FROM fixture RETURNING id`,
+        [reader.id],
+      );
+      const ids = inserted.rows.map(row => row.id).sort();
+      await client.query(
+        `INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, created_at)
+         SELECT id, 1, gen_random_uuid(), gen_random_uuid(), 'Message fixture',
+                CASE WHEN ordinal = 51 THEN '2000-01-01 11:00:00.123400 UTC'::timestamptz
+                     ELSE '2000-01-01 11:00:00.123456 UTC'::timestamptz END
+         FROM unnest($1::uuid[]) WITH ORDINALITY AS fixture(id, ordinal)`,
+        [ids],
+      );
+      return inserted;
+    });
+    const ids = rows.map(row => row.id).sort();
+    const first = await privateJson<{ items: { id: string }[]; next_cursor: string | null }>(await request('GET', '/conversations', reader), 200);
+    expect(first.items.map(chat => chat.id)).toEqual(ids.slice(0, 50).reverse());
+    expect(first.next_cursor).toEqual(expect.any(String));
+    const second = await privateJson<{ items: { id: string }[]; next_cursor: string | null }>(
+      await request('GET', '/conversations?cursor=' + first.next_cursor!, reader),
+      200,
+    );
+    expect(second.items.map(chat => chat.id)).toEqual(ids.slice(50));
+    expect(second.next_cursor).toBeNull();
+  });
+
   it('marks a visible message and all earlier messages as read, preserving later unread', async () => {
     const author = await actor();
     const reader = await actor();

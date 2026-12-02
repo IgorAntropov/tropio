@@ -55,6 +55,7 @@ const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
+const messagingActivityMigration = '0002_conversation_activity.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -330,7 +331,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => basename(entry) !== messagingPlatformMigration,
+      filter: entry => ![messagingPlatformMigration, messagingActivityMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior, owners });
     sql(`
@@ -343,8 +344,20 @@ INSERT INTO social.friendships (first_user_id, second_user_id)
 VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002');
 `);
     checkHistory(sql, countMigrations(prior, owners));
-    applyMigrations({ database });
+    cpSync(join(migrationDirectory, 'platform', messagingPlatformMigration), join(prior, 'platform', messagingPlatformMigration));
+    applyMigrations({ database, directory: prior });
     checkMessaging(sql);
+    sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+WITH advanced AS (
+    UPDATE messaging.conversations SET last_message_position = 2 WHERE kind = 'trip' RETURNING id
+)
+INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, created_at)
+SELECT id, 2, gen_random_uuid(), gen_random_uuid(), 'Latest message by position', '2000-01-01 11:00:00.123456 UTC'
+FROM advanced;
+`);
+    checkHistory(sql, countMigrations(prior, migrationOwners));
+    applyMigrations({ database });
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     sql(`
@@ -352,14 +365,20 @@ DO $fixture$
 BEGIN
     IF NOT EXISTS (SELECT FROM travel.trips WHERE title = 'Messaging upgrade fixture')
        OR NOT EXISTS (SELECT FROM social.friendships WHERE ended_at IS NULL)
-       OR (SELECT count(*) FROM messaging.messages) <> 1
+       OR (SELECT count(*) FROM messaging.messages) <> 2
        OR (SELECT count(*) FROM messaging.read_positions) <> 1 THEN
         RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
+    END IF;
+    IF NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'direct' AND last_message_at IS NULL)
+       OR NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'trip'
+                       AND last_message_at = '2000-01-01 11:00:00.123456 UTC')
+       OR has_column_privilege('tropio_messaging_runtime', 'messaging.conversations', 'last_message_at', 'UPDATE') THEN
+        RAISE EXCEPTION 'Messaging activity backfill must match the latest message position and preserve runtime privileges';
     END IF;
 END;
 $fixture$;
 `);
-    log('Добавление Messaging сохраняет данные Travel и Social, а повтор миграций сохраняет переписку и отметки.');
+    log('Обновление Messaging сохраняет данные Travel, Social, переписку и отметки и восстанавливает время активности.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });
