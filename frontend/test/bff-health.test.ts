@@ -10,6 +10,7 @@ import {
   afterAll,
   expect,
   it,
+  vi,
 } from 'vitest';
 import demoAccount from '../../fixtures/demo-account.json';
 import type {
@@ -24,6 +25,7 @@ let forwardedBody = '';
 let forwardedRouteView = '';
 let invitationForwards = 0;
 let adminUserListReads = 0;
+let interruptedPlayback = false;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
@@ -145,7 +147,40 @@ const upstream = createServer(async (request, response) => {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
-    if (request.url === `/api/v1/conversations/${routeId}/cover/${dayId}`) {
+    if (request.url === `/api/v1/conversations/${routeId}/media/${dayId}?kind=voice`) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: dayId, kind: 'voice', duration_ms: 1000 }));
+    }
+    else if (request.url === `/api/v1/conversations/${routeId}/messages/${dayId}/media/${invitationId}`) {
+      if (request.headers.range === 'bytes=100-') {
+        response.writeHead(416, { 'content-range': 'bytes */4' }).end();
+      }
+      else if (request.headers.range === 'bytes=1-2') {
+        response.writeHead(206, {
+          'content-type': 'audio/mp4',
+          'content-range': 'bytes 1-2/4',
+          'accept-ranges': 'bytes',
+          'content-length': '2',
+        }).end('AV');
+      }
+      else if (request.headers.range === 'bytes=8-11') {
+        response.writeHead(206, {
+          'content-type': 'audio/mp4',
+          'content-range': 'bytes 8-11/16',
+          'accept-ranges': 'bytes',
+          'content-length': '4',
+        });
+        response.write('A');
+        const timer = setTimeout(() => response.end('BCD'), 4000);
+        response.once('close', () => {
+          interruptedPlayback = !response.writableFinished;
+          clearTimeout(timer);
+        });
+      }
+      else {
+        response.writeHead(200, { 'content-type': 'audio/mp4', 'accept-ranges': 'bytes', 'content-length': '4' }).end('WAVE');
+      }
+    }
+    else if (request.url === `/api/v1/conversations/${routeId}/cover/${dayId}`) {
       response.writeHead(200, { 'content-type': 'image/png' }).end(picture);
     }
     else if (request.url === '/api/v1/conversations/unread-count') {
@@ -1485,6 +1520,55 @@ it('proxies reaction summaries, people and changes with the chat authorization h
   expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=chat-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
   expect(forwardedBody).toBe(body);
   expect((await fetch(message + '/reaction/extra', { method: 'PUT', headers, body })).status).toBe(404);
+});
+
+it('proxies only the approved binary upload and playback routes with private headers and byte ranges', async () => {
+  const root = `/api/v1/conversations/${routeId}`;
+  const upload = `${root}/media/${dayId}?kind=voice`;
+  const playback = `${root}/messages/${dayId}/media/${invitationId}`;
+  const headers = { 'cookie': 'tropio_session=chat-active; unrelated=other', 'origin': 'https://trulala.test', 'x-csrf-token': 'chat-csrf' };
+  const written = await fetch(upload, { method: 'PUT', headers: { ...headers, 'content-type': 'audio/webm;codecs=opus' }, body: 'raw-recording' });
+  expect(written.status).toBe(200);
+  expect(await written.json()).toMatchObject({ id: dayId, kind: 'voice', duration_ms: 1000 });
+  expect(forwardedRouteView).toBe(upload);
+  expect(forwardedBody).toBe('raw-recording');
+  expect(forwarded).toMatchObject({ 'cookie': 'tropio_session=chat-active', 'origin': headers.origin, 'x-csrf-token': headers['x-csrf-token'] });
+  expect((await fetch(upload, { method: 'PUT', headers: { ...headers, 'content-type': 'text/html' }, body: 'incorrect' })).status).toBe(400);
+
+  const partial = await fetch(playback, { headers: { ...headers, range: 'bytes=1-2' } });
+  expect(partial.status).toBe(206);
+  expect(partial.headers.get('cache-control')).toBe('private, no-store');
+  expect(partial.headers.get('vary')).toBe('Cookie');
+  expect(partial.headers.get('content-range')).toBe('bytes 1-2/4');
+  expect(partial.headers.get('accept-ranges')).toBe('bytes');
+  expect(partial.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(await partial.text()).toBe('AV');
+  expect(forwarded.range).toBe('bytes=1-2');
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+  const complete = await fetch(playback, { headers });
+  expect(complete.status).toBe(200);
+  expect(await complete.text()).toBe('WAVE');
+  const range = await fetch(playback, { headers: { ...headers, range: 'bytes=100-' } });
+  expect(range.status).toBe(416);
+  expect(range.headers.get('content-range')).toBe('bytes */4');
+  const listened = await fetch(`${root}/messages/${dayId}/listened`, { method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' });
+  expect(listened.status).toBe(200);
+  expect((await fetch(playback + '/extra', { headers })).status).toBe(404);
+});
+
+it('closes the upstream recording stream when the browser cancels playback', async () => {
+  const playback = `/api/v1/conversations/${routeId}/messages/${dayId}/media/${invitationId}`;
+  const controller = new AbortController();
+  const response = await fetch(playback, { headers: { range: 'bytes=8-11' }, signal: controller.signal });
+  expect(response.status).toBe(206);
+  const reader = response.body!.getReader();
+  try {
+    expect(await reader.read()).toEqual({ value: new Uint8Array([65]), done: false });
+  }
+  finally {
+    controller.abort();
+  }
+  await vi.waitFor(() => expect(interruptedPlayback).toBe(true), { timeout: 2000 });
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {

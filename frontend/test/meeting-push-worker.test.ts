@@ -163,6 +163,19 @@ it('shows a chat push with a stable tag and no conversation details after a succ
   expect(showNotification).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ['voice', 'Голосовое сообщение'],
+  ['video', 'Круглое видео'],
+  ['other', 'Новое сообщение в Тру-ла-ла'],
+  ['constructor', 'Новое сообщение в Тру-ла-ла'],
+])('shows safe chat push text for %s based on the verified session response', async (kind, body) => {
+  const { push, optedIn, network, showNotification } = worker();
+  optedIn();
+  network.mockImplementation(async () => Response.json({ conversation_id: conversationId, media_kind: kind }));
+  await push(() => ({ ...chatPayload, text: 'Частный текст', media_kind: 'video' }));
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Тру-ла-ла', expect.objectContaining({ body }));
+});
+
 it('revalidates chat pushes on click and uses only the returned scoped conversation UUID', async () => {
   const { click, optedIn, network, close, openWindow, matchAll } = worker();
   optedIn();

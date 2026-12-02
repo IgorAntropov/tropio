@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module.js';
@@ -154,7 +156,13 @@ export interface FriendInvitationVersion extends JourneysVersion {
 interface DemoConversation {
   tripId: string;
   peerId?: string;
-  messages: { authorId: string; text: string; replyTo?: number; reactions?: { userId: string; emoji: string }[] }[];
+  messages: {
+    authorId: string;
+    text?: string;
+    media?: 'voice' | 'video';
+    replyTo?: number;
+    reactions?: { userId: string; emoji: string }[];
+  }[];
 }
 
 export interface ChatVersion extends JourneysVersion {
@@ -176,7 +184,13 @@ interface DemoContext {
   travelerId: string;
   startedAt: Date;
   assetsDirectory?: string;
+  mediaDirectory?: string;
 }
+
+const demoChatMedia = {
+  voice: { filename: 'meeting-point.m4a', contentType: 'audio/mp4' },
+  video: { filename: 'meeting-point.mp4', contentType: 'video/mp4' },
+} as const;
 
 function commandKey(tripId: string, version: number, action: string) {
   const bytes = createHash('sha256').update(`tropio/demo/${version}/${tripId}/${action}`).digest();
@@ -458,6 +472,7 @@ async function seedJourneyChats(
   organizerId: string,
   travelerId: string,
   key: (action: string) => string,
+  mediaDirectory?: string,
 ) {
   for (const { tripId, peerId, messages } of examples) {
     const chat = await unlessTripChanged(peerId
@@ -468,15 +483,26 @@ async function seedJourneyChats(
     }
     const scope = peerId ? `demo-chat/direct/${peerId}` : 'demo-chat/trip';
     const savedIds = new Map<number, string>();
-    for (const [index, { authorId, text, replyTo, reactions }] of messages.entries()) {
+    for (const [index, { authorId, text, media, replyTo, reactions }] of messages.entries()) {
       const target = replyTo === undefined ? undefined : savedIds.get(replyTo);
       if (replyTo !== undefined && !target) {
         continue;
       }
-      const saved = await unlessTripChanged(
-        conversations.send(authorId, chat.id, key(`${scope}/${index}`), text, target),
-        ['NOT_FOUND', 'CONVERSATION_READ_ONLY'],
-      );
+      const saved = await unlessTripChanged((async () => {
+        const mediaId = media ? key(`${scope}/${index}/media`) : undefined;
+        if (media && mediaId) {
+          if (!mediaDirectory) {
+            throw new Error('Для демонстрационной записи нужен каталог медиафайлов.');
+          }
+          const { filename, contentType } = demoChatMedia[media];
+          await conversations.uploadMedia(authorId, chat.id, mediaId, async () => ({
+            kind: media,
+            contentType,
+            bytes: await readFile(join(mediaDirectory, filename)),
+          }));
+        }
+        return conversations.send(authorId, chat.id, key(`${scope}/${index}`), text ?? '', target, mediaId);
+      })(), ['NOT_FOUND', 'CONVERSATION_READ_ONLY']);
       if (!saved) {
         continue;
       }
@@ -524,7 +550,7 @@ async function seedJourney(
       await seedJourneyRelations(database, application.get(CatalogService), journey, context.travelerId, owner);
     }
     if (chats.length) {
-      await seedJourneyChats(application.get(Conversations), chats, editor.userId, context.travelerId, key);
+      await seedJourneyChats(application.get(Conversations), chats, editor.userId, context.travelerId, key, context.mediaDirectory);
     }
     const date = new Intl.DateTimeFormat('en-CA', {
       timeZone: journey.timezone,

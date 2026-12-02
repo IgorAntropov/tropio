@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   Body,
   Controller,
@@ -10,9 +12,13 @@ import {
   Put,
   Query,
   Req,
+  Res,
   StreamableFile,
 } from '@nestjs/common';
-import type { NodeRequest } from '@nestjs/platform-node';
+import type {
+  NodeRequest,
+  NodeResponse,
+} from '@nestjs/platform-node';
 import { BffProblem } from '../http/bff-problem.js';
 import { requireJson } from '../http/json-request.js';
 import { uuid } from '../identity/identity-input.js';
@@ -24,6 +30,10 @@ import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
 import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
+import {
+  mediaUploadBytes,
+  mediaUploadInput,
+} from './conversation-media-input.js';
 import {
   reactionEmojiInput,
   reactionMessagesInput,
@@ -123,12 +133,92 @@ export class ConversationsController {
   @HttpCode(200)
   send(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Body() body: unknown) {
     return this.withActor(request, (actor) => {
-      const { client_message_id, text, reply_to_message_id } = fields(body, ['client_message_id', 'text', 'reply_to_message_id']);
-      if (typeof text !== 'string') {
+      const { client_message_id, text, reply_to_message_id, media_id } = fields(body, ['client_message_id', 'text', 'reply_to_message_id', 'media_id']);
+      const media = media_id === undefined ? undefined : uuid(media_id);
+      const message = text === undefined && media ? '' : text;
+      if (typeof message !== 'string') {
         throw new BffProblem('INVALID_REQUEST');
       }
-      return this.conversations.send(actor, conversationId, uuid(client_message_id), text,
-        reply_to_message_id === undefined ? undefined : uuid(reply_to_message_id));
+      return this.conversations.send(actor, conversationId, uuid(client_message_id), message,
+        reply_to_message_id === undefined ? undefined : uuid(reply_to_message_id), media);
+    }, true);
+  }
+
+  @Put(':conversationId/media/:mediaId')
+  async uploadMedia(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('mediaId') mediaId: string, @Query() query: unknown,
+  ) {
+    try {
+      const token = mutationSession(request, this.settings.browserOrigin);
+      const actor = await this.identity.authenticate(token);
+      const { kind, contentType, limit } = mediaUploadInput(request, query);
+      const uploaded = await this.conversations.uploadMedia(actor, conversationId, mediaId, async () => ({
+        kind,
+        contentType,
+        bytes: await mediaUploadBytes(request, limit),
+      }));
+      await this.identity.authenticate(token);
+      return uploaded;
+    }
+    catch (error) {
+      if (!request.readableEnded && !request.destroyed) {
+        request.resume();
+      }
+      throw error;
+    }
+  }
+
+  @Get(':conversationId/messages/:messageId/media/:mediaId')
+  async downloadMedia(
+    @Req() request: NodeRequest, @Res() response: NodeResponse, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Param('mediaId') mediaId: string,
+  ) {
+    const token = requireSession(request);
+    const actor = await this.identity.authenticate(token);
+    const controller = new AbortController();
+    response.once('close', () => controller.abort());
+    if (response.destroyed) {
+      return;
+    }
+    const download = await this.conversations.downloadMedia(actor, conversationId, messageId, mediaId, request.headers.range, controller.signal);
+    try {
+      await this.identity.authenticate(token);
+    }
+    catch (error) {
+      if ('stream' in download) {
+        await download.stream?.cancel().catch(() => undefined);
+      }
+      throw error;
+    }
+    response.status(download.status);
+    response.setHeader('accept-ranges', 'bytes');
+    response.setHeader('x-content-type-options', 'nosniff');
+    if (download.contentRange) {
+      response.setHeader('content-range', download.contentRange);
+    }
+    if (download.status === 416) {
+      response.end();
+      return;
+    }
+    response.setHeader('content-type', download.contentType);
+    response.setHeader('content-length', download.contentLength);
+    if (request.method === 'HEAD') {
+      await download.stream.cancel().catch(() => undefined);
+      response.end();
+      return;
+    }
+    await pipeline(Readable.fromWeb(download.stream), response);
+  }
+
+  @Put(':conversationId/messages/:messageId/listened')
+  markListened(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Body() body: unknown,
+  ) {
+    return this.withActor(request, (actor) => {
+      fields(body, []);
+      return this.conversations.markListened(actor, conversationId, messageId);
     }, true);
   }
 

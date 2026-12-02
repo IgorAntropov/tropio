@@ -2,6 +2,7 @@ import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { ChatNotificationFacts } from './chat-notification-facts.js';
 import { ConversationAccess } from './conversation-access.js';
+import { ConversationMedia } from './conversation-media.js';
 import { ConversationSocket } from './conversation-socket.js';
 import { Conversations } from './conversations.js';
 import { ConversationsController } from './conversations.controller.js';
@@ -28,6 +29,7 @@ export class MessagingModule {
         MessagingDatabase,
         ChatNotificationFacts,
         ConversationAccess,
+        ConversationMedia,
         ConversationSocket,
         Conversations,
         TripConversationIntake,

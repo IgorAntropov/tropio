@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { friendInvitationReturnPath } from '../../../src/shared/session/friend-invitation-return';
 
 const identityRoutes = new Set([
@@ -66,14 +69,19 @@ const friendInvitationPaths = [
 const conversationSendPath = /^POST conversations\/[^/]+\/messages$/u;
 const conversationSearchPath = /^POST conversations\/(?:search|[^/]+\/messages\/search)$/u;
 const conversationCoverPath = /^GET conversations\/[^/]+\/cover\/[^/]+$/u;
+const conversationMediaUploadPath = /^PUT conversations\/[^/]+\/media\/[^/]+$/u;
+const conversationMediaReadPath = /^GET conversations\/[^/]+\/messages\/[^/]+\/media\/[^/]+$/u;
 const editorPaths = [
   ...friendInvitationPaths,
   /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,
   conversationCoverPath,
+  conversationMediaUploadPath,
+  conversationMediaReadPath,
   conversationSendPath,
   conversationSearchPath,
   /^PUT conversations\/[^/]+\/read$/u,
   /^PUT conversations\/[^/]+\/messages\/[^/]+\/reaction$/u,
+  /^PUT conversations\/[^/]+\/messages\/[^/]+\/listened$/u,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
   /^GET feed\/media\/[^/]+$/,
   /^GET feed\/travel-media\/[^/]+\/[^/]+$/,
@@ -182,6 +190,42 @@ async function boundedBody(event: Event, maxBodyBytes: number) {
   return size ? new Uint8Array(Buffer.concat(chunks)) : undefined;
 }
 
+function boundedMediaUpload(event: Event, maxBytes: number) {
+  let bytes = 0;
+  let exceeded = false;
+  const request = event.node.req;
+  const input = request.iterator({ destroyOnReturn: false });
+  async function drain() {
+    try {
+      await input.return?.();
+    }
+    finally {
+      request.resume();
+    }
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await input.next();
+      if (done) {
+        controller.close();
+        return;
+      }
+      const chunk = Buffer.from(value);
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) {
+        exceeded = true;
+        controller.error(new Error('Recording exceeds upload limit'));
+        await drain();
+      }
+      else {
+        controller.enqueue(chunk);
+      }
+    },
+    cancel: drain,
+  });
+  return { body, exceeded: () => exceeded };
+}
+
 function safePath(path: string): string | null {
   try {
     const segments = path.split('/').map(segment => decodeURIComponent(segment));
@@ -253,13 +297,22 @@ export default defineEventHandler(async (event) => {
 
   const config = useRuntimeConfig(event);
   const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path);
-  const accept = media ? imageTypes.join(', ') : 'application/json';
+  const readRecording = conversationMediaReadPath.test(methodPath);
+  const uploadRecording = conversationMediaUploadPath.test(methodPath);
+  const recordingTypes = ['audio/mp4', 'video/mp4'];
+  const accept = media ? imageTypes.join(', ') : readRecording ? recordingTypes.join(', ') : 'application/json';
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || ((invitation || notifications || conversations) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {
       headers.set(name, value);
+    }
+  }
+  if (readRecording) {
+    const range = getRequestHeader(event, 'range');
+    if (range) {
+      headers.set('range', range);
     }
   }
 
@@ -282,8 +335,24 @@ export default defineEventHandler(async (event) => {
     headers.set('x-tropio-client-ip', clientIP);
   }
 
-  let body: Uint8Array<ArrayBuffer> | undefined;
-  if (method !== 'GET') {
+  let body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | undefined;
+  let exceeded = () => false;
+  if (uploadRecording) {
+    const kind = new URLSearchParams(rawQuery).get('kind');
+    const mime = headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+    const limits = kind === 'voice' ? { prefix: 'audio', size: 16 } : kind === 'video' ? { prefix: 'video', size: 48 } : null;
+    const length = getRequestHeader(event, 'content-length');
+    if (!limits || (mime !== limits.prefix + '/mp4' && mime !== limits.prefix + '/webm')
+      || (length !== undefined && (!/^\d+$/.test(length) || Number(length) > limits.size * 1024 * 1024))) {
+      event.node.req.resume();
+      return problem(event, requestId, 400, 'INVALID_REQUEST', 'Invalid recording');
+    }
+    if (length !== undefined) {
+      headers.set('content-length', length);
+    }
+    ({ body, exceeded } = boundedMediaUpload(event, limits.size * 1024 * 1024));
+  }
+  else if (method !== 'GET') {
     const input = await boundedBody(event, bodyLimit(methodPath)).catch(() => null);
     if (input === null) {
       return problem(event, requestId, 400, 'INVALID_REQUEST', 'Invalid request');
@@ -292,38 +361,57 @@ export default defineEventHandler(async (event) => {
   }
 
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
+  const mediaAbort = readRecording || uploadRecording ? new AbortController() : undefined;
+  const closeMedia = () => mediaAbort?.abort();
+  if (mediaAbort) {
+    event.node.res.once('close', closeMedia);
+  }
   try {
     const url = new URL(`/api/v1/${upstreamPath}`, config.bffBaseUrl);
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const response = await fetch(url, {
+    const deadline = AbortSignal.timeout(mediaAbort ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000);
+    const request: RequestInit & { duplex?: 'half' } = {
       method,
       headers,
       body,
+      duplex: uploadRecording ? 'half' : undefined,
       redirect: oauthRedirect ? 'manual' : 'error',
-      signal: AbortSignal.timeout(identity && !oauthRedirect ? 5000 : 20_000),
-    });
+      signal: mediaAbort ? AbortSignal.any([deadline, mediaAbort.signal]) : deadline,
+    };
+    const response = await fetch(url, request);
     const type = response.headers.get('content-type');
     const mime = type?.split(';', 1)[0]?.trim().toLowerCase();
     const location = response.headers.get('location');
     const oauthRedirectResponse = response.status === 303 && oauthRedirect && location
       && safeOAuthLocation(location, oauthRedirect[1]!, oauthRedirect[2]!);
-    if (!response.ok && !oauthRedirectResponse && mime !== 'application/problem+json') {
+    const rejectedRange = readRecording && response.status === 416;
+    if (!response.ok && !oauthRedirectResponse && !rejectedRange && mime !== 'application/problem+json') {
       await response.body?.cancel();
       return unavailable();
     }
 
     const image = media && response.ok;
-    if (image && (!mime || !imageTypes.includes(mime) || !response.body)) {
+    const recording = readRecording && (response.status === 200 || response.status === 206);
+    if ((image && (!mime || !imageTypes.includes(mime) || !response.body))
+      || (recording && (!mime || !recordingTypes.includes(mime) || !response.body || response.headers.has('content-encoding')))) {
       await response.body?.cancel();
       return unavailable();
     }
-    const payload = image || oauthRedirectResponse || response.status === 204 || (identity && response.status === 202) ? null : await response.text();
+    const payload = image || recording || oauthRedirectResponse || response.status === 204 || (identity && response.status === 202) ? null : await response.text();
     setResponseStatus(event, response.status);
     setResponseHeader(event, 'x-request-id', response.headers.get('x-request-id') ?? requestId);
     if (type) {
       setResponseHeader(event, 'content-type', type);
+    }
+    if (recording || rejectedRange) {
+      for (const name of ['accept-ranges', 'content-range', ...(recording ? ['content-length'] : [])]) {
+        const value = response.headers.get(name);
+        if (value) {
+          setResponseHeader(event, name, value);
+        }
+      }
     }
     if (oauthRedirectResponse || (response.status === 202 && location && /^\/api\/v1\/trips\/[\da-f-]{36}\/publication-operations\/[\da-f-]{36}$/i.test(location))) {
       setResponseHeader(event, 'location', location);
@@ -341,8 +429,12 @@ export default defineEventHandler(async (event) => {
         }
       }
     }
-    if (image && response.body) {
+    if ((image || recording) && response.body) {
       setResponseHeader(event, 'x-content-type-options', 'nosniff');
+      if (recording) {
+        await pipeline(Readable.fromWeb(response.body as NodeReadableStream), event.node.res);
+        return;
+      }
       return sendStream(event, response.body);
     }
     if (payload === null) {
@@ -351,6 +443,14 @@ export default defineEventHandler(async (event) => {
     return send(event, payload);
   }
   catch {
-    return unavailable();
+    if (mediaAbort && (event.node.res.headersSent || event.node.res.destroyed)) {
+      return;
+    }
+    return exceeded() ? problem(event, requestId, 400, 'INVALID_REQUEST', 'Invalid recording') : unavailable();
+  }
+  finally {
+    if (mediaAbort) {
+      event.node.res.off('close', closeMedia);
+    }
   }
 });

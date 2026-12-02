@@ -7,11 +7,14 @@ import {
   watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
+import { chatMediaLabel } from '../model/chat-playback';
+import type { ChatRecordingKind } from '../model/chat-recording';
 import type { ConversationQuote as Quote } from '../model/conversation-interactions';
 import ConversationQuote from './ConversationQuote.vue';
 
 const props = defineProps<{
   text: string;
+  mediaKind?: ChatRecordingKind;
   time: string;
   createdAt: string;
   state: 'pending' | 'failed';
@@ -161,7 +164,7 @@ onBeforeUnmount(() => {
         :quote="quote"
         @jump="emit('jump', $event)"
       />
-      <p>{{ text }}</p>
+      <p>{{ mediaKind ? t(chatMediaLabel(mediaKind)) : text }}</p>
       <div class="chat-message-meta">
         <time :datetime="createdAt">{{ time }}</time>
         <button

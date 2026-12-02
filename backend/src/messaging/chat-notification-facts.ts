@@ -5,6 +5,7 @@ import {
 import { BffProblem } from '../http/bff-problem.js';
 import type { TripChatRecipientCheck } from '../travel/trip-chat-access.js';
 import { TripChatAccess } from '../travel/trip-chat-access.js';
+import type { ConversationMediaKind } from './conversation-media-input.js';
 import { MessagingDatabase } from './messaging-database.js';
 
 export type ChatNotificationFact = {
@@ -16,13 +17,15 @@ export type ChatNotificationFact = {
   occurred_at: string;
 };
 
-type UnreadRecipient = Omit<TripChatRecipientCheck, 'trip_id'> & { trip_id: string | null };
+type MediaFact = { id: string; media_kind: ConversationMediaKind | null };
+type UnreadRecipient = Omit<TripChatRecipientCheck, 'trip_id'> & MediaFact & { trip_id: string | null };
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const factTimestampSql = `to_char(f.occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const unreadFactsSql = `
   JOIN messaging.messages m ON (m.conversation_id, m.id) = (f.conversation_id, f.message_id)
   JOIN messaging.conversations c ON c.id = f.conversation_id
+  LEFT JOIN messaging.conversation_media cm ON cm.id = m.media_id
   LEFT JOIN messaging.read_positions r ON (r.conversation_id, r.user_id) = (f.conversation_id, f.recipient_user_id)
   WHERE m.sender_id <> f.recipient_user_id AND m.position > coalesce(r.message_position, 0)
     AND (c.kind = 'trip' OR (f.participant_id IS NULL AND f.recipient_user_id IN (c.direct_user_low_id, c.direct_user_high_id)))`;
@@ -57,12 +60,21 @@ export class ChatNotificationFacts {
   }
 
   async eligible(facts: readonly ChatNotificationFact[]): Promise<Set<string>> {
+    return new Set((await this.eligibleWithMedia(facts)).map(fact => fact.id));
+  }
+
+  async destination(fact: ChatNotificationFact) {
+    const [available] = await this.eligibleWithMedia([fact]);
+    return available && { media_kind: available.media_kind };
+  }
+
+  private async eligibleWithMedia(facts: readonly ChatNotificationFact[]): Promise<MediaFact[]> {
     const requested = facts.filter(fact => uuidPattern.test(fact.id));
     if (!requested.length) {
-      return new Set();
+      return [];
     }
     const { rows: unread } = await this.database.transaction(client => client.query<UnreadRecipient>(
-      `SELECT f.id, c.trip_id, f.recipient_user_id, f.participant_id FROM jsonb_to_recordset($1::jsonb)
+      `SELECT f.id, c.trip_id, f.recipient_user_id, f.participant_id, cm.kind AS media_kind FROM jsonb_to_recordset($1::jsonb)
          AS requested(id uuid, conversation_id text, message_id text, recipient_user_id text, participant_id text, occurred_at text)
        JOIN messaging.chat_notification_facts f ON f.id = requested.id
          AND (f.conversation_id::text, f.message_id::text, f.recipient_user_id::text) =
@@ -72,22 +84,30 @@ export class ChatNotificationFacts {
        ${unreadFactsSql}`,
       [JSON.stringify(requested)],
     ));
-    const groups = unread.flatMap(({ trip_id, ...fact }) => trip_id === null ? [] : [{ ...fact, trip_id }]);
+    const groups = unread.flatMap(({ trip_id, id, recipient_user_id, participant_id }) =>
+      trip_id === null
+        ? []
+        : [{
+            id,
+            trip_id,
+            recipient_user_id,
+            participant_id,
+          }]);
     if (!groups.length) {
-      return new Set(unread.map(fact => fact.id));
+      return unread;
     }
     const acceptedGroups = await this.travel.notificationRecipients(groups).catch(() => {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     });
     const accepted = unread.filter(fact => fact.trip_id === null || acceptedGroups.has(fact.id)).map(fact => fact.id);
     if (!accepted.length) {
-      return new Set();
+      return [];
     }
-    const { rows } = await this.database.transaction(client => client.query<{ id: string }>(
-      `SELECT f.id FROM messaging.chat_notification_facts f ${unreadFactsSql}
+    const { rows } = await this.database.transaction(client => client.query<MediaFact>(
+      `SELECT f.id, cm.kind AS media_kind FROM messaging.chat_notification_facts f ${unreadFactsSql}
        AND f.id = ANY ($1::uuid[])`,
       [accepted],
     ));
-    return new Set(rows.map(fact => fact.id));
+    return rows;
   }
 }

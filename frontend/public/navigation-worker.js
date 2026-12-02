@@ -97,11 +97,11 @@ async function readPushStatus(path) {
 async function pushDestination(kind, notificationId, subscriptionId) {
   if (kind === 'trip_meeting_reminder') {
     const status = await readPushStatus('subscriptions/' + subscriptionId);
-    return status?.enabled === true ? notificationCenter : undefined;
+    return status?.enabled === true ? { url: notificationCenter } : undefined;
   }
   const status = await readPushStatus('chat-messages/' + notificationId + '/' + subscriptionId);
   if (isPushId(status?.conversation_id)) {
-    return new URL('chats/' + status.conversation_id, scope).href;
+    return { url: new URL('chats/' + status.conversation_id, scope).href, mediaKind: status.media_kind };
   }
 }
 
@@ -122,6 +122,14 @@ async function withActivePush(kind, notificationId, subscriptionId, action) {
   await (locks ? locks.request(pushCacheName, proceed) : proceed());
 }
 
+function chatPushText(mediaKind) {
+  switch (mediaKind) {
+    case 'voice': return 'Голосовое сообщение';
+    case 'video': return 'Круглое видео';
+    default: return 'Новое сообщение в Тру-ла-ла';
+  }
+}
+
 async function showPushNotification(data) {
   let payload;
   try {
@@ -136,16 +144,17 @@ async function showPushNotification(data) {
   }
   const chat = kind === 'chat_message';
   const { id, subscription_id: subscriptionId } = payload;
-  await withActivePush(kind, id, subscriptionId, async () => {
+  await withActivePush(kind, id, subscriptionId, async ({ mediaKind }) => {
     const tag = (chat ? chatPushPrefix : meetingPushPrefix) + id;
     const displayed = chat ? await self.registration.getNotifications({ tag }).catch(() => []) : [];
     if (displayed.length || !(await hasPushConsent(subscriptionId))) {
       return;
     }
+    const body = chat
+      ? chatPushText(mediaKind)
+      : 'Напоминание о сборе. Открой уведомления, чтобы посмотреть подробности.';
     await self.registration.showNotification('Тру-ла-ла', {
-      body: chat
-        ? 'Новое сообщение в Тру-ла-ла'
-        : 'Напоминание о сборе. Открой уведомления, чтобы посмотреть подробности.',
+      body,
       icon: new URL('trulala-192.png', scope).href,
       tag,
       data: { subscription_id: subscriptionId },
@@ -166,17 +175,17 @@ async function openPushNotification(notification) {
   notification.close();
   const kind = chat ? 'chat_message' : 'trip_meeting_reminder';
   const subscriptionId = notification.data?.subscription_id;
-  await withActivePush(kind, notification.tag.slice(prefix.length), subscriptionId, async (destination) => {
+  await withActivePush(kind, notification.tag.slice(prefix.length), subscriptionId, async ({ url }) => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (!(await hasPushConsent(subscriptionId))) {
       return;
     }
-    const existing = windows.find(client => client.url === destination);
+    const existing = windows.find(client => client.url === url);
     if (existing) {
       await existing.focus();
     }
     else {
-      await self.clients.openWindow(destination);
+      await self.clients.openWindow(url);
     }
   });
 }

@@ -46,6 +46,7 @@ import populatedProfileVersion from '../../fixtures/demo/0029-personal-profile.j
 import chatScenariosVersion from '../../fixtures/demo/0030-chat-scenarios.json' with { type: 'json' };
 import chatSearchScenariosVersion from '../../fixtures/demo/0031-chat-search-scenarios.json' with { type: 'json' };
 import chatInteractionsVersion from '../../fixtures/demo/0032-chat-interactions-scenarios.json' with { type: 'json' };
+import chatRecordingVersion from '../../fixtures/demo/0033-chat-recording-scenarios.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -1894,6 +1895,53 @@ it('adds quotes and reactions without resetting newer choices or adding duplicat
   expect(await reactions()).toEqual(manual);
 }, 120_000);
 
+it('adds playable recordings over an existing demo and preserves playback state on replay', async () => {
+  const [trip] = chatRecordingVersion.journeys;
+  const filename = '0033-chat-recording-scenarios.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const { items: chats } = await read<{ items: { id: string; trip_id: string | null }[] }>('/conversations', auth);
+  const chat = chats.find(item => item.trip_id === trip!.id)!;
+  const path = '/conversations/' + chat.id + '/messages';
+  type Recording = { id: string; media?: { id: string; kind: string; listened?: boolean }; reply_to?: { text: string } };
+  const history = () => read<{ items: Recording[] }>(path, auth);
+  const first = await history();
+  const [reply, video, voice] = first.items;
+  expect(first.items).toHaveLength(4);
+  expect(reply?.reply_to?.text).toBe('Голосовое сообщение');
+  for (const [message, kind, mime] of [[video, 'video', 'video/mp4'], [voice, 'voice', 'audio/mp4']] as const) {
+    expect(message?.media?.kind).toBe(kind);
+    const response = await fetch(base + path + '/' + message!.id + '/media/' + message!.media!.id, {
+      headers: { ...auth, range: 'bytes=0-31' },
+    });
+    expect(response.status).toBe(206);
+    expect(response.headers.get('content-type')).toBe(mime);
+    expect(await response.arrayBuffer()).toHaveProperty('byteLength', 32);
+  }
+  const listened = await fetch(base + path + '/' + voice!.id + '/listened', {
+    method: 'PUT',
+    headers: { ...auth, origin, 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(listened.status).toBe(200);
+  const before = await history();
+  expect(before.items[2]?.media?.listened).toBe(true);
+
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [chatRecordingVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await history()).toEqual(before);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -1903,7 +1951,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = chatInteractionsVersion.version + 1;
+  const version = chatRecordingVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -1916,21 +1964,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     await travel.query('SET ROLE tropio_travel_runtime');
     const history = () => travel.query('SELECT version, applied_at FROM travel.local_demo_versions ORDER BY version');
     expect((await history()).rows).toEqual([
-      { version: 1, applied_at: expect.any(Date) }, { version: 2, applied_at: expect.any(Date) },
-      { version: 3, applied_at: expect.any(Date) }, { version: 4, applied_at: expect.any(Date) },
-      { version: 5, applied_at: expect.any(Date) }, { version: 6, applied_at: expect.any(Date) }, { version: 7, applied_at: expect.any(Date) },
-      { version: 8, applied_at: expect.any(Date) }, { version: 9, applied_at: expect.any(Date) }, { version: 10, applied_at: expect.any(Date) },
-      { version: 11, applied_at: expect.any(Date) }, { version: 12, applied_at: expect.any(Date) },
-      { version: 13, applied_at: expect.any(Date) }, { version: 14, applied_at: expect.any(Date) },
-      { version: 15, applied_at: expect.any(Date) }, { version: 16, applied_at: expect.any(Date) },
-      { version: 17, applied_at: expect.any(Date) }, { version: 18, applied_at: expect.any(Date) },
-      { version: 19, applied_at: expect.any(Date) }, { version: 20, applied_at: expect.any(Date) },
-      { version: 21, applied_at: expect.any(Date) }, { version: 22, applied_at: expect.any(Date) },
-      { version: 23, applied_at: expect.any(Date) }, { version: 24, applied_at: expect.any(Date) },
-      { version: 25, applied_at: expect.any(Date) }, { version: 26, applied_at: expect.any(Date) },
-      { version: 27, applied_at: expect.any(Date) }, { version: 28, applied_at: expect.any(Date) },
-      { version: 29, applied_at: expect.any(Date) }, { version: 30, applied_at: expect.any(Date) },
-      { version: 31, applied_at: expect.any(Date) }, { version: 32, applied_at: expect.any(Date) },
+      ...Array.from({ length: version - 1 }, (_, index) => ({ version: index + 1, applied_at: expect.any(Date) })),
       { version, applied_at: null },
     ]);
     expect((await travel.query('SELECT id FROM travel.trips WHERE owner_user_id = $1', [organizer.id])).rows)
@@ -1981,7 +2015,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = chatInteractionsVersion.version + 2;
+  const version = chatRecordingVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

@@ -21,6 +21,7 @@ import {
   canRetryRead,
   readFailureStatus,
 } from '../../../shared/api/read-failure';
+import type { CapturedChatRecording } from './chat-recording';
 import type { ConversationQuote } from './conversation-interactions';
 
 type Inputs = {
@@ -32,6 +33,7 @@ type Inputs = {
 };
 type Draft = { text: string; reply?: ConversationQuote };
 export type Outgoing = Draft & {
+  media?: CapturedChatRecording & { id: string };
   clientId: string;
   createdAt: string;
   state: 'pending' | 'failed';
@@ -75,7 +77,18 @@ function isMessage(value: unknown): value is ConversationMessage {
     && 'created_at' in value && typeof value.created_at === 'string' && Number.isFinite(Date.parse(value.created_at))
     && 'position' in value && typeof value.position === 'string' && /^[1-9]\d{0,18}$/.test(value.position)
     && (!('client_message_id' in value) || typeof value.client_message_id === 'string')
-    && (!('reply_to' in value) || isQuote(value.reply_to));
+    && (!('reply_to' in value) || isQuote(value.reply_to))
+    && (!('media' in value) || isMedia(value.media));
+}
+
+function isMedia(value: unknown) {
+  return typeof value === 'object' && value !== null
+    && 'id' in value && typeof value.id === 'string'
+    && 'kind' in value && (value.kind === 'voice' || value.kind === 'video')
+    && 'duration_ms' in value && typeof value.duration_ms === 'number' && Number.isFinite(value.duration_ms)
+    && value.duration_ms > 0
+    && (!('waveform' in value) || (Array.isArray(value.waveform) && value.waveform.every(Number.isFinite)))
+    && (!('listened' in value) || typeof value.listened === 'boolean');
 }
 
 function isQuote(value: unknown): value is ConversationQuote {
@@ -113,6 +126,8 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   const selectedId = computed(() => conversationId.value?.toLowerCase() ?? null);
   const drafts = shallowRef(new Map<string, Draft>());
   const attempts = shallowRef(new Map<string, Outgoing[]>());
+  const mediaListened = shallowRef(new Set<string>());
+  const pendingListened = new Map<string, Scope>();
   const reactionEvent = shallowRef<{ conversationId: string; messageId?: string }>();
   const activeDraft = computed(() => available.value && historyState.value !== 'revoked' && selectedId.value
     ? drafts.value.get(selectedId.value)
@@ -224,7 +239,13 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   }
 
   function stopHistory() {
-    active?.abort.abort();
+    if (active) {
+      const current = attempts.value.get(active.id) ?? [];
+      if (current.some(item => item.media && item.state === 'pending')) {
+        setAttempts(active.id, current.map(item => item.media && item.state === 'pending' ? { ...item, state: 'failed' } : item));
+      }
+      active.abort.abort();
+    }
     historyRequest?.abort();
     historyRequest = undefined;
     clearTimeout(readTimer);
@@ -237,6 +258,8 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   }
 
   function clearHistory() {
+    mediaListened.value = new Set();
+    pendingListened.clear();
     conversation.value = null;
     history.value = [];
     restBoundary = undefined;
@@ -572,6 +595,9 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       return;
     }
     permissions.set(id, canWrite);
+    if (canWrite === false) {
+      setAttempts(id, (attempts.value.get(id) ?? []).filter(item => !item.media));
+    }
     updateSummary(id, row => ({ ...row, can_send: canWrite }));
   }
 
@@ -707,12 +733,21 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     }
     const items = attempts.value.get(scope.id) ?? [];
     setAttempts(scope.id, [...items.filter(other => other.clientId !== item.clientId), { ...item, state: 'pending' }]);
-    const signal = signalFor(scope.abort);
     try {
+      if (item.media) {
+        const uploadSignal = AbortSignal.any([scope.abort.signal, AbortSignal.timeout(120_000)]);
+        await conversationsApi.uploadMedia(scope.id, item.media.id, item.media.kind, item.media.blob, token, uploadSignal);
+        uploadSignal.throwIfAborted();
+        if (scope !== active || permissions.get(scope.id) === false) {
+          return;
+        }
+      }
+      const signal = signalFor(scope.abort);
       const result = await conversationsApi.send(scope.id, {
         client_message_id: item.clientId,
         text: item.text,
         ...(item.reply && { reply_to_message_id: item.reply.message_id }),
+        ...(item.media && { media_id: item.media.id }),
       }, token, signal);
       signal.throwIfAborted();
       setAttempts(scope.id, (attempts.value.get(scope.id) ?? []).filter(other => other.clientId !== item.clientId));
@@ -724,7 +759,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       if (scope.abort.signal.aborted) {
         return;
       }
-      const denied = item.reply
+      const denied = item.reply || item.media
         ? await reportMessageFailure(scope.id, error, signalFor(scope.abort))
         : reportRestrictedRead(scope.id, error);
       if (denied || scope !== active || scope.abort.signal.aborted) {
@@ -753,6 +788,47 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       createdAt: new Date().toISOString(),
       state: 'pending',
     });
+  }
+
+  async function sendRecording(recording: CapturedChatRecording) {
+    if (!canSend.value || !recording.blob.size) {
+      return;
+    }
+    const reply = replyDraft.value;
+    updateDraft({ reply: undefined });
+    await send({
+      media: { ...recording, id: crypto.randomUUID() },
+      clientId: crypto.randomUUID(),
+      text: '',
+      reply,
+      createdAt: new Date().toISOString(),
+      state: 'pending',
+    });
+  }
+
+  async function markMediaListened(messageId: string) {
+    const scope = active;
+    const token = csrf.value;
+    if (!scope || !token || mediaListened.value.has(messageId) || pendingListened.has(messageId)) {
+      return;
+    }
+    pendingListened.set(messageId, scope);
+    const signal = signalFor(scope.abort);
+    try {
+      await conversationsApi.markMediaListened(scope.id, messageId, token, signal);
+      signal.throwIfAborted();
+      mediaListened.value = new Set([...mediaListened.value, messageId]);
+    }
+    catch (error) {
+      if (scope === active && !scope.abort.signal.aborted) {
+        await reportMessageFailure(scope.id, error, signalFor(scope.abort));
+      }
+    }
+    finally {
+      if (pendingListened.get(messageId) === scope) {
+        pendingListened.delete(messageId);
+      }
+    }
   }
 
   async function retryMessage(clientId: string) {
@@ -1014,6 +1090,9 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     reloadHistory,
     loadMoreHistory: () => loadHistory('more'),
     sendDraft,
+    sendRecording,
+    markMediaListened,
+    mediaListened,
     retryMessage,
     markVisible,
     markContextVisible,

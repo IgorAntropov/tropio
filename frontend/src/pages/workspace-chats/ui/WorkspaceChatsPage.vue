@@ -24,6 +24,11 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import {
+  chatMediaLabel,
+  provideChatPlayback,
+} from '../model/chat-playback';
+import type { CapturedChatRecording } from '../model/chat-recording';
 import { quoteMessage } from '../model/conversation-interactions';
 import { useConversationPanels } from '../model/use-conversation-panels';
 import { useConversationReactions } from '../model/use-conversation-reactions';
@@ -38,6 +43,7 @@ import './workspace-chats.css';
 
 const props = defineProps<{ conversationId: string | null }>();
 const { locale, t } = useI18n();
+const playback = provideChatPlayback();
 const viewerId = computed(() => browserSession?.profile.value?.id);
 const csrf = computed(() => browserSession?.profile.value?.csrf_token);
 const listQuery = ref('');
@@ -73,6 +79,9 @@ const {
   reloadHistory,
   loadMoreHistory,
   sendDraft,
+  sendRecording,
+  markMediaListened,
+  mediaListened,
   retryMessage,
   markVisible,
   markContextVisible,
@@ -124,6 +133,7 @@ const ordinaryHistory = ref<InstanceType<typeof ConversationHistory>>();
 const composer = ref<InstanceType<typeof ConversationComposer>>();
 const wide = ref(false);
 const showConversation = computed(() => wide.value || !panel.value);
+watch([selectedId, contextRevision, showConversation, panelAllowed], playback.stop, { flush: 'sync' });
 let layout: MediaQueryList | undefined;
 let searchOffset = 0;
 let lastListOffset = 0;
@@ -168,7 +178,8 @@ function snippet(item: ConversationSummary) {
     return t('chats.emptyHistory');
   }
   const self = item.last_message.sender_id === viewerId.value;
-  return (self ? t('chats.yourMessagePrefix') : '') + item.last_message.text;
+  const preview = item.last_message.media ? t(chatMediaLabel(item.last_message.media.kind)) : item.last_message.text;
+  return (self ? t('chats.yourMessagePrefix') : '') + preview;
 }
 
 function presence(item: ConversationSummary) {
@@ -247,7 +258,7 @@ function authorName(id: string) {
 
 function replyTo(message: ConversationMessage) {
   if (canSend.value) {
-    replyDraft.value = quoteMessage(message);
+    replyDraft.value = quoteMessage({ ...message, text: message.media && !message.text ? t(chatMediaLabel(message.media.kind)) : message.text });
     composer.value?.focus();
   }
 }
@@ -265,6 +276,15 @@ function send() {
       void returnToLatest(false);
     }
     void sendDraft();
+  }
+}
+
+function sendCapture(recording: CapturedChatRecording) {
+  if (canSend.value && showConversation.value) {
+    if (context.value) {
+      void returnToLatest(false);
+    }
+    void sendRecording(recording);
   }
 }
 
@@ -524,7 +544,9 @@ watch(historyState, async (state, previous) => {
             :author-name="authorName"
             :authors="authors"
             :can-send="canSend"
+            :conversation-id="conversationId!"
             :load-older="loadMoreHistory"
+            :media-listened="mediaListened"
             :messages="history"
             :next-cursor="nextHistoryCursor"
             :observe-visible="showConversation && !context"
@@ -536,6 +558,7 @@ watch(historyState, async (state, previous) => {
             :read-position="readPosition"
             :viewer-id="viewerId"
             @jump="panels.openResult($event, 'reply')"
+            @listened="markMediaListened"
             @people="reactions.openPeople"
             @react="reactions.toggle"
             @reply="replyTo"
@@ -560,8 +583,10 @@ watch(historyState, async (state, previous) => {
               :author-name="authorName"
               :authors="context.authors"
               :can-send="canSend"
+              :conversation-id="conversationId!"
               :load-newer="() => panels.pageContext('newer')"
               :load-older="() => panels.pageContext('older')"
+              :media-listened="mediaListened"
               :messages="contextMessages"
               :newer-cursor="context.newer_cursor"
               :newer-error="newerState === 'error'"
@@ -576,6 +601,7 @@ watch(historyState, async (state, previous) => {
               :read-position="readPosition"
               :viewer-id="viewerId"
               @jump="panels.openResult($event, 'reply')"
+              @listened="markMediaListened"
               @people="reactions.openPeople"
               @react="reactions.toggle"
               @reply="replyTo"
@@ -603,6 +629,7 @@ watch(historyState, async (state, previous) => {
               :key="conversationId"
               ref="composer"
               v-model="draft"
+              :active="showConversation"
               :can-send="canSend"
               :quote="replyDraft"
               :quote-author="replyDraft ? authorName(replyDraft.sender_id) : ''"
@@ -610,6 +637,7 @@ watch(historyState, async (state, previous) => {
               @cancel-reply="replyDraft = undefined"
               @jump="panels.openResult($event, 'reply')"
               @send="send"
+              @send-recording="sendCapture"
             />
           </template>
         </template>

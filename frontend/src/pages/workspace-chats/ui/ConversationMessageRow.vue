@@ -10,9 +10,9 @@ import {
 import {
   PhArrowBendUpLeft,
   PhDotsThree,
-  PhSmiley,
   PhUsers,
 } from '@phosphor-icons/vue';
+import { conversationsApi } from '@fsd/shared/api';
 import type {
   ConversationMessage,
   ConversationReactions,
@@ -24,10 +24,13 @@ import {
   UiButton,
 } from '@fsd/shared/ui/kit';
 import { useChatPopover } from '../model/use-chat-popover';
+import ConversationMediaPlayer from './ConversationMediaPlayer.vue';
 import ConversationQuote from './ConversationQuote.vue';
 
 const props = defineProps<{
   message: ConversationMessage;
+  conversationId: string;
+  listened?: boolean;
   time: string;
   mine: boolean;
   canSend: boolean;
@@ -44,6 +47,7 @@ const emit = defineEmits<{
   jump: [id: string];
   react: [id: string, emoji: string];
   people: [id: string];
+  listened: [id: string];
 }>();
 const { t } = useI18n();
 const menuId = useId();
@@ -173,7 +177,16 @@ onBeforeUnmount(cancelHold);
         :quote="message.reply_to"
         @jump="emit('jump', $event)"
       />
-      <p>{{ message.text }}</p>
+      <p v-if="message.text">{{ message.text }}</p>
+      <ConversationMediaPlayer
+        v-if="message.media"
+        :duration-ms="message.media.duration_ms"
+        :kind="message.media.kind"
+        :listened="mine || message.media.kind !== 'voice' ? undefined : listened || message.media.listened === true"
+        :src="conversationsApi.mediaUrl(conversationId, message.id, message.media.id)"
+        :waveform="message.media.waveform"
+        @listened="emit('listened', message.id)"
+      />
       <div class="chat-message-meta">
         <time :datetime="message.created_at">{{ time }}</time>
         <span v-if="mine" class="chat-message-status" :title="t('chats.sent')">
@@ -256,7 +269,7 @@ onBeforeUnmount(cancelHold);
           :title="t('chats.moreReactions')"
           variant="ghost"
           @click="togglePicker"
-        ><PhSmiley aria-hidden="true" /></UiButton>
+        ><UiIcon class="chat-emoji-icon" name="emoji" /></UiButton>
       </div>
       <EmojiPicker v-if="moreEmoji" @select="react" />
       <UiButton class="chat-reply-action" variant="ghost" @click="reply">

@@ -50,8 +50,13 @@ jobs:
           npm --prefix docs ci
           npm --prefix docs run build:deploy
 
-      - name: Start PostgreSQL and ClickHouse
-        run: docker compose -f compose.yaml -f infra/deploy/compose.production.yml up -d --wait --wait-timeout 180 postgres clickhouse
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Start PostgreSQL, ClickHouse and SeaweedFS
+        run: docker compose -f compose.yaml -f infra/deploy/compose.production.yml up -d --wait --wait-timeout 180 postgres clickhouse seaweedfs
 
       - name: Check workspace
         run: pnpm check

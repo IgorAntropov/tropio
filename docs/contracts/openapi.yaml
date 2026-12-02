@@ -3699,7 +3699,7 @@ paths:
       operationId: sendConversationMessage
       tags: [Messaging]
       summary: Отправить сообщение
-      description: Ответ ссылается на ранее сохранённое сообщение той же беседы. Повтор с тем же client_message_id, текстом и ссылкой возвращает сохранённое сообщение при действующем доступе на чтение.
+      description: Ответ ссылается на ранее сохранённое сообщение той же беседы. Запись должна быть предварительно загружена в ту же беседу отправителем. Повтор с тем же client_message_id, текстом, цитатой и записью возвращает сохранённое сообщение при действующем доступе на чтение.
       security:
         - session: []
           csrf: []
@@ -3724,6 +3724,146 @@ paths:
         '403': {$ref: '#/components/responses/ConversationSendForbidden'}
         '404': {$ref: '#/components/responses/ConversationNotFound'}
         '409': {$ref: '#/components/responses/ConversationMessageConflict'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/media/{mediaId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: mediaId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    put:
+      operationId: uploadConversationMedia
+      tags: [Messaging]
+      summary: Загрузить голосовую или круглую видеозапись
+      description: Нужны актуальные права записи. UUID принадлежит отправителю и беседе. Повтор той же записи использует тот же UUID. Голос длится до 180 секунд и занимает до 16 МиБ на входе. Видео длится до 60 секунд и занимает до 48 МиБ.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - name: kind
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/ConversationMediaKind'}
+      requestBody:
+        required: true
+        content:
+          audio/mp4:
+            schema: {type: string, format: binary}
+          audio/webm:
+            schema: {type: string, format: binary}
+          video/mp4:
+            schema: {type: string, format: binary}
+          video/webm:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Запись проверена и готова к отправке.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationMedia'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationSendForbidden'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '409': {$ref: '#/components/responses/ConversationMessageConflict'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/{messageId}/media/{mediaId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: messageId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+      - name: mediaId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: readConversationMedia
+      tags: [Messaging]
+      summary: Воспроизвести запись опубликованного сообщения
+      description: При каждом чтении проверяются текущая сессия, доступ к истории и привязка записи к сообщению этой беседы.
+      security:
+        - session: []
+      parameters:
+        - name: Range
+          in: header
+          description: Один диапазон байтов.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Запись целиком.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+            Accept-Ranges: {schema: {type: string, const: bytes}}
+          content:
+            audio/mp4:
+              schema: {type: string, format: binary}
+            video/mp4:
+              schema: {type: string, format: binary}
+        '206':
+          description: Часть записи.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+            Accept-Ranges: {schema: {type: string, const: bytes}}
+            Content-Range: {schema: {type: string}}
+          content:
+            audio/mp4:
+              schema: {type: string, format: binary}
+            video/mp4:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '416':
+          description: Диапазон не поддерживается или выходит за пределы записи.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+            Content-Range: {schema: {type: string}}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/{messageId}/listened:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: messageId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    put:
+      operationId: markConversationMediaListened
+      tags: [Messaging]
+      summary: Отметить голосовое сообщение прослушанным
+      description: Отметка относится к текущему слушателю. Повтор сохраняет её. Достаточно действующего права читать беседу.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Отметка сохранена.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationMediaListened'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationCsrfRejected'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/{conversationId}/reactions:
     parameters:
@@ -4228,7 +4368,7 @@ components:
                   status: {const: 404}
                   code: {const: NOT_FOUND}
     ConversationMessageConflict:
-      description: Ключ отправки уже связан с другим текстом или исходным сообщением.
+      description: Идентификатор уже связан с другим содержимым.
       headers:
         Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
         Vary: {$ref: '#/components/headers/ConversationVary'}
@@ -4985,13 +5125,24 @@ components:
     SendConversationMessageRequest:
       type: object
       additionalProperties: false
-      required: [client_message_id, text]
+      required: [client_message_id]
+      allOf:
+        - anyOf:
+            - type: object
+              required: [text]
+              properties:
+                text: {type: string}
+            - type: object
+              required: [media_id]
+              properties:
+                media_id: {$ref: '#/components/schemas/Uuid'}
       properties:
         client_message_id: {$ref: '#/components/schemas/Uuid'}
         reply_to_message_id: {$ref: '#/components/schemas/Uuid'}
+        media_id: {$ref: '#/components/schemas/Uuid'}
         text:
           type: string
-          description: После обрезки краевых пробелов текст содержит от 1 до 2 000 символов Unicode. Тело запроса ограничено 32 КиБ.
+          description: После обрезки краевых пробелов текст содержит до 2 000 символов Unicode. Пустая строка или отсутствие поля допустимы с media_id. Тело запроса ограничено 32 КиБ.
     MarkConversationReadRequest:
       type: object
       additionalProperties: false
@@ -5048,6 +5199,30 @@ components:
           format: uuid
           description: Идентификатор команды отправки, возвращаемый только автору. В списке бесед поле может отсутствовать.
         reply_to: {$ref: '#/components/schemas/ConversationReply'}
+        media: {$ref: '#/components/schemas/ConversationMedia'}
+    ConversationMediaKind:
+      type: string
+      enum: [voice, video]
+    ConversationMedia:
+      type: object
+      additionalProperties: false
+      required: [id, kind, duration_ms]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {$ref: '#/components/schemas/ConversationMediaKind'}
+        duration_ms: {type: integer, minimum: 1, maximum: 180000}
+        waveform:
+          type: array
+          minItems: 32
+          maxItems: 32
+          items: {type: integer, minimum: 0, maximum: 100}
+        listened: {type: boolean, description: Отметка для текущего участника. Доступна у голосовой записи.}
+    ConversationMediaListened:
+      type: object
+      additionalProperties: false
+      required: [listened]
+      properties:
+        listened: {type: boolean, const: true}
     ConversationReply:
       type: object
       additionalProperties: false
@@ -6329,6 +6504,7 @@ components:
       required: [conversation_id]
       properties:
         conversation_id: {$ref: '#/components/schemas/Uuid'}
+        media_kind: {$ref: '#/components/schemas/ConversationMediaKind'}
     NotificationPushConfiguration:
       type: object
       additionalProperties: false

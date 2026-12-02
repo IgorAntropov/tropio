@@ -55,14 +55,18 @@ export class ChatPush {
          FOR SHARE OF s`,
         [notificationId, subscriptionId, userId, sessionId, this.push.publicKey],
       );
-      if (!fact || !(await this.source.eligible([fact])).has(fact.id)) {
+      const destination = fact && await this.source.destination(fact);
+      if (!destination) {
         throw new BffProblem('NOT_FOUND');
       }
       const current = await confirmSession();
       if (current.userId !== userId || current.sessionId !== sessionId) {
         throw new BffProblem('NOT_FOUND');
       }
-      return { conversation_id: fact.conversation_id };
+      return {
+        conversation_id: fact.conversation_id,
+        ...(destination.media_kind && { media_kind: destination.media_kind }),
+      };
     });
   }
 

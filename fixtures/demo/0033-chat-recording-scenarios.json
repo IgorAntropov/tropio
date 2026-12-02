@@ -1,0 +1,40 @@
+{
+  "version": 33,
+  "journeys": [
+    {
+      "id": "197a63cb-e714-48aa-9605-ccbafb75f1c0",
+      "ownerId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+      "title": "К набережной Томи",
+      "description": "Утренняя прогулка вдоль Томи с остановкой у смотровой площадки.",
+      "startsInDays": 23,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 8,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "tomsk-walk.webp",
+      "stops": [
+        {"name": "Площадь Ленина", "lon": 84.94878, "lat": 56.48974},
+        {"name": "Смотровая площадка", "lon": 84.94393, "lat": 56.48973}
+      ],
+      "confirmed": [
+        "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+        "408ebed2-9c44-557a-a019-e227cb9f0d47"
+      ]
+    }
+  ],
+  "chats": {
+    "travelers": [],
+    "conversations": [
+      {
+        "tripId": "197a63cb-e714-48aa-9605-ccbafb75f1c0",
+        "messages": [
+          {"authorId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71", "text": "В голосовом уточнила, где встречаемся."},
+          {"authorId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71", "media": "voice"},
+          {"authorId": "408ebed2-9c44-557a-a019-e227cb9f0d47", "media": "video"},
+          {"authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "text": "Понял, буду у спуска к десяти.", "replyTo": 1}
+        ]
+      }
+    ]
+  }
+}

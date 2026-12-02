@@ -58,6 +58,7 @@ const messagingPlatformMigration = '0005_messaging.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
 const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
 const messageInteractionsMigration = '0004_message_interactions.sql';
+const messageMediaMigration = '0005_message_media.sql';
 const chatNotificationsMigration = '0009_chat_notifications.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
@@ -360,6 +361,70 @@ $fixture$;
 `);
 }
 
+function checkMessageMedia(sql) {
+  sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+DO $fixture$
+DECLARE
+    group_id uuid := (SELECT id FROM messaging.conversations WHERE kind = 'trip');
+    direct_id uuid := (SELECT id FROM messaging.conversations WHERE kind = 'direct');
+    actor_id uuid := gen_random_uuid();
+    viewer_id uuid := gen_random_uuid();
+    media_id uuid := gen_random_uuid();
+    saved_id uuid;
+    next_position bigint := (SELECT last_message_position + 1 FROM messaging.conversations WHERE id = group_id);
+BEGIN
+    INSERT INTO messaging.conversation_media (id, conversation_id, owner_id, kind, input_digest, duration_ms, byte_length, expires_at)
+    VALUES (media_id, group_id, actor_id, 'voice', sha256('voice'::bytea), 1000, 100, now() + interval '1 day');
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, media_id)
+        VALUES (direct_id, 1, actor_id, gen_random_uuid(), '', media_id);
+        RAISE EXCEPTION 'A recording was attached to a different conversation';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, media_id)
+        VALUES (group_id, next_position, viewer_id, gen_random_uuid(), '', media_id);
+        RAISE EXCEPTION 'A recording was attached by a different owner';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+        VALUES (group_id, next_position, actor_id, gen_random_uuid(), '');
+        RAISE EXCEPTION 'An empty message was accepted without a recording';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    UPDATE messaging.conversations SET last_message_position = next_position WHERE id = group_id;
+    INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, media_id)
+    VALUES (group_id, next_position, actor_id, gen_random_uuid(), '', media_id) RETURNING id INTO saved_id;
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, media_id)
+        VALUES (group_id, next_position + 1, actor_id, gen_random_uuid(), '', media_id);
+        RAISE EXCEPTION 'A recording was attached to two messages';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM messaging.conversation_media WHERE id = media_id;
+        RAISE EXCEPTION 'A published recording was deleted';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.message_media_listens (conversation_id, message_id, user_id)
+        VALUES (direct_id, saved_id, viewer_id);
+        RAISE EXCEPTION 'A different conversation was accepted for a listening mark';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO messaging.message_media_listens (conversation_id, message_id, user_id) VALUES (group_id, saved_id, viewer_id);
+    IF has_column_privilege('messaging.messages', 'media_id', 'UPDATE')
+       OR has_column_privilege('messaging.conversation_media', 'owner_id', 'UPDATE')
+       OR has_table_privilege('messaging.message_media_listens', 'UPDATE, DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Unexpected runtime rights for recordings or listening marks';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
@@ -367,6 +432,7 @@ inTestDatabase((database, sql) => {
   checkChatRosterSnapshots(sql);
   checkMessaging(sql);
   checkMessageInteractions(sql);
+  checkMessageMedia(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -382,7 +448,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration, messageInteractionsMigration].includes(basename(entry)),
+      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration, messageInteractionsMigration, messageMediaMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior, owners });
     sql(`
@@ -425,7 +491,11 @@ BEGIN
        OR (SELECT count(*) FROM messaging.read_positions) <> 1
        OR EXISTS (SELECT FROM messaging.chat_notification_facts)
        OR EXISTS (SELECT FROM messaging.messages WHERE reply_to_message_id IS NOT NULL)
-       OR EXISTS (SELECT FROM messaging.message_reactions) THEN
+       OR EXISTS (SELECT FROM messaging.message_reactions)
+       OR EXISTS (SELECT FROM messaging.messages WHERE media_id IS NOT NULL)
+       OR EXISTS (SELECT FROM messaging.conversation_media)
+       OR EXISTS (SELECT FROM messaging.conversation_media_retired_objects)
+       OR EXISTS (SELECT FROM messaging.message_media_listens) THEN
         RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
     END IF;
     IF NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'direct' AND last_message_at IS NULL)
@@ -438,6 +508,7 @@ END;
 $fixture$;
 `);
     checkMessageInteractions(sql);
+    checkMessageMedia(sql);
     log('Обновление Messaging сохраняет данные Travel, Social, переписку и отметки и восстанавливает время активности.');
   }
   finally {

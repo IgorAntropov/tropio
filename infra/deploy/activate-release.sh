@@ -7,6 +7,12 @@ if [[ $# != 3 || ! $1 =~ ^[0-9a-f]{40}$ || ! $2 =~ ^[0-9a-f]{64}$ ||
   exit 2
 fi
 
+if ! command -v ffprobe >/dev/null || ! encoders=$(ffmpeg -hide_banner -encoders) ||
+  ! awk '$2 == "aac" { aac = 1 } $2 == "libx264" { h264 = 1 } END { exit !(aac && h264) }' <<<"$encoders"; then
+  printf '%s\n' 'Install FFmpeg with ffprobe and the AAC and libx264 encoders before activating this release.' >&2
+  exit 1
+fi
+
 root=/srv/trulala
 shared=$root/shared
 release=$root/releases/$1

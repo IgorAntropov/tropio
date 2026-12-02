@@ -20,6 +20,8 @@ import ConversationOutgoing from './ConversationOutgoing.vue';
 
 const props = withDefaults(defineProps<{
   messages: ConversationMessage[];
+  conversationId: string;
+  mediaListened: Set<string>;
   authors: Record<string, components['schemas']['ConversationIdentity']>;
   outgoing: Outgoing[];
   reactionSummaries: Map<string, ConversationReactions>;
@@ -51,6 +53,7 @@ const emit = defineEmits<{
   jump: [id: string];
   react: [id: string, emoji: string];
   people: [id: string];
+  listened: [id: string];
 }>();
 const { locale, t } = useI18n();
 const historyArea = ref<InstanceType<typeof UiScrollArea>>();
@@ -259,7 +262,9 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
           :anchor="row.message.id === anchor"
           :author="row.author"
           :can-send="canSend"
+          :conversation-id="conversationId"
           :highlight="row.message.id === anchor && highlighted"
+          :listened="mediaListened.has(row.message.id)"
           :message="row.message"
           :mine="row.mine"
           :pending="reactionPending.has(row.message.id)"
@@ -267,6 +272,7 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
           :reactions="reactionSummaries.get(row.message.id)"
           :time="row.time"
           @jump="emit('jump', $event)"
+          @listened="emit('listened', $event)"
           @people="emit('people', $event)"
           @react="(id, emoji) => emit('react', id, emoji)"
           @reply="emit('reply', $event)"
@@ -277,6 +283,7 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
         :key="message.clientId"
         :can-retry="canSend"
         :created-at="message.createdAt"
+        :media-kind="message.media?.kind"
         :quote="message.reply"
         :quote-author="message.reply ? authorName(message.reply.sender_id) : ''"
         :state="message.state"

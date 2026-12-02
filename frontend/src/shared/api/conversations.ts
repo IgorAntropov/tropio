@@ -14,6 +14,8 @@ export type ConversationMessageSearchPage = Schemas['ConversationMessageSearchPa
 export type ConversationHistoryWindow = Schemas['ConversationHistoryWindow'];
 export type ConversationAuthor = Schemas['ConversationAuthor'];
 export type ConversationDetails = Schemas['ConversationDetails'];
+export type ConversationMedia = Schemas['ConversationMedia'];
+export type ConversationMediaKind = Schemas['ConversationMediaKind'];
 export type ConversationReply = Schemas['ConversationReply'];
 export type ConversationReactions = Schemas['ConversationReactions'];
 export type ConversationReactionPeoplePage = Schemas['ConversationReactionPeoplePage'];
@@ -92,6 +94,26 @@ export const conversationsApi = {
     return identityRequest<ConversationMessage>(conversationPath(id) + '/messages', {
       method: 'POST',
       body,
+      csrf,
+      signal,
+    });
+  },
+  uploadMedia(id: string, mediaId: string, kind: ConversationMediaKind, body: Blob, csrf: string, signal: AbortSignal) {
+    const path = conversationPath(id) + '/media/' + encodeURIComponent(mediaId) + '?' + new URLSearchParams({ kind });
+    return identityRequest<ConversationMedia>(path, {
+      method: 'PUT',
+      body,
+      csrf,
+      signal,
+    });
+  },
+  mediaUrl(id: string, messageId: string, mediaId: string) {
+    return '/api/v1' + messagePath(id, messageId) + '/media/' + encodeURIComponent(mediaId);
+  },
+  markMediaListened(id: string, messageId: string, csrf: string, signal: AbortSignal) {
+    return identityRequest<Schemas['ConversationMediaListened']>(messagePath(id, messageId) + '/listened', {
+      method: 'PUT',
+      body: {},
       csrf,
       signal,
     });

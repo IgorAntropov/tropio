@@ -239,7 +239,7 @@ defineExpose({ focus: (options?: FocusOptions) => input.value?.focus(options) })
 </template>
 
 <style scoped>
-.emoji-picker { display: grid; inline-size: min(22rem, 100%); min-inline-size: 0; gap: var(--tk-space-1); }
+.emoji-picker { display: grid; inline-size: min(22rem, 100%); min-inline-size: 0; gap: var(--tk-space-1); padding-block-start: var(--tk-space-2); }
 .emoji-picker-categories { overflow-y: hidden; border-block-end: 1px solid var(--tk-line); }
 .emoji-picker-results { block-size: min(14rem, 40dvh); overflow-x: hidden; }
 .emoji-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tk-target), 1fr)); }

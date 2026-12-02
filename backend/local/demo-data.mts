@@ -48,7 +48,7 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
   if ('chats' in data) {
-    return /-chat(?:-search|-interactions)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
+    return /-chat(?:-search|-interactions|-recording)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
       && Object.keys(data).every(key => ['version', 'journeys', 'chats'].includes(key));
   }
   if ('friendInvitations' in data) {
@@ -140,8 +140,13 @@ function registerChatDemo(data: ChatVersion, filename: string, users: Set<string
     const authors = peerId ? [demoAccount.id, peerId] : [journey.ownerId, ...journey.confirmed];
     for (const [index, message] of conversation.messages.entries()) {
       if (!message || !authors.includes(message.authorId)
-        || typeof message.text !== 'string' || !message.text.trim() || Array.from(message.text).length > 2000
-        || (message.replyTo !== undefined && (!Number.isInteger(message.replyTo) || message.replyTo < 0 || message.replyTo >= index))) {
+        || (message.media !== undefined && (!filename.endsWith('-chat-recording-scenarios.json')
+          || !['voice', 'video'].includes(message.media)))
+        || (message.text === undefined
+          ? !message.media
+          : typeof message.text !== 'string'
+            || !message.text.trim() || Array.from(message.text).length > 2000)
+          || (message.replyTo !== undefined && (!Number.isInteger(message.replyTo) || message.replyTo < 0 || message.replyTo >= index))) {
         throw invalid();
       }
       if (message.reactions !== undefined && (!Array.isArray(message.reactions)
@@ -364,6 +369,7 @@ export async function retryDemoStatementTimeout(apply: () => Promise<void>) {
 async function applyPendingVersions(client: pg.Client, databases: DemoDatabases, versions: ReturnType<typeof readDemoVersions>) {
   const outputRoot = fileURLToPath(new URL('./dist/', import.meta.url));
   const assetsDirectory = fileURLToPath(new URL('../../frontend/public/landing/', import.meta.url));
+  const mediaDirectory = fileURLToPath(new URL('../../fixtures/demo/media/', import.meta.url));
   await mkdir(outputRoot, { recursive: true });
   const output = await mkdtemp(join(outputRoot, 'build-'));
   try {
@@ -415,6 +421,7 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
           travelerId: demoAccount.id,
           startedAt: entry!.started_at,
           assetsDirectory,
+          mediaDirectory,
         }, data);
       });
       await client.query('UPDATE travel.local_demo_versions SET applied_at = clock_timestamp() WHERE version = $1', [version]);

@@ -626,7 +626,6 @@
 
 .tk-segmented-tabs > .tk-segment > span {
   box-sizing: border-box;
-  justify-items: start;
   min-inline-size: var(--tk-target);
   padding-inline: 0;
   border-block-end: 2px solid transparent;

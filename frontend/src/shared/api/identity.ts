@@ -50,8 +50,10 @@ async function call<T>(path: string, options: {
   signal?: AbortSignal;
 } = {}): Promise<T> {
   const headers = new Headers({ accept: 'application/json, application/problem+json' });
-  if (options.body) {
-    headers.set('content-type', 'application/json');
+  const contents = options.body;
+  const isBinary = contents instanceof Blob;
+  if (contents) {
+    headers.set('content-type', isBinary ? contents.type : 'application/json');
   }
   if (options.csrf) {
     headers.set('x-csrf-token', options.csrf);
@@ -63,7 +65,7 @@ async function call<T>(path: string, options: {
   const revision = browserSession?.revision();
   const response = await fetch(`/api/v1${path}`, {
     method: options.method ?? 'GET',
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: isBinary ? contents : contents === undefined ? undefined : JSON.stringify(contents),
     headers,
     signal: options.signal,
     cache: 'no-store',

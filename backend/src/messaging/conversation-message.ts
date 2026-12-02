@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
+import type { MessageMedia } from './conversation-media.js';
+import { messageMediaColumns } from './conversation-media.js';
 
 type MessageReply = { message_id: string; sender_id: string; text: string };
 
@@ -12,15 +14,23 @@ export type MessageRow = {
   client_message_id: string;
   reply_to_message_id: string | null;
   reply_to: MessageReply | null;
+  media: MessageMedia | null;
+  media_id: string | null;
 };
 
 export const messageColumns = `m.id, m.sender_id, m.text, ${utcTimestamp('m.created_at')} AS created_at,
-  m.position, m.client_message_id, m.reply_to_message_id,
+  m.position, m.client_message_id, m.reply_to_message_id, m.media_id, ${messageMediaColumns('m.media_id')} AS media,
   CASE WHEN m.reply_to_message_id IS NOT NULL THEN (SELECT jsonb_build_object(
      'message_id', source.id,
      'sender_id', source.sender_id,
-     'text', CASE WHEN char_length(source.text) > 160 THEN left(source.text, 159) || '…' ELSE source.text END)
-   FROM messaging.messages source WHERE (source.conversation_id, source.id) = (m.conversation_id, m.reply_to_message_id))
+     'text', CASE
+       WHEN char_length(source.text) > 160 THEN left(source.text, 159) || '…'
+       WHEN source.text <> '' THEN source.text
+       WHEN media.kind = 'voice' THEN 'Голосовое сообщение'
+       WHEN media.kind = 'video' THEN 'Круглое видео'
+       ELSE source.text END)
+   FROM messaging.messages source LEFT JOIN messaging.conversation_media media ON media.id = source.media_id
+   WHERE (source.conversation_id, source.id) = (m.conversation_id, m.reply_to_message_id))
   END AS reply_to`;
 
 export function utcTimestamp(column: string) {
@@ -28,7 +38,7 @@ export function utcTimestamp(column: string) {
 }
 
 export function message(row: MessageRow) {
-  const { id, sender_id, text, created_at, position, client_message_id, reply_to } = row;
+  const { id, sender_id, text, created_at, position, client_message_id, reply_to, media } = row;
   return {
     id,
     sender_id,
@@ -37,7 +47,23 @@ export function message(row: MessageRow) {
     position,
     client_message_id,
     ...(reply_to && { reply_to }),
+    ...(media && { media }),
   };
+}
+
+export async function addMessageListens(client: PoolClient, actor: string, rows: MessageRow[]) {
+  const voice = rows.filter(row => row.media?.kind === 'voice');
+  if (!voice.length) {
+    return;
+  }
+  const { rows: listened } = await client.query<{ message_id: string }>(
+    'SELECT message_id FROM messaging.message_media_listens WHERE user_id = $1 AND message_id = ANY ($2::uuid[])',
+    [actor, voice.map(row => row.id)],
+  );
+  const ids = new Set(listened.map(row => row.message_id));
+  for (const row of voice) {
+    row.media!.listened = ids.has(row.id);
+  }
 }
 
 export function messageAuthorIds(rows: MessageRow[]) {

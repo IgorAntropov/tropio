@@ -9,8 +9,13 @@ export interface components {
         SendConversationMessageRequest: {
             client_message_id: components["schemas"]["Uuid"];
             reply_to_message_id?: components["schemas"]["Uuid"];
+            media_id?: components["schemas"]["Uuid"];
+            text?: string;
+        } & ({
             text: string;
-        };
+        } | {
+            media_id: components["schemas"]["Uuid"];
+        });
         MarkConversationReadRequest: {
             through_message_id: components["schemas"]["Uuid"];
         };
@@ -34,6 +39,18 @@ export interface components {
             position: string;
             client_message_id?: string;
             reply_to?: components["schemas"]["ConversationReply"];
+            media?: components["schemas"]["ConversationMedia"];
+        };
+        ConversationMediaKind: "voice" | "video";
+        ConversationMedia: {
+            id: components["schemas"]["Uuid"];
+            kind: components["schemas"]["ConversationMediaKind"];
+            duration_ms: number;
+            waveform?: number[];
+            listened?: boolean;
+        };
+        ConversationMediaListened: {
+            listened: true;
         };
         ConversationReply: {
             message_id: components["schemas"]["Uuid"];
@@ -670,6 +687,7 @@ export interface components {
         };
         ChatPushDestination: {
             conversation_id: components["schemas"]["Uuid"];
+            media_kind?: components["schemas"]["ConversationMediaKind"];
         };
         NotificationPushConfiguration: {
             public_key: string | null;
@@ -4203,6 +4221,137 @@ export interface operations {
             403: components["responses"]["ConversationSendForbidden"];
             404: components["responses"]["ConversationNotFound"];
             409: components["responses"]["ConversationMessageConflict"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    uploadConversationMedia: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["ConversationMediaKind"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+                mediaId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "audio/mp4": string;
+                "audio/webm": string;
+                "video/mp4": string;
+                "video/webm": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMedia"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationSendForbidden"];
+            404: components["responses"]["ConversationNotFound"];
+            409: components["responses"]["ConversationMessageConflict"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    readConversationMedia: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string;
+            };
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+                messageId: components["schemas"]["Uuid"];
+                mediaId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    "Accept-Ranges"?: "bytes";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/mp4": string;
+                    "video/mp4": string;
+                };
+            };
+            206: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    "Accept-Ranges"?: "bytes";
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/mp4": string;
+                    "video/mp4": string;
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            404: components["responses"]["ConversationNotFound"];
+            416: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    markConversationMediaListened: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                conversationId: components["parameters"]["ConversationId"];
+                messageId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMediaListened"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationCsrfRejected"];
+            404: components["responses"]["ConversationNotFound"];
             503: components["responses"]["ConversationUnavailable"];
         };
     };

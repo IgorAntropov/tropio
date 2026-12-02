@@ -106,6 +106,8 @@ export type {
   ConversationDetails,
   ConversationHistoryWindow,
   ConversationListSearchRequest,
+  ConversationMedia,
+  ConversationMediaKind,
   ConversationMessage,
   ConversationMessagePage,
   ConversationMessageSearchPage,

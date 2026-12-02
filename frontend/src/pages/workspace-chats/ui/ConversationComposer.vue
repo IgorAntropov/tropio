@@ -6,26 +6,28 @@ import {
   useId,
   watch,
 } from 'vue';
-import { PhSmiley } from '@phosphor-icons/vue';
 import { EmojiPicker } from '@fsd/shared/ui/emoji';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiButton,
   UiTextField,
 } from '@fsd/shared/ui/kit';
+import type { CapturedChatRecording } from '../model/chat-recording';
 import { insertChatEmoji } from '../model/conversation-interactions';
 import type { ConversationQuote as Quote } from '../model/conversation-interactions';
 import { useChatPopover } from '../model/use-chat-popover';
 import ConversationQuote from './ConversationQuote.vue';
+import ConversationRecorder from './ConversationRecorder.vue';
 
 const props = defineProps<{
   canSend: boolean;
+  active: boolean;
   validDraft: boolean;
   quote?: Quote;
   quoteAuthor: string;
 }>();
 const draft = defineModel<string>({ required: true });
-const emit = defineEmits<{ send: []; cancelReply: []; jump: [id: string] }>();
+const emit = defineEmits<{ send: []; sendRecording: [recording: CapturedChatRecording]; cancelReply: []; jump: [id: string] }>();
 const { t } = useI18n();
 const form = ref<HTMLFormElement>();
 const panel = ref<HTMLElement>();
@@ -33,6 +35,7 @@ const button = ref<InstanceType<typeof UiButton>>();
 const pickerId = useId();
 const popover = useChatPopover(panel, computed(() => button.value?.$el as HTMLElement | undefined), true);
 const limitNotice = ref(false);
+const recordingBusy = ref(false);
 let selection: { start: number; end: number } | undefined;
 
 function textarea() {
@@ -63,7 +66,9 @@ function togglePicker(event: MouseEvent) {
 
 function send() {
   popover.dismiss();
-  emit('send');
+  if (props.canSend && props.validDraft && !recordingBusy.value) {
+    emit('send');
+  }
 }
 
 function sendOnEnter(event: KeyboardEvent) {
@@ -76,7 +81,7 @@ function sendOnEnter(event: KeyboardEvent) {
 
 async function insert(emoji: string) {
   const field = textarea();
-  if (!field || !props.canSend) {
+  if (!field || !props.canSend || recordingBusy.value) {
     return;
   }
   const { start, end } = selection ?? { start: field.selectionStart, end: field.selectionEnd };
@@ -100,6 +105,11 @@ function cancelReply() {
   focus();
 }
 
+watch(recordingBusy, (busy) => {
+  if (busy) {
+    popover.dismiss();
+  }
+});
 watch(draft, () => {
   limitNotice.value = false;
 });
@@ -132,7 +142,7 @@ defineExpose({ focus });
     <p v-if="limitNotice" class="chat-compose-notice" role="status">{{ t('chats.emojiLimit') }}</p>
     <UiTextField
       v-model="draft"
-      :disabled="!canSend"
+      :disabled="!canSend || recordingBusy"
       :label="t('chats.message')"
       :max-rows="3"
       :maxlength="4000"
@@ -153,10 +163,18 @@ defineExpose({ focus });
           variant="ghost"
           @click="togglePicker"
           @pointerdown="rememberSelection"
-        ><PhSmiley aria-hidden="true" /></UiButton>
+        ><UiIcon class="chat-emoji-icon" name="emoji" /></UiButton>
       </template>
     </UiTextField>
+    <ConversationRecorder
+      v-if="recordingBusy || !draft.trim()"
+      :active="active"
+      :can-send="canSend"
+      @busy="recordingBusy = $event"
+      @send="emit('sendRecording', $event)"
+    />
     <UiButton
+      v-else
       :aria-label="t('chats.send')"
       :disabled="!canSend || !validDraft"
       icon-only
