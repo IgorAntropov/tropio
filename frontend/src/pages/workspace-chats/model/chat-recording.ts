@@ -264,13 +264,11 @@ export function createChatRecorder(environment: RecorderEnvironment, deliver: (r
     }
   }
 
-  function preview() {
+  function send() {
     if (phase.value === 'locked' || phase.value === 'paused') {
-      finish('preview');
+      finish('send');
+      return;
     }
-  }
-
-  function sendPreview() {
     const capture = result.value;
     if (capture && deliver({ kind: capture.kind, durationMs: capture.durationMs, blob: capture.blob })) {
       clear();
@@ -291,8 +289,7 @@ export function createChatRecorder(environment: RecorderEnvironment, deliver: (r
     release,
     lock,
     togglePause,
-    preview,
-    sendPreview,
+    send,
     clear,
     interrupt,
   };

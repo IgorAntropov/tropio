@@ -99,9 +99,9 @@ describe('chat recording', () => {
     expect(url).not.toHaveBeenCalled();
   });
 
-  it('allows pause, ignores release after lock and preserves only active time in a manual preview', async () => {
+  it('sends a locked recording directly and excludes time spent paused', async () => {
     vi.useFakeTimers();
-    const { recording, recorder, deliver, revoke } = setup();
+    const { recording, recorder, deliver, url } = setup();
     await recording.start('video', 'environment', false);
     vi.advanceTimersByTime(1000);
     recording.lock();
@@ -112,17 +112,17 @@ describe('chat recording', () => {
     vi.advanceTimersByTime(5000);
     recording.togglePause();
     vi.advanceTimersByTime(1000);
-    recording.preview();
-    expect(recording.result.value).toMatchObject({ kind: 'video', durationMs: 2000, url: 'blob:preview' });
-    expect(deliver).not.toHaveBeenCalled();
-    recording.sendPreview();
+    recording.send();
+    recording.send();
+    expect(deliver.mock.calls[0]?.[0]).toMatchObject({ kind: 'video', durationMs: 2000, blob: expect.any(Blob) });
     expect(deliver).toHaveBeenCalledOnce();
-    expect(revoke).toHaveBeenCalledWith('blob:preview');
+    expect(recording.phase.value).toBe('idle');
+    expect(url).not.toHaveBeenCalled();
   });
 
   it('keeps an interrupted or limited fragment for manual review', async () => {
     vi.useFakeTimers();
-    const { recording, deliver, track } = setup();
+    const { recording, deliver, track, revoke } = setup();
     await recording.start('video', 'user', false);
     vi.advanceTimersByTime(60_000);
     expect(recording.phase.value).toBe('preview');
@@ -130,7 +130,10 @@ describe('chat recording', () => {
     expect(recording.result.value?.durationMs).toBeGreaterThan(59_000);
     expect(recording.result.value?.durationMs).toBeLessThanOrEqual(60_000);
     expect(deliver).not.toHaveBeenCalled();
-    recording.clear();
+    recording.send();
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith('blob:preview');
+    deliver.mockClear();
     await recording.start('voice', 'user', false);
     vi.advanceTimersByTime(1700);
     track.dispatchEvent(new Event('ended'));

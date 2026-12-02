@@ -12,7 +12,6 @@ import {
   PhMicrophone,
   PhPause,
   PhPlay,
-  PhStop,
   PhVideoCamera,
 } from '@phosphor-icons/vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
@@ -29,6 +28,7 @@ import type {
   ChatRecordingKind,
 } from '../model/chat-recording';
 import ConversationMediaPlayer from './ConversationMediaPlayer.vue';
+import ConversationRecordingWaveform from './ConversationRecordingWaveform.vue';
 
 const props = defineProps<{ canSend: boolean; active: boolean }>();
 const emit = defineEmits<{ send: [recording: CapturedChatRecording]; busy: [busy: boolean] }>();
@@ -40,7 +40,7 @@ const canFlipCamera = ref(false);
 const playable = ref(false);
 const trigger = ref<InstanceType<typeof UiButton>>();
 const panel = ref<HTMLElement>();
-const { phase, issue, durationMs, stream, result, start, release, lock, togglePause, preview, sendPreview, clear, interrupt } = createChatRecorder(browserRecorderEnvironment, (capture) => {
+const { phase, issue, durationMs, stream, result, start, release, lock, togglePause, send, clear, interrupt } = createChatRecorder(browserRecorderEnvironment, (capture) => {
   if (!props.canSend || !props.active || document.hidden) {
     return false;
   }
@@ -298,6 +298,11 @@ onUnmounted(() => {
         <time :aria-label="t('chats.recordDuration', { time: formatRecordingTime(durationMs) })" class="chat-record-clock">{{ formatRecordingTime(durationMs) }}</time>
         <span role="status">{{ t(phase === 'requesting' ? 'chats.recordRequesting' : phase === 'finishing' ? 'chats.recordFinishing' : phase === 'paused' ? 'chats.recordPaused' : 'chats.recordOngoing') }}</span>
       </div>
+      <ConversationRecordingWaveform
+        v-if="mode === 'voice' && stream && !result"
+        :running="phase === 'holding' || phase === 'locked'"
+        :stream="stream"
+      />
       <div v-if="phase === 'holding'" class="chat-record-hints">
         <span>{{ t('chats.recordSwipeCancel') }}</span>
         <span><PhLockSimple aria-hidden="true" />{{ t('chats.recordSwipeLock') }}</span>
@@ -323,24 +328,15 @@ onUnmounted(() => {
             <PhPlay v-if="phase === 'paused'" aria-hidden="true" />
             <PhPause v-else aria-hidden="true" />
           </UiButton>
-          <UiButton
-            :aria-label="t('chats.recordPreview')"
-            icon-only
-            :title="t('chats.recordPreview')"
-            variant="ghost"
-            @click="preview"
-          >
-            <PhStop aria-hidden="true" />
-          </UiButton>
         </template>
         <UiButton
-          v-if="result"
+          v-if="result || phase === 'locked' || phase === 'paused'"
           :aria-label="t('chats.send')"
-          :disabled="!canSend || !playable"
+          :disabled="!canSend || (Boolean(result) && !playable)"
           icon-only
           :title="t('chats.send')"
           variant="primary"
-          @click="sendPreview"
+          @click="send"
         >
           <UiIcon name="paperPlane" />
         </UiButton>
