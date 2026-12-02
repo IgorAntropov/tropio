@@ -3,15 +3,15 @@ import { NotificationCenterPanel } from '@fsd/features/notification-center';
 
 const router = useRouter();
 const route = useRoute();
-const page = useTemplateRef<HTMLElement>('page');
 const backTo = ref('/feed');
-const emailTarget = computed(() => route.hash === '#email');
-
-watch([emailTarget, page], ([targeted, element]) => {
-  if (targeted) {
-    element?.querySelector<HTMLElement>('#email')?.focus();
+const emailTargets = { '#email': 'email', '#chat-email': 'chat-email' } as const;
+const emailTarget = computed(() => {
+  const hash = route.hash;
+  if (hash === '#email' || hash === '#chat-email') {
+    return emailTargets[hash];
   }
-}, { flush: 'post' });
+  return undefined;
+});
 
 onMounted(() => {
   const previous = router.options.history.state.back;
@@ -25,7 +25,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <main ref="page" class="workspace-frame notifications-page">
+  <main class="workspace-frame notifications-page">
+    <span id="email" aria-hidden="true" class="tk-sr-only" />
+    <span id="chat-email" aria-hidden="true" class="tk-sr-only" />
     <NotificationCenterPanel :back-to="backTo" :email-target="emailTarget" />
   </main>
 </template>

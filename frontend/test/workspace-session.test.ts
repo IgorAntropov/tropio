@@ -126,6 +126,8 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath(`/organizers/${trip}/extra`)).toBeUndefined();
     expect(workspaceReturnPath(`/organizers/${trip}?next=/login`)).toBeUndefined();
     expect(workspaceReturnPath('/chats')).toBe('/chats');
+    expect(workspaceReturnPath(`/chats/${trip}`)).toBe(`/chats/${trip}`);
+    expect(workspaceReturnPath(`/chats/${trip}/extra`)).toBeUndefined();
     expect(workspaceReturnPath('/chats/unimplemented')).toBeUndefined();
     expect(workspaceReturnPath('/notifications')).toBe('/notifications');
     expect(workspaceReturnPath('/notifications/unimplemented')).toBeUndefined();

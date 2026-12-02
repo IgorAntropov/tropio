@@ -1588,6 +1588,46 @@ paths:
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/chat-email/preferences:
+    get:
+      operationId: getChatEmailPreferences
+      tags: [Notifications]
+      summary: Получить настройки писем о непрочитанных сообщениях
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Доступность канала и настройка аккаунта. По умолчанию письма отключены.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatEmailPreferences'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: updateChatEmailPreferences
+      tags: [Notifications]
+      summary: Включить или отключить письма о непрочитанных сообщениях
+      description: Письма включаются на уровне аккаунта. При недоступном канале отключение доступно, включение возвращает 503.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateChatEmailPreferences'}
+      responses:
+        '200':
+          description: Сохранённая настройка.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatEmailPreferences'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /notifications/push:
     get:
       operationId: getNotificationPushConfiguration
@@ -1604,6 +1644,10 @@ paths:
   /notifications/push/subscriptions/{subscriptionId}:
     parameters:
       - {in: path, name: subscriptionId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      - in: query
+        name: category
+        description: Значение chat относится к сообщениям. Без параметра операция относится к напоминаниям о сборе.
+        schema: {type: string, enum: [chat]}
     get:
       operationId: getNotificationPushSubscription
       tags: [Notifications]
@@ -1620,8 +1664,8 @@ paths:
     put:
       operationId: enableNotificationPushSubscription
       tags: [Notifications]
-      summary: Включить пуш-напоминания на устройстве
-      description: Подписка действует в текущей сессии. Повтор той же команды сохраняет подписку.
+      summary: Включить категорию Web Push на устройстве
+      description: Подписка действует в текущей сессии. Повтор сохраняет подписку и настройки других категорий.
       security:
         - session: []
           csrf: []
@@ -1642,18 +1686,39 @@ paths:
     delete:
       operationId: disableNotificationPushSubscription
       tags: [Notifications]
-      summary: Отключить пуш-напоминания на устройстве
-      description: Повтор безопасен. Отсутствующая или чужая подписка возвращает тот же результат.
+      summary: Отключить категорию Web Push на устройстве
+      description: Повтор безопасен. Остальные включённые категории устройства остаются активны.
       security:
         - session: []
           csrf: []
       parameters:
         - $ref: '#/components/parameters/IdentityOrigin'
       responses:
-        '204': {description: Активной подписки текущей сессии с таким UUID больше нет.}
+        '204': {description: Категория текущей подписки выключена.}
         '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/push/chat-messages/{notificationId}/{subscriptionId}:
+    parameters:
+      - {in: path, name: notificationId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      - {in: path, name: subscriptionId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: resolveChatPushNotification
+      tags: [Notifications]
+      summary: Проверить переход из push о сообщении
+      description: Текущая сессия и категория должны действовать. Получатель должен иметь доступ к беседе, а сообщение оставаться непрочитанным.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Беседа, доступная для перехода.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatPushDestination'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /me/favorites/{tripId}:
     parameters:
@@ -3448,6 +3513,25 @@ paths:
         '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
         '401': {$ref: '#/components/responses/ConversationSessionRequired'}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/unread-count:
+    get:
+      operationId: getConversationsUnreadCount
+      tags: [Messaging]
+      summary: Получить число непрочитанных входящих сообщений во всех доступных беседах
+      description: Учитываются личные беседы и чаты поездок с доступом на чтение, независимо от пагинации списка.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Текущее число непрочитанных.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationUnreadCount'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/direct:
     post:
       operationId: openDirectConversation
@@ -3526,6 +3610,32 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ConversationSummary'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/cover/{coverId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TripCoverId'
+    get:
+      operationId: getConversationTripCover
+      tags: [Messaging]
+      summary: Получить обложку чата поездки
+      description: Изображение относится к опубликованной версии, из которой берётся название чата. Доступ подтверждается для текущей сессии.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Изображение опубликованной обложки.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+            X-Content-Type-Options: {required: true, schema: {type: string, const: nosniff}}
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
         '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
         '401': {$ref: '#/components/responses/ConversationSessionRequired'}
         '404': {$ref: '#/components/responses/ConversationNotFound'}
@@ -4649,31 +4759,87 @@ components:
     ConversationReadResult:
       type: object
       additionalProperties: false
-      required: [unread_count]
+      required: [unread_count, read_position, latest_position]
       properties:
         unread_count: {type: integer, minimum: 0}
+        read_position: {$ref: '#/components/schemas/ConversationReadPosition'}
+        latest_position:
+          type: string
+          pattern: '^[1-9][0-9]{0,18}$'
+          description: Последняя позиция сообщений в снимке данных, по которому посчитаны непрочитанные.
+    ConversationReadPosition:
+      type: [string, 'null']
+      pattern: '^[1-9][0-9]{0,18}$'
+      description: Позиция прочтения текущего пользователя в этой беседе.
+    ConversationIdentity:
+      type: object
+      additionalProperties: false
+      required: [id, display_name, avatar]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        display_name: {type: string}
+        avatar:
+          anyOf:
+            - $ref: '#/components/schemas/ProfileAvatar'
+            - type: 'null'
+        is_online:
+          type: boolean
+          description: Отсутствует, когда данные об активности временно недоступны.
     ConversationMessage:
       type: object
       additionalProperties: false
-      required: [id, sender_id, text, created_at]
+      required: [id, sender_id, text, created_at, position]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         sender_id: {$ref: '#/components/schemas/Uuid'}
         text: {type: string, minLength: 1, maxLength: 2000}
-        created_at: {type: string, format: date-time}
+        created_at:
+          type: string
+          format: date-time
+          description: Время записи сообщения по UTC с точностью до микросекунд.
+        position:
+          type: string
+          pattern: '^[1-9][0-9]{0,18}$'
+          description: Положительная 64-битная позиция сообщения в беседе, переданная десятичной строкой.
+        client_message_id:
+          type: string
+          format: uuid
+          description: Идентификатор команды отправки, возвращаемый только автору. В списке бесед поле может отсутствовать.
+    ConversationUnreadCount:
+      type: object
+      additionalProperties: false
+      required: [unread_count]
+      properties:
+        unread_count: {type: integer, minimum: 0}
     ConversationSummary:
       type: object
       additionalProperties: false
-      required: [id, kind, trip_id, peer_id, can_send, unread_count, last_message]
+      required: [id, kind, trip_id, peer_id, peer, trip_title, trip_cover_id, activity_at, can_send, unread_count, read_position, last_message]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         kind: {type: string, enum: [direct, trip]}
         trip_id: {type: [string, 'null'], format: uuid}
         peer_id: {type: [string, 'null'], format: uuid}
+        peer:
+          anyOf:
+            - $ref: '#/components/schemas/ConversationIdentity'
+            - type: 'null'
+        trip_title:
+          type: [string, 'null']
+          description: Название опубликованной версии поездки.
+        trip_cover_id:
+          type: [string, 'null']
+          format: uuid
+          description: Обложка той же опубликованной версии поездки. Для личной беседы значение null.
+        activity_at:
+          type: string
+          format: date-time
+          description: Время последнего сообщения или создания пустой беседы, с точностью до микросекунд.
         can_send:
           type: [boolean, 'null']
           description: null означает временно неподтверждённое право отправки.
         unread_count: {type: integer, minimum: 0}
+        read_position: {$ref: '#/components/schemas/ConversationReadPosition'}
         last_message:
           anyOf:
             - $ref: '#/components/schemas/ConversationMessage'
@@ -4695,13 +4861,18 @@ components:
     ConversationMessagePage:
       type: object
       additionalProperties: false
-      required: [items, next_cursor]
+      required: [items, next_cursor, authors, read_position]
       properties:
         items:
           type: array
           maxItems: 50
           items: {$ref: '#/components/schemas/ConversationMessage'}
         next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
+        authors:
+          type: object
+          description: Доступные публичные профили авторов сообщений на этой странице по их идентификаторам.
+          additionalProperties: {$ref: '#/components/schemas/ConversationIdentity'}
+        read_position: {$ref: '#/components/schemas/ConversationReadPosition'}
     AdminUserStatus:
       type: string
       enum: [active, blocked, unverified]
@@ -5731,6 +5902,25 @@ components:
       required: [application_requests]
       properties:
         application_requests: {type: boolean}
+    ChatEmailPreferences:
+      type: object
+      additionalProperties: false
+      required: [available, enabled]
+      properties:
+        available: {type: boolean}
+        enabled: {type: boolean}
+    UpdateChatEmailPreferences:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    ChatPushDestination:
+      type: object
+      additionalProperties: false
+      required: [conversation_id]
+      properties:
+        conversation_id: {$ref: '#/components/schemas/Uuid'}
     NotificationPushConfiguration:
       type: object
       additionalProperties: false

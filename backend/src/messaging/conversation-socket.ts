@@ -28,6 +28,7 @@ import { TripChatAccess } from '../travel/trip-chat-access.js';
 import { fields } from '../travel/travel-input.js';
 import { Conversations } from './conversations.js';
 import type { ConversationMessageCreated } from './conversations.js';
+import { messageForViewer } from './conversations.js';
 
 const endpoint = '/api/v1/conversations/socket';
 const privateHeaders = { 'Cache-Control': 'private, no-store', 'Vary': 'Cookie, Origin' };
@@ -255,7 +256,7 @@ export class ConversationSocket implements OnModuleDestroy {
           }
           await this.requireActiveSession(peer);
           if (await this.checkAccess(peer, id)) {
-            this.send(peer, event);
+            this.send(peer, { ...event, message: messageForViewer(event.message, peer.session.actor) });
           }
         });
       }
@@ -332,7 +333,7 @@ export class ConversationSocket implements OnModuleDestroy {
     });
   }
 
-  private send(peer: Peer, event: AccessChanged | ConversationMessageCreated) {
+  private send(peer: Peer, event: AccessChanged | (Omit<ConversationMessageCreated, 'message'> & { message: ReturnType<typeof messageForViewer> })) {
     if (peer.closed || peer.socket.readyState !== WebSocket.OPEN) {
       return;
     }

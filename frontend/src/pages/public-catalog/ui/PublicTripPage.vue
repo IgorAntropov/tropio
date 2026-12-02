@@ -6,6 +6,7 @@ import {
   TripTimeline,
 } from '@fsd/entities/public-trip';
 import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
+import { OpenConversationButton } from '@fsd/features/open-conversation';
 import { TripFavoriteButton } from '@fsd/features/trip-favorite';
 import { TripParticipationAction } from '@fsd/features/trip-participation';
 import type {
@@ -22,7 +23,8 @@ import CatalogDetailSkeleton from './CatalogDetailSkeleton.vue';
 import CatalogTimelineSkeleton from './CatalogTimelineSkeleton.vue';
 import PublicReadIssue from './PublicReadIssue.vue';
 
-const props = withDefaults(defineProps<{ trip: PublicTripDetail | null; scheme?: PublicTripRouteScheme | null; preview?: PublicTripSummary; status?: number; pending: boolean; mobile: boolean; favorite?: boolean; own: boolean }>(), {
+const props = withDefaults(defineProps<{ trip: PublicTripDetail | null; scheme?: PublicTripRouteScheme | null; preview?: PublicTripSummary; status?: number; pending: boolean; mobile: boolean; favorite?: boolean; own: boolean; chatViewer?: string }>(), {
+  chatViewer: undefined,
   scheme: null,
   preview: undefined,
   status: undefined,
@@ -87,6 +89,12 @@ watch(() => [props.trip?.trip_id, props.pending, props.status], focusDetails, { 
           <div v-if="trip" class="catalog-personal-actions">
             <TripParticipationAction :trip="trip" />
             <TripCompletionAction v-if="trip.lifecycle === 'completed'" :trip-id="trip.trip_id" />
+            <OpenConversationButton
+              v-if="chatViewer"
+              kind="trip"
+              :target-id="trip.trip_id"
+              :viewer-id="chatViewer"
+            />
             <NuxtLink v-if="own" class="tk-button" :to="{ path: '/trips/' + trip.trip_id, hash: '#members' }">{{ t('accountTrips.manageRoster') }}</NuxtLink>
           </div>
           <UiSkeleton v-else class="catalog-participation-skeleton" />

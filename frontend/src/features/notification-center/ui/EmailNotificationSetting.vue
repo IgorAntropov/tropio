@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useApplicationEmailSetting } from '../model/application-email';
+import { useChatEmailSetting } from '../model/chat-email';
 import NotificationSettingRow from './NotificationSettingRow.vue';
 
-defineProps<{ anchor?: boolean; linked?: boolean }>();
+const props = defineProps<{ channel: 'email' | 'chat-email'; anchor?: boolean; linked?: boolean }>();
 const { t } = useI18n();
-const { status, saveError, saving, change } = useApplicationEmailSetting();
+const chat = props.channel === 'chat-email';
+const { status, saveError, saving, change } = chat ? useChatEmailSetting() : useApplicationEmailSetting();
 const action = computed(() => ({
   loading: 'turnOn',
   loadError: 'retry',
@@ -17,15 +19,16 @@ const action = computed(() => ({
 
 <template>
   <NotificationSettingRow
-    v-if="linked || status !== 'unavailable'"
-    :id="anchor ? 'email' : undefined"
+    v-if="chat || linked || status !== 'unavailable'"
     :action="t(`notificationCenter.email.${action}`)"
+    :data-email-target="anchor ? channel : undefined"
+    :description="chat ? t('notificationCenter.chatEmail.description') : undefined"
     :disabled="status === 'loading' || status === 'unavailable'"
     :error="saveError ? t('notificationCenter.email.saveError') : undefined"
     :loading="saving || status === 'loading'"
     :status="t(`notificationCenter.email.${status}`)"
     :tabindex="anchor ? -1 : undefined"
-    :title="t('notificationCenter.email.title')"
+    :title="t(chat ? 'notificationCenter.chatEmail.title' : 'notificationCenter.email.title')"
     @change="change"
   />
 </template>

@@ -1,0 +1,234 @@
+<script setup lang="ts">
+import {
+  computed,
+  nextTick,
+  ref,
+  watch,
+} from 'vue';
+import type { ConversationMessage } from '@fsd/shared/api';
+import type { components } from '@fsd/shared/api/openapi';
+import { UiIcon } from '@fsd/shared/ui/icon';
+import {
+  UiAvatar,
+  UiButton,
+} from '@fsd/shared/ui/kit';
+import ConversationOutgoing from './ConversationOutgoing.vue';
+
+const props = defineProps<{
+  messages: ConversationMessage[];
+  authors: Record<string, components['schemas']['ConversationIdentity']>;
+  outgoing: { clientId: string; text: string; createdAt: string; state: 'pending' | 'failed' }[];
+  viewerId: string | undefined;
+  readPosition: string | null;
+  nextCursor: string | null;
+  olderPending: boolean;
+  olderError: boolean;
+  canSend: boolean;
+  loadOlder: () => Promise<unknown>;
+}>();
+const emit = defineEmits<{
+  retry: [clientId: string];
+  visible: [message: ConversationMessage];
+}>();
+const { locale, t } = useI18n();
+const viewport = ref<HTMLElement>();
+const firstUnread = ref<string>();
+const currentRead = computed(() => BigInt(props.readPosition ?? 0));
+const initialPlacement = ref(false);
+let followEnd = true;
+let paging = false;
+
+const clock = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }));
+const calendar = computed(() => new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'long', year: 'numeric' }));
+const rows = computed(() => {
+  let previousDate: string | undefined;
+  return props.messages.map((message) => {
+    const dateTime = new Date(message.created_at);
+    const date = calendar.value.format(dateTime);
+    const showDate = previousDate !== date;
+    previousDate = date;
+    return {
+      message,
+      date,
+      showDate,
+      time: clock.value.format(dateTime),
+      mine: message.sender_id === props.viewerId,
+      author: props.authors[message.sender_id],
+    };
+  });
+});
+
+function isUnread(message: ConversationMessage) {
+  return message.sender_id !== props.viewerId && BigInt(message.position) > currentRead.value;
+}
+
+function trackScroll() {
+  const panel = viewport.value;
+  if (panel) {
+    followEnd = panel.scrollHeight - panel.clientHeight - panel.scrollTop < 32;
+  }
+}
+
+function retryFromHistory(clientId: string) {
+  viewport.value?.focus({ preventScroll: true });
+  emit('retry', clientId);
+}
+
+function offsetInside(panel: HTMLElement, element: HTMLElement) {
+  return element.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+}
+
+function visibleRows(panel: HTMLElement) {
+  const boundary = panel.getBoundingClientRect();
+  return [...panel.querySelectorAll<HTMLElement>('[data-chat-message]')].filter((row) => {
+    const bounds = row.getBoundingClientRect();
+    return bounds.bottom > boundary.top && bounds.top < boundary.bottom;
+  });
+}
+
+async function more() {
+  const panel = viewport.value;
+  if (!panel || paging || !props.nextCursor || props.olderPending) {
+    return;
+  }
+  paging = true;
+  const anchor = visibleRows(panel)[0];
+  const offset = anchor ? offsetInside(panel, anchor) : undefined;
+  try {
+    await props.loadOlder();
+    await nextTick();
+    if (anchor?.isConnected && offset !== undefined) {
+      panel.scrollTop += offsetInside(panel, anchor) - offset;
+    }
+  }
+  finally {
+    paging = false;
+    trackScroll();
+  }
+}
+
+watch([viewport, () => props.messages, () => props.outgoing], ([panel, messages, pending], previous) => {
+  if (!panel) {
+    return;
+  }
+  firstUnread.value ??= messages.find(isUnread)?.id;
+  if (!initialPlacement.value) {
+    initialPlacement.value = true;
+    const unread = [...panel.querySelectorAll<HTMLElement>('[data-chat-message]')]
+      .find(row => row.dataset.chatMessage === firstUnread.value);
+    panel.scrollTop = unread ? panel.scrollTop + offsetInside(panel, unread) - 24 : panel.scrollHeight;
+    trackScroll();
+    return;
+  }
+  const last = messages.at(-1)?.id;
+  const oldLast = previous?.[1]?.at(-1)?.id;
+  if (!paging && ((last !== oldLast && followEnd) || pending.length > (previous?.[2]?.length ?? 0))) {
+    panel.scrollTop = panel.scrollHeight;
+  }
+}, { flush: 'post', immediate: true });
+
+watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, placed, messages], _, cleanup) => {
+  if (!panel || !placed || typeof IntersectionObserver !== 'function') {
+    return;
+  }
+  const candidates = new Map(messages.filter(isUnread).map(message => [message.id, message]));
+  if (!candidates.size) {
+    return;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    if (document.visibilityState !== 'visible') {
+      return;
+    }
+    let latest: ConversationMessage | undefined;
+    for (const entry of entries) {
+      if (!entry.isIntersecting || entry.intersectionRect.height <= 0) {
+        continue;
+      }
+      const message = candidates.get((entry.target as HTMLElement).dataset.chatMessage ?? '');
+      if (message && isUnread(message) && (!latest || BigInt(message.position) > BigInt(latest.position))) {
+        latest = message;
+      }
+    }
+    if (latest) {
+      emit('visible', latest);
+    }
+  }, { root: panel });
+
+  function observe() {
+    observer.disconnect();
+    if (document.visibilityState === 'visible' && panel) {
+      for (const row of panel.querySelectorAll<HTMLElement>('[data-chat-message]')) {
+        if (candidates.has(row.dataset.chatMessage ?? '')) {
+          observer.observe(row);
+        }
+      }
+    }
+  }
+
+  observe();
+  document.addEventListener('visibilitychange', observe);
+  cleanup(() => {
+    observer.disconnect();
+    document.removeEventListener('visibilitychange', observe);
+  });
+}, { flush: 'post' });
+</script>
+
+<template>
+  <div
+    ref="viewport"
+    :aria-label="t('chats.history')"
+    class="chat-history-scroll"
+    data-scroll-region="chat-history"
+    tabindex="0"
+    @scroll.passive="trackScroll"
+  >
+    <div v-if="messages.length || outgoing.length || nextCursor" class="chat-timeline">
+      <div v-if="nextCursor" class="chat-history-more">
+        <p v-if="olderError" role="status">{{ t('chats.historyMoreError') }}</p>
+        <UiButton
+          :loading="olderPending"
+          variant="ghost"
+          @click="more"
+        >{{ t(olderError ? 'chats.retry' : 'chats.older') }}</UiButton>
+      </div>
+      <template v-for="row in rows" :key="row.message.id">
+        <div v-if="row.showDate" class="chat-date">{{ row.date }}</div>
+        <div v-if="row.message.id === firstUnread" class="chat-unread-divider">{{ t('chats.newMessages') }}</div>
+        <article class="chat-message" :class="{ 'chat-message-own': row.mine }" :data-chat-message="row.message.id">
+          <UiAvatar
+            v-if="!row.mine"
+            class="chat-history-avatar"
+            :name="row.author?.display_name || t('chats.traveler')"
+            :presence="row.author?.is_online === undefined ? undefined : row.author.is_online ? 'online' : 'offline'"
+            :src="row.author?.avatar?.url"
+          />
+          <div class="chat-bubble">
+            <div v-if="!row.mine" class="chat-message-author">{{ row.author?.display_name || t('chats.traveler') }}</div>
+            <p>{{ row.message.text }}</p>
+            <div class="chat-message-meta">
+              <time :datetime="row.message.created_at">{{ row.time }}</time>
+              <span v-if="row.mine" class="chat-message-status" :title="t('chats.sent')">
+                <UiIcon name="check" />
+                <span class="tk-sr-only">{{ t('chats.sent') }}</span>
+              </span>
+            </div>
+          </div>
+        </article>
+      </template>
+      <ConversationOutgoing
+        v-for="message in outgoing"
+        :key="message.clientId"
+        :can-retry="canSend"
+        :created-at="message.createdAt"
+        :state="message.state"
+        :text="message.text"
+        :time="clock.format(new Date(message.createdAt))"
+        @retry="retryFromHistory(message.clientId)"
+      />
+    </div>
+    <div v-else class="chat-history-empty">
+      <h3>{{ t('chats.emptyHistory') }}</h3>
+    </div>
+  </div>
+</template>

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -9,6 +10,7 @@ import {
   Put,
   Query,
   Req,
+  StreamableFile,
 } from '@nestjs/common';
 import type { NodeRequest } from '@nestjs/platform-node';
 import { BffProblem } from '../http/bff-problem.js';
@@ -45,6 +47,11 @@ export class ConversationsController {
     return this.withActor(request, actor => this.conversations.list(actor, cursorInput(query)));
   }
 
+  @Get('unread-count')
+  unreadCount(@Req() request: NodeRequest) {
+    return this.withActor(request, actor => this.conversations.unreadCount(actor));
+  }
+
   @Post('direct')
   @HttpCode(200)
   openDirect(@Req() request: NodeRequest, @Body() body: unknown) {
@@ -66,6 +73,13 @@ export class ConversationsController {
   @Get(':conversationId')
   get(@Req() request: NodeRequest, @Param('conversationId') conversationId: string) {
     return this.withActor(request, actor => this.conversations.get(actor, conversationId));
+  }
+
+  @Get(':conversationId/cover/:coverId')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async cover(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Param('coverId') coverId: string) {
+    const image = await this.withActor(request, actor => this.conversations.cover(actor, conversationId, coverId));
+    return new StreamableFile(image.bytes, { type: image.content_type });
   }
 
   @Get(':conversationId/messages')

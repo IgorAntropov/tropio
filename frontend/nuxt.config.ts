@@ -80,6 +80,7 @@ export default defineNuxtConfig({
     '/catalog': { headers: { 'cache-control': 'no-store' } },
     '/catalog/**': { headers: { 'cache-control': 'no-store' } },
     '/chats': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
+    '/chats/**': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/notifications': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
     '/organizers/**': { headers: { 'cache-control': 'no-store' } },
     '/feed': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },

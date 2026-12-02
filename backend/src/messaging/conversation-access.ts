@@ -3,14 +3,20 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { BffProblem } from '../http/bff-problem.js';
+import type { PublicOrganizer } from '../identity/identity.service.js';
+import { IdentityService } from '../identity/identity.service.js';
 import { SocialFriendships } from '../social/friendships.js';
+import type { GroupChatMetadata } from '../travel/trip-chat-access.js';
 import { TripChatAccess } from '../travel/trip-chat-access.js';
+
+export type ConversationIdentity = PublicOrganizer & { is_online?: boolean };
 
 @Injectable()
 export class ConversationAccess {
   constructor(
     @Inject(TripChatAccess) private readonly travel: TripChatAccess,
     @Inject(SocialFriendships) private readonly social: SocialFriendships,
+    @Inject(IdentityService) private readonly identity: IdentityService,
   ) {}
 
   async groups(actorId: string, tripIds: string[]) {
@@ -27,6 +33,43 @@ export class ConversationAccess {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+
+  async readableTripIds(actorId: string) {
+    return this.travel.readableTripIds(actorId).catch(() => {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    });
+  }
+
+  async groupSendSnapshot(actorId: string, tripId: string) {
+    return this.travel.groupSendSnapshot(actorId, tripId).catch(() => {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    });
+  }
+
+  async groupMetadata(actorId: string, tripIds: string[]) {
+    return this.travel.groupMetadata(actorId, tripIds).catch(() => new Map<string, GroupChatMetadata>());
+  }
+
+  async groupCover(actorId: string, tripId: string, coverId: string) {
+    return this.travel.groupCover(actorId, tripId, coverId).catch(() => {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    });
+  }
+
+  async identities(userIds: readonly string[]): Promise<Map<string, ConversationIdentity>> {
+    const ids = [...new Set(userIds)];
+    if (!ids.length) {
+      return new Map();
+    }
+    const [profiles, active] = await Promise.all([
+      this.identity.publicOrganizers(ids).catch(() => new Map<string, PublicOrganizer>()),
+      this.identity.activeTravelers(ids).catch(() => null),
+    ]);
+    return new Map([...profiles].map(([id, profile]) => [
+      id,
+      { ...profile, ...(active && { is_online: active.has(id) }) },
+    ]));
   }
 
   async directWrites(actorId: string, peerIds: string[]) {

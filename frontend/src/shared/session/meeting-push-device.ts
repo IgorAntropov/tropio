@@ -1,7 +1,12 @@
+import type { NotificationPushCategory } from '../api/meeting-push';
 import { isResourceId } from '../api/resource-id';
 
 type PushDevice = { id: string; endpoint: string };
 const pendingSubscriptions = new Map<string, symbol>();
+const pushPrefixes = {
+  reminders: 'trip-meeting:',
+  chat: 'chat-message:',
+} satisfies Record<NotificationPushCategory, string>;
 
 export class MeetingPushTimeout extends Error {
   constructor() {
@@ -72,14 +77,19 @@ export async function rememberMeetingPushDevice(registration: ServiceWorkerRegis
   await cache.put(cacheKey(registration), Response.json(device));
 }
 
-export async function forgetMeetingPushDevice(registration: ServiceWorkerRegistration) {
-  await caches.delete(cacheName(registration));
-  const notifications = await registration.getNotifications();
+export async function closePushNotifications(registration: ServiceWorkerRegistration, category?: NotificationPushCategory) {
+  const prefixes = category ? [pushPrefixes[category]] : Object.values(pushPrefixes);
+  const notifications = await registration.getNotifications().catch(() => []);
   for (const notification of notifications) {
-    if (notification.tag.startsWith('trip-meeting:')) {
+    if (prefixes.some(prefix => notification.tag.startsWith(prefix))) {
       notification.close();
     }
   }
+}
+
+export async function forgetMeetingPushDevice(registration: ServiceWorkerRegistration) {
+  await caches.delete(cacheName(registration));
+  await closePushNotifications(registration);
 }
 
 export async function forgetMeetingPushOnSessionChange() {

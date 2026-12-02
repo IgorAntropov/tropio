@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:http';
+import process from 'node:process';
 import { URL } from 'node:url';
 import {
   brandLogoContentId,
@@ -11,6 +12,44 @@ interface MailpitMessage {
   subject: string;
   text: string;
   html: string;
+}
+
+export type NotificationEmailDeliveryOutcome = 'accepted' | 'retry' | 'failed' | 'unknown';
+
+export function mailpitDeliveryOutcome(result: unknown): NotificationEmailDeliveryOutcome {
+  if (typeof result === 'number') {
+    if (result >= 200 && result < 300) {
+      return 'accepted';
+    }
+    if (result === 429 || result === 503) {
+      return 'retry';
+    }
+    if (result >= 400 && result < 500 && result !== 408) {
+      return 'failed';
+    }
+  }
+  if (result instanceof Error && 'code' in result && result.code === 'ECONNREFUSED') {
+    return 'retry';
+  }
+  return 'unknown';
+}
+
+export function localMailpitSender(browserOrigin?: string) {
+  const port = process.env.TROPIO_MAILPIT_PORT;
+  if (process.env.NODE_ENV === 'production' || process.env.TROPIO_AUTH_OUTBOX_DIR || !port) {
+    return;
+  }
+  const origin = new URL(browserOrigin ?? process.env.TROPIO_BROWSER_ORIGIN ?? 'http://127.0.0.1:3000').origin;
+  const deliver = mailpitTransport(port);
+  return async (email: string, render: (origin: string) => Omit<MailpitMessage, 'email'>) => {
+    const mail = render(origin);
+    try {
+      return mailpitDeliveryOutcome(await deliver({ email, ...mail }));
+    }
+    catch (error) {
+      return mailpitDeliveryOutcome(error);
+    }
+  };
 }
 
 export function mailpitTransport(port: string) {

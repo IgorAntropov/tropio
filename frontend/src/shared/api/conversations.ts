@@ -8,6 +8,7 @@ export type ConversationPage = Schemas['ConversationPage'];
 export type ConversationMessage = Schemas['ConversationMessage'];
 export type ConversationMessagePage = Schemas['ConversationMessagePage'];
 export type ConversationReadResult = Schemas['ConversationReadResult'];
+export const conversationUnreadChanges = new EventTarget();
 
 function conversationPath(id: string) {
   return '/conversations/' + encodeURIComponent(id);
@@ -20,6 +21,9 @@ function pagePath(path: string, cursor?: string) {
 export const conversationsApi = {
   list(cursor: string | undefined, signal: AbortSignal) {
     return identityRequest<ConversationPage>(pagePath('/conversations', cursor), { signal });
+  },
+  unreadCount(signal: AbortSignal) {
+    return identityRequest<Schemas['ConversationUnreadCount']>('/conversations/unread-count', { signal });
   },
   openDirect(peerId: string, csrf: string, signal: AbortSignal) {
     const body: Schemas['OpenDirectConversationRequest'] = { peer_id: peerId };

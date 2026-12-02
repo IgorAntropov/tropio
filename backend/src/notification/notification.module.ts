@@ -1,11 +1,18 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import type { ApplicationEmailSender } from '../mail/application-request-mail.js';
+import type { ChatEmailSender } from '../mail/chat-digest-mail.js';
 import {
   APPLICATION_EMAIL_SENDER,
   ApplicationEmails,
 } from './application-emails.js';
 import { ApplicationNotificationIntake } from './application-notification-intake.js';
+import {
+  CHAT_EMAIL_SENDER,
+  ChatEmails,
+} from './chat-emails.js';
+import { ChatNotificationIntake } from './chat-notification-intake.js';
+import { ChatPush } from './chat-push.js';
 import {
   NOTIFICATION_DATABASE_URL,
   NotificationDatabase,
@@ -18,6 +25,7 @@ import {
 import { NotificationController } from './notification.controller.js';
 import { Notifications } from './notifications.js';
 import {
+  CHAT_NOTIFICATIONS_WORKER_ENABLED,
   REMINDER_WORKER_ENABLED,
   ReminderWorker,
 } from './reminder-worker.js';
@@ -33,23 +41,29 @@ export interface NotificationOptions {
   push?: Partial<WebPushConfiguration>;
   pushSender?: PushSender;
   emailSender?: ApplicationEmailSender;
+  chatEmailSender?: ChatEmailSender;
 }
 
 @Module({})
 export class NotificationModule {
-  static configure(identity: DynamicModule, travel: DynamicModule, publication: DynamicModule, options: NotificationOptions): DynamicModule {
+  static configure(identity: DynamicModule, travel: DynamicModule, publication: DynamicModule, messaging: DynamicModule, options: NotificationOptions, chatWorker: boolean): DynamicModule {
     return {
       module: NotificationModule,
-      imports: [identity, travel, publication],
+      imports: [identity, travel, publication, messaging],
       controllers: [NotificationController],
       providers: [
         { provide: NOTIFICATION_DATABASE_URL, useValue: options.databaseUrl },
         { provide: REMINDER_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && options.worker !== false },
+        { provide: CHAT_NOTIFICATIONS_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && chatWorker },
         { provide: WEB_PUSH_CONFIGURATION, useValue: pushConfiguration(options.push) },
         { provide: WEB_PUSH_SENDER, useValue: options.pushSender },
         { provide: APPLICATION_EMAIL_SENDER, useValue: options.emailSender },
+        { provide: CHAT_EMAIL_SENDER, useValue: options.chatEmailSender },
         ApplicationEmails,
         ApplicationNotificationIntake,
+        ChatEmails,
+        ChatNotificationIntake,
+        ChatPush,
         NotificationDatabase,
         NotificationPush,
         Notifications,

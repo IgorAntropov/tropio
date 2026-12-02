@@ -94,9 +94,13 @@ export {
   IdentityResponseError,
 } from './identity';
 export { applicationEmailApi } from './application-email';
+export { chatEmailApi } from './chat-email';
 export type { ApplicationEmailPreferences } from './application-email';
 export { notificationsApi } from './notifications';
-export { conversationsApi } from './conversations';
+export {
+  conversationsApi,
+  conversationUnreadChanges,
+} from './conversations';
 export type {
   ConversationMessage,
   ConversationMessagePage,
@@ -105,6 +109,7 @@ export type {
   ConversationSummary,
 } from './conversations';
 export { meetingPushApi } from './meeting-push';
+export type { NotificationPushCategory } from './meeting-push';
 export type {
   NotificationItem,
   NotificationPage,

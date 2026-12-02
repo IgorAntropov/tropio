@@ -138,7 +138,7 @@ watch([routeTitle, mapReady, mapElement], ([button, ready, element], _previous, 
 const preview = computed(() => detail.pending.value && !detailStatus.value
   ? results.value?.items.find(item => item.trip_id === expandedId.value)
   : undefined);
-const { viewer, checked, saved, owned, changeFavorite } = provideTripParticipation(
+const { viewer, checked, saved, owned, joined, changeFavorite } = provideTripParticipation(
   () => expandedId.value ? (expandedTrip.value ? [expandedTrip.value.trip_id] : []) : results.value?.items.map(item => item.trip_id) ?? [],
   () => {
     if (expandedId.value) {
@@ -466,6 +466,7 @@ async function focusMarker(id: string) {
         :key="expandedId"
         v-model:day="day"
         v-model:segment="schemeSegment"
+        :chat-viewer="personalActionsReady(expandedId) && (owned.has(expandedId) || joined.has(expandedId)) ? viewer ?? undefined : undefined"
         :favorite="personalActionsReady(expandedId) && !owned.has(expandedId) ? saved.has(expandedId) : undefined"
         :mobile="mobile"
         :own="personalActionsReady(expandedId) && owned.has(expandedId)"

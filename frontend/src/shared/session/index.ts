@@ -4,6 +4,7 @@ import { friendInvitationReturnPath } from './friend-invitation-return';
 export { friendInvitationReturnPath } from './friend-invitation-return';
 
 export {
+  closePushNotifications,
   forgetMeetingPushDevice,
   MeetingPushTimeout,
   readMeetingPushDevice,
@@ -14,7 +15,7 @@ export {
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const workspacePaths = new RegExp(
-  `^/(?:feed(?:/people)?|chats|map|notifications|profile(?:/friends)?|trips(?:/${uuid}(?:/days/${uuid}/route)?)?)/?$`,
+  `^/(?:feed(?:/people)?|chats(?:/${uuid})?|map|notifications|profile(?:/friends)?|trips(?:/${uuid}(?:/days/${uuid}/route)?)?)/?$`,
   'i',
 );
 const localOrigin = 'https://tropio.invalid';

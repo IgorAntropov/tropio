@@ -7,6 +7,8 @@ import {
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import { uuid } from '../identity/identity-input.js';
+import type { GroupChatMetadata } from '../travel/trip-chat-access.js';
+import type { ConversationIdentity } from './conversation-access.js';
 import { ConversationAccess } from './conversation-access.js';
 import { MessagingDatabase } from './messaging-database.js';
 
@@ -18,12 +20,17 @@ type MessageRow = {
   id: string;
   sender_id: string;
   text: string;
-  created_at: Date;
+  created_at: string;
   position: string;
+  client_message_id: string;
 };
-type ActivityRow = { unread_count: number } & (
-  { message_id: string; sender_id: string; text: string; message_at: Date }
-  | { message_id: null; sender_id: null; text: null; message_at: null }
+type ActivityRow = {
+  activity_at: string;
+  read_position: string | null;
+  unread_count: number;
+} & (
+  { message_id: string; sender_id: string; text: string; message_at: string; position: string }
+  | { message_id: null; sender_id: null; text: null; message_at: null; position: null }
 );
 type ListPosition = { id: string; activity_at: string };
 type ListedConversation = ConversationRow & ListPosition;
@@ -31,9 +38,14 @@ type VisibleConversation = { conversation: ListedConversation; groupWrite: boole
 
 const pageSize = 50;
 const conversationColumns = 'id, kind, trip_id, direct_user_low_id, direct_user_high_id';
-const activityTimestamp = 'coalesce(last_message_at, created_at)';
+const activityTimestamp = 'coalesce(c.last_message_at, c.created_at)';
+const activityColumn = `${utcTimestamp(activityTimestamp)} AS activity_at`;
 const listCursorScope = 'list-activity-v1';
-const messageColumns = 'id, sender_id, text, created_at, position';
+const messageColumns = `id, sender_id, text, ${utcTimestamp('created_at')} AS created_at, position, client_message_id`;
+
+function utcTimestamp(column: string) {
+  return `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
 
 function canonicalId(value: string) {
   return uuid(value).toLowerCase();
@@ -93,8 +105,15 @@ function message(row: MessageRow) {
     id: row.id,
     sender_id: row.sender_id,
     text: row.text,
-    created_at: row.created_at.toISOString(),
+    created_at: row.created_at,
+    position: row.position,
+    client_message_id: row.client_message_id,
   };
+}
+
+export function messageForViewer(saved: ReturnType<typeof message>, viewerId: string) {
+  const { client_message_id, ...publicMessage } = saved;
+  return { ...publicMessage, ...(saved.sender_id === viewerId && { client_message_id }) };
 }
 
 function writeAllowed(decision: boolean | null) {
@@ -138,13 +157,15 @@ async function committedMessage(client: PoolClient, conversationId: string, send
 
 async function activity(client: PoolClient, actorId: string, chats: { id: string }[]) {
   const { rows } = await client.query<ActivityRow>(
-    `SELECT last.id AS message_id, last.sender_id, last.text, last.created_at AS message_at,
+    `SELECT ${activityColumn}, r.message_position AS read_position, last.position,
+         last.id AS message_id, last.sender_id, last.text, ${utcTimestamp('last.created_at')} AS message_at,
          (SELECT count(*)::integer FROM messaging.messages m
           WHERE m.conversation_id = chat.id AND m.position > coalesce(r.message_position, 0) AND m.sender_id <> $1) AS unread_count
      FROM unnest($2::uuid[]) WITH ORDINALITY AS chat(id, ordinal)
+     JOIN messaging.conversations c ON c.id = chat.id
      LEFT JOIN messaging.read_positions r ON r.conversation_id = chat.id AND r.user_id = $1
      LEFT JOIN LATERAL (
-         SELECT id, sender_id, text, created_at FROM messaging.messages WHERE conversation_id = chat.id
+         SELECT id, sender_id, text, created_at, position FROM messaging.messages WHERE conversation_id = chat.id
          ORDER BY position DESC LIMIT 1
      ) last ON true
      ORDER BY chat.ordinal`,
@@ -153,21 +174,37 @@ async function activity(client: PoolClient, actorId: string, chats: { id: string
   return rows;
 }
 
-function summary(chat: ConversationRow, actorId: string, canSend: boolean | null, last: ActivityRow) {
+function summary(
+  chat: ConversationRow,
+  actorId: string,
+  canSend: boolean | null,
+  last: ActivityRow,
+  identities: ReadonlyMap<string, ConversationIdentity>,
+  groups: ReadonlyMap<string, GroupChatMetadata>,
+  activityAt = last.activity_at,
+) {
+  const peer = chat.kind === 'direct' ? peerId(chat, actorId) : null;
+  const group = chat.kind === 'trip' ? groups.get(chat.trip_id) : undefined;
   return {
     id: chat.id,
     kind: chat.kind,
     trip_id: chat.trip_id,
-    peer_id: chat.kind === 'direct' ? peerId(chat, actorId) : null,
+    peer_id: peer,
+    peer: peer ? identities.get(peer) ?? null : null,
+    trip_title: group?.title ?? null,
+    trip_cover_id: group?.cover_id ?? null,
+    activity_at: activityAt,
     can_send: canSend,
     unread_count: last.unread_count,
+    read_position: last.read_position,
     last_message: last.message_id === null
       ? null
       : {
           id: last.message_id,
           sender_id: last.sender_id,
           text: last.text,
-          created_at: last.message_at.toISOString(),
+          created_at: last.message_at,
+          position: last.position,
         },
   };
 }
@@ -196,11 +233,8 @@ export class Conversations {
     const actor = canonicalId(actorId);
     const trip = canonicalId(tripId);
     const canSend = await this.groupWrite(actor, trip);
-    return this.database.transaction(async (client) => {
-      const chat = await ensureTripConversation(client, trip);
-      const rows = await activity(client, actor, [chat]);
-      return summary(chat, actor, canSend, rows[0]!);
-    });
+    const chat = await this.database.transaction(client => ensureTripConversation(client, trip));
+    return this.summarize(actor, chat, canSend);
   }
 
   async openDirect(actorId: string, peerId: string) {
@@ -210,7 +244,7 @@ export class Conversations {
       throw new BffProblem('INVALID_REQUEST');
     }
     const canSend = await this.directWrite(actor, peer);
-    return this.database.transaction(async (client) => {
+    const chat = await this.database.transaction(async (client) => {
       let chat = await directConversation(client, actor, peer);
       if (!chat) {
         if (!writeAllowed(canSend)) {
@@ -224,9 +258,9 @@ export class Conversations {
         );
         chat = (await directConversation(client, actor, peer))!;
       }
-      const rows = await activity(client, actor, [chat]);
-      return summary(chat, actor, canSend, rows[0]!);
+      return chat;
     });
+    return this.summarize(actor, chat, canSend);
   }
 
   async list(actorId: string, cursor?: string) {
@@ -237,8 +271,8 @@ export class Conversations {
     while (visible.length <= pageSize) {
       const { rows } = await this.database.transaction(client => client.query<ListedConversation>(
         `SELECT ${conversationColumns},
-           to_char(${activityTimestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS activity_at
-         FROM messaging.conversations
+           ${activityColumn}
+         FROM messaging.conversations c
          WHERE (($5::boolean AND kind = 'trip') OR (kind = 'direct' AND $1::uuid IN (direct_user_low_id, direct_user_high_id)))
            AND ($2::timestamptz IS NULL OR (${activityTimestamp}, id) < ($2, $3::uuid))
          ORDER BY ${activityTimestamp} DESC, id DESC LIMIT $4`,
@@ -265,11 +299,16 @@ export class Conversations {
     }
     const page = visible.slice(0, pageSize);
     const peers = page.flatMap(({ conversation }) => conversation.kind === 'direct' ? [peerId(conversation, actor)] : []);
-    const direct = await this.access.directWrites(actor, peers);
-    const statistics = await this.database.transaction(client => activity(client, actor, page.map(({ conversation }) => conversation)));
+    const chats = page.map(({ conversation }) => conversation);
+    const [direct, statistics, identities, metadata] = await Promise.all([
+      this.access.directWrites(actor, peers),
+      this.database.transaction(client => activity(client, actor, chats)),
+      this.access.identities(peers),
+      this.access.groupMetadata(actor, chats.flatMap(chat => chat.kind === 'trip' ? [chat.trip_id] : [])),
+    ]);
     const items = page.map(({ conversation, groupWrite }, index) => {
       const canSend = conversation.kind === 'trip' ? groupWrite : direct.get(peerId(conversation, actor)) ?? null;
-      return summary(conversation, actor, canSend, statistics[index]!);
+      return summary(conversation, actor, canSend, statistics[index]!, identities, metadata, conversation.activity_at);
     });
     const last = page.at(-1)?.conversation;
     return {
@@ -279,13 +318,47 @@ export class Conversations {
     };
   }
 
+  async unreadCount(actorId: string) {
+    const actor = canonicalId(actorId);
+    const tripIds = await this.access.readableTripIds(actor);
+    const { rows: [total] } = await this.database.transaction(client => client.query<{ unread_count: string }>(
+      `WITH visible_chats AS (
+         SELECT id FROM messaging.conversations WHERE kind = 'direct' AND direct_user_low_id = $1
+         UNION ALL
+         SELECT id FROM messaging.conversations WHERE kind = 'direct' AND direct_user_high_id = $1
+         UNION ALL
+         SELECT id FROM messaging.conversations WHERE trip_id = ANY ($2::uuid[])
+       )
+       SELECT count(*) AS unread_count FROM visible_chats chat
+       LEFT JOIN messaging.read_positions r ON r.conversation_id = chat.id AND r.user_id = $1
+       JOIN messaging.messages m ON m.conversation_id = chat.id AND m.position > coalesce(r.message_position, 0)
+       WHERE m.sender_id <> $1`,
+      [actor, tripIds],
+    ));
+    return { unread_count: Number(total!.unread_count) };
+  }
+
   async get(actorId: string, conversationId: string) {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
     const { chat, groupWrite } = await this.readable(actor, id);
     const canSend = chat.kind === 'trip' ? groupWrite : await this.directWrite(actor, peerId(chat, actor));
-    const rows = await this.database.transaction(client => activity(client, actor, [chat]));
-    return summary(chat, actor, canSend, rows[0]!);
+    return this.summarize(actor, chat, canSend);
+  }
+
+  async cover(actorId: string, conversationId: string, coverId: string) {
+    const actor = canonicalId(actorId);
+    const id = canonicalId(conversationId);
+    const requestedCover = canonicalId(coverId);
+    const { rows: [chat] } = await this.database.transaction(client => client.query<{ trip_id: string }>(
+      'SELECT trip_id FROM messaging.conversations WHERE id = $1 AND kind = \'trip\'',
+      [id],
+    ));
+    const image = chat && await this.access.groupCover(actor, chat.trip_id, requestedCover);
+    if (!image) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return image;
   }
 
   async subscriptionAccess(actorId: string, conversationId: string) {
@@ -303,33 +376,47 @@ export class Conversations {
     const id = canonicalId(conversationId);
     await this.readable(actor, id);
     const position = cursor === undefined ? null : historyPosition(cursor, id);
-    return this.database.transaction(async (client) => {
+    const { rows, readPosition } = await this.database.transaction(async (client) => {
       const { rows } = await client.query<MessageRow>(
         `SELECT ${messageColumns} FROM messaging.messages
          WHERE conversation_id = $1 AND ($2::bigint IS NULL OR position < $2)
          ORDER BY position DESC LIMIT $3`,
         [id, position, pageSize + 1],
       );
-      const page = rows.slice(0, pageSize);
-      const last = page.at(-1);
-      return {
-        items: page.map(message),
-        next_cursor: last && rows.length > pageSize ? encodeCursor('history', id, last.position) : null,
-      };
+      const { rows: [read] } = await client.query<{ message_position: string }>(
+        'SELECT message_position FROM messaging.read_positions WHERE conversation_id = $1 AND user_id = $2',
+        [id, actor],
+      );
+      return { rows, readPosition: read?.message_position ?? null };
     });
+    const page = rows.slice(0, pageSize);
+    const last = page.at(-1);
+    const authors = await this.access.identities(page.map(row => row.sender_id));
+    return {
+      items: page.map(row => messageForViewer(message(row), actor)),
+      next_cursor: last && rows.length > pageSize ? encodeCursor('history', id, last.position) : null,
+      authors: Object.fromEntries(authors),
+      read_position: readPosition,
+    };
   }
 
   async send(actorId: string, conversationId: string, clientMessageId: string, text: string) {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
     const command = canonicalId(clientMessageId);
-    const { chat, groupWrite } = await this.readable(actor, id);
+    const chat = await this.conversationForActor(actor, id);
+    const group = chat.kind === 'trip' ? await this.access.groupSendSnapshot(actor, chat.trip_id) : undefined;
+    if (group?.access === 'none') {
+      throw new BffProblem('NOT_FOUND');
+    }
     const body = messageText(text);
     const previous = await this.database.transaction(client => committedMessage(client, id, actor, command, body));
     if (previous) {
       return previous;
     }
-    const canSend = chat.kind === 'trip' ? groupWrite : await this.directWrite(actor, peerId(chat, actor));
+    const peer = chat.kind === 'direct' ? peerId(chat, actor) : null;
+    const canSend = peer === null ? group?.access === 'write' : await this.directWrite(actor, peer);
+    const recipients = peer === null ? group!.recipients : [{ recipient_user_id: peer, participant_id: null }];
     return this.database.transaction(async (client) => {
       await client.query('SELECT id FROM messaging.conversations WHERE id = $1 FOR NO KEY UPDATE', [id]);
       const concurrent = await committedMessage(client, id, actor, command, body);
@@ -343,10 +430,16 @@ export class Conversations {
         `WITH advanced AS (
            UPDATE messaging.conversations SET last_message_position = last_message_position + 1
            WHERE id = $1 RETURNING id, last_message_position
+         ), saved AS (
+           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
+           SELECT id, last_message_position, $2, $3, $4 FROM advanced RETURNING *
+         ), facts AS (
+           INSERT INTO messaging.chat_notification_facts (conversation_id, message_id, recipient_user_id, participant_id, occurred_at)
+           SELECT saved.conversation_id, saved.id, recipient.recipient_user_id, recipient.participant_id, saved.created_at
+           FROM saved CROSS JOIN jsonb_to_recordset($5::jsonb) AS recipient(recipient_user_id uuid, participant_id uuid)
          )
-         INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text)
-         SELECT id, last_message_position, $2, $3, $4 FROM advanced RETURNING ${messageColumns}`,
-        [id, actor, command, body],
+         SELECT ${messageColumns} FROM saved`,
+        [id, actor, command, body, JSON.stringify(recipients)],
       );
       const saved = message(rows[0]!);
       this.database.afterCommit(client, () => {
@@ -362,27 +455,43 @@ export class Conversations {
     const through = canonicalId(throughMessageId);
     await this.readable(actor, id);
     return this.database.transaction(async (client) => {
-      const { rowCount } = await client.query(
+      const { rows: [read] } = await client.query<{ message_position: string }>(
         `INSERT INTO messaging.read_positions (conversation_id, user_id, message_position)
          SELECT conversation_id, $2, position FROM messaging.messages WHERE conversation_id = $1 AND id = $3
          ON CONFLICT (conversation_id, user_id) DO UPDATE
-         SET message_position = greatest(messaging.read_positions.message_position, excluded.message_position)`,
+         SET message_position = greatest(messaging.read_positions.message_position, excluded.message_position)
+         RETURNING message_position`,
         [id, actor, through],
       );
-      if (!rowCount) {
+      if (!read) {
         throw new BffProblem('NOT_FOUND');
       }
-      const { rows } = await client.query<{ unread_count: number }>(
-        `SELECT count(*)::integer AS unread_count FROM messaging.messages m
-         JOIN messaging.read_positions r ON r.conversation_id = m.conversation_id AND r.user_id = $2
-         WHERE m.conversation_id = $1 AND m.position > r.message_position AND m.sender_id <> $2`,
-        [id, actor],
+      const { rows: [snapshot] } = await client.query<{ unread_count: number; latest_position: string }>(
+        `SELECT c.last_message_position AS latest_position,
+           (SELECT count(*)::integer FROM messaging.messages m
+            WHERE m.conversation_id = c.id AND m.position > $2 AND m.sender_id <> $3) AS unread_count
+         FROM messaging.conversations c WHERE c.id = $1`,
+        [id, read.message_position, actor],
       );
-      return rows[0]!;
+      return { ...snapshot!, read_position: read.message_position };
     });
   }
 
+  private async summarize(actor: string, chat: ConversationRow, canSend: boolean | null) {
+    const [rows, identities, metadata] = await Promise.all([
+      this.database.transaction(client => activity(client, actor, [chat])),
+      this.access.identities(chat.kind === 'direct' ? [peerId(chat, actor)] : []),
+      this.access.groupMetadata(actor, chat.kind === 'trip' ? [chat.trip_id] : []),
+    ]);
+    return summary(chat, actor, canSend, rows[0]!, identities, metadata);
+  }
+
   private async readable(actor: string, id: string) {
+    const chat = await this.conversationForActor(actor, id);
+    return { chat, groupWrite: chat.kind === 'trip' && await this.groupWrite(actor, chat.trip_id) };
+  }
+
+  private async conversationForActor(actor: string, id: string) {
     const { rows: [chat] } = await this.database.transaction(client => client.query<ConversationRow>(
       `SELECT ${conversationColumns} FROM messaging.conversations
        WHERE id = $1 AND (kind = 'trip' OR $2::uuid IN (direct_user_low_id, direct_user_high_id))`,
@@ -391,7 +500,7 @@ export class Conversations {
     if (!chat) {
       throw new BffProblem('NOT_FOUND');
     }
-    return { chat, groupWrite: chat.kind === 'trip' && await this.groupWrite(actor, chat.trip_id) };
+    return chat;
   }
 
   private async groupWrite(actorId: string, tripId: string) {

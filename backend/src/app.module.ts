@@ -7,6 +7,7 @@ import { HealthController } from './health/health.controller.js';
 import type { IdentityOptions } from './identity/identity.config.js';
 import { IdentityModule } from './identity/identity.module.js';
 import { configuredApplicationEmailSender } from './mail/application-request-mail.js';
+import { configuredChatEmailSender } from './mail/chat-digest-mail.js';
 import { MessagingModule } from './messaging/messaging.module.js';
 import { NotificationModule } from './notification/notification.module.js';
 import type { NotificationOptions } from './notification/notification.module.js';
@@ -36,7 +37,8 @@ export class AppModule {
     const workerEnabled = hasTravelDatabase && travel.publicationWorker !== false;
     const intakeEnabled = hasTravelDatabase && Boolean(messagingDatabaseUrl) && tripConversationIntakeWorker;
     const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, workerEnabled);
-    const notifications = NotificationModule.configure(identityModule, travelModule, publication, {
+    const messaging = MessagingModule.configure(identityModule, travelModule, socialModule, messagingDatabaseUrl, intakeEnabled);
+    const notifications = NotificationModule.configure(identityModule, travelModule, publication, messaging, {
       databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,
       worker: Boolean(travelDatabaseUrl(travel)) && notification.worker !== false,
       push: notification.push ?? {
@@ -46,13 +48,14 @@ export class AppModule {
       },
       pushSender: notification.pushSender,
       emailSender: notification.emailSender ?? configuredApplicationEmailSender(identity.browserOrigin),
-    });
+      chatEmailSender: notification.chatEmailSender ?? configuredChatEmailSender(identity.browserOrigin),
+    }, Boolean(messagingDatabaseUrl) && notification.worker !== false);
     return {
       module: AppModule,
       imports: [
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
         notifications,
-        MessagingModule.configure(identityModule, travelModule, socialModule, messagingDatabaseUrl, intakeEnabled),
+        messaging,
       ],
     };
   }

@@ -32,7 +32,17 @@ const password = 'Test-password-535!';
 const mail: IdentityMail[] = [];
 
 type Actor = { id: string; csrf: string; cookie: string };
-type Message = { id: string; sender_id: string; text: string; created_at: string };
+type Message = { id: string; sender_id: string; text: string; created_at: string; position: string; client_message_id: string };
+
+function visibleMessage({ id, sender_id, text, created_at, position }: Message) {
+  return {
+    id,
+    sender_id,
+    text,
+    created_at,
+    position,
+  };
+}
 
 function request(method: string, path: string, actor?: Actor, body?: object | string, overrides: Record<string, string> = {}) {
   const headers = new Headers();
@@ -267,6 +277,21 @@ async function reachBarrier(barrier: Promise<void>) {
 }
 
 describe('Messaging WebSocket', () => {
+  it('sends the client message ID exclusively to its author over REST and WebSocket', async () => {
+    const { organizer, reader, id, path } = await fixture();
+    const [authorSocket, readerSocket] = await Promise.all([subscribe(organizer, id), subscribe(reader, id)]);
+    const command = { client_message_id: randomUUID(), text: 'Повторяемая отправка' };
+    const saved = await privateJson<Message>(await request('POST', path + '/messages', organizer, command), 200);
+    expect(saved).toMatchObject({ client_message_id: command.client_message_id });
+    expect(await authorSocket.next()).toMatchObject({ message: { client_message_id: command.client_message_id } });
+    expect(await readerSocket.next()).not.toHaveProperty('message.client_message_id');
+
+    const authorHistory = await privateJson<{ items: Message[] }>(await request('GET', path + '/messages', organizer), 200);
+    const readerHistory = await privateJson<{ items: Message[] }>(await request('GET', path + '/messages', reader), 200);
+    expect(authorHistory.items[0]).toHaveProperty('client_message_id', command.client_message_id);
+    expect(readerHistory.items[0]).not.toHaveProperty('client_message_id');
+  });
+
   it('delivers the persisted REST representation once when a send is retried', async () => {
     const { organizer, reader, id, path } = await fixture();
     const client = await connect(reader);
@@ -275,14 +300,15 @@ describe('Messaging WebSocket', () => {
 
     const command = { client_message_id: randomUUID(), text: 'Сообщение' };
     const sent = await privateJson<Message>(await request('POST', path + '/messages', organizer, command), 200);
-    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
+    expect(sent.created_at).toMatch(/\.\d{6}Z$/u);
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(sent) });
     expect(await privateJson(await request('POST', path + '/messages', organizer, command), 200)).toEqual(sent);
 
     const next = await privateJson<Message>(await request('POST', path + '/messages', organizer, {
       client_message_id: randomUUID(),
       text: 'Новое сообщение',
     }), 200);
-    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: next });
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(next) });
   });
 
   it.each(['before', 'after'] as const)('rechecks active recipients immediately before queued delivery when revocation commits %s authorization', async (order) => {
@@ -321,7 +347,7 @@ describe('Messaging WebSocket', () => {
 
     const sent = await privateJson<Message>(await delivery, 200);
     if (order === 'after') {
-      expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
+      expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(sent) });
       await privateJson(await sendMessage(path, organizer, 'После отзыва'), 200);
     }
     expect(await client.next()).toEqual(access(id, false, false));
@@ -372,14 +398,14 @@ describe('Messaging WebSocket', () => {
     const { organizer, reader, trip, id, path } = await fixture();
     const client = await subscribe(reader, id);
     const sent = await privateJson<Message>(await sendMessage(path, organizer), 200);
-    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
+    expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(sent) });
 
     const completed = await request('POST', '/trips/' + trip.id + '/complete', organizer, {
       trip_revision_id: trip.trip_revision_id,
     }, { 'idempotency-key': randomUUID() });
     expect(completed.status, await completed.text()).toBe(200);
     expect(await client.next()).toEqual(access(id, true, false));
-    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [sent] });
+    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [visibleMessage(sent)] });
   });
 
   it('updates both direct subscriptions when friendship access changes', async () => {
@@ -395,15 +421,14 @@ describe('Messaging WebSocket', () => {
     const authorClient = await subscribe(author, id);
     const readerClient = await subscribe(reader, id);
     const sent = await privateJson<Message>(await sendMessage(path, author), 200);
-    for (const client of [authorClient, readerClient]) {
-      expect(await client.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
-    }
+    expect(await authorClient.next()).toEqual({ type: 'message.created', conversation_id: id, message: sent });
+    expect(await readerClient.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(sent) });
 
     await friendships.endFriendship(author.id, friendshipId);
     for (const client of [authorClient, readerClient]) {
       expect(await client.next()).toEqual(access(id, true, false));
     }
-    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [sent] });
+    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [visibleMessage(sent)] });
   });
 
   it('stops delivery to a revoked session', async () => {
@@ -508,10 +533,10 @@ describe('Messaging WebSocket', () => {
     const missed = await privateJson<Message>(await request('POST', path + '/messages', organizer, command), 200);
 
     const reconnected = await subscribe(reader, id);
-    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [missed] });
+    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [visibleMessage(missed)] });
     expect(await privateJson(await request('POST', path + '/messages', organizer, command), 200)).toEqual(missed);
     const live = await privateJson<Message>(await sendMessage(path, organizer, 'Новое сообщение'), 200);
-    expect(await reconnected.next()).toEqual({ type: 'message.created', conversation_id: id, message: live });
+    expect(await reconnected.next()).toEqual({ type: 'message.created', conversation_id: id, message: visibleMessage(live) });
   });
 
   it('drops the subscription on unsubscribe', async () => {

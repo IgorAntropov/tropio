@@ -2,9 +2,10 @@ import { pwaScope } from '#shared/pwa';
 import {
   browserSession,
   meetingPushApi,
-  sessionEvents,
 } from '@fsd/shared/api';
+import type { NotificationPushCategory } from '@fsd/shared/api';
 import {
+  closePushNotifications,
   forgetMeetingPushDevice,
   MeetingPushTimeout,
   readMeetingPushDevice,
@@ -13,7 +14,24 @@ import {
   withMeetingPushLock,
 } from '@fsd/shared/session';
 
-type State = 'loading' | 'enabled' | 'disabled' | 'denied' | 'unsupported' | 'unavailable' | 'loadError';
+export type PushSettingState = 'loading' | 'enabled' | 'disabled' | 'denied' | 'unsupported' | 'unavailable' | 'loadError';
+export type PushSettingError = 'enableError' | 'disableError' | 'enableTimeout';
+type Categories<T> = Record<NotificationPushCategory, T>;
+
+function both<T>(value: T): Categories<T> {
+  return { reminders: value, chat: value };
+}
+
+function requestSignal(controller: AbortController) {
+  return AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+}
+
+function checkWriteSession(csrf: string, controller: AbortController) {
+  if (browserSession?.profile.value?.csrf_token !== csrf) {
+    controller.abort();
+  }
+  controller.signal.throwIfAborted();
+}
 
 function pushSupported() {
   return window.isSecureContext && 'Notification' in window && 'PushManager' in window
@@ -30,11 +48,12 @@ function decodeKey(publicKey: string) {
 
 export function useMeetingPush() {
   const { app: { baseURL, buildId } } = useRuntimeConfig();
-  const state = ref<State>('loading');
-  const pending = ref(false);
+  const state = ref(both<PushSettingState>('loading'));
+  const pending = ref<NotificationPushCategory>();
   const refreshing = ref(false);
-  const writeError = ref<'enableError' | 'disableError' | 'enableTimeout'>();
+  const writeErrors = ref<Partial<Categories<PushSettingError>>>({});
   let request: AbortController | undefined;
+  let write: AbortController | undefined;
   let registration: ServiceWorkerRegistration | undefined;
   let key: Uint8Array<ArrayBuffer> | undefined;
   let mounted = false;
@@ -44,7 +63,7 @@ export function useMeetingPush() {
       return;
     }
     if (!pushSupported()) {
-      state.value = 'unsupported';
+      state.value = both('unsupported');
       return;
     }
     const session = browserSession?.profile.value;
@@ -54,7 +73,7 @@ export function useMeetingPush() {
     request?.abort();
     const controller = new AbortController();
     request = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+    const signal = requestSignal(controller);
     const scope = new URL(pwaScope(baseURL), window.location.origin);
     const worker = new URL('navigation-worker.js?build=' + encodeURIComponent(buildId), scope);
     refreshing.value = true;
@@ -65,7 +84,7 @@ export function useMeetingPush() {
       ]);
       signal.throwIfAborted();
       if (current?.scope !== scope.href || current.active?.scriptURL !== worker.href) {
-        state.value = 'loadError';
+        state.value = both('loadError');
         return;
       }
       const permission = Notification.permission;
@@ -74,27 +93,33 @@ export function useMeetingPush() {
         signal.throwIfAborted();
         const device = await readMeetingPushDevice(current);
         if (!device) {
-          return false;
+          return both(false);
         }
         const subscription = await current.pushManager.getSubscription();
         const matchingSubscription = subscription?.endpoint === device.endpoint ? subscription : undefined;
-        if (matchingSubscription && permission === 'granted'
-          && (await meetingPushApi.status(device.id, signal)).enabled) {
-          return true;
+        if (matchingSubscription && permission === 'granted') {
+          const [reminders, chat] = await Promise.all([
+            meetingPushApi.status(device.id, signal, 'reminders'),
+            meetingPushApi.status(device.id, signal, 'chat'),
+          ]);
+          if (reminders.enabled || chat.enabled) {
+            return { reminders: reminders.enabled, chat: chat.enabled };
+          }
         }
         signal.throwIfAborted();
         await forgetMeetingPushDevice(current);
         await matchingSubscription?.unsubscribe();
-        return false;
+        return both(false);
       });
       signal.throwIfAborted();
       registration = current;
       key = publicKey;
-      state.value = active ? 'enabled' : permission === 'denied' ? 'denied' : publicKey ? 'disabled' : 'unavailable';
+      const inactive = permission === 'denied' ? 'denied' : publicKey ? 'disabled' : 'unavailable';
+      state.value = { reminders: active.reminders ? 'enabled' : inactive, chat: active.chat ? 'enabled' : inactive };
     }
     catch {
       if (!controller.signal.aborted) {
-        state.value = 'loadError';
+        state.value = both('loadError');
       }
     }
     finally {
@@ -105,101 +130,141 @@ export function useMeetingPush() {
     }
   }
 
-  async function change() {
+  async function enableCategory(
+    current: ServiceWorkerRegistration,
+    publicKey: Uint8Array<ArrayBuffer>,
+    category: NotificationPushCategory,
+    csrf: string,
+    controller: AbortController,
+  ) {
+    const active = Notification.permission === 'granted' ? await current.pushManager.getSubscription() : null;
+    checkWriteSession(csrf, controller);
+    const subscription = active ?? await subscribeMeetingPush(current, publicKey);
+    await withMeetingPushLock(current, async () => {
+      checkWriteSession(csrf, controller);
+      if ((await current.pushManager.getSubscription())?.endpoint !== subscription.endpoint) {
+        throw new Error('Browser push subscription changed');
+      }
+      const device = await readMeetingPushDevice(current);
+      checkWriteSession(csrf, controller);
+      const saved = device?.endpoint === subscription.endpoint ? device : undefined;
+      const id = saved?.id ?? crypto.randomUUID();
+      const signal = requestSignal(controller);
+      try {
+        const { keys } = subscription.toJSON();
+        if (!keys?.p256dh || !keys.auth) {
+          throw new Error('Push subscription no longer valid');
+        }
+        await meetingPushApi.enable(id, { endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }, csrf, signal, category);
+        checkWriteSession(csrf, controller);
+        if (!saved) {
+          try {
+            await rememberMeetingPushDevice(current, { id, endpoint: subscription.endpoint });
+          }
+          catch (error) {
+            await meetingPushApi.disable(id, csrf, requestSignal(controller), category).catch(() => undefined);
+            throw error;
+          }
+        }
+      }
+      catch (error) {
+        if (!saved && !controller.signal.aborted) {
+          await subscription.unsubscribe().catch(() => undefined);
+        }
+        throw error;
+      }
+    });
+  }
+
+  async function disableCategory(
+    current: ServiceWorkerRegistration,
+    category: NotificationPushCategory,
+    csrf: string,
+    controller: AbortController,
+  ) {
+    await withMeetingPushLock(current, async () => {
+      checkWriteSession(csrf, controller);
+      const device = await readMeetingPushDevice(current);
+      if (!device) {
+        return;
+      }
+      checkWriteSession(csrf, controller);
+      await meetingPushApi.disable(device.id, csrf, requestSignal(controller), category);
+      checkWriteSession(csrf, controller);
+      const other = category === 'chat' ? 'reminders' : 'chat';
+      const status = await meetingPushApi.status(device.id, requestSignal(controller), other).catch(() => undefined);
+      checkWriteSession(csrf, controller);
+      if (status?.enabled !== false) {
+        await closePushNotifications(current, category);
+        return;
+      }
+      const subscription = await current.pushManager.getSubscription().catch(() => null);
+      checkWriteSession(csrf, controller);
+      await forgetMeetingPushDevice(current).catch(() => undefined);
+      if (subscription?.endpoint === device.endpoint) {
+        await subscription.unsubscribe().catch(() => undefined);
+      }
+    });
+  }
+
+  async function change(category: NotificationPushCategory) {
     const current = registration;
     const publicKey = key;
     const session = browserSession?.profile.value;
-    const enabling = state.value === 'disabled';
-    if (state.value === 'loadError') {
-      writeError.value = undefined;
+    const status = state.value[category];
+    if (!session || pending.value || refreshing.value) {
+      return;
+    }
+    writeErrors.value[category] = undefined;
+    if (status === 'loadError') {
       await refresh();
       return;
     }
-    if (!current || !session || pending.value || refreshing.value || (!enabling && state.value !== 'enabled')) {
+    const enabling = status === 'disabled';
+    if (!current || (enabling ? !publicKey : status !== 'enabled')) {
       return;
     }
-    pending.value = true;
-    writeError.value = undefined;
-    const sameSession = () => browserSession?.profile.value?.csrf_token === session.csrf_token;
+    const controller = new AbortController();
+    write = controller;
+    pending.value = category;
     try {
       if (enabling && publicKey) {
-        const subscription = await subscribeMeetingPush(current, publicKey);
-        await withMeetingPushLock(current, async () => {
-          const signal = AbortSignal.timeout(10_000);
-          const { csrf_token: csrf } = session;
-          if (!sameSession()) {
-            return;
-          }
-          if ((await current.pushManager.getSubscription())?.endpoint !== subscription.endpoint) {
-            throw new Error('Browser push subscription changed');
-          }
-          const existing = await readMeetingPushDevice(current);
-          if (existing?.endpoint === subscription.endpoint && (await meetingPushApi.status(existing.id, signal)).enabled) {
-            return;
-          }
-          const id = crypto.randomUUID();
-          try {
-            const { keys } = subscription.toJSON();
-            if (!sameSession() || !keys?.p256dh || !keys.auth) {
-              throw new Error('Push subscription no longer valid');
-            }
-            await meetingPushApi.enable(id, { endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } }, csrf, signal);
-            try {
-              await rememberMeetingPushDevice(current, { id, endpoint: subscription.endpoint });
-            }
-            catch (error) {
-              await meetingPushApi.disable(id, csrf, AbortSignal.timeout(10_000)).catch(() => undefined);
-              throw error;
-            }
-          }
-          catch (error) {
-            await subscription.unsubscribe().catch(() => undefined);
-            throw error;
-          }
-        });
+        await enableCategory(current, publicKey, category, session.csrf_token, controller);
       }
       else {
-        await withMeetingPushLock(current, async () => {
-          if (!sameSession()) {
-            return;
-          }
-          const device = await readMeetingPushDevice(current);
-          if (device) {
-            await meetingPushApi.disable(device.id, session.csrf_token, AbortSignal.timeout(10_000));
-          }
-          await forgetMeetingPushDevice(current);
-          await current.pushManager.getSubscription().then(subscription => subscription?.unsubscribe()).catch(() => undefined);
-        });
+        await disableCategory(current, category, session.csrf_token, controller);
       }
-      if (sameSession()) {
-        state.value = enabling ? 'enabled' : publicKey ? 'disabled' : 'unavailable';
-      }
+      checkWriteSession(session.csrf_token, controller);
+      state.value[category] = enabling ? 'enabled' : publicKey ? 'disabled' : 'unavailable';
     }
     catch (error) {
-      if (!sameSession()) {
+      if (controller.signal.aborted) {
         return;
       }
       if (enabling && Notification.permission === 'denied') {
-        state.value = 'denied';
+        state.value = both('denied');
       }
       else {
-        writeError.value = error instanceof MeetingPushTimeout ? 'enableTimeout' : enabling ? 'enableError' : 'disableError';
+        writeErrors.value[category] = error instanceof MeetingPushTimeout ? 'enableTimeout' : enabling ? 'enableError' : 'disableError';
       }
     }
     finally {
-      pending.value = false;
-      if (!sameSession()) {
-        void refresh();
+      if (write === controller) {
+        write = undefined;
+        pending.value = undefined;
       }
     }
   }
 
   function sessionChanged() {
     request?.abort();
+    write?.abort();
+    write = undefined;
+    pending.value = undefined;
     registration = undefined;
     key = undefined;
-    state.value = 'loading';
-    writeError.value = undefined;
+    state.value = both('loading');
+    writeErrors.value = {};
     void refresh();
   }
 
@@ -209,9 +274,10 @@ export function useMeetingPush() {
       navigator.serviceWorker.addEventListener('controllerchange', refresh);
       window.addEventListener('focus', refresh);
       document.addEventListener('visibilitychange', refresh);
-      sessionEvents.addEventListener('changed', sessionChanged);
-      sessionEvents.addEventListener('expired', sessionChanged);
-      watch(() => browserSession?.profile.value?.id, refresh);
+      watch([
+        () => browserSession?.profile.value?.id,
+        () => browserSession?.profile.value?.csrf_token,
+      ], sessionChanged, { flush: 'sync' });
     }
     void refresh();
   });
@@ -221,14 +287,12 @@ export function useMeetingPush() {
     navigator.serviceWorker?.removeEventListener('controllerchange', refresh);
     window.removeEventListener('focus', refresh);
     document.removeEventListener('visibilitychange', refresh);
-    sessionEvents.removeEventListener('changed', sessionChanged);
-    sessionEvents.removeEventListener('expired', sessionChanged);
   });
   return {
     state,
     pending,
     refreshing,
-    writeError,
+    writeErrors,
     change,
   };
 }

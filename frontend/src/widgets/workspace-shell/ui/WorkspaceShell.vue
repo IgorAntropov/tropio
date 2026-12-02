@@ -9,11 +9,14 @@ import {
 } from '@fsd/features/trip-draft-dialog';
 import {
   browserSession,
+  conversationsApi,
+  conversationUnreadChanges,
   identityApi,
 } from '@fsd/shared/api';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import { UiBrandLogo } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
+import { createConversationUnread } from '../model/conversation-unread';
 import WorkspaceAccount from './WorkspaceAccount.vue';
 import './workspace-shell.css';
 
@@ -29,6 +32,13 @@ const compactSidebar = ref(false);
 const animateSidebar = ref(false);
 const sidebarCollapsed = computed(() => sidebarPreference.value ?? compactSidebar.value);
 let compactMedia: MediaQueryList | undefined;
+let unreadTimer: ReturnType<typeof setInterval> | undefined;
+const unreadDescription = useId();
+const { count: chatUnread, refresh: refreshChatUnread, invalidate: invalidateChatUnread } = createConversationUnread(
+  () => props.guest ? undefined : browserSession?.profile.value?.id,
+  () => document.visibilityState === 'visible',
+  conversationsApi.unreadCount,
+);
 
 function syncSidebar() {
   compactSidebar.value = compactMedia?.matches ?? false;
@@ -60,7 +70,21 @@ onMounted(() => {
   }
 });
 
-onBeforeUnmount(() => compactMedia?.removeEventListener('change', syncSidebar));
+onMounted(() => {
+  void refreshChatUnread();
+  conversationUnreadChanges.addEventListener('change', invalidateChatUnread);
+  window.addEventListener('focus', refreshChatUnread);
+  document.addEventListener('visibilitychange', refreshChatUnread);
+  unreadTimer = setInterval(refreshChatUnread, 30_000);
+});
+
+onBeforeUnmount(() => {
+  compactMedia?.removeEventListener('change', syncSidebar);
+  conversationUnreadChanges.removeEventListener('change', invalidateChatUnread);
+  window.removeEventListener('focus', refreshChatUnread);
+  document.removeEventListener('visibilitychange', refreshChatUnread);
+  clearInterval(unreadTimer);
+});
 
 onMounted(() => {
   watch(() => props.guest ? undefined : browserSession?.profile.value?.id, (viewerId, _previous, onCleanup) => {
@@ -130,6 +154,7 @@ const active = computed(() => {
 <template>
   <div
     :class="{ 'workspace-shell': !guest, 'workspace-shell--immersive': !guest && immersive, 'workspace-shell--animate-sidebar': !guest && animateSidebar }"
+    :data-compact-sidebar="guest ? undefined : sidebarCollapsed"
     :data-sidebar-collapsed="guest ? undefined : sidebarPreference"
   >
     <a v-if="!guest" class="workspace-skip" href="#workspace-content">{{ t('workspace.skipToContent') }}</a>
@@ -150,6 +175,7 @@ const active = computed(() => {
           <li v-for="entry in entries" :key="entry.id">
             <NuxtLink
               :aria-current="active === entry.id ? (route.path === entry.path ? 'page' : 'location') : undefined"
+              :aria-describedby="entry.id === 'chats' && chatUnread ? unreadDescription : undefined"
               :aria-label="t(entry.label)"
               class="workspace-nav-link"
               :data-active="active === entry.id"
@@ -160,6 +186,10 @@ const active = computed(() => {
               <UiIcon :name="entry.icon" />
               <span aria-hidden="true" class="workspace-sidebar-label">{{ t(entry.label) }}</span>
               <span aria-hidden="true" class="workspace-nav-label-compact">{{ t(entry.compactLabel) }}</span>
+              <template v-if="entry.id === 'chats' && chatUnread">
+                <span aria-hidden="true" class="workspace-nav-count">{{ chatUnread > 99 ? '99+' : chatUnread }}</span>
+                <span :id="unreadDescription" class="tk-sr-only">{{ t('chats.totalUnread', chatUnread) }}</span>
+              </template>
             </NuxtLink>
           </li>
         </ul>

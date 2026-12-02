@@ -5,28 +5,33 @@ defineProps<{
   title: string;
   status: string;
   action: string;
+  description?: string;
   disabled?: boolean;
   loading?: boolean;
   error?: string;
 }>();
 const emit = defineEmits<{ change: [] }>();
 const titleId = useId();
+const statusId = useId();
 const descriptionId = useId();
+const actionId = useId();
 </script>
 
 <template>
   <div :aria-labelledby="titleId" class="notification-setting" role="group">
     <div>
       <strong :id="titleId">{{ title }}</strong>
-      <p :id="descriptionId" aria-live="polite" class="notification-setting-status">{{ status }}</p>
+      <p :id="statusId" aria-live="polite" class="notification-setting-status">{{ status }}</p>
+      <p v-if="description" :id="descriptionId" class="notification-setting-status">{{ description }}</p>
     </div>
     <UiButton
-      :aria-describedby="descriptionId"
+      :aria-describedby="description ? `${statusId} ${descriptionId}` : statusId"
+      :aria-labelledby="`${actionId} ${titleId}`"
       :disabled="disabled"
       :loading="loading"
       variant="secondary"
       @click="emit('change')"
-    >{{ action }}</UiButton>
+    ><span :id="actionId">{{ action }}</span></UiButton>
     <p v-if="error" class="notification-setting-error" role="alert">{{ error }}</p>
   </div>
 </template>
@@ -40,6 +45,11 @@ const descriptionId = useId();
   padding-block: var(--tk-space-2);
   border-block-end: 1px solid var(--tk-line);
   font-size: var(--tk-text-sm);
+}
+
+.notification-setting:focus-visible {
+  outline: 2px solid var(--tk-focus);
+  outline-offset: -2px;
 }
 
 .notification-setting-status,

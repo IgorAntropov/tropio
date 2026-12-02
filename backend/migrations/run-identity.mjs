@@ -78,6 +78,9 @@ async function testService(service) {
         const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
         env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
       }
+      if (service === 'notifications') {
+        env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
+      }
       const code = await runPnpm(args, env);
       return code === 0 && service === 'publication'
         ? runPnpm([...vitest, 'test/completion-progress-shadow-http.test.ts'], env)

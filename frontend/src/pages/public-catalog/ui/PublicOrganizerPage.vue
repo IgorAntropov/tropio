@@ -6,6 +6,7 @@ import {
   TravelerRating,
 } from '@fsd/entities/traveler';
 import { FriendRequestControl } from '@fsd/features/friendship-request';
+import { OpenConversationButton } from '@fsd/features/open-conversation';
 import type {
   PublicIdentityProfile,
   PublicProfileOverview,
@@ -215,12 +216,10 @@ if (import.meta.server) {
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
               {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : 'catalog.title') }}
             </UiBackLink>
-            <FriendRequestControl
-              v-if="!profileError && profile && viewer && viewer !== profile.id"
-              class="public-profile-friendship"
-              :user-id="profile.id"
-              :viewer-id="viewer"
-            />
+            <div v-if="!profileError && profile && viewer && viewer !== profile.id" class="public-profile-actions">
+              <OpenConversationButton kind="direct" :target-id="profile.id" :viewer-id="viewer" />
+              <FriendRequestControl class="public-profile-friendship" :user-id="profile.id" :viewer-id="viewer" />
+            </div>
           </footer>
         </template>
       </TravelerProfileLayout>
@@ -246,7 +245,8 @@ if (import.meta.server) {
 .public-profile-bio { margin: 0; color: var(--tk-muted); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .public-profile-issue { flex: 1; display: grid; align-content: safe center; justify-items: center; min-inline-size: 0; }
 .public-profile-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); padding: var(--tk-space-3) var(--profile-pad); border-block-start: 1px solid var(--tk-line); }
-.public-profile-friendship { justify-items: end; min-inline-size: 0; margin-inline-start: auto; text-align: end; }
+.public-profile-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: var(--tk-space-2); min-inline-size: 0; margin-inline-start: auto; }
+.public-profile-friendship { justify-items: end; min-inline-size: 0; text-align: end; }
 .public-profile-friendship :deep(.friend-request-actions) { justify-content: flex-end; }
 .public-profile-footer svg { inline-size: 1rem; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; }
 @media (max-width: 800px) {

@@ -11,6 +11,10 @@ const scope = 'https://travel.test/tropio/';
 const subscriptionId = 'f47de559-44aa-424f-bb44-8082dd9a1210';
 const notificationId = '9343598a-9a84-4dfc-bfd2-6c1614b42502';
 const payload = { kind: 'trip_meeting_reminder', id: notificationId, subscription_id: subscriptionId };
+const chatTag = 'chat-message:' + notificationId;
+const chatPayload = { ...payload, kind: 'chat_message' };
+const conversationId = '1c58774c-5be2-44d5-aa3b-42497bee1680';
+const chatCheck = 'https://travel.test/api/v1/notifications/push/chat-messages/' + notificationId + '/' + subscriptionId;
 
 function worker() {
   type Event = { data?: unknown; notification?: unknown; waitUntil: (result: Promise<void>) => void };
@@ -18,6 +22,7 @@ function worker() {
   const match = vi.fn();
   const network = vi.fn().mockImplementation(async () => Response.json({ enabled: true }));
   const showNotification = vi.fn();
+  const getNotifications = vi.fn().mockResolvedValue([]);
   const close = vi.fn();
   const matchAll = vi.fn().mockResolvedValue([]);
   const openWindow = vi.fn();
@@ -27,7 +32,7 @@ function worker() {
     fetch: network,
     caches: { match },
     self: {
-      registration: { scope, showNotification },
+      registration: { scope, showNotification, getNotifications },
       clients: { matchAll, openWindow },
       addEventListener: (name: string, callback: (event: Event) => void) => handlers.set(name, callback),
     },
@@ -51,6 +56,7 @@ function worker() {
     optedIn,
     match,
     showNotification,
+    getNotifications,
     close,
     matchAll,
     openWindow,
@@ -133,6 +139,75 @@ it('rechecks consent after a status read and drops delivery if disabled during t
   await vi.waitFor(() => expect(network).toHaveBeenCalledOnce());
   match.mockResolvedValue(undefined);
   status.resolve(Response.json({ enabled: true }));
+  await delivery;
+  expect(showNotification).not.toHaveBeenCalled();
+});
+
+it('shows a chat push with a stable tag and no conversation details after a successful check', async () => {
+  const { push, optedIn, network, showNotification, getNotifications } = worker();
+  optedIn();
+  network.mockImplementation(async () => Response.json({ conversation_id: conversationId }));
+  await push(() => ({ ...chatPayload, text: 'Частный текст', title: 'Частная беседа' }));
+  expect(network).toHaveBeenCalledExactlyOnceWith(
+    chatCheck,
+    expect.objectContaining({ credentials: 'same-origin', cache: 'no-store', redirect: 'error' }),
+  );
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Тру-ла-ла', {
+    body: 'Новое сообщение в Тру-ла-ла',
+    icon: scope + 'trulala-192.png',
+    tag: chatTag,
+    data: { subscription_id: subscriptionId },
+  });
+  getNotifications.mockResolvedValue([{ tag: chatTag }]);
+  await push(() => chatPayload);
+  expect(showNotification).toHaveBeenCalledOnce();
+});
+
+it('revalidates chat pushes on click and uses only the returned scoped conversation UUID', async () => {
+  const { click, optedIn, network, close, openWindow, matchAll } = worker();
+  optedIn();
+  network.mockImplementation(async () => Response.json({ conversation_id: conversationId }));
+  await click({ subscription_id: subscriptionId, url: 'https://elsewhere.test' }, chatTag);
+  expect(network).toHaveBeenCalledExactlyOnceWith(chatCheck, expect.any(Object));
+  expect(close).toHaveBeenCalledOnce();
+  expect(openWindow).toHaveBeenCalledExactlyOnceWith(scope + 'chats/' + conversationId);
+
+  const focus = vi.fn();
+  matchAll.mockResolvedValue([{ url: scope + 'chats/' + conversationId, focus }]);
+  await click({ subscription_id: subscriptionId }, chatTag);
+  expect(focus).toHaveBeenCalledOnce();
+  expect(openWindow).toHaveBeenCalledOnce();
+
+  network.mockImplementation(async () => new Response(null, { status: 404 }));
+  await click({ subscription_id: subscriptionId }, chatTag);
+  expect(focus).toHaveBeenCalledOnce();
+  expect(openWindow).toHaveBeenCalledOnce();
+});
+
+it('drops chat push checks for invalid IDs and rejects invalid conversation destinations', async () => {
+  const { push, click, optedIn, network, showNotification, openWindow } = worker();
+  optedIn();
+  await push(() => ({ ...chatPayload, subscription_id: '../other' }));
+  await click({ subscription_id: subscriptionId }, 'chat-message:../other');
+  expect(network).not.toHaveBeenCalled();
+  network.mockImplementation(async () => Response.json({ conversation_id: '//elsewhere.test' }));
+  await push(() => chatPayload);
+  await click({ subscription_id: subscriptionId }, chatTag);
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(showNotification).not.toHaveBeenCalled();
+  expect(openWindow).not.toHaveBeenCalled();
+});
+
+it('drops delivery if the saved session changes while checking for an existing chat notification', async () => {
+  const { push, optedIn, network, showNotification, getNotifications } = worker();
+  optedIn();
+  network.mockImplementation(async () => Response.json({ conversation_id: conversationId }));
+  const displayed = Promise.withResolvers<Notification[]>();
+  getNotifications.mockReturnValueOnce(displayed.promise);
+  const delivery = push(() => chatPayload);
+  await vi.waitFor(() => expect(getNotifications).toHaveBeenCalledOnce());
+  optedIn('0337b01e-4f61-466d-8fcf-6ac1e11b2d27');
+  displayed.resolve([]);
   await delivery;
   expect(showNotification).not.toHaveBeenCalled();
 });

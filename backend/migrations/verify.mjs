@@ -56,6 +56,8 @@ const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
+const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
+const chatNotificationsMigration = '0009_chat_notifications.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -67,6 +69,7 @@ const decisionMigrations = [
   completionProjectionMigration,
   chatRosterMigration,
   chatPublicationMigration,
+  chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
 
@@ -331,7 +334,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![messagingPlatformMigration, messagingActivityMigration].includes(basename(entry)),
+      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior, owners });
     sql(`
@@ -366,7 +369,8 @@ BEGIN
     IF NOT EXISTS (SELECT FROM travel.trips WHERE title = 'Messaging upgrade fixture')
        OR NOT EXISTS (SELECT FROM social.friendships WHERE ended_at IS NULL)
        OR (SELECT count(*) FROM messaging.messages) <> 2
-       OR (SELECT count(*) FROM messaging.read_positions) <> 1 THEN
+       OR (SELECT count(*) FROM messaging.read_positions) <> 1
+       OR EXISTS (SELECT FROM messaging.chat_notification_facts) THEN
         RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
     END IF;
     IF NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'direct' AND last_message_at IS NULL)
@@ -916,6 +920,29 @@ $fixture$;
     checkFriendInvitationNotifications(sql);
     checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0024 → 0025 и Notifications 0007 → 0008 сохраняет прежнюю историю, время прочтения и проверяет повтор доставки приглашения.');
+
+    cpSync(join(migrationDirectory, 'notification', chatNotificationsMigration), join(prior, 'notification', chatNotificationsMigration));
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_notification_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM notification.push_subscriptions s
+        JOIN notification.push_deliveries d ON d.subscription_id = s.id
+        JOIN notification.notifications n ON n.id = d.notification_id
+        WHERE s.endpoint = 'https://push.example.test/device' AND n.kind = 'trip_meeting_reminder'
+          AND s.reminders_enabled_at = s.created_at AND s.chat_enabled_at IS NULL
+    ) OR EXISTS (SELECT FROM notification.chat_message_facts)
+      OR EXISTS (SELECT FROM notification.chat_push_deliveries)
+      OR EXISTS (SELECT FROM notification.chat_email_preferences) THEN
+        RAISE EXCEPTION 'Chat notifications upgrade must keep existing push subscriptions for reminders and leave chat delivery disabled';
+    END IF;
+END;
+$fixture$;
+`);
+    checkHistory(sql, countMigrations(prior));
+    log('Обновление Notifications 0008 → 0009 сохраняет старую подписку для напоминаний о сборе. Уведомления о сообщениях выключены.');
 
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;

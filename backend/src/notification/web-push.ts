@@ -20,7 +20,7 @@ export interface PushSubscription {
 }
 
 export interface PushPayload {
-  kind: 'trip_meeting_reminder';
+  kind: 'trip_meeting_reminder' | 'chat_message';
   id: string;
   subscription_id: string;
 }

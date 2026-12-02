@@ -1,5 +1,6 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { ChatNotificationFacts } from './chat-notification-facts.js';
 import { ConversationAccess } from './conversation-access.js';
 import { ConversationSocket } from './conversation-socket.js';
 import { Conversations } from './conversations.js';
@@ -25,13 +26,14 @@ export class MessagingModule {
         { provide: MESSAGING_DATABASE_URL, useValue: databaseUrl },
         { provide: TRIP_CONVERSATION_INTAKE_ENABLED, useValue: intakeEnabled },
         MessagingDatabase,
+        ChatNotificationFacts,
         ConversationAccess,
         ConversationSocket,
         Conversations,
         TripConversationIntake,
         TripConversationIntakeWorker,
       ],
-      exports: [Conversations],
+      exports: [ChatNotificationFacts, Conversations],
     };
   }
 }

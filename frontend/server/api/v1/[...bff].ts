@@ -35,10 +35,12 @@ const editorRoutes = new Set([
   'GET me/friends/incoming-count',
   'GET notifications',
   'GET notifications/email/preferences',
+  'GET notifications/chat-email/preferences',
   'GET notifications/push',
   'GET conversations',
   'PATCH notifications/read',
   'PUT notifications/email/preferences',
+  'PUT notifications/chat-email/preferences',
   'GET me/equipment',
   'POST me/equipment',
   'GET catalog/participation',
@@ -62,9 +64,11 @@ const friendInvitationPaths = [
   /^POST trip-friend-invitations\/[^/]+\/response$/,
 ];
 const conversationSendPath = /^POST conversations\/[^/]+\/messages$/u;
+const conversationCoverPath = /^GET conversations\/[^/]+\/cover\/[^/]+$/u;
 const editorPaths = [
   ...friendInvitationPaths,
   /^GET conversations\/[^/]+(?:\/messages)?$/u,
+  conversationCoverPath,
   conversationSendPath,
   /^PUT conversations\/[^/]+\/read$/u,
   /^(PATCH|DELETE) feed\/posts\/[^/]+$/,
@@ -86,6 +90,7 @@ const editorPaths = [
   /^POST me\/friend-requests\/[^/]+\/[^/]+$/,
   /^PATCH notifications\/[^/]+\/read$/,
   /^(GET|PUT|DELETE) notifications\/push\/subscriptions\/[^/]+$/,
+  /^GET notifications\/push\/chat-messages\/[^/]+\/[^/]+$/,
   /^GET trips\/[^/]+\/roster$/,
   /^PUT trips\/[^/]+\/roster\/[^/]+$/,
   /^(GET|POST) trips\/[^/]+\/invitation$/,
@@ -244,7 +249,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const config = useRuntimeConfig(event);
-  const media = avatarImage || mediaPath.test(path) || privateMediaPath.test(path);
+  const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path);
   const accept = media ? imageTypes.join(', ') : 'application/json';
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || ((invitation || notifications || conversations) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];

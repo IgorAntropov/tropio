@@ -1,6 +1,8 @@
+import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 import type { NestNodeApplication } from '@nestjs/platform-node';
+import type { PoolClient } from 'pg';
 import {
   afterAll,
   beforeAll,
@@ -11,6 +13,8 @@ import {
 } from 'vitest';
 import { createApplication } from '../src/create-application.js';
 import type { IdentityMail } from '../src/identity/identity.config.js';
+import { IdentityService } from '../src/identity/identity.service.js';
+import { ChatNotificationFacts } from '../src/messaging/chat-notification-facts.js';
 import { Conversations } from '../src/messaging/conversations.js';
 import { MessagingDatabase } from '../src/messaging/messaging-database.js';
 import { SocialFriendships } from '../src/social/friendships.js';
@@ -20,7 +24,9 @@ import { recordLifecycle } from '../src/travel/trip-lifecycle.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
 
 let app: NestNodeApplication | undefined;
+let notificationFacts: ChatNotificationFacts;
 let conversations: Conversations;
+let identity: IdentityService;
 let messaging: MessagingDatabase;
 let travel: TravelDatabase;
 let social: SocialDatabase;
@@ -31,9 +37,20 @@ let origin: string;
 const browserOrigin = 'http://127.0.0.1:3000';
 const password = 'Test-password-535!';
 const mail: IdentityMail[] = [];
+const coverBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=', 'base64');
 
 type Actor = { id: string; csrf: string; cookie: string };
-type Message = { id: string; sender_id: string; text: string; created_at: string };
+type Message = { id: string; sender_id: string; text: string; created_at: string; position: string; client_message_id: string };
+
+function visibleMessage({ id, sender_id, text, created_at, position }: Message) {
+  return {
+    id,
+    sender_id,
+    text,
+    created_at,
+    position,
+  };
+}
 
 function request(method: string, path: string, actor?: Actor, body?: object | string, overrides: Record<string, string> = {}) {
   const headers = new Headers();
@@ -97,7 +114,39 @@ function friend(first: string, second: string) {
   });
 }
 
-function publishedTrip(organizer: string, participant?: string) {
+async function storeTripCover(client: PoolClient, tripId: string) {
+  const { rows } = await client.query<{ id: string }>(
+    'INSERT INTO travel.trip_covers (trip_id, content_type, bytes) VALUES ($1, \'image/png\', $2) RETURNING id',
+    [tripId, coverBytes],
+  );
+  return rows[0]!.id;
+}
+
+async function publishTripVersion(
+  client: PoolClient,
+  trip: { id: string; trip_revision_id: string },
+  organizer: string,
+  version: number,
+  title: string,
+  coverId: string | null,
+) {
+  const operation = await client.query<{ id: string }>(
+    `INSERT INTO travel.route_operations (trip_id, initiator_user_id, kind, status, expected_trip_revision_id,
+       idempotency_key, request_fingerprint, created_at, manifest_sealed_at, finished_at, deadline_at, result_trip_revision_id)
+     VALUES ($1, $2, 'publish', 'succeeded', $3, gen_random_uuid(), 'fixture', statement_timestamp(),
+       statement_timestamp(), statement_timestamp(), statement_timestamp() + interval '1 minute', $3)
+     RETURNING id`,
+    [trip.id, organizer, trip.trip_revision_id],
+  );
+  const publication = await client.query<{ publication_id: string }>(
+    `INSERT INTO travel.trip_versions (trip_id, trip_version, operation_id, snapshot, cover_id)
+     VALUES ($1, $2, $3, jsonb_build_object('title', $4::text), $5) RETURNING publication_id`,
+    [trip.id, version, operation.rows[0]!.id, title, coverId],
+  );
+  return publication.rows[0]!.publication_id;
+}
+
+function publishedTrip(organizer: string, participant?: string, withCover = false) {
   return travel.transaction(async (client) => {
     const { rows } = await client.query<{ id: string; trip_revision_id: string }>(
       `INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, visibility)
@@ -105,24 +154,13 @@ function publishedTrip(organizer: string, participant?: string) {
       [organizer],
     );
     const trip = rows[0]!;
-    const operation = await client.query<{ id: string }>(
-      `INSERT INTO travel.route_operations (trip_id, initiator_user_id, kind, status, expected_trip_revision_id,
-         idempotency_key, request_fingerprint, created_at, manifest_sealed_at, finished_at, deadline_at, result_trip_revision_id)
-       VALUES ($1, $2, 'publish', 'succeeded', $3, gen_random_uuid(), 'fixture', statement_timestamp(),
-         statement_timestamp(), statement_timestamp(), statement_timestamp() + interval '1 minute', $3)
-       RETURNING id`,
-      [trip.id, organizer, trip.trip_revision_id],
-    );
-    const publication = await client.query<{ publication_id: string }>(
-      `INSERT INTO travel.trip_versions (trip_id, trip_version, operation_id, snapshot)
-       VALUES ($1, 1, $2, '{}') RETURNING publication_id`,
-      [trip.id, operation.rows[0]!.id],
-    );
-    await client.query('UPDATE travel.trips SET publication_id = $2 WHERE id = $1', [trip.id, publication.rows[0]!.publication_id]);
+    const coverId = withCover ? await storeTripCover(client, trip.id) : null;
+    const publicationId = await publishTripVersion(client, trip, organizer, 1, 'Published chat title', coverId);
+    await client.query('UPDATE travel.trips SET publication_id = $2 WHERE id = $1', [trip.id, publicationId]);
     if (participant) {
       await client.query('INSERT INTO travel.trip_participants (trip_id, user_id) VALUES ($1, $2)', [trip.id, participant]);
     }
-    return trip;
+    return { ...trip, coverId };
   });
 }
 
@@ -131,6 +169,16 @@ function revokeParticipation(tripId: string, participant: string) {
     'UPDATE travel.trip_participants SET status = \'removed\' WHERE trip_id = $1 AND user_id = $2',
     [tripId, participant],
   ));
+}
+
+function addParticipant(tripId: string, userId: string) {
+  return travel.transaction(async (client) => {
+    const { rows: [participant] } = await client.query<{ id: string }>(
+      'INSERT INTO travel.trip_participants (trip_id, user_id) VALUES ($1, $2) RETURNING id',
+      [tripId, userId],
+    );
+    return participant!.id;
+  });
 }
 
 beforeAll(async () => {
@@ -151,7 +199,9 @@ beforeAll(async () => {
   });
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();
+  notificationFacts = app.get(ChatNotificationFacts);
   conversations = app.get(Conversations);
+  identity = app.get(IdentityService);
   messaging = app.get(MessagingDatabase);
   travel = app.get(TravelDatabase);
   social = app.get(SocialDatabase);
@@ -163,7 +213,262 @@ afterAll(async () => {
   await app?.close();
 });
 
+describe('Chat notification facts', () => {
+  it('stores one durable recipient fact with a concurrent direct message replay', async () => {
+    const sender = randomUUID();
+    const recipient = randomUUID();
+    const friendship = await friend(sender, recipient);
+    const chat = await conversations.openDirect(sender, recipient);
+    const command = randomUUID();
+    const [message, replay] = await Promise.all([
+      conversations.send(sender, chat.id, command, 'Сохраняется только в сообщении'),
+      conversations.send(sender, chat.id, command, 'Сохраняется только в сообщении'),
+    ]);
+    expect(replay).toEqual(message);
+    const facts = (await notificationFacts.pending()).filter(fact => fact.message_id === message.id);
+    expect(facts).toEqual([{
+      id: expect.any(String),
+      conversation_id: chat.id,
+      message_id: message.id,
+      recipient_user_id: recipient,
+      participant_id: null,
+      occurred_at: message.created_at,
+    }]);
+    const fact = facts[0]!;
+    expect(fact.occurred_at).toMatch(/\.\d{6}Z$/u);
+    expect(await notificationFacts.eligible([
+      { ...fact, id: randomUUID() },
+      { ...fact, id: 'invalid' },
+      { ...fact, recipient_user_id: sender },
+      { ...fact, conversation_id: randomUUID() },
+      { ...fact, message_id: randomUUID() },
+      { ...fact, participant_id: randomUUID() },
+      { ...fact, occurred_at: 'not the original timestamp' },
+    ])).toEqual(new Set());
+
+    await Promise.all([notificationFacts.acknowledge([fact.id]), notificationFacts.acknowledge([fact.id])]);
+    expect(await notificationFacts.pending()).not.toContainEqual(fact);
+    await friendships.endFriendship(sender, friendship);
+    expect(await notificationFacts.eligible([fact])).toEqual(new Set([fact.id]));
+    await conversations.markRead(recipient, chat.id, message.id);
+    expect(await notificationFacts.eligible([fact])).toEqual(new Set());
+  });
+
+  it('uses the original trip roster on replay and requires the same participation for eligibility', async () => {
+    const organizer = randomUUID();
+    const author = randomUUID();
+    const member = randomUUID();
+    const removed = randomUUID();
+    const late = randomUUID();
+    const trip = await publishedTrip(organizer, author);
+    const participation = await addParticipant(trip.id, member);
+    const removedParticipation = await addParticipant(trip.id, removed);
+    const chat = await conversations.openTrip(author, trip.id);
+    const command = randomUUID();
+    const message = await conversations.send(author, chat.id, command, 'Снимок состава');
+    const listFacts = async () => (await notificationFacts.pending()).filter(fact => fact.message_id === message.id);
+    const facts = await listFacts();
+    expect(facts).toHaveLength(3);
+    expect(facts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ recipient_user_id: organizer, participant_id: null }),
+      expect.objectContaining({ recipient_user_id: member, participant_id: participation }),
+      expect.objectContaining({ recipient_user_id: removed, participant_id: removedParticipation }),
+    ]));
+    const removedFact = facts.find(fact => fact.recipient_user_id === removed)!;
+    const expected = new Set(facts.filter(fact => fact !== removedFact).map(fact => fact.id));
+    expect(await notificationFacts.eligible(facts)).toEqual(new Set(facts.map(fact => fact.id)));
+    await revokeParticipation(trip.id, removed);
+    await addParticipant(trip.id, late);
+    expect(await notificationFacts.eligible(facts)).toEqual(expected);
+    await addParticipant(trip.id, removed);
+    expect(await conversations.send(author, chat.id, command, message.text)).toEqual(message);
+    expect(await listFacts()).toEqual(facts);
+    expect(await notificationFacts.eligible(facts)).toEqual(expected);
+
+    await recordLifecycle(travel, { userId: organizer, confirmSession: async () => {} }, trip.id, randomUUID(), trip.trip_revision_id, 'completed');
+    expect(await conversations.send(author, chat.id, command, message.text)).toEqual(message);
+    await expect(conversations.send(author, chat.id, randomUUID(), message.text)).rejects.toMatchObject({ code: 'CONVERSATION_READ_ONLY' });
+    expect(await listFacts()).toEqual(facts);
+    expect(await notificationFacts.eligible(facts)).toEqual(expected);
+    const unavailable = vi.spyOn(travel, 'transaction').mockRejectedValue(new Error('Travel temporarily unavailable'));
+    try {
+      await expect(notificationFacts.eligible(facts)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    }
+    finally {
+      unavailable.mockRestore();
+    }
+    let reachTravel!: () => void;
+    let resumeTravel!: () => void;
+    const reachedTravel = new Promise<void>((resolve) => {
+      reachTravel = resolve;
+    });
+    const pausedTravel = new Promise<void>((resolve) => {
+      resumeTravel = resolve;
+    });
+    const eligibleRecipients = tripAccess.notificationRecipients.bind(tripAccess);
+    const delayedRecipients = vi.spyOn(tripAccess, 'notificationRecipients').mockImplementationOnce(async (input) => {
+      const eligible = await eligibleRecipients(input);
+      reachTravel();
+      await pausedTravel;
+      return eligible;
+    });
+    try {
+      const eligible = notificationFacts.eligible(facts);
+      await reachedTravel;
+      const memberFact = facts.find(fact => fact.recipient_user_id === member)!;
+      await conversations.markRead(member, chat.id, message.id);
+      resumeTravel();
+      expect(await eligible).toEqual(new Set([...expected].filter(id => id !== memberFact.id)));
+    }
+    finally {
+      resumeTravel();
+      delayedRecipients.mockRestore();
+    }
+  });
+});
+
 describe('Messaging REST', () => {
+  it('serves the cover from the published chat version and protects it after access changes', async () => {
+    const organizer = await actor();
+    const member = await actor();
+    const removed = await actor();
+    const trip = await publishedTrip(organizer.id, member.id, true);
+    const draftCover = await travel.transaction(async (client) => {
+      await client.query('INSERT INTO travel.trip_participants (trip_id, user_id) VALUES ($1, $2)', [trip.id, removed.id]);
+      const cover = await storeTripCover(client, trip.id);
+      await client.query('UPDATE travel.trips SET cover_id = $2, title = \'Private draft\' WHERE id = $1', [trip.id, cover]);
+      return cover;
+    });
+    const summary = { trip_cover_id: trip.coverId, trip_title: 'Published chat title', can_send: true };
+    const { id } = await privateJson<{ id: string }>(await request('POST', '/conversations/trip', member, { trip_id: trip.id }), 200);
+    const path = '/conversations/' + id;
+    const coverPath = path + '/cover/' + trip.coverId;
+    expect(await privateJson(await request('GET', path, member), 200)).toMatchObject(summary);
+    expect(await privateJson(await request('GET', '/conversations', member), 200)).toMatchObject({ items: [summary] });
+    async function expectCover(viewer: Actor) {
+      const response = await request('GET', coverPath, viewer);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(response.headers.get('vary')).toBe('Cookie');
+      expect(response.headers.get('content-type')).toBe('image/png');
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(coverBytes);
+    }
+
+    await expectCover(member);
+    expect(await privateJson(await request('GET', coverPath), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await privateJson(await request('GET', path + '/cover/' + draftCover, organizer), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await privateJson(await request('GET', path + '/cover/' + randomUUID(), member), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    const direct = await conversations.openDirect(organizer.id, member.id);
+    expect(direct).toMatchObject({ trip_cover_id: null });
+    expect(await privateJson(await request('GET', '/conversations/' + direct.id + '/cover/' + trip.coverId, organizer), 404))
+      .toMatchObject({ code: 'NOT_FOUND' });
+
+    let reachTravel!: () => void;
+    let resumeTravel!: () => void;
+    const reachedTravel = new Promise<void>((resolve) => {
+      reachTravel = resolve;
+    });
+    const pausedTravel = new Promise<void>((resolve) => {
+      resumeTravel = resolve;
+    });
+    const groupCover = tripAccess.groupCover.bind(tripAccess);
+    const delayedCover = vi.spyOn(tripAccess, 'groupCover').mockImplementationOnce(async (...args) => {
+      reachTravel();
+      await pausedTravel;
+      return groupCover(...args);
+    });
+    try {
+      const awaitingCover = request('GET', coverPath, removed);
+      await reachedTravel;
+      await revokeParticipation(trip.id, removed.id);
+      resumeTravel();
+      expect(await privateJson(await awaitingCover, 404)).toMatchObject({ code: 'NOT_FOUND' });
+    }
+    finally {
+      resumeTravel();
+      delayedCover.mockRestore();
+    }
+    await recordLifecycle(travel, { userId: organizer.id, confirmSession: async () => {} }, trip.id, randomUUID(), trip.trip_revision_id, 'completed');
+    await travel.transaction(async (client) => {
+      await publishTripVersion(client, trip, organizer.id, 2, 'Later publication', draftCover);
+      await client.query('UPDATE travel.trips SET archived_at = now(), visibility = \'private\', publication_id = NULL WHERE id = $1', [trip.id]);
+    });
+    expect(await privateJson(await request('GET', path, member), 200)).toMatchObject({ ...summary, can_send: false });
+    await expectCover(member);
+    expect(await privateJson(await request('GET', coverPath, removed), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await privateJson(await request('GET', path + '/cover/' + draftCover, member), 404)).toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('does not expose a draft cover or title for a historical chat without a published version', async () => {
+    const organizer = await actor();
+    const { tripId, coverId } = await travel.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `WITH trip AS (
+           INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, lifecycle)
+           VALUES ($1, $1, 'Private draft', 'cancelled') RETURNING id
+         ), audit AS (
+           INSERT INTO travel.trip_audit_events (trip_id, action)
+           SELECT id, 'trip.lifecycle.cancelled' FROM trip RETURNING trip_id, id
+         )
+         INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
+         SELECT trip_id, id, $1 FROM audit RETURNING trip_id AS id`,
+        [organizer.id],
+      );
+      const tripId = rows[0]!.id;
+      const coverId = await storeTripCover(client, tripId);
+      await client.query('UPDATE travel.trips SET cover_id = $2 WHERE id = $1', [tripId, coverId]);
+      return { tripId, coverId };
+    });
+    const { id } = await conversations.openTrip(organizer.id, tripId);
+    const path = '/conversations/' + id;
+    expect(await privateJson(await request('GET', path, organizer), 200)).toMatchObject({
+      trip_title: null,
+      trip_cover_id: null,
+      can_send: false,
+    });
+    expect(await privateJson(await request('GET', path + '/cover/' + coverId, organizer), 404)).toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('counts only accessible incoming messages above the account read positions', async () => {
+    const organizer = await actor();
+    const viewer = await actor();
+    const friendship = await friend(viewer.id, organizer.id);
+    const direct = await conversations.openDirect(viewer.id, organizer.id);
+    const closedTrip = await publishedTrip(organizer.id, viewer.id);
+    const revokedTrip = await publishedTrip(organizer.id, viewer.id);
+    const closed = await conversations.openTrip(viewer.id, closedTrip.id);
+    const revoked = await conversations.openTrip(viewer.id, revokedTrip.id);
+    const inaccessibleTrip = await publishedTrip(organizer.id);
+    const inaccessible = await conversations.openTrip(organizer.id, inaccessibleTrip.id);
+    const incoming = await conversations.send(organizer.id, direct.id, randomUUID(), 'Уже прочитано');
+    await conversations.send(viewer.id, direct.id, randomUUID(), 'Моё сообщение');
+    await conversations.send(organizer.id, direct.id, randomUUID(), 'Новое личное');
+    const inClosed = await conversations.send(organizer.id, closed.id, randomUUID(), 'Сообщение в закрытом выезде');
+    await conversations.send(organizer.id, revoked.id, randomUUID(), 'Сообщение в выезде до исключения');
+    await conversations.send(organizer.id, inaccessible.id, randomUUID(), 'Сообщение в чужом выезде');
+    await conversations.markRead(viewer.id, direct.id, incoming.id);
+    await recordLifecycle(travel, { userId: organizer.id, confirmSession: async () => {} }, closedTrip.id, randomUUID(), closedTrip.trip_revision_id, 'completed');
+
+    const path = '/conversations/unread-count';
+    expect(await privateJson(await request('GET', path), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await privateJson(await request('GET', path, viewer), 200)).toEqual({ unread_count: 3 });
+    await revokeParticipation(revokedTrip.id, viewer.id);
+    await friendships.endFriendship(viewer.id, friendship);
+    expect(await privateJson(await request('GET', path, viewer), 200)).toEqual({ unread_count: 2 });
+    await conversations.markRead(viewer.id, closed.id, inClosed.id);
+    expect(await privateJson(await request('GET', path, viewer), 200)).toEqual({ unread_count: 1 });
+    expect(await privateJson(await request('GET', path, organizer), 200)).toEqual({ unread_count: 1 });
+
+    const unavailable = vi.spyOn(travel, 'transaction').mockRejectedValue(new Error('Travel temporarily unavailable'));
+    try {
+      expect(await privateJson(await request('GET', path, viewer), 503)).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    }
+    finally {
+      unavailable.mockRestore();
+    }
+    expect(await privateJson(await request('GET', path, viewer), 200)).toEqual({ unread_count: 1 });
+  });
+
   it('lists recent activity first and pages timestamp ties without reordering on read or replay', async () => {
     const author = await actor();
     const reader = await actor();
@@ -190,17 +495,17 @@ describe('Messaging REST', () => {
     }>(await request('GET', '/conversations' + (cursor ? '?cursor=' + cursor : ''), reader), 200);
     const first = await list();
     expect(first.items.map(chat => chat.id)).toEqual([active, ...empty.slice(0, 49)]);
-    expect(first.items[0]).toMatchObject({ unread_count: 1, last_message: sent });
+    expect(first.items[0]).toMatchObject({ unread_count: 1, last_message: visibleMessage(sent) });
     expect(first.items[1]).toMatchObject({ unread_count: 0, last_message: null });
     expect(first.next_cursor).toEqual(expect.any(String));
     const second = await list(first.next_cursor!);
     expect(second.items.map(chat => chat.id)).toEqual(empty.slice(49));
     expect(second.next_cursor).toBeNull();
 
-    expect(await privateJson(await request('PUT', path + '/read', reader, { through_message_id: sent.id }), 200)).toEqual({ unread_count: 0 });
+    expect(await privateJson(await request('PUT', path + '/read', reader, { through_message_id: sent.id }), 200)).toEqual({ unread_count: 0, read_position: '1', latest_position: '1' });
     const refreshed = await list();
     expect(refreshed.items.map(chat => chat.id)).toEqual(first.items.map(chat => chat.id));
-    expect(refreshed.items[0]).toMatchObject({ unread_count: 0, last_message: sent });
+    expect(refreshed.items[0]).toMatchObject({ unread_count: 0, last_message: visibleMessage(sent) });
     expect(refreshed.next_cursor).toBe(first.next_cursor);
 
     const peer = randomUUID();
@@ -239,15 +544,22 @@ describe('Messaging REST', () => {
       return inserted;
     });
     const ids = rows.map(row => row.id).sort();
-    const first = await privateJson<{ items: { id: string }[]; next_cursor: string | null }>(await request('GET', '/conversations', reader), 200);
+    const first = await privateJson<{ items: { id: string; last_message: Message }[]; next_cursor: string | null }>(await request('GET', '/conversations', reader), 200);
     expect(first.items.map(chat => chat.id)).toEqual(ids.slice(0, 50).reverse());
+    expect(first.items[0]?.last_message.created_at).toBe('2000-01-01T11:00:00.123456Z');
     expect(first.next_cursor).toEqual(expect.any(String));
-    const second = await privateJson<{ items: { id: string }[]; next_cursor: string | null }>(
+    const second = await privateJson<{ items: { id: string; last_message: Message }[]; next_cursor: string | null }>(
       await request('GET', '/conversations?cursor=' + first.next_cursor!, reader),
       200,
     );
     expect(second.items.map(chat => chat.id)).toEqual(ids.slice(50));
+    expect(second.items[0]?.last_message.created_at).toBe('2000-01-01T11:00:00.123400Z');
     expect(second.next_cursor).toBeNull();
+
+    const history = await privateJson<{ items: Message[] }>(
+      await request('GET', '/conversations/' + ids[0] + '/messages', reader), 200,
+    );
+    expect(history.items[0]?.created_at).toBe('2000-01-01T11:00:00.123456Z');
   });
 
   it('marks a visible message and all earlier messages as read, preserving later unread', async () => {
@@ -264,14 +576,60 @@ describe('Messaging REST', () => {
       messages.push(sent);
     }
 
-    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [...messages].reverse() });
-    expect(await privateJson(await request('GET', path, reader), 200)).toMatchObject({ unread_count: 3 });
+    expect(messages.map(message => message.position)).toEqual(['1', '2', '3']);
+    expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({
+      items: [...messages].reverse().map(visibleMessage),
+      authors: { [author.id]: { id: author.id, display_name: 'Путешественник', avatar: { id: expect.any(String), url: expect.any(String) } } },
+      read_position: null,
+    });
+    expect(await privateJson(await request('GET', path, reader), 200)).toMatchObject({ unread_count: 3, read_position: null });
     for (const position of [messages[1]!, messages[1]!, messages[0]!]) {
-      expect(await privateJson(await request('PUT', path + '/read', reader, { through_message_id: position.id }), 200)).toEqual({ unread_count: 1 });
+      expect(await privateJson(await request('PUT', path + '/read', reader, { through_message_id: position.id }), 200)).toEqual({
+        unread_count: 1,
+        read_position: '2',
+        latest_position: '3',
+      });
     }
     expect(await privateJson(await request('GET', '/conversations', reader), 200)).toMatchObject({
-      items: [{ id: created.id, unread_count: 1, last_message: messages[2] }],
+      items: [{
+        id: created.id,
+        unread_count: 1,
+        read_position: '2',
+        peer: { id: author.id, display_name: 'Путешественник', avatar: { id: expect.any(String), url: expect.any(String) } },
+        trip_title: null,
+        activity_at: expect.stringMatching(/Z$/u),
+        last_message: visibleMessage(messages[2]!),
+      }],
     });
+  });
+
+  it('degrades display metadata without changing conversation access', async () => {
+    const author = await actor();
+    const reader = await actor();
+    const stranger = await actor();
+    await friend(author.id, reader.id);
+    const { id } = await privateJson<{ id: string }>(await request('POST', '/conversations/direct', author, { peer_id: reader.id }), 200);
+    const path = '/conversations/' + id;
+    await privateJson(await request('POST', path + '/messages', author, { client_message_id: randomUUID(), text: 'История' }), 200);
+
+    const profiles = vi.spyOn(identity, 'publicOrganizers');
+    const presence = vi.spyOn(identity, 'activeTravelers').mockRejectedValue(new Error('Presence unavailable'));
+    try {
+      expect(await privateJson(await request('GET', path + '/messages', stranger), 404)).toMatchObject({ code: 'NOT_FOUND' });
+      expect(profiles).not.toHaveBeenCalled();
+      expect(presence).not.toHaveBeenCalled();
+      const available = await privateJson<{ authors: Record<string, unknown> }>(await request('GET', path + '/messages', reader), 200);
+      expect(Object.keys(available.authors)).toEqual([author.id]);
+      expect(available.authors[author.id]).not.toHaveProperty('is_online');
+
+      profiles.mockRejectedValue(new Error('Public profiles unavailable'));
+      expect(await privateJson(await request('GET', path, reader), 200)).toMatchObject({ can_send: true, peer: null });
+      expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ authors: {} });
+    }
+    finally {
+      profiles.mockRestore();
+      presence.mockRestore();
+    }
   });
 
   it('hides revoked trip access and keeps the final roster read-only', async () => {
@@ -283,7 +641,12 @@ describe('Messaging REST', () => {
     const path = '/conversations/' + id;
     const command = { client_message_id: randomUUID(), text: 'Обсуждение' };
     const sent = await privateJson<Message>(await request('POST', path + '/messages', organizer, command), 200);
-    expect(await privateJson(await request('GET', path, member), 200)).toMatchObject({ can_send: true, unread_count: 1 });
+    expect(await privateJson(await request('GET', path, member), 200)).toMatchObject({
+      can_send: true,
+      unread_count: 1,
+      trip_title: 'Published chat title',
+      peer: null,
+    });
     expect(await privateJson(await request('GET', path, stranger), 404)).toMatchObject({ code: 'NOT_FOUND' });
     expect(await privateJson(await request('GET', path), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
     await revokeParticipation(trip.id, member.id);
@@ -294,7 +657,12 @@ describe('Messaging REST', () => {
     expect(await privateJson(await request('POST', path + '/messages', member, command), 404)).toMatchObject({ code: 'NOT_FOUND' });
 
     await recordLifecycle(travel, { userId: organizer.id, confirmSession: async () => {} }, trip.id, randomUUID(), trip.trip_revision_id, 'completed');
-    expect(await privateJson(await request('GET', path, organizer), 200)).toMatchObject({ can_send: false });
+    await travel.transaction(client => client.query(
+      `UPDATE travel.trips SET archived_at = now(), visibility = 'private', publication_id = NULL, title = 'Private draft'
+       WHERE id = $1`,
+      [trip.id],
+    ));
+    expect(await privateJson(await request('GET', path, organizer), 200)).toMatchObject({ can_send: false, trip_title: 'Published chat title' });
     expect(await privateJson(await request('GET', path + '/messages', organizer), 200)).toMatchObject({ items: [sent] });
     expect(await privateJson(await request('POST', path + '/messages', organizer, command), 200)).toEqual(sent);
     expect(await privateJson(await request('POST', path + '/messages', organizer, { ...command, client_message_id: randomUUID() }), 403))
@@ -324,13 +692,13 @@ describe('Messaging REST', () => {
       const state = {
         id,
         can_send: false,
-        last_message: sent,
+        last_message: visibleMessage(sent),
         unread_count: unread,
       };
       expect(await privateJson(await request('POST', '/conversations/direct', member, { peer_id: peer.id }), 200)).toMatchObject(state);
       expect(await privateJson(await request('GET', '/conversations', member), 200)).toMatchObject({ items: [state] });
-      expect(await privateJson(await request('GET', path + '/messages', member), 200)).toMatchObject({ items: [sent] });
-      expect(await privateJson(await request('PUT', path + '/read', member, { through_message_id: sent.id }), 200)).toEqual({ unread_count: 0 });
+      expect(await privateJson(await request('GET', path + '/messages', member), 200)).toMatchObject({ items: [member === author ? sent : visibleMessage(sent)] });
+      expect(await privateJson(await request('PUT', path + '/read', member, { through_message_id: sent.id }), 200)).toEqual({ unread_count: 0, read_position: '1', latest_position: '1' });
       expect(await privateJson(await request('POST', path + '/messages', member, { ...command, client_message_id: randomUUID() }), 403))
         .toMatchObject({ code: 'CONVERSATION_READ_ONLY' });
     }
@@ -380,7 +748,7 @@ describe('Messaging REST', () => {
       });
       await friendships.endFriendship(author.id, friendship);
       expect(await privateJson(await request('GET', path, reader), 200)).toMatchObject({ can_send: null, unread_count: 1 });
-      expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [sent] });
+      expect(await privateJson(await request('GET', path + '/messages', reader), 200)).toMatchObject({ items: [visibleMessage(sent)] });
       expect(await privateJson(await request('POST', path + '/messages', author, command), 200)).toEqual(sent);
       expect(await privateJson(await request('POST', path + '/messages', author, { ...command, client_message_id: randomUUID() }), 503))
         .toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
@@ -449,8 +817,8 @@ describe('Messaging storage', () => {
     await expect(conversations.send(author, id, key, 'Другой текст')).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
 
     const anotherAuthor = await conversations.send(reader, id, key, 'Ответ');
-    expect((await conversations.history(author, id)).items).toEqual([anotherAuthor, original]);
-    expect(await conversations.get(reader, id)).toMatchObject({ last_message: anotherAuthor, unread_count: 1 });
+    expect((await conversations.history(author, id)).items).toEqual([visibleMessage(anotherAuthor), original]);
+    expect(await conversations.get(reader, id)).toMatchObject({ last_message: visibleMessage(anotherAuthor), unread_count: 1 });
   });
 
   it('keeps the read position monotonic', async () => {
@@ -471,7 +839,7 @@ describe('Messaging storage', () => {
       conversations.markRead(reader, id, second.id),
       conversations.markRead(reader, id, first.id),
     ]);
-    expect(await conversations.markRead(reader, id, first.id)).toEqual({ unread_count: 0 });
+    expect(await conversations.markRead(reader, id, first.id)).toEqual({ unread_count: 0, read_position: '2', latest_position: '3' });
     expect(await conversations.get(author, id)).toMatchObject({ unread_count: 1 });
     expect(await conversations.get(reader, other)).toMatchObject({ unread_count: 1 });
   });
@@ -491,8 +859,8 @@ describe('Messaging storage', () => {
     await revokeParticipation(trip.id, reader);
     expect(await conversations.openDirect(reader, author)).toMatchObject({ id, can_send: false });
     expect((await conversations.list(reader)).items).toMatchObject([{ id, can_send: false, unread_count: 1 }]);
-    expect((await conversations.history(reader, id)).items).toEqual([original]);
-    expect(await conversations.markRead(reader, id, original.id)).toEqual({ unread_count: 0 });
+    expect((await conversations.history(reader, id)).items).toEqual([visibleMessage(original)]);
+    expect(await conversations.markRead(reader, id, original.id)).toEqual({ unread_count: 0, read_position: '1', latest_position: '1' });
     expect(await conversations.send(author, id, key, original.text)).toEqual(original);
     await expect(conversations.send(author, id, randomUUID(), 'Новая отправка')).rejects.toMatchObject({ code: 'CONVERSATION_READ_ONLY' });
     await expect(conversations.history(stranger, id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
@@ -526,8 +894,8 @@ describe('Messaging storage', () => {
 
     await recordLifecycle(travel, { userId: organizer, confirmSession: async () => {} }, trip.id, randomUUID(), trip.trip_revision_id, 'completed');
     expect(await conversations.openTrip(member, trip.id)).toMatchObject({ id, can_send: false, unread_count: 2 });
-    expect((await conversations.history(member, id)).items).toEqual([answer, original]);
-    expect(await conversations.markRead(member, id, answer.id)).toEqual({ unread_count: 0 });
+    expect((await conversations.history(member, id)).items).toEqual([visibleMessage(answer), visibleMessage(original)]);
+    expect(await conversations.markRead(member, id, answer.id)).toEqual({ unread_count: 0, read_position: '2', latest_position: '2' });
     expect(await conversations.send(organizer, id, answerKey, answer.text)).toEqual(answer);
     await expect(conversations.send(member, id, randomUUID(), 'Выезд окончен')).rejects.toMatchObject({ code: 'CONVERSATION_READ_ONLY' });
     expect(await conversations.list(removed)).toEqual({ items: [], next_cursor: null });
@@ -559,14 +927,14 @@ describe('Messaging storage', () => {
       const state = {
         id: friendChat,
         can_send: null,
-        last_message: original,
+        last_message: visibleMessage(original),
         unread_count: 1,
       };
       expect(await conversations.get(friendOnly, friendChat)).toMatchObject(state);
       expect(await conversations.openDirect(friendOnly, author)).toMatchObject(state);
       expect((await conversations.list(friendOnly)).items).toMatchObject([state]);
-      expect((await conversations.history(friendOnly, friendChat)).items).toEqual([original]);
-      expect(await conversations.markRead(friendOnly, friendChat, original.id)).toEqual({ unread_count: 0 });
+      expect((await conversations.history(friendOnly, friendChat)).items).toEqual([visibleMessage(original)]);
+      expect(await conversations.markRead(friendOnly, friendChat, original.id)).toEqual({ unread_count: 0, read_position: '1', latest_position: '1' });
       expect(await conversations.send(author, friendChat, key, original.text)).toEqual(original);
     }
     finally {
@@ -634,7 +1002,7 @@ describe('Messaging storage', () => {
     try {
       const sent = await conversations.send(author, id, randomUUID(), 'Подтверждённое право');
       expect(timedOut).toBe(false);
-      expect((await conversations.history(reader, id)).items).toEqual([sent]);
+      expect((await conversations.history(reader, id)).items).toEqual([visibleMessage(sent)]);
     }
     finally {
       clearTimeout(deadline);
@@ -646,6 +1014,7 @@ describe('Messaging storage', () => {
   it('lets an admitted send finish when a retry observes revocation', async () => {
     const organizer = randomUUID();
     const sender = randomUUID();
+    const lateMember = randomUUID();
     const trip = await publishedTrip(organizer, sender);
     const { id } = await conversations.openTrip(organizer, trip.id);
     const key = randomUUID();
@@ -657,9 +1026,9 @@ describe('Messaging storage', () => {
     const paused = new Promise<void>((resolve) => {
       resume = resolve;
     });
-    const groupAccess = tripAccess.groupAccess.bind(tripAccess);
-    const delay = vi.spyOn(tripAccess, 'groupAccess').mockImplementationOnce(async (actor, trips) => {
-      const decision = await groupAccess(actor, trips);
+    const groupSendSnapshot = tripAccess.groupSendSnapshot.bind(tripAccess);
+    const delay = vi.spyOn(tripAccess, 'groupSendSnapshot').mockImplementationOnce(async (actor, tripId) => {
+      const decision = await groupSendSnapshot(actor, tripId);
       accepted();
       await paused;
       return decision;
@@ -669,10 +1038,13 @@ describe('Messaging storage', () => {
       const send = conversations.send(sender, id, key, 'Успел до исключения');
       await checked;
       await revokeParticipation(trip.id, sender);
+      await addParticipant(trip.id, lateMember);
       await expect(conversations.send(sender, id, key, 'Успел до исключения')).rejects.toMatchObject({ code: 'NOT_FOUND' });
       resume();
       const saved = await send;
-      expect((await conversations.history(organizer, id)).items).toEqual([saved]);
+      expect((await conversations.history(organizer, id)).items).toEqual([visibleMessage(saved)]);
+      expect((await notificationFacts.pending()).filter(fact => fact.message_id === saved.id))
+        .toMatchObject([{ conversation_id: id, recipient_user_id: organizer, participant_id: null }]);
     }
     finally {
       resume();
@@ -825,4 +1197,14 @@ it('lists accessible conversations behind 1,500 unrelated trip conversations', a
   expect(page.items).toHaveLength(3);
   expect(page.items).toEqual(expect.arrayContaining([direct, active, { ...completed, can_send: false }]));
   expect(page.next_cursor).toBeNull();
+
+  await conversations.send(peer, direct.id, randomUUID(), 'Новое личное');
+  const groupAccess = vi.spyOn(tripAccess, 'groupAccess');
+  try {
+    expect(await privateJson(await request('GET', '/conversations/unread-count', viewer), 200)).toEqual({ unread_count: 1 });
+    expect(groupAccess).not.toHaveBeenCalled();
+  }
+  finally {
+    groupAccess.mockRestore();
+  }
 });
