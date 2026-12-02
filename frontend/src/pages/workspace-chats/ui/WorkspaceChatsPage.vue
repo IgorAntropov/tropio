@@ -14,9 +14,11 @@ import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiButton,
+  UiScrollArea,
   UiScrollPagination,
   UiSegmented,
   UiSkeleton,
+  UiTextField,
 } from '@fsd/shared/ui/kit';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
 import { useConversations } from '../model/use-conversations';
@@ -59,10 +61,10 @@ const {
 } = useConversations({ conversationId: toRef(props, 'conversationId'), viewerId, csrf });
 
 const listFilter = ref('all');
-const listPanel = ref<HTMLElement>();
+const listArea = ref<InstanceType<typeof UiScrollArea>>();
+const listPanel = computed(() => listArea.value?.viewport);
 const listHeading = ref<HTMLElement>();
 const detailHeading = ref<HTMLElement>();
-const composeField = ref<HTMLTextAreaElement>();
 let lastListOffset = 0;
 const filterOptions = computed(() => [
   { value: 'all', label: t('chats.all') },
@@ -119,15 +121,6 @@ function closeConversation() {
   void navigateTo('/chats', { replace: true });
 }
 
-function resizeComposer() {
-  const field = composeField.value;
-  if (!field) {
-    return;
-  }
-  field.style.blockSize = '46px';
-  field.style.blockSize = Math.min(112, field.scrollHeight + 2) + 'px';
-}
-
 function send() {
   if (canSend.value && validDraft.value) {
     void sendDraft();
@@ -142,7 +135,6 @@ function sendOnEnter(event: KeyboardEvent) {
   send();
 }
 
-watch([composeField, draft], resizeComposer, { flush: 'post' });
 watch(() => props.conversationId, async (id, previous) => {
   if (id && !previous) {
     lastListOffset = listPanel.value?.scrollTop ?? 0;
@@ -175,8 +167,8 @@ watch(historyState, async (state, previous) => {
           <h1 id="chats-list-title" ref="listHeading" tabindex="-1">{{ t('workspace.chats') }}</h1>
           <UiSegmented v-model="listFilter" :label="t('chats.filter')" :options="filterOptions" />
         </header>
-        <div
-          ref="listPanel"
+        <UiScrollArea
+          ref="listArea"
           :aria-busy="listState === 'loading' || undefined"
           class="chat-list-scroll"
           data-scroll-region="chat-list"
@@ -249,7 +241,7 @@ watch(historyState, async (state, previous) => {
               @more="loadMoreList()"
             />
           </template>
-        </div>
+        </UiScrollArea>
       </section>
 
       <section :aria-label="t('chats.conversation')" class="chat-detail-panel">
@@ -261,6 +253,7 @@ watch(historyState, async (state, previous) => {
         >
           <UiEmptyState
             class="chat-illustrated-state"
+            :class="{ 'chat-choose-state': !conversationId }"
             :description="conversationId ? t('chats.revokedHint') : undefined"
             illustration="chats"
             :title="t(conversationId ? 'chats.revoked' : 'chats.showConversation')"
@@ -355,16 +348,13 @@ watch(historyState, async (state, previous) => {
               <span>{{ t('chats.checkPermission') }}</span>
             </div>
             <form v-else class="chat-compose" @submit.prevent="send">
-              <label class="tk-sr-only" for="chat-draft">{{ t('chats.message') }}</label>
-              <textarea
-                id="chat-draft"
-                ref="composeField"
+              <UiTextField
                 v-model="draft"
-                class="chat-draft"
                 :disabled="!canSend"
-                maxlength="4000"
-                :placeholder="t('chats.message')"
-                rows="1"
+                :label="t('chats.message')"
+                :max-rows="3"
+                :maxlength="4000"
+                :rows="1"
                 @keydown.enter="sendOnEnter"
               />
               <UiButton

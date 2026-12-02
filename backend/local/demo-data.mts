@@ -20,6 +20,7 @@ import {
 import pg from 'pg';
 import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' };
 import type {
+  ChatVersion,
   DemoVersion,
   FriendInvitationVersion,
 } from './travel-demo.js';
@@ -33,6 +34,7 @@ interface DemoDatabases {
   travelUrl: string;
   geoUrl: string;
   socialUrl: string;
+  messagingUrl?: string;
 }
 
 interface AppliedVersion {
@@ -45,6 +47,10 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('chats' in data) {
+    return filename.endsWith('-chat-scenarios.json') && Array.isArray(data.journeys)
+      && Object.keys(data).every(key => ['version', 'journeys', 'chats'].includes(key));
+  }
   if ('friendInvitations' in data) {
     return filename.endsWith('-friend-invitations.json') && Array.isArray(data.journeys)
       && Object.keys(data).every(key => ['version', 'journeys', 'friendInvitations'].includes(key));
@@ -83,6 +89,63 @@ function matchesDemoFile(filename: string, data: DemoVersion) {
 
 function canonicalDemoUuid(value: unknown): value is string {
   return typeof value === 'string' && uuidPattern.test(value) && value === value.toLowerCase();
+}
+
+function registerChatDemo(data: ChatVersion, filename: string, users: Set<string>) {
+  const invalid = () => new Error(`Некорректные демонстрационные беседы: ${filename}`);
+  const { travelers, conversations } = data.chats ?? {};
+  if (!Array.isArray(travelers) || !Array.isArray(conversations)) {
+    throw invalid();
+  }
+  const newUsers = new Set<string>();
+  const emails = new Set<string>();
+  for (const traveler of travelers) {
+    if (!traveler || !canonicalDemoUuid(traveler.id) || users.has(traveler.id) || newUsers.has(traveler.id) || 'password' in traveler
+      || typeof traveler.email !== 'string' || !traveler.email.includes('@') || !traveler.email.endsWith('.test')
+      || emails.has(traveler.email.toLowerCase()) || typeof traveler.displayName !== 'string' || !traveler.displayName.trim()) {
+      throw invalid();
+    }
+    newUsers.add(traveler.id);
+    emails.add(traveler.email.toLowerCase());
+  }
+  const journeys = new Map(data.journeys.map(journey => [journey?.id, journey]));
+  const groups = new Set<string>();
+  const peers = new Set<string>();
+  for (const conversation of conversations) {
+    if (!conversation || !canonicalDemoUuid(conversation.tripId) || !Array.isArray(conversation.messages)
+      || !conversation.messages.length) {
+      throw invalid();
+    }
+    const journey = journeys.get(conversation.tripId);
+    if (!journey || !journey.confirmed?.includes(demoAccount.id) || !['planned', 'completed'].includes(journey.lifecycle)) {
+      throw invalid();
+    }
+    const { peerId } = conversation;
+    if (peerId !== undefined) {
+      if (journey.lifecycle !== 'completed' || journey.ownerId !== peerId || !newUsers.has(peerId)
+        || peers.has(peerId) || data.journeys.some(other => other && other !== journey
+          && ['planned', 'in_progress'].includes(other.lifecycle)
+          && [other.ownerId, ...other.confirmed ?? []].includes(peerId)
+          && [other.ownerId, ...other.confirmed ?? []].includes(demoAccount.id))) {
+        throw invalid();
+      }
+      peers.add(peerId);
+    }
+    else {
+      if (groups.has(conversation.tripId)) {
+        throw invalid();
+      }
+      groups.add(conversation.tripId);
+    }
+    const authors = peerId ? [demoAccount.id, peerId] : [journey.ownerId, ...journey.confirmed];
+    if (conversation.messages.some(message => !message || !authors.includes(message.authorId)
+      || typeof message.text !== 'string' || !message.text.trim() || Array.from(message.text).length > 2000)) {
+      throw invalid();
+    }
+  }
+  for (const id of newUsers) {
+    users.add(id);
+  }
 }
 
 function registerFriendInvitationDemo(
@@ -198,6 +261,9 @@ function readDemoVersions(directory: string) {
     }
     if ('friendInvitations' in data) {
       registerFriendInvitationDemo(data, filename, users, requestIds, periodIds, friendPairs);
+    }
+    if ('chats' in data) {
+      registerChatDemo(data, filename, users);
     }
     if ('journeys' in data) {
       if ('bios' in data && (!filename.endsWith('-personal-profile.json') || !Array.isArray(data.bios)
@@ -327,6 +393,11 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
             await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
           }
         }
+        if ('chats' in data) {
+          for (const profile of data.chats.travelers) {
+            await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
+          }
+        }
         if ('journeys' in data && data.poiModerator) {
           const { id, email, displayName } = data.poiModerator;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
@@ -350,10 +421,14 @@ export async function applyLocalDemoData(
   databases: DemoDatabases,
   directory = fileURLToPath(new URL('../../fixtures/demo/', import.meta.url)),
 ): Promise<boolean> {
-  if (!allowLocalDemoData(Object.values(databases))) {
+  const { messagingUrl, ...core } = databases;
+  if (!allowLocalDemoData([...Object.values(core), ...(messagingUrl ? [messagingUrl] : [])])) {
     return false;
   }
   const versions = readDemoVersions(directory);
+  if (!messagingUrl && versions.some(({ data }) => 'chats' in data)) {
+    throw new Error('Для демонстрационных бесед нужен локальный адрес базы Messaging.');
+  }
   const client = new pg.Client({ connectionString: databases.travelUrl, connectionTimeoutMillis: 5000 });
   client.on('error', () => {});
   await client.connect();

@@ -121,7 +121,7 @@ async function superviseEventWorkers(database, env, signal) {
 async function runLocal(command) {
   const seedOnly = command === 'demo-data';
   const configured = services.map(service => process.env[`TROPIO_${service.toUpperCase()}_DATABASE_URL`]).filter(Boolean);
-  const skipped = 'Демонстрационные данные пропущены: базы Identity, Travel, Geo, Social, BFF и адрес сайта должны быть локальными.';
+  const skipped = 'Демонстрационные данные пропущены. Базы сервисов, BFF и адрес сайта должны быть локальными.';
   if (seedOnly && !allowLocalDemoData(configured)) {
     warn(skipped);
     return 1;
@@ -135,6 +135,7 @@ async function runLocal(command) {
       travelUrl: env.TROPIO_TRAVEL_DATABASE_URL,
       geoUrl: env.TROPIO_GEO_DATABASE_URL,
       socialUrl: env.TROPIO_SOCIAL_DATABASE_URL,
+      messagingUrl: env.TROPIO_MESSAGING_DATABASE_URL,
     });
     if (!seeded) {
       warn(skipped);

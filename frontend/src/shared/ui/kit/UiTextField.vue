@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import {
   computed,
+  ref,
   useId,
+  watch,
 } from 'vue';
 
 const id = useId();
@@ -18,6 +20,7 @@ const props = defineProps<{
   autocomplete?: string;
   maxlength?: number;
   rows?: number;
+  maxRows?: number;
 }>();
 
 defineSlots<{
@@ -25,6 +28,13 @@ defineSlots<{
 }>();
 
 const emit = defineEmits<{ blur: [event: FocusEvent] }>();
+const textarea = ref<HTMLTextAreaElement>();
+const rowSizing = computed(() => props.rows && props.maxRows
+  ? {
+      '--tk-text-rows': props.rows,
+      '--tk-text-max-rows': Math.max(props.rows, props.maxRows),
+    }
+  : undefined);
 
 const control = computed(() => ({
   id,
@@ -55,6 +65,40 @@ function onBlur(event: FocusEvent) {
   syncValue(event);
   emit('blur', event);
 }
+
+function resizeTextarea() {
+  const field = textarea.value;
+  if (!field || !rowSizing.value) {
+    return;
+  }
+  field.style.overflowY = 'hidden';
+  field.style.blockSize = 'auto';
+  const style = getComputedStyle(field);
+  const borders = parseFloat(style.borderBlockStartWidth) + parseFloat(style.borderBlockEndWidth);
+  field.style.blockSize = `${field.scrollHeight + borders}px`;
+  field.style.removeProperty('overflow-y');
+}
+
+watch(model, resizeTextarea, { flush: 'post' });
+watch([textarea, rowSizing], ([field, sizing], _, cleanup) => {
+  if (!field) {
+    return;
+  }
+  if (!sizing) {
+    field.style.removeProperty('block-size');
+    return;
+  }
+  resizeTextarea();
+  let width = field.offsetWidth;
+  const observer = new ResizeObserver(() => {
+    if (field.offsetWidth !== width) {
+      width = field.offsetWidth;
+      resizeTextarea();
+    }
+  });
+  observer.observe(field);
+  cleanup(() => observer.disconnect());
+}, { flush: 'post' });
 </script>
 
 <template>
@@ -62,10 +106,13 @@ function onBlur(event: FocusEvent) {
     <div class="tk-text-control" :class="{ 'tk-text-control-with-action': $slots.trailing }">
       <textarea
         v-if="rows"
+        ref="textarea"
         v-model="model"
         v-bind="control"
         class="tk-input tk-text-input tk-textarea"
+        :class="{ 'tk-textarea-autogrow': rowSizing }"
         :rows="rows"
+        :style="rowSizing"
         @blur="onBlur"
         @change="syncValue"
       />

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Беседы — справочник Тру-ла-ла</title>
+  <link rel="icon" href="../generated/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="../handbook.css">
+</head>
+<body>
+  <main>
+    <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Социальные функции и общение</nav>
+    <h1>Беседы</h1>
+    <p>В «Беседах» доступны личная переписка и групповые чаты конкретных выездов. Первый срез включает текст, историю, счётчики входящих, отметку прочтения и доставку сохранённых сообщений по WebSocket. <a href="../../.agents/docs/tropio_tz_v1.1.md#16-fr-10-чаты">ТЗ, § 16 · FR-10</a> · <a href="../contracts/openapi.yaml">OpenAPI 0.11.0</a></p>
+    <p class="document-note"><strong>Статус SOC-02.</strong> Права, текстовый интерфейс и общее окно настроек уведомлений приняты 2 декабря 2026 года. Демоданные и сквозные сценарии относятся к этапу 6. <a href="../../.agents/docs/soc-02-chat-access.md">Утверждённые правила доступа</a> · <a href="../../.agents/docs/soc-02-chat-implementation.md#6-демоданные-и-сквозная-приёмка">План приёмки</a></p>
+
+    <nav class="document-links" aria-label="На этой странице">
+      <ul>
+        <li><a href="#flow">Как открыть беседу</a></li>
+        <li><a href="#permissions">Права и отзыв доступа</a></li>
+        <li><a href="#interface">Сообщения и состояния экрана</a></li>
+        <li><a href="#settings">Уведомления о сообщениях</a></li>
+        <li><a href="#api">Операции API</a></li>
+        <li><a href="#events">WebSocket и владельцы данных</a></li>
+        <li><a href="#errors">Ошибки и восстановление</a></li>
+        <li><a href="#acceptance">Приёмка на демостенде</a></li>
+      </ul>
+    </nav>
+
+    <section aria-labelledby="flow">
+      <h2 id="flow">Как открыть беседу</h2>
+      <ol>
+        <li>Войди и выбери «Беседы» (<code>/chats</code>). Боковая навигация доступна на десктопе и планшете, нижняя — на смартфоне. Выбери строку списка или открой сохранённую ссылку <code>/chats/{conversationId}</code>. После входа приложение повторно проверяет права текущего аккаунта. <a href="../identity/account.html#workspace">Навигация аккаунта</a> · <a href="../../frontend/app/pages/chats/[[conversationId]].vue">Маршрут Nuxt</a></li>
+        <li>Чтобы открыть чат из карточки доступного выезда, организатор или участник нажимает «Чат поездки». Организатор также может открыть чат из программы своего выезда. Для личного чата нажми «Написать» в доступном профиле другого путешественника. Пока открывается чат, действие показывает ожидание. Если открыть беседу не удалось, сообщение об ошибке остаётся рядом с кнопкой. <a href="../../frontend/src/features/open-conversation/OpenConversationButton.vue">Действия в карточках</a> · <a href="friends.html#flow">Подтверждённая дружба</a></li>
+        <li>На широком экране список и переписка расположены рядом. На смартфоне откроется экран переписки, стрелка «К списку бесед» вернёт к прежнему месту списка и переведёт фокус на его заголовок. <a href="../../frontend/src/pages/workspace-chats/ui/WorkspaceChatsPage.vue">Текущий экран</a> · <a href="../../.agents/docs/soc-02-chat-implementation.md#5-nuxt-подключает-беседы">Визуальная приёмка</a></li>
+      </ol>
+      <p><a href="../../.agents/images/layouts/desktop/pwa-navigation-chats.png">Исторический макет навигации на десктопе</a> · <a href="../../.agents/images/layouts/mobile/pwa-navigation-chats.png">Исторический макет навигации на смартфоне</a></p>
+    </section>
+
+    <section aria-labelledby="permissions">
+      <h2 id="permissions">Права и отзыв доступа</h2>
+      <p>Для чтения нужна действующая сессия и допуск к беседе. Он даёт строку списка, историю по прямой ссылке, счётчик и возможность отметить прочтение. Активным считается опубликованный запланированный или начатый выезд вне архива. Для общего активного выезда организатор и подтверждённые участники входят в состав. <a href="../../.agents/docs/tropio_tz_v1.1.md#od-08-доступ-к-чатам-после-завершения-поездки">Принятая часть OD-08</a> · <a href="../../backend/src/messaging/conversation-access.ts">Проверки Messaging</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Права на личную переписку и чат поездки">
+        <table>
+          <thead><tr><th scope="col">Кто и при каком условии</th><th scope="col">Что доступно</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Организатор и подтверждённые участники активного выезда</th><td>Чат выезда виден в списке. Подтверждение участия открывает отправку и всю историю, включая сообщения до первого или повторного вступления.</td></tr>
+            <tr><th scope="row">Заявитель, приглашённый до подтверждения, вышедший или исключённый участник активного выезда</th><td>Для чата выезда закрыты список, счётчик, история, обложка, отправка и подписка. Доступ возвращается после подтверждения участия. Архивирование или снятие публикации активного выезда закрывает групповой чат для всего состава и убирает это основание для отправки в личных беседах.</td></tr>
+            <tr><th scope="row">Организатор и подтверждённый состав на момент завершения или отмены</th><td>Чат доступен только для чтения, в том числе после архивирования или снятия публикации. Чтение опирается на снимок состава в Travel. Для старого выезда без снимка доступ по прежнему составу отсутствует.</td></tr>
+            <tr><th scope="row">Два взаимных друга или пользователя из общего активного выезда</th><td>Любого из оснований достаточно для создания личной беседы и отправки. На пару существует одна беседа.</td></tr>
+            <tr><th scope="row">Два собеседника после потери последнего основания</th><td>Существующая беседа переходит в «Только чтение». При восстановлении дружбы или общего активного выезда отправка возвращается в той же беседе. Без основания создать новую беседу нельзя.</td></tr>
+            <tr><th scope="row">Посторонний или пользователь с отозванной сессией</th><td>Защищённые данные беседы недоступны, включая чтение по известному UUID. При отзыве сессии WebSocket закрывается.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>После фиксации отзыва каждая новая проверка применяет новое состояние. Уже допущенная операция может завершиться. Перед передачей сообщения из очереди сервер отдельно проверяет действующую сессию и право получателя. При отзыве чтения экран убирает строку из списка, очищает открытую историю и показывает «Беседа недоступна» с возвратом к списку. <a href="../../.agents/docs/soc-02-chat-access.md#перепроверка-доступа">Порядок проверок</a> · <a href="../../backend/test/messaging-socket-http.test.ts">Проверки очереди и отзыва</a></p>
+    </section>
+
+    <section aria-labelledby="interface">
+      <h2 id="interface">Сообщения и состояния экрана</h2>
+      <p>Строка беседы показывает название, последнее сообщение, время активности и непрочитанные входящие. Для пустой беседы время активности отсчитывается от создания. Список сортируется по последней активности. В чате выезда название и обложка в списке и шапке относятся к одной опубликованной версии. Для завершённого выезда используется публикация на момент фиксации состава. При отсутствии изображения видна иконка группы. В личной беседе на аватаре собеседника показано доступное состояние присутствия. <a href="../contracts/postgres-migrations.html#messaging-workspace">Представление бесед в Nuxt</a> · <a href="../identity/account.html#visitor">Аватар и присутствие</a></p>
+      <p>Список получает до 50 бесед за запрос. Когда конец списка приближается к видимой области, загружается следующая страница по курсору. Для загрузки с клавиатуры доступно действие «Загрузить ещё». Список и переписка используют общую область прокрутки UI Kit с тонкой полосой в цветах текущей темы. <a href="../../frontend/src/shared/ui/kit/UiScrollArea.vue">Область прокрутки</a> · <a href="../../frontend/src/shared/ui/kit/UiScrollPagination.vue">Догрузка списка</a></p>
+      <p>Переключатель «Непрочитанные» оставляет беседы с непрочитанными входящими. Бейдж пункта «Беседы» суммирует такие сообщения по всем доступным беседам, включая режим чтения. Фильтр и загруженные страницы списка на сумму не влияют. Нулевой бейдж скрыт. Счётчик сверяется при возвращении на вкладку и периодически, пока вкладка видима. Прочтение и отзыв доступа в открытых беседах запускают обновление. <a href="../../frontend/src/widgets/workspace-shell/ui/WorkspaceShell.vue">Обновление общего счётчика</a></p>
+      <p>Когда входящее сообщение попадает в видимую область открытой активной беседы, оно и все более ранние сообщения считаются прочитанными, включая пропущенные при прокрутке. Более поздние сохраняют непрочитанный статус. Получение по WebSocket и фоновая загрузка истории сохраняют прежнюю отметку. Разделитель «Новые сообщения» отделяет непрочитанное в истории. <a href="../../frontend/src/pages/workspace-chats/ui/ConversationHistory.vue">Видимость сообщений</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#16-fr-10-чаты">Согласованная позиция прочтения</a></p>
+      <p>Поле «Сообщение» использует общий многострочный компонент UI Kit. При фокусе меняется контур и поднимается подпись. Поле открывается в одну строку и растёт до трёх по мере ввода. Дальше текст прокручивается внутри поля. На десктопе Enter отправляет сообщение, а Shift+Enter добавляет строку. На телефоне Enter добавляет строку, для отправки нажми кнопку. <a href="../../frontend/src/shared/ui/kit/UiTextField.vue">Общее текстовое поле</a></p>
+      <p>Набери текст и нажми «Отправить сообщение». Сообщение появится в истории со статусом «Отправляется». Подтверждение записи меняет статус на «Отправлено». При сбое текст остаётся в истории. Нажми значок сбоя или открой меню сообщения правой кнопкой, с клавиатуры либо удержанием пальца и выбери «Повторить отправку». Клиент повторяет прежнюю команду с тем же текстом и UUID. Если ответ был потерян после записи, сервер возвращает то же сообщение при доступном чтении. Интерфейс предлагает повтор, пока доступна отправка. <a href="../../frontend/src/pages/workspace-chats/ui/ConversationOutgoing.vue">Меню исходящего сообщения</a> · <a href="../../frontend/src/pages/workspace-chats/model/use-conversations.ts">Подтверждение и повтор</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Состояния списка и истории">
+        <table>
+          <thead><tr><th scope="col">Состояние</th><th scope="col">Что видит пользователь</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Загрузка и пустой результат</th><td>Список и история показывают скелетоны. Пустая выдача показывает «Пока нет бесед» или «Нет непрочитанных бесед». В пустой истории видно «Сообщений пока нет». На широком экране без выбранной строки показана крупная иллюстрация с подписью «Выберите беседу».</td></tr>
+            <tr><th scope="row">Сбой списка или истории</th><td>Рядом с ошибкой доступно «Повторить». При сбое следующей страницы загруженные данные остаются. При временной недоступности групп личные беседы остаются в списке вместе с сообщением о недоступности чатов поездок.</td></tr>
+            <tr><th scope="row">Только чтение или проверка права</th><td>История остаётся. Вместо поля ввода показывается «Только чтение» с пояснением для выезда или личной беседы либо «Проверяем право на отправку».</td></tr>
+            <tr><th scope="row">Обрыв связи</th><td>Показано «Восстанавливаем соединение» с действием «Повторить». При восстановлении клиент заново подтверждает доступ и догружает сообщения. Если история не обновилась, под шапкой доступен повтор, а отправка ждёт успешной догрузки.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><a href="../../frontend/src/pages/workspace-chats/ui/WorkspaceChatsPage.vue">Состояния интерфейса</a> · <a href="../../frontend/test/conversations-model.test.ts">Проверки модели</a></p>
+    </section>
+
+    <section aria-labelledby="settings">
+      <h2 id="settings">Уведомления о сообщениях</h2>
+      <p>Открой колокольчик, затем шестерёнку рядом с крестиком. В окне «Настройки уведомлений» можно включить переключатели «Push о сообщениях» и «Письма о непрочитанных сообщениях». Push действует в текущем браузере и сессии с разрешением устройства. Письма включаются для аккаунта с подтверждённым email. Если через час доступное сообщение остаётся непрочитанным, сводка содержит число сообщений и ссылку на «Беседы». Каналы независимы от счётчика в навигации. <a href="notifications.html#chat-alerts">Доставка и настройки сообщений</a> · <a href="notifications.html#channels">Общее окно настроек</a></p>
+    </section>
+
+    <section aria-labelledby="api">
+      <h2 id="api">Операции API</h2>
+      <p>Все операции Messaging в OpenAPI 0.11.0 требуют cookie <code>tropio_session</code>. Команды <code>POST</code> и <code>PUT</code> требуют также <code>Origin</code> приложения, <code>X-CSRF-Token</code> из поля <code>csrf_token</code> ответа <code>GET /api/v1/me</code> и <code>Content-Type: application/json</code>. Ответы содержат <code>Cache-Control: private, no-store</code> и <code>Vary: Cookie</code>. Идентификаторы в путях и телах — UUID. <a href="../contracts/openapi.yaml">Контракт Messaging 0.11.0</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Операции API бесед">
+        <table>
+          <thead><tr><th scope="col">Метод, путь и operationId</th><th scope="col">Право, параметры и результат</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>GET /api/v1/conversations</code><br><code>listConversations</code></th><td>Список бесед, доступных на чтение. Необязательный <code>cursor</code> действует для текущего аккаунта. <code>200</code> возвращает до 50 строк в <code>items</code> и курсор продолжения <code>next_cursor</code>. Значение <code>null</code> означает конец списка. При <code>groups_unavailable: true</code> повтори страницу с её входным курсором или начни список заново.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/conversations/unread-count</code><br><code>getConversationsUnreadCount</code></th><td>Общее число входящих непрочитанных в доступных на чтение беседах. Параметров нет. Пример <code>200</code> — <code>{"unread_count":3}</code>.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/conversations/direct</code><br><code>openDirectConversation</code></th><td>Параметр <code>peer_id</code> в JSON, например <code>{"peer_id":"2e688c11-76b5-43d3-8fd3-c37a1f22620d"}</code>. Создание требует права отправки, открытие существующей беседы — права чтения. <code>200 ConversationSummary</code>.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/conversations/trip</code><br><code>openTripConversation</code></th><td>Параметр <code>trip_id</code> в JSON, например <code>{"trip_id":"07c42903-a851-4ffe-aa80-6da2f4015411"}</code>. Требуется допуск по текущему или итоговому составу. <code>200 ConversationSummary</code>.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/conversations/{conversationId}</code><br><code>getConversation</code></th><td>Требуется право чтения беседы по UUID в пути. <code>200 ConversationSummary</code> содержит тип, метаданные, последнее сообщение, позицию и счётчик. Поле <code>can_send</code> принимает <code>true</code>, <code>false</code> или <code>null</code> при временно неподтверждённом праве.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/conversations/{conversationId}/cover/{coverId}</code><br><code>getConversationTripCover</code></th><td>Требуется право чтения и UUID обложки из <code>trip_cover_id</code>. <code>200</code> возвращает байты JPEG, PNG или WebP и <code>X-Content-Type-Options: nosniff</code>.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/conversations/{conversationId}/messages</code><br><code>listConversationMessages</code></th><td>Требуется право чтения. История от новых сообщений к старым, необязательный <code>cursor</code> относится к этой беседе. <code>200</code> возвращает <code>items</code>, <code>authors</code>, <code>read_position</code> и <code>next_cursor</code>. Конец выдачи обозначен <code>next_cursor: null</code>.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/conversations/{conversationId}/messages</code><br><code>sendConversationMessage</code></th><td>Новая запись требует права отправки, повтор сохранённой — права чтения. JSON содержит <code>client_message_id</code> и <code>text</code> от 1 до 2 000 символов Unicode после обрезки краевых пробелов. Тело ограничено 32 КиБ. <code>200 ConversationMessage</code> возвращает записанное сообщение.</td></tr>
+            <tr><th scope="row"><code>PUT /api/v1/conversations/{conversationId}/read</code><br><code>markConversationRead</code></th><td>Требуется право чтения. JSON содержит <code>through_message_id</code> из этой беседы. Пример <code>200</code> — <code>{"unread_count":1,"read_position":"2","latest_position":"3"}</code>. Повтор или запоздалая отметка по более раннему сообщению сохраняет достигнутую позицию.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>При потере ответа клиент повторяет то же тело команды <code>sendConversationMessage</code>.</p>
+      <pre><code>{
+  "client_message_id": "1523038e-ccaa-45f4-9135-8281743c3382",
+  "text": "Встречаемся у начала тропы."
+}</code></pre>
+      <p>Ответ <code>200 ConversationMessage</code> для отправителя содержит <code>id</code>, который получатель использует как <code>through_message_id</code> для отметки прочтения. Поле <code>position</code> передаётся десятичной строкой.</p>
+      <pre><code>{
+  "id": "cb85b681-2635-488b-8bd7-94407fabfde6",
+  "sender_id": "387228cf-6d6f-43f0-9ff8-e7d895af71da",
+  "text": "Встречаемся у начала тропы.",
+  "created_at": "2026-12-02T03:12:21.000001Z",
+  "position": "2",
+  "client_message_id": "1523038e-ccaa-45f4-9135-8281743c3382"
+}</code></pre>
+      <p>В истории и событиях поле <code>client_message_id</code> доступно автору сообщения.</p>
+      <h3 id="settings-api">Операции Notifications для сообщений</h3>
+      <p>В OpenAPI 0.11.0 операции ниже требуют действующей сессии. Для изменяющих команд действуют те же требования к Origin и CSRF. Для подписки Web Push используй <code>category=chat</code> в запросах по UUID подписки. Метод, заголовки и тело подписки совпадают с операциями напоминаний. <a href="../contracts/openapi.yaml">Контракт Notifications</a> · <a href="notifications.html#push-api">Операции подписки Web Push</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Операции уведомлений о сообщениях">
+        <table>
+          <thead><tr><th scope="col">Метод, путь и operationId</th><th scope="col">Право, параметры и результат</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>GET /api/v1/notifications/chat-email/preferences</code><br><code>getChatEmailPreferences</code></th><td>Параметров нет. Возвращает настройку текущего аккаунта. Пример <code>200</code> — <code>{"available":true,"enabled":false}</code>.</td></tr>
+            <tr><th scope="row"><code>PUT /api/v1/notifications/chat-email/preferences</code><br><code>updateChatEmailPreferences</code></th><td>Меняет настройку текущего аккаунта. Пример тела <code>{"enabled":true}</code>. При успехе <code>200</code> содержит фактическое состояние. При недоступной почте подтверждённое включение можно выключить. Попытка включения вернёт <code>503 DEPENDENCY_UNAVAILABLE</code>. Интерфейс сохраняет последнее подтверждённое состояние.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/notifications/push/chat-messages/{notificationId}/{subscriptionId}</code><br><code>resolveChatPushNotification</code></th><td>Оба UUID берутся из push. Действующая подписка этой сессии, включённая категория и право читать всё ещё непрочитанное сообщение дают <code>200</code> с <code>{"conversation_id":"2a35e9c2-71bb-4150-88c4-baeab7917faf"}</code>. При <code>404 NOT_FOUND</code> переход в беседу недоступен. <a href="../../frontend/public/navigation-worker.js">Проверки Service Worker</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="events">
+      <h2 id="events">WebSocket и владельцы данных</h2>
+      <p><code>GET /api/v1/conversations/socket</code> принимает WebSocket Upgrade с cookie действующей сессии и разрешённым <code>Origin</code>. Ответ <code>101</code> содержит <code>Cache-Control: private, no-store</code> и <code>Vary: Cookie, Origin</code>. Протокол этапа 4 описан отдельно от REST OpenAPI. <a href="../contracts/postgres-migrations.html#messaging-websocket">Контракт WebSocket</a> · <a href="../../backend/src/messaging/conversation-socket.ts">Обработчик подписки</a></p>
+      <p>Подписка на беседу и ответ сервера передаются следующими JSON-сообщениями. Для отписки клиент отправляет тот же UUID с <code>type: "unsubscribe"</code>.</p>
+      <pre><code>{"type":"subscribe","conversation_id":"2a35e9c2-71bb-4150-88c4-baeab7917faf"}
+{"type":"access.changed","conversation_id":"2a35e9c2-71bb-4150-88c4-baeab7917faf","can_read":true,"can_send":false}</code></pre>
+      <p>После сохранения сообщения сервер отправляет подписчикам <code>message.created</code> с <code>conversation_id</code> и объектом <code>message</code> формата <code>ConversationMessage</code>. При <code>access.changed</code> с <code>can_read: false</code> подписка снимается. После подключения клиент подписывается заново и догружает историю по REST. Отправка и отметка прочтения выполняются командами REST. <a href="../../.agents/docs/soc-02-chat-implementation.md#4-websocket-доставляет-сохранённые-сообщения">Первый транспорт SOC-02</a></p>
+      <p>Messaging хранит беседы, сообщения и отметки. Travel владеет выездами, текущим и итоговым составом, опубликованным названием и обложкой. Travel записывает факт публикации, а Messaging подтверждает его после создания или нахождения одного чата выезда. Social подтверждает взаимную дружбу. Identity подтверждает сессию и предоставляет доступные имена, аватары и присутствие. Messaging записывает факты о сообщениях для Notifications, который хранит настройки и очереди доставки. <a href="../contracts/postgres-migrations.html#trip-chat-roster-snapshots">Снимок состава</a> · <a href="../contracts/postgres-migrations.html#trip-chat-publication-facts">Факты публикации</a> · <a href="notifications.html#chat-alerts">Факты для доставки уведомлений</a></p>
+    </section>
+
+    <section aria-labelledby="errors">
+      <h2 id="errors">Ошибки и восстановление</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Ошибки API бесед и ожидаемая реакция">
+        <table>
+          <thead><tr><th scope="col">HTTP и код</th><th scope="col">Причина и ожидаемая реакция</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Недопустимый UUID, курсор или тело команды. Сверь параметры. При устаревшем курсоре начни список или историю с первой страницы.</td></tr>
+            <tr><th scope="row"><code>401 SESSION_REQUIRED</code></th><td>Сессия отсутствует или прекратилась. Восстанови вход и повторно открой беседу с проверкой текущего аккаунта.</td></tr>
+            <tr><th scope="row"><code>403 CSRF_REJECTED</code></th><td>Origin или токен защиты отклонён. Клиент сверяет сессию и получает актуальный токен перед новой попыткой.</td></tr>
+            <tr><th scope="row"><code>403 CONVERSATION_READ_ONLY</code></th><td>Новая отправка при праве только читать. Клиент обновляет права и показывает историю в режиме «Только чтение».</td></tr>
+            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Беседа, сообщение для отметки или обложка отсутствует либо недоступна. При отзыве чтения клиент убирает строку и историю. При недоступной обложке отображается иконка группы.</td></tr>
+            <tr><th scope="row"><code>409 IDEMPOTENCY_KEY_REUSED</code></th><td>UUID команды уже связан с другим текстом. Для повтора сохрани исходный текст. Для отдельного сообщения нужна новая команда.</td></tr>
+            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Хранилище или источник необходимого права временно недоступен. Клиент показывает повтор. Доступная личная история сохраняется, а подтверждённой дружбы или подтверждённого общего выезда достаточно для отправки даже при сбое другого источника.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Ошибки REST используют <code>application/problem+json</code>. WebSocket при отклонении upgrade возвращает <code>401</code> для сессии, <code>403</code> для Origin либо <code>503</code> при временном сбое. В открытом соединении код закрытия <code>1008</code> означает нарушение правил, например отзыв сессии. Клиент очищает данные бесед и перепроверяет сессию. Код <code>1013</code> означает временный сбой или перегрузку и допускает переподключение. <a href="../contracts/bff-errors.html#response">Формат ошибок BFF</a> · <a href="../contracts/postgres-migrations.html#messaging-websocket">Сбои WebSocket</a></p>
+    </section>
+
+    <section aria-labelledby="acceptance">
+      <h2 id="acceptance">Приёмка на демостенде</h2>
+      <p>Загрузи демоданные версии <code>0030-chat-scenarios.json</code> командой <code>pnpm db:demo</code> на локальном стенде. Войди под тестовым путешественником и открой «Беседы» на <code>/chats</code>. В чистом наборе в трёх новых чатах у тестового путешественника пять входящих непрочитанных до открытия истории. UUID бесед выдаёт Messaging. Для проверки прямой ссылки скопируй адрес открытой строки. <a href="../identity/account.html#demo-login">Вход на стенд</a> · <a href="../contracts/postgres-migrations.html#demo-data">Обновление демоданных</a> · <a href="../../fixtures/demo/0030-chat-scenarios.json">Состав версии</a></p>
+      <p>Для параллельной проверки открой отдельные сессии. Войди как Дарья через <code>daria.chats@travelers.trulala.test</code> или как Илья через <code>ilya.chats@travelers.trulala.test</code>. Для проверки отсутствия доступа используй аккаунт Софьи <code>sofia-lugova@tropio.test</code>. Эти аккаунты используют пароль локального демостенда. <a href="../identity/account.html#demo-login">Пароль демостенда</a> · <a href="../../fixtures/demo/0027-friend-invitations.json">Аккаунт Софьи</a></p>
+      <ol>
+        <li>В активном выезде «Сосновая тропа над Томью» Дарьи Куликовой открой историю и проверь обложку в строке и шапке. Отправь сообщение из аккаунта организатора или другого подтверждённого участника. Проверь появление сообщения и рост общего счётчика на другой странице, затем уменьшение после открытия и видимого прочтения. Проверь фильтр «Непрочитанные» и возврат из истории.</li>
+        <li>В активной беседе поставь фокус в поле «Сообщение». Сверь подсветку с другими полями UI Kit. Введи многострочный текст, проверь рост до трёх строк, прокрутку внутри поля и возврат к одной строке после очистки. В списке с несколькими страницами прокрути к концу и проверь добавление строк без дублей. Вызови сбой следующей страницы и проверь, что её можно повторить с сохранением загруженных строк.</li>
+        <li>Открой «Утро над Басандайкой» и личную беседу с Ильёй Романовым. В первом случае Travel сохранил тестового путешественника в итоговом составе. Во втором история создана до завершения общего выезда, а завершение убрало последнее основание для отправки. В обеих беседах проверь историю и «Только чтение». Для прошедшего выезда проверь доступ организатора и итогового участника. Под аккаунтом Софьи Луговой проверь отсутствие историй, обложек и вклада в счётчик.</li>
+        <li>В активном чате прерви получение ответа на отправку и восстанови соединение. После повтора или догрузки должна остаться одна запись. Из аккаунта организатора исключи участника запланированного выезда, пока у того открыт чат. У участника должны исчезнуть строка, история, обложка и вклад в общий счётчик. Старая ссылка и подписка больше не дают доступа. Отдельно отзови сессию при открытом WebSocket и проверь повторный вход.</li>
+        <li>Проверь список, историю, возврат, загрузку, пустые состояния и повтор на десктопе, планшете и смартфоне. Повтори переход на тестовом HTTPS-стенде с WebSocket. В центре уведомлений проверь переключатели, состояние сохранения и «Повторить» после сбоя чтения. Для локальной проверки письма используется Mailpit. <a href="notifications.html#chat-alerts">Настройки сообщений</a></li>
+        <li>Повтори <code>pnpm db:demo</code> на той же базе. Сверь UUID бесед, ручные сообщения и позицию прочтения. Автоматические проверки <code>pnpm db:test:demo</code> и <code>pnpm db:test:messaging</code> используют временную PostgreSQL для сценариев установки, обновления, прав, повтора и доставки. <a href="../../backend/test/demo-http.test.ts">Проверки демоданных</a> · <a href="../../backend/test/messaging-http.test.ts">Проверки Messaging</a></li>
+      </ol>
+      <p>Проверки чатов следуют FR-10 и принятой части OD-08. Независимость бесед разных выездов следует правилам отдельных составов выездов по AT-14. <a href="../../.agents/docs/tropio_tz_v1.1.md#291-приёмочные-сценарии">Приёмочные сценарии ТЗ</a> · <a href="../../.agents/docs/soc-02-chat-access.md#приёмка">Приёмка прав SOC-02</a></p>
+      <p>Голосовые и видеосообщения, вложения, поиск, расширенные статусы, жалобы и блокировки требуют дальнейшей детализации. Для сквозных сценариев отмены и добровольного выхода нужны штатные операции Travel. Рабочий почтовый транспорт проверяется перед выпуском. Сроки хранения и удаление переписки остаются открытой частью OD-08. <a href="../../.agents/docs/soc-02-conversations-requirements.md">Черновик расширений</a> · <a href="../../.agents/docs/soc-02-chat-implementation.md#6-демоданные-и-сквозная-приёмка">Границы этапа</a></p>
+    </section>
+  </main>
+</body>
+</html>

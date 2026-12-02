@@ -11,6 +11,7 @@ import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiAvatar,
   UiButton,
+  UiScrollArea,
 } from '@fsd/shared/ui/kit';
 import ConversationOutgoing from './ConversationOutgoing.vue';
 
@@ -31,7 +32,8 @@ const emit = defineEmits<{
   visible: [message: ConversationMessage];
 }>();
 const { locale, t } = useI18n();
-const viewport = ref<HTMLElement>();
+const historyArea = ref<InstanceType<typeof UiScrollArea>>();
+const viewport = computed(() => historyArea.value?.viewport);
 const firstUnread = ref<string>();
 const currentRead = computed(() => BigInt(props.readPosition ?? 0));
 const initialPlacement = ref(false);
@@ -175,8 +177,8 @@ watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, 
 </script>
 
 <template>
-  <div
-    ref="viewport"
+  <UiScrollArea
+    ref="historyArea"
     :aria-label="t('chats.history')"
     class="chat-history-scroll"
     data-scroll-region="chat-history"
@@ -230,5 +232,5 @@ watch([viewport, initialPlacement, () => props.messages, currentRead], ([panel, 
     <div v-else class="chat-history-empty">
       <h3>{{ t('chats.emptyHistory') }}</h3>
     </div>
-  </div>
+  </UiScrollArea>
 </template>

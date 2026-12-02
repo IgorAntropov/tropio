@@ -29,6 +29,11 @@
 }
 
 @layer base {
+  :where(*) {
+    scrollbar-color: var(--tk-line, var(--line, #cedbd7)) transparent;
+    scrollbar-width: thin;
+  }
+
   body {
     @apply font-sans;
   }

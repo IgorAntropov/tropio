@@ -353,6 +353,13 @@
   resize: vertical;
 }
 
+.tk-text-control .tk-textarea-autogrow {
+  min-block-size: max(var(--tk-target), calc(var(--tk-text-rows) * 1lh + 2 * var(--tk-space-3)));
+  max-block-size: max(var(--tk-target), calc(var(--tk-text-max-rows) * 1lh + 2 * var(--tk-space-3)));
+  overflow-y: auto;
+  resize: none;
+}
+
 .tk-textarea + .tk-text-label {
   --tk-text-label-resting: calc(var(--tk-space-3) + .7rem);
 }

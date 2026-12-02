@@ -25,14 +25,7 @@
 .chat-list-heading .tk-segment > input:focus-visible + span { outline: 2px solid var(--tk-focus); outline-offset: 3px; }
 
 .chat-list-scroll,
-.chat-history-scroll {
-  flex: 1;
-  min-block-size: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-color: var(--tk-line) transparent;
-  scrollbar-width: thin;
-}
+.chat-history-scroll { flex: 1; }
 .chat-list-scroll { padding: 9px max(8px, calc(var(--chat-inset) - 8px)); }
 .chat-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .chat-row {
@@ -125,6 +118,8 @@ a.chat-row[aria-current="page"] { border-color: var(--tk-line); background: var(
 .chat-detail-heading :is(.chat-close, .chat-back) { flex: none; inline-size: var(--tk-target); }
 .chat-detail-empty { flex: 1; display: grid; min-block-size: 0; overflow: auto; }
 .chat-illustrated-state .tk-empty-state-art { inline-size: min(100%, clamp(12rem, 19vw, 21rem), 48dvh); }
+.chat-illustrated-state.chat-choose-state { grid-template-columns: minmax(0, 1fr); }
+.chat-illustrated-state.chat-choose-state .tk-empty-state-art { inline-size: min(100%, clamp(16rem, 32vw, 32rem), 58dvh); }
 .chat-illustrated-state .tk-empty-state-title { font-size: var(--tk-text-md); }
 
 .chat-timeline {
@@ -201,21 +196,6 @@ a.chat-row[aria-current="page"] { border-color: var(--tk-line); background: var(
   border-block-start: 1px solid var(--tk-line);
   background: var(--tk-surface);
 }
-.chat-draft {
-  inline-size: 100%;
-  block-size: 46px;
-  min-block-size: 46px;
-  max-block-size: 112px;
-  padding: 11px 12px;
-  border: 1px solid var(--tk-field-line);
-  border-radius: var(--tk-radius);
-  background: var(--tk-surface);
-  color: var(--tk-ink);
-  font-size: var(--tk-text-base);
-  resize: none;
-}
-.chat-draft::placeholder { color: var(--tk-muted); }
-.chat-draft:disabled { background: var(--tk-raised); }
 .chat-compose .tk-ui-button { block-size: 46px; inline-size: 46px; }
 .chat-compose-skeleton > .tk-skeleton { block-size: 46px; }
 .chat-compose-skeleton > .tk-skeleton:last-child { inline-size: 46px; }

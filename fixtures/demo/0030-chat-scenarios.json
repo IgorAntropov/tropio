@@ -1,0 +1,73 @@
+{
+  "version": 30,
+  "journeys": [
+    {
+      "id": "e03e2381-8473-4124-b00a-a6b87abbadfe",
+      "ownerId": "20109672-90c0-4fda-a883-82d0f26e1655",
+      "title": "Сосновая тропа над Томью",
+      "description": "Прогуляемся через сосновый бор к высокому берегу Томи.",
+      "startsInDays": 21,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "places/grove.webp",
+      "stops": [
+        { "name": "Начало лесной тропы", "lon": 84.955, "lat": 56.370 },
+        { "name": "Синий утёс", "lon": 84.946, "lat": 56.350 }
+      ],
+      "confirmed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261", "408ebed2-9c44-557a-a019-e227cb9f0d47"]
+    },
+    {
+      "id": "e1cd80d8-8197-475c-88d1-6bb912673e4f",
+      "ownerId": "b0450d76-a895-4540-a03d-9b2c38f38c36",
+      "title": "Утро над Басандайкой",
+      "description": "Прошли от опушки к смотровой площадке над Басандайкой.",
+      "startsInDays": -7,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 4,
+      "admissionMode": "open",
+      "lifecycle": "completed",
+      "cover": "tomsk-walk.webp",
+      "stops": [
+        { "name": "Опушка у тропы", "lon": 84.998, "lat": 56.378 },
+        { "name": "Вид на Басандайку", "lon": 85.014, "lat": 56.371 }
+      ],
+      "confirmed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261"]
+    }
+  ],
+  "chats": {
+    "travelers": [
+      { "id": "20109672-90c0-4fda-a883-82d0f26e1655", "email": "daria.chats@travelers.trulala.test", "displayName": "Дарья Куликова" },
+      { "id": "b0450d76-a895-4540-a03d-9b2c38f38c36", "email": "ilya.chats@travelers.trulala.test", "displayName": "Илья Романов" }
+    ],
+    "conversations": [
+      {
+        "tripId": "e03e2381-8473-4124-b00a-a6b87abbadfe",
+        "messages": [
+          { "authorId": "20109672-90c0-4fda-a883-82d0f26e1655", "text": "Встречаемся у начала лесной тропы. Возьмите воду и ветровки." },
+          { "authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "text": "Буду у тропы чуть раньше." },
+          { "authorId": "408ebed2-9c44-557a-a019-e227cb9f0d47", "text": "Возьму термос и кружки." }
+        ]
+      },
+      {
+        "tripId": "e1cd80d8-8197-475c-88d1-6bb912673e4f",
+        "messages": [
+          { "authorId": "b0450d76-a895-4540-a03d-9b2c38f38c36", "text": "На подъёме после дождя скользко. Пойдём по верхней тропе." },
+          { "authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "text": "Спасибо за прогулку! Утром с площадки был отличный вид." },
+          { "authorId": "b0450d76-a895-4540-a03d-9b2c38f38c36", "text": "Рад, что дошли до смотровой. До встречи на тропе!" }
+        ]
+      },
+      {
+        "tripId": "e1cd80d8-8197-475c-88d1-6bb912673e4f",
+        "peerId": "b0450d76-a895-4540-a03d-9b2c38f38c36",
+        "messages": [
+          { "authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "text": "Илья, подскажи, у какой остановки лучше выйти к опушке?" },
+          { "authorId": "b0450d76-a895-4540-a03d-9b2c38f38c36", "text": "Выходи на Басандайской. Я встречу у поворота на тропу." }
+        ]
+      }
+    ]
+  }
+}

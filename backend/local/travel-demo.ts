@@ -9,6 +9,7 @@ import { RouteService } from '../src/geo/routes/route.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { Conversations } from '../src/messaging/conversations.js';
 import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
@@ -150,14 +151,28 @@ export interface FriendInvitationVersion extends JourneysVersion {
   friendInvitations: FriendInvitationDemo;
 }
 
+interface DemoConversation {
+  tripId: string;
+  peerId?: string;
+  messages: { authorId: string; text: string }[];
+}
+
+export interface ChatVersion extends JourneysVersion {
+  chats: {
+    travelers: TravelVersion['organizer'][];
+    conversations: DemoConversation[];
+  };
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
-  | FeedVersion | FriendInvitationVersion;
+  | FeedVersion | FriendInvitationVersion | ChatVersion;
 
 interface DemoContext {
   identityUrl: string;
   travelUrl: string;
   geoUrl: string;
   socialUrl: string;
+  messagingUrl?: string;
   travelerId: string;
   startedAt: Date;
   assetsDirectory?: string;
@@ -437,9 +452,30 @@ async function seedJourneyRelations(
   }
 }
 
+async function seedJourneyChats(
+  conversations: Conversations,
+  examples: readonly DemoConversation[],
+  organizerId: string,
+  travelerId: string,
+  key: (action: string) => string,
+) {
+  for (const { tripId, peerId, messages } of examples) {
+    const chat = await unlessTripChanged(peerId
+      ? conversations.openDirect(travelerId, peerId)
+      : conversations.openTrip(organizerId, tripId), ['NOT_FOUND']);
+    if (!chat) {
+      continue;
+    }
+    const scope = peerId ? `demo-chat/direct/${peerId}` : 'demo-chat/trip';
+    for (const [index, { authorId, text }] of messages.entries()) {
+      await unlessTripChanged(conversations.send(authorId, chat.id, key(`${scope}/${index}`), text), ['NOT_FOUND', 'CONVERSATION_READ_ONLY']);
+    }
+  }
+}
+
 async function seedJourney(
   application: INestApplicationContext, seedTrip: Awaited<ReturnType<typeof prepareTripSeeder>>, journey: Journey,
-  context: DemoContext, version: number, owner: (id: string) => TravelEditor,
+  context: DemoContext, version: number, owner: (id: string) => TravelEditor, chats: DemoConversation[],
 ) {
   const travel = application.get(TravelService);
   const database = application.get(TravelDatabase);
@@ -468,6 +504,9 @@ async function seedJourney(
     const draft = await travel.readDraft(editor.userId, journey.id);
     if (draft.trip_revision_id === trip.revision) {
       await seedJourneyRelations(database, application.get(CatalogService), journey, context.travelerId, owner);
+    }
+    if (chats.length) {
+      await seedJourneyChats(application.get(Conversations), chats, editor.userId, context.travelerId, key);
     }
     const date = new Intl.DateTimeFormat('en-CA', {
       timeZone: journey.timezone,
@@ -534,6 +573,8 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     { databaseUrl: context.geoUrl, providers: { demManifestPath: '' } },
     context.socialUrl,
     { worker: false },
+    context.messagingUrl,
+    false,
   ), { logger: false, abortOnError: false });
   const moderatorId = 'journeys' in version ? version.poiModerator?.id : undefined;
   const moderator = demoPoiModerator(application, moderatorId);
@@ -598,7 +639,8 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     if ('journeys' in version) {
       const revisions = new Map<string, string>();
       for (const journey of version.journeys) {
-        const revision = await seedJourney(application, seedTrip, journey, context, version.version, owner);
+        const chats = 'chats' in version ? version.chats.conversations.filter(chat => chat.tripId === journey.id) : [];
+        const revision = await seedJourney(application, seedTrip, journey, context, version.version, owner, chats);
         if (revision) {
           revisions.set(journey.id, revision);
         }
