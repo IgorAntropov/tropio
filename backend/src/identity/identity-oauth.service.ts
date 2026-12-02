@@ -127,7 +127,7 @@ export class IdentityOAuthService {
     return this.database.transaction(async (client) => {
       const existing = await linkedUser(client, account);
       if (existing) {
-        return { returnTo: flow.return_path, ...await this.identity.issueOAuthSession(client, existing) };
+        return { returnTo: flow.return_path, ...await this.identity.issueApplicationSession(client, existing) };
       }
       const registrationProof = randomToken();
       await client.query(
@@ -197,7 +197,7 @@ export class IdentityOAuthService {
           [accountId, termsVersion],
         );
       }
-      const session = await this.identity.issueOAuthSession(client, accountId);
+      const session = await this.identity.issueApplicationSession(client, accountId);
       return { ...session, returnTo: registration.return_path };
     });
   }

@@ -24,6 +24,7 @@ import type {
 import {
   passwordResetLifetimeSeconds,
   registrationLifetimeSeconds,
+  registrationResendCooldownSeconds,
 } from './identity-link.js';
 import { IDENTITY_SETTINGS } from './identity.config.js';
 import type {
@@ -212,6 +213,24 @@ export class IdentityService {
     }
   }
 
+  private async lockPendingRegistration(client: PoolClient, email: string, proofHash: string): Promise<boolean> {
+    const { rows: [registration] } = await client.query<{ retry_after: number }>(
+      `WITH pending AS MATERIALIZED (
+         SELECT expires_at FROM identity.pending_registrations
+         WHERE proof_hash = $1 AND email_normalized = $2
+           AND NOT EXISTS (SELECT 1 FROM identity.users WHERE email_normalized = $2)
+         FOR UPDATE
+       )
+       SELECT ceil(extract(epoch FROM expires_at - clock_timestamp()))::int - $3::integer AS retry_after
+       FROM pending WHERE expires_at > clock_timestamp()`,
+      [proofHash, email, registrationLifetimeSeconds - registrationResendCooldownSeconds],
+    );
+    if (registration && registration.retry_after > 0) {
+      throw new BffProblem('RATE_LIMITED', { retryAfter: registration.retry_after });
+    }
+    return !!registration;
+  }
+
   async register(email: string, password: string, previousProof?: string): Promise<string> {
     const mailer = this.mailer;
     const { termsVersion } = this.settings;
@@ -221,26 +240,37 @@ export class IdentityService {
     const proof = randomToken();
     const token = randomToken();
     const passwordHash = await hashPassword(password);
+    const previousProofHash = previousProof ? tokenHash(previousProof) : null;
 
-    const registered = await this.database.transaction(async (client) => {
+    const sentProof = await this.database.transaction(async (client) => {
+      if (previousProof && previousProofHash && await this.lockPendingRegistration(client, email, previousProofHash)) {
+        await client.query(
+          `UPDATE identity.pending_registrations
+           SET password_hash = $2, terms_version = $3, token_hash = $4, accepted_at = now(),
+               expires_at = clock_timestamp() + $5::integer * interval '1 second'
+           WHERE proof_hash = $1`,
+          [previousProofHash, passwordHash, termsVersion, tokenHash(token), registrationLifetimeSeconds],
+        );
+        return previousProof;
+      }
       await client.query(
         'DELETE FROM identity.pending_registrations WHERE expires_at <= now() OR proof_hash = $1',
-        [previousProof ? tokenHash(previousProof) : null],
+        [previousProofHash],
       );
       const { rowCount } = await client.query(
         `INSERT INTO identity.pending_registrations
           (email_normalized, password_hash, terms_version, proof_hash, token_hash, expires_at)
-         SELECT $1, $2, $3, $4, $5, now() + $6::integer * interval '1 second'
+         SELECT $1, $2, $3, $4, $5, clock_timestamp() + $6::integer * interval '1 second'
          WHERE NOT EXISTS (SELECT FROM identity.users WHERE email_normalized = $1)`,
         [email, passwordHash, termsVersion, tokenHash(proof), tokenHash(token), registrationLifetimeSeconds],
       );
-      return rowCount === 1;
+      return rowCount === 1 ? proof : undefined;
     });
 
-    if (registered) {
+    if (sentProof) {
       await this.sendMail(mailer, { kind: 'verify-email', email, token });
     }
-    return proof;
+    return sentProof ?? proof;
   }
 
   async resendVerification(email: string, proof: string | undefined): Promise<void> {
@@ -249,29 +279,32 @@ export class IdentityService {
       return;
     }
     const token = randomToken();
+    const proofHash = tokenHash(proof);
 
-    const sentTo = await this.database.transaction(async (client) => {
-      const { rows: [registration] } = await client.query<{ email_normalized: string }>(
+    const renewed = await this.database.transaction(async (client) => {
+      if (!await this.lockPendingRegistration(client, email, proofHash)) {
+        return false;
+      }
+      await client.query(
         `UPDATE identity.pending_registrations
-         SET token_hash = $1, expires_at = now() + $4::integer * interval '1 second'
-         WHERE proof_hash = $2 AND email_normalized = $3 AND expires_at > clock_timestamp()
-         RETURNING email_normalized`,
-        [tokenHash(token), tokenHash(proof), email, registrationLifetimeSeconds],
+         SET token_hash = $1, expires_at = clock_timestamp() + $3::integer * interval '1 second'
+         WHERE proof_hash = $2`,
+        [tokenHash(token), proofHash, registrationLifetimeSeconds],
       );
-      return registration?.email_normalized;
+      return true;
     });
 
-    if (sentTo) {
-      await this.sendMail(mailer, { kind: 'verify-email', email: sentTo, token });
+    if (renewed) {
+      await this.sendMail(mailer, { kind: 'verify-email', email, token });
     }
   }
 
-  async verifyEmail(token: string, proof: string | undefined): Promise<void> {
+  async verifyEmail(token: string, proof: string | undefined) {
     if (!proof) {
       throw new BffProblem('INVALID_AUTH_TOKEN');
     }
 
-    await this.database.transaction(async (client) => {
+    const session = await this.database.transaction(async (client) => {
       const { rows: [registration] } = await client.query<RegistrationRow>(
         `DELETE FROM identity.pending_registrations
          WHERE token_hash = $1 AND proof_hash = $2 AND expires_at > clock_timestamp()
@@ -300,14 +333,20 @@ export class IdentityService {
          RETURNING id`,
         [registration.email_normalized, registration.password_hash, assigned.id],
       );
-      if (account) {
-        await client.query(
-          `INSERT INTO identity.user_consents (user_id, document_code, document_version, accepted_at)
-           VALUES ($1, 'terms', $2, $3)`,
-          [account.id, registration.terms_version, registration.accepted_at],
-        );
+      if (!account) {
+        return;
       }
+      await client.query(
+        `INSERT INTO identity.user_consents (user_id, document_code, document_version, accepted_at)
+         VALUES ($1, 'terms', $2, $3)`,
+        [account.id, registration.terms_version, registration.accepted_at],
+      );
+      return this.issueApplicationSession(client, account.id);
     });
+    if (!session) {
+      throw new BffProblem('INVALID_AUTH_TOKEN');
+    }
+    return session;
   }
 
   async login(email: string, password: string) {
@@ -360,7 +399,7 @@ export class IdentityService {
     });
   }
 
-  async issueOAuthSession(client: PoolClient, id: string) {
+  async issueApplicationSession(client: PoolClient, id: string) {
     await lockAccount(client, id);
     const token = randomToken();
     const { rows: [session] } = await client.query<{ expires_at: Date }>(

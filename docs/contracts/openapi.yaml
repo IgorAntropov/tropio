@@ -17,7 +17,7 @@ paths:
       operationId: registerIdentity
       tags: [Identity]
       summary: Начать регистрацию по email
-      description: Identity принимает заявку на регистрацию. Ответ одинаков для новых и известных адресов. Учётная запись создаётся при подтверждении адреса.
+      description: Identity принимает заявку на регистрацию. Ответ одинаков для новых и известных адресов. Учётная запись создаётся при подтверждении адреса. Повтор для того же адреса с cookie действующей заявки выдерживает интервал в 60 секунд между письмами.
       security: []
       parameters:
         - $ref: '#/components/parameters/IdentityOrigin'
@@ -47,7 +47,7 @@ paths:
       operationId: resendIdentityVerification
       tags: [Identity]
       summary: Повторить запрос подтверждения адреса
-      description: Повтор использует cookie исходного браузера. Ответ одинаков при любом состоянии регистрации.
+      description: Повтор использует cookie исходного браузера. Для этой заявки письмо можно повторно запросить через 60 секунд после предыдущего запроса. При слишком раннем запросе ответ 429 содержит Retry-After. Без подходящей заявки возвращается нейтральный ответ 202.
       security: []
       parameters:
         - $ref: '#/components/parameters/IdentityOrigin'
@@ -77,7 +77,7 @@ paths:
       operationId: verifyIdentityEmail
       tags: [Identity]
       summary: Подтвердить адрес электронной почты
-      description: Откройте ссылку в браузере, где началась регистрация. Identity однократно создаёт аккаунт и назначает случайный активный системный аватар.
+      description: Откройте ссылку в браузере, где началась регистрация. Identity однократно создаёт аккаунт, назначает случайный активный системный аватар и открывает сессию нового аккаунта.
       security:
         - registration: []
       parameters:
@@ -90,10 +90,10 @@ paths:
               $ref: '#/components/schemas/IdentityTokenRequest'
       responses:
         '204':
-          description: Операция выполнена.
+          description: Адрес подтверждён, сессия открыта.
           headers:
             Set-Cookie:
-              description: Обновление cookie tropio_registration.
+              description: Установка cookie tropio_session и удаление tropio_registration.
               schema: {type: string}
         '400':
           $ref: '#/components/responses/IdentityInvalidRequest'

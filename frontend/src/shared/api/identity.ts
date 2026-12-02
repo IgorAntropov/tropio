@@ -22,7 +22,7 @@ export type PublicIdentityProfile = Schemas['PublicIdentityProfile'];
 export type SystemAvatar = Schemas['SystemAvatar'];
 
 export class IdentityResponseError extends Error {
-  constructor(readonly status: number, readonly code: string) {
+  constructor(readonly status: number, readonly code: string, readonly retryAfter?: number) {
     super(`${status} ${code}`);
   }
 }
@@ -83,7 +83,8 @@ async function call<T>(path: string, options: {
       : '';
     options.signal?.throwIfAborted();
     reportSessionFailure(response.status, code, revision);
-    throw new IdentityResponseError(response.status, code);
+    const retryAfter = Number(response.headers.get('retry-after'));
+    throw new IdentityResponseError(response.status, code, Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
   }
   return response.status === 202 || response.status === 204
     ? undefined as T
@@ -141,8 +142,14 @@ export const identityApi = {
     call<undefined>('/auth/register', { method: 'POST', body, signal }),
   resendVerification: (body: Schemas['IdentityEmailRequest'], signal: AbortSignal) =>
     call<undefined>('/auth/resend-verification', { method: 'POST', body, signal }),
-  verifyEmail: (body: Schemas['IdentityTokenRequest'], signal: AbortSignal) =>
-    call<undefined>('/auth/verify-email', { method: 'POST', body, signal }),
+  async verifyEmail(body: Schemas['IdentityTokenRequest'], signal: AbortSignal) {
+    await call<undefined>('/auth/verify-email', { method: 'POST', body, signal });
+    await forgetMeetingPushOnSessionChange();
+    if (browserSession) {
+      browserSession.replace(undefined);
+      sessionEvents.dispatchEvent(new Event('changed'));
+    }
+  },
   requestPasswordReset: (body: Schemas['IdentityEmailRequest'], signal: AbortSignal) =>
     call<undefined>('/auth/request-password-reset', { method: 'POST', body, signal }),
   async resetPassword(body: Schemas['ResetIdentityPasswordRequest'], signal: AbortSignal) {

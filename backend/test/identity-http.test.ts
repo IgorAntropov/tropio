@@ -21,6 +21,7 @@ import { createApplication } from '../src/create-application.js';
 import { ServiceDatabase } from '../src/database/service-database.js';
 import { createOwner } from '../src/identity/create-owner.js';
 import type { IdentityOptions } from '../src/identity/identity.config.js';
+import { tokenHash } from '../src/identity/identity-crypto.js';
 
 type Method = 'GET' | 'POST' | 'PATCH';
 type RequestData = {
@@ -465,6 +466,12 @@ async function verify(account: Awaited<ReturnType<typeof register>>) {
   });
   expect(response.status).toBe(204);
   expect(await response.text()).toBe('');
+  expect(response.headers.getSetCookie().find(value => value.startsWith('tropio_session='))).toMatch(/Path=\/api\/v1;.*HttpOnly.*SameSite=Lax/i);
+  expect(response.headers.getSetCookie().some(value => /^tropio_registration=;/.test(value))).toBe(true);
+  const cookie = readCookie(response, 'tropio_session');
+  const me = await send('/me', { cookie });
+  expect(me.status).toBe(200);
+  return { cookie, profile: await me.json() as Me };
 }
 
 async function login(email: string, suppliedPassword = password) {
@@ -476,8 +483,7 @@ async function login(email: string, suppliedPassword = password) {
 
 async function accountSession() {
   const account = await register();
-  await verify(account);
-  return { ...account, ...await login(account.email) };
+  return { ...account, ...await verify(account) };
 }
 
 describe('Owner access', () => {
@@ -929,17 +935,53 @@ describe('BFF Identity HTTP contract', () => {
     expect(impostor.status).toBe(202);
     expect(await impostor.text()).toBe('');
     const impostorCookie = readCookie(impostor, 'tropio_registration');
+    const impostorToken = readToken(account.email, 'verify-email');
     await problem('/auth/verify-email', {
       method: 'POST',
       body: { token: account.token },
       cookie: impostorCookie,
     }, 422, 'INVALID_AUTH_TOKEN');
 
-    const known = await send('/auth/resend-verification', {
-      method: 'POST',
+    const resend = {
+      method: 'POST' as const,
       body: { email: account.email },
       cookie: account.registration,
-    });
+    };
+    const beforeCooldown = mail.length;
+    const early = await send('/auth/resend-verification', resend);
+    await expectProblem(early, { path: '/auth/resend-verification', method: 'POST' }, 429, 'RATE_LIMITED');
+    expect(Number(early.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(Number(early.headers.get('retry-after'))).toBeLessThanOrEqual(60);
+    const restart = {
+      method: 'POST' as const,
+      body: { email: account.email, password, accepted_terms: true },
+      cookie: account.registration,
+    };
+    const restarted = await send('/auth/register', restart);
+    await expectProblem(restarted, { path: '/auth/register', method: 'POST' }, 429, 'RATE_LIMITED');
+    expect(restarted.headers.getSetCookie()).toEqual([]);
+    expect(mail).toHaveLength(beforeCooldown);
+
+    const database = new ServiceDatabase(databaseUrl, 'tropio_identity_runtime');
+    try {
+      await database.transaction(client => client.query(
+        `UPDATE identity.pending_registrations SET accepted_at = accepted_at - interval '60 seconds',
+          expires_at = expires_at - interval '60 seconds' WHERE token_hash = $1`,
+        [tokenHash(account.token)],
+      ));
+    }
+    finally {
+      await database.onModuleDestroy();
+    }
+
+    const parallel = await Promise.all([
+      send('/auth/resend-verification', resend),
+      send('/auth/resend-verification', resend),
+      send('/auth/register', restart),
+    ]);
+    expect(parallel.map(result => result.status).sort()).toEqual([202, 429, 429]);
+    expect(mail).toHaveLength(beforeCooldown + 1);
+    const known = parallel.find(result => result.status === 202)!;
     const unknown = await send('/auth/resend-verification', { method: 'POST', body: { email: testEmail() } });
     expect([known.status, unknown.status]).toEqual([202, 202]);
     expect(await known.text()).toBe(await unknown.text());
@@ -952,6 +994,13 @@ describe('BFF Identity HTTP contract', () => {
       cookie: account.registration,
     }, 422, 'INVALID_AUTH_TOKEN');
     await verify({ ...account, token: resentToken });
+    const conflicting = await send('/auth/verify-email', {
+      method: 'POST',
+      body: { token: impostorToken },
+      cookie: impostorCookie,
+    });
+    await expectProblem(conflicting, { path: '/auth/verify-email', method: 'POST' }, 422, 'INVALID_AUTH_TOKEN');
+    expect(conflicting.headers.getSetCookie()).toEqual([]);
 
     const sentBefore = mail.length;
     const registration = await send('/auth/register', {

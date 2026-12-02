@@ -51,7 +51,7 @@ const returnTo = computed(() => {
   const explicit = workspaceReturnPath(route.query.returnTo);
   const saved = emailReturn.value;
   if (emailLink && !explicit && saved && saved.expiresAt > Date.now()) {
-    return participationReturnPath(saved.path) ?? organizerReturnPath(saved.path);
+    return resetFlow ? participationReturnPath(saved.path) ?? organizerReturnPath(saved.path) : workspaceReturnPath(saved.path);
   }
   return explicit;
 });
@@ -73,7 +73,7 @@ function yandexLink() {
 }
 
 function rememberReturn() {
-  const path = participationReturnPath(returnTo.value) ?? organizerReturnPath(returnTo.value);
+  const path = resetFlow ? participationReturnPath(returnTo.value) ?? organizerReturnPath(returnTo.value) : returnTo.value;
   emailReturn.value = path ? { path, expiresAt: Date.now() + emailLifetime * 1000 } : null;
 }
 
@@ -93,6 +93,9 @@ const view = ref<'form' | 'sent' | 'done'>('form');
 const token = ref('');
 const findingToken = ref(props.mode === 'verify' || props.mode === 'reset');
 const resent = ref(false);
+const resendCooldownSeconds = 60;
+const resendSecondsLeft = ref(0);
+let resendTimer: ReturnType<typeof setInterval> | undefined;
 const { pending, message, problem, reset, run } = useIdentityAction();
 const redirecting = ref(false);
 const working = computed(() => pending.value || redirecting.value);
@@ -102,6 +105,20 @@ const backToLogin = computed(() => props.mode === 'register' || props.mode === '
 const loginForm = useTemplateRef<HTMLFormElement>('loginForm');
 let loginEdited = false;
 let testAccountEmail: string | undefined;
+
+function startResendCountdown(seconds = resendCooldownSeconds) {
+  clearInterval(resendTimer);
+  const deadline = Date.now() + seconds * 1000;
+  resendSecondsLeft.value = seconds;
+  resendTimer = setInterval(() => {
+    resendSecondsLeft.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    if (!resendSecondsLeft.value) {
+      clearInterval(resendTimer);
+    }
+  }, 250);
+}
+
+onScopeDispose(() => clearInterval(resendTimer));
 
 function trackLoginInput(event: Event) {
   if (props.mode === 'login') {
@@ -209,6 +226,16 @@ onMounted(() => {
   findingToken.value = false;
 });
 
+async function enterWorkspace(target: string) {
+  focusInvitation.value = invitationReturnPath(target);
+  try {
+    await navigateTo(target, { replace: true });
+  }
+  finally {
+    redirecting.value = false;
+  }
+}
+
 async function submit() {
   if (working.value || invalidToken.value || !valid.value || documentsMissing.value) {
     return;
@@ -225,14 +252,7 @@ async function submit() {
         password.value = '';
         showPassword.value = false;
       })) {
-        const target = returnTo.value ?? workspaceHome;
-        focusInvitation.value = invitationReturnPath(target);
-        try {
-          await navigateTo(target, { replace: true });
-        }
-        finally {
-          redirecting.value = false;
-        }
+        await enterWorkspace(returnTo.value ?? workspaceHome);
       }
       break;
     case 'register': {
@@ -245,7 +265,7 @@ async function submit() {
         email.value = normalizedEmail;
         password.value = '';
         showPassword.value = false;
-        resent.value = false;
+        startResendCountdown();
         view.value = 'sent';
       });
       if (!completed && documentsRequired.value && problem.value?.code === 'INVALID_REQUEST') {
@@ -259,12 +279,19 @@ async function submit() {
         view.value = 'sent';
       });
       break;
-    case 'verify':
+    case 'verify': {
+      const target = returnTo.value ?? workspaceHome;
+      if (await run(signal => identityApi.verifyEmail({ token: token.value }, signal), () => {
+        redirecting.value = true;
+        emailReturn.value = null;
+      })) {
+        await enterWorkspace(target);
+      }
+      break;
+    }
     case 'reset': {
       const target = returnTo.value ? authLink('/login') : undefined;
-      const completed = await run(signal => props.mode === 'verify'
-        ? identityApi.verifyEmail({ token: token.value }, signal)
-        : identityApi.resetPassword({ token: token.value, password: password.value }, signal), () => {
+      const completed = await run(signal => identityApi.resetPassword({ token: token.value, password: password.value }, signal), () => {
         view.value = 'done';
         password.value = '';
         token.value = '';
@@ -281,17 +308,19 @@ async function submit() {
 }
 
 async function resend() {
+  if (pending.value || resendSecondsLeft.value) {
+    return;
+  }
   resent.value = false;
-  await run(signal => identityApi.resendVerification({ email: email.value }, signal), () => {
+  const completed = await run(signal => identityApi.resendVerification({ email: email.value }, signal), () => {
     rememberReturn();
     resent.value = true;
+    startResendCountdown();
   });
-}
-
-function editEmail() {
-  reset();
-  resetValidation();
-  view.value = 'form';
+  if (!completed && problem.value?.status === 429 && problem.value.retryAfter) {
+    startResendCountdown(problem.value.retryAfter);
+    reset();
+  }
 }
 
 function rememberEmail() {
@@ -307,6 +336,7 @@ function rememberEmail() {
     :class="{
       'account-surface-login': mode === 'login',
       'account-surface-oauth': yandexEnabled,
+      'account-surface-register': mode === 'register' && !oauthConfirm,
     }"
     :login-link="authLink('/login')"
     :title="title"
@@ -317,16 +347,12 @@ function rememberEmail() {
     <div v-else-if="view === 'sent'" class="account-form">
       <p class="account-notice" role="status">{{ t(`identity.${mode}.sentHint`, { email }) }}</p>
       <p v-if="resent" class="account-notice" role="status">{{ t('identity.register.resent') }}</p>
-      <div v-if="mode === 'register'" class="account-actions">
+      <div v-if="mode === 'register'" class="account-resend">
+        <p v-if="resendSecondsLeft" class="account-notice" role="timer">
+          {{ t('identity.register.resendCountdown', { seconds: resendSecondsLeft }) }}
+        </p>
         <button
-          class="tk-button"
-          :disabled="pending"
-          type="button"
-          @click="editEmail"
-        >
-          {{ t('identity.register.editEmail') }}
-        </button>
-        <button
+          v-else
           class="tk-button"
           :disabled="pending"
           type="button"
@@ -446,7 +472,7 @@ function rememberEmail() {
     </form>
     <p v-if="view === 'sent' && message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
     <nav
-      v-if="!oauthConfirm && mode !== 'recovery'"
+      v-if="!oauthConfirm && mode !== 'recovery' && (mode !== 'verify' || !redirecting)"
       :aria-label="t('identity.navigation')"
       class="account-links"
       :class="{ 'account-login-prompt': mode === 'register' }"
@@ -466,6 +492,14 @@ function rememberEmail() {
 </template>
 
 <style scoped>
+.account-resend {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--tk-target);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .account-terms .account-terms-documents {
   flex-wrap: nowrap;
   justify-content: start;

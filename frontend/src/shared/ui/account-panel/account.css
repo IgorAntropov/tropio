@@ -60,6 +60,18 @@ body:has(.account-surface) {
   box-shadow: 0 16px 54px rgb(28 67 61 / 13%);
 }
 
+.account-surface-register {
+  grid-template-rows: 1fr;
+  block-size: auto;
+  min-block-size: 100dvh;
+}
+
+.account-surface-register .account-panel {
+  block-size: auto;
+  min-block-size: min(var(--account-panel-height), 100%);
+  overflow: visible;
+}
+
 .account-surface-login .account-panel {
   display: flex;
   flex-direction: column;
@@ -260,6 +272,16 @@ body:has(.account-surface) {
 
   .account-surface-auth .tk-text-control .tk-text-input {
     padding-block: var(--tk-space-2);
+  }
+}
+
+@media (max-height: 540px) {
+  .account-surface-register {
+    padding-block: var(--tk-space-2);
+  }
+
+  .account-surface-register .account-panel {
+    padding-block: var(--tk-space-3);
   }
 }
 

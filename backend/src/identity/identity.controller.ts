@@ -231,7 +231,8 @@ export class IdentityController {
     requireJson(request);
     const token = tokenInput(body);
     await this.identity.limit('verify-email', source(request, this.settings.proxySecret));
-    await this.identity.verifyEmail(token, readToken(request, registrationCookie));
+    const session = await this.identity.verifyEmail(token, readToken(request, registrationCookie));
+    this.setSession(response, session.token, session.expiresAt);
     response.clearCookie(registrationCookie, this.cookieOptions('/api/v1/auth'));
   }
 

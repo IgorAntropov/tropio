@@ -5,6 +5,7 @@ import {
 import type { IdentityMail } from './identity.config.js';
 
 export const registrationLifetimeSeconds = 60 * 60;
+export const registrationResendCooldownSeconds = 60;
 export const passwordResetLifetimeSeconds = 30 * 60;
 
 export function identityActionUrl(browserOrigin: string, { kind, token }: IdentityMail) {
