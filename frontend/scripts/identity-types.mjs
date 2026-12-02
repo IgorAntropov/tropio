@@ -103,6 +103,8 @@ const editorOperations = [
   'getConversationDetails',
   'sendConversationMessage',
   'uploadConversationMedia',
+  'uploadConversationAttachment',
+  'downloadConversationAttachment',
   'readConversationMedia',
   'markConversationMediaListened',
   'listConversationReactions',

@@ -66,6 +66,7 @@ export class ChatPush {
       return {
         conversation_id: fact.conversation_id,
         ...(destination.media_kind && { media_kind: destination.media_kind }),
+        ...(destination.attachment_kind && { attachment_kind: destination.attachment_kind }),
       };
     });
   }

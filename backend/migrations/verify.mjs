@@ -59,6 +59,7 @@ const messagingActivityMigration = '0002_conversation_activity.sql';
 const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
 const messageInteractionsMigration = '0004_message_interactions.sql';
 const messageMediaMigration = '0005_message_media.sql';
+const messageAttachmentsMigration = '0006_message_attachments.sql';
 const chatNotificationsMigration = '0009_chat_notifications.sql';
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
@@ -425,6 +426,72 @@ $fixture$;
 `);
 }
 
+function checkMessageAttachments(sql) {
+  sql(`
+SET LOCAL ROLE tropio_messaging_runtime;
+DO $fixture$
+DECLARE
+    group_id uuid := (SELECT id FROM messaging.conversations WHERE kind = 'trip');
+    direct_id uuid := (SELECT id FROM messaging.conversations WHERE kind = 'direct');
+    author_id uuid := gen_random_uuid();
+    viewer_id uuid := gen_random_uuid();
+    file_id uuid := gen_random_uuid();
+    saved_id uuid;
+    next_position bigint := (SELECT last_message_position + 1 FROM messaging.conversations WHERE id = group_id);
+BEGIN
+    INSERT INTO messaging.conversation_attachments (id, conversation_id, owner_id, kind, name, input_size, input_digest, content_type, byte_length)
+    VALUES (file_id, group_id, author_id, 'pdf', 'Trip.pdf', 4, sha256('file'::bytea), 'application/pdf', 4);
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, location)
+        VALUES (group_id, next_position, author_id, gen_random_uuid(), '', '{"latitude": 91, "longitude": 84}'::jsonb);
+        RAISE EXCEPTION 'A point outside latitude bounds was accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, attachment_count, location)
+        VALUES (group_id, next_position, author_id, gen_random_uuid(), '', 5, '{"latitude": 56, "longitude": 84}'::jsonb);
+        RAISE EXCEPTION 'A location and five files were accepted alongside each other';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    UPDATE messaging.conversations SET last_message_position = next_position WHERE id = group_id;
+    INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, attachment_count, location)
+    VALUES (group_id, next_position, author_id, gen_random_uuid(), '', 1, '{"latitude": 56, "longitude": 84}'::jsonb)
+    RETURNING id INTO saved_id;
+    BEGIN
+        INSERT INTO messaging.message_attachments (conversation_id, message_id, sender_id, attachment_id, ordinal)
+        VALUES (group_id, saved_id, viewer_id, file_id, 1);
+        RAISE EXCEPTION 'An attachment accepted a different sender';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO messaging.message_attachments (conversation_id, message_id, sender_id, attachment_id, ordinal)
+        VALUES (direct_id, saved_id, author_id, file_id, 1);
+        RAISE EXCEPTION 'An attachment accepted a different conversation';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO messaging.message_attachments (conversation_id, message_id, sender_id, attachment_id, ordinal)
+    VALUES (group_id, saved_id, author_id, file_id, 1);
+    BEGIN
+        INSERT INTO messaging.message_attachments (conversation_id, message_id, sender_id, attachment_id, ordinal)
+        VALUES (group_id, saved_id, author_id, file_id, 2);
+        RAISE EXCEPTION 'A single file was attached twice';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        DELETE FROM messaging.conversation_attachments WHERE id = file_id;
+        RAISE EXCEPTION 'A published file was deleted';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    IF has_column_privilege('messaging.messages', 'location', 'UPDATE')
+       OR has_column_privilege('messaging.conversation_attachments', 'name', 'UPDATE')
+       OR has_table_privilege('messaging.message_attachments', 'UPDATE, DELETE, TRUNCATE') THEN
+        RAISE EXCEPTION 'Unexpected runtime rights for attached files or location';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
@@ -433,6 +500,7 @@ inTestDatabase((database, sql) => {
   checkMessaging(sql);
   checkMessageInteractions(sql);
   checkMessageMedia(sql);
+  checkMessageAttachments(sql);
   checkHistory(sql, migrationCount);
   const enabledAt = sql(lifecycleRolloutQuery);
   assert(enabledAt);
@@ -448,7 +516,10 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration, messageInteractionsMigration, messageMediaMigration].includes(basename(entry)),
+      filter: entry => ![
+        messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration,
+        messageInteractionsMigration, messageMediaMigration, messageAttachmentsMigration,
+      ].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior, owners });
     sql(`
@@ -495,7 +566,11 @@ BEGIN
        OR EXISTS (SELECT FROM messaging.messages WHERE media_id IS NOT NULL)
        OR EXISTS (SELECT FROM messaging.conversation_media)
        OR EXISTS (SELECT FROM messaging.conversation_media_retired_objects)
-       OR EXISTS (SELECT FROM messaging.message_media_listens) THEN
+       OR EXISTS (SELECT FROM messaging.message_media_listens)
+       OR EXISTS (SELECT FROM messaging.messages WHERE attachment_count <> 0 OR location IS NOT NULL)
+       OR EXISTS (SELECT FROM messaging.conversation_attachments)
+       OR EXISTS (SELECT FROM messaging.conversation_attachment_retired_objects)
+       OR EXISTS (SELECT FROM messaging.message_attachments) THEN
         RAISE EXCEPTION 'Messaging upgrade or reapplication changed existing data';
     END IF;
     IF NOT EXISTS (SELECT FROM messaging.conversations WHERE kind = 'direct' AND last_message_at IS NULL)
@@ -509,7 +584,34 @@ $fixture$;
 `);
     checkMessageInteractions(sql);
     checkMessageMedia(sql);
+    checkMessageAttachments(sql);
     log('Обновление Messaging сохраняет данные Travel, Social, переписку и отметки и восстанавливает время активности.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-attachment-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== messageAttachmentsMigration });
+    applyMigrations({ database, directory: prior });
+    checkMessaging(sql);
+    checkMessageMedia(sql);
+    const snapshot = `COPY (
+      SELECT m.id, m.position, m.text, m.media_id, cm.kind, cm.duration_ms
+      FROM messaging.messages m LEFT JOIN messaging.conversation_media cm ON cm.id = m.media_id ORDER BY m.id
+    ) TO STDOUT;`;
+    const before = sql(snapshot);
+    assert(before.includes('voice'));
+    applyMigrations({ database });
+    assert.equal(sql(snapshot), before);
+    assert.equal(sql(`COPY (SELECT count(*) FROM messaging.messages WHERE attachment_count <> 0 OR location IS NOT NULL) TO STDOUT;`).trim(), '0');
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    checkMessageAttachments(sql);
+    log('Обновление Messaging 0005 → 0006 сохраняет сообщения и записи и проверяет связи файлов и точек.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

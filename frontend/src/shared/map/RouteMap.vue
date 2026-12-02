@@ -38,6 +38,7 @@ const props = withDefaults(defineProps<{
   mode?: MapMode;
   center?: MapPosition;
   styleUrl?: string;
+  localBasemap?: boolean;
   clusterPoints?: boolean;
   tripMarkers?: boolean;
   kitZoom?: boolean;
@@ -233,6 +234,7 @@ onMounted(async () => {
       baseURL,
       center: props.center,
       styleUrl: props.styleUrl,
+      localBasemap: props.localBasemap,
       clusterLabels: props.clusterPoints
         ? {
             zoomGroup: count => t('catalog.zoomCluster', { count }),

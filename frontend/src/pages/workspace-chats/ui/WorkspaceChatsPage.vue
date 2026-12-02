@@ -24,6 +24,8 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import { chatAttachmentLabel } from '../model/chat-attachments';
+import type { AttachmentSelection } from '../model/chat-attachments';
 import {
   chatMediaLabel,
   provideChatPlayback,
@@ -83,6 +85,8 @@ const {
   markMediaListened,
   mediaListened,
   retryMessage,
+  cancelAttachmentUpload,
+  removeOutgoingAttachment,
   markVisible,
   markContextVisible,
   advanceReadPosition,
@@ -145,7 +149,7 @@ const visibleSummaries = computed(() => listFilter.value === 'unread'
   ? summaries.value.filter(item => item.unread_count > 0)
   : summaries.value);
 const draftLength = computed(() => [...draft.value.trim()].length);
-const validDraft = computed(() => draftLength.value > 0 && draftLength.value <= 2000);
+const validDraft = computed(() => draftLength.value <= 2000 && !draft.value.includes('\0') && !/[\uD800-\uDFFF]/u.test(draft.value));
 const needsReconnect = computed(() => connection.value === 'reconnecting');
 const shortDate = computed(() => new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'short' }));
 const clock = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }));
@@ -178,8 +182,15 @@ function snippet(item: ConversationSummary) {
     return t('chats.emptyHistory');
   }
   const self = item.last_message.sender_id === viewerId.value;
-  const preview = item.last_message.media ? t(chatMediaLabel(item.last_message.media.kind)) : item.last_message.text;
+  const preview = messagePreview(item.last_message);
   return (self ? t('chats.yourMessagePrefix') : '') + preview;
+}
+
+function messagePreview(message: ConversationMessage) {
+  const label = message.media
+    ? chatMediaLabel(message.media.kind)
+    : chatAttachmentLabel(message.attachments?.length ?? 0, Boolean(message.location));
+  return message.text || (label ? t(label) : '');
 }
 
 function presence(item: ConversationSummary) {
@@ -258,7 +269,7 @@ function authorName(id: string) {
 
 function replyTo(message: ConversationMessage) {
   if (canSend.value) {
-    replyDraft.value = quoteMessage({ ...message, text: message.media && !message.text ? t(chatMediaLabel(message.media.kind)) : message.text });
+    replyDraft.value = quoteMessage({ ...message, text: messagePreview(message) });
     composer.value?.focus();
   }
 }
@@ -270,12 +281,12 @@ onMounted(() => {
 });
 onUnmounted(() => layout?.removeEventListener('change', updateLayout));
 
-function send() {
-  if (canSend.value && validDraft.value) {
+function send(selection: AttachmentSelection) {
+  if (canSend.value && validDraft.value && (draftLength.value > 0 || selection.files.length || selection.location)) {
     if (context.value) {
       void returnToLatest(false);
     }
-    void sendDraft();
+    void sendDraft(selection);
   }
 }
 
@@ -557,10 +568,12 @@ watch(historyState, async (state, previous) => {
             :reaction-summaries="reactionSummaries"
             :read-position="readPosition"
             :viewer-id="viewerId"
+            @cancel-upload="cancelAttachmentUpload"
             @jump="panels.openResult($event, 'reply')"
             @listened="markMediaListened"
             @people="reactions.openPeople"
             @react="reactions.toggle"
+            @remove-attachment="removeOutgoingAttachment"
             @reply="replyTo"
             @retry="retryMessage"
             @visible="markVisible"

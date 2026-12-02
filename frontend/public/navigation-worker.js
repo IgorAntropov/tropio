@@ -101,7 +101,11 @@ async function pushDestination(kind, notificationId, subscriptionId) {
   }
   const status = await readPushStatus('chat-messages/' + notificationId + '/' + subscriptionId);
   if (isPushId(status?.conversation_id)) {
-    return { url: new URL('chats/' + status.conversation_id, scope).href, mediaKind: status.media_kind };
+    return {
+      url: new URL('chats/' + status.conversation_id, scope).href,
+      mediaKind: status.media_kind,
+      attachmentKind: status.attachment_kind,
+    };
   }
 }
 
@@ -122,7 +126,13 @@ async function withActivePush(kind, notificationId, subscriptionId, action) {
   await (locks ? locks.request(pushCacheName, proceed) : proceed());
 }
 
-function chatPushText(mediaKind) {
+function chatPushText(mediaKind, attachmentKind) {
+  if (attachmentKind === 'attachments') {
+    return 'Вложения в беседе';
+  }
+  if (attachmentKind === 'location') {
+    return 'Геопозиция в беседе';
+  }
   switch (mediaKind) {
     case 'voice': return 'Голосовое сообщение';
     case 'video': return 'Круглое видео';
@@ -144,14 +154,14 @@ async function showPushNotification(data) {
   }
   const chat = kind === 'chat_message';
   const { id, subscription_id: subscriptionId } = payload;
-  await withActivePush(kind, id, subscriptionId, async ({ mediaKind }) => {
+  await withActivePush(kind, id, subscriptionId, async ({ mediaKind, attachmentKind }) => {
     const tag = (chat ? chatPushPrefix : meetingPushPrefix) + id;
     const displayed = chat ? await self.registration.getNotifications({ tag }).catch(() => []) : [];
     if (displayed.length || !(await hasPushConsent(subscriptionId))) {
       return;
     }
     const body = chat
-      ? chatPushText(mediaKind)
+      ? chatPushText(mediaKind, attachmentKind)
       : 'Напоминание о сборе. Открой уведомления, чтобы посмотреть подробности.';
     await self.registration.showNotification('Тру-ла-ла', {
       body,

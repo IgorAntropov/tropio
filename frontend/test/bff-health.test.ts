@@ -150,6 +150,19 @@ const upstream = createServer(async (request, response) => {
     if (request.url === `/api/v1/conversations/${routeId}/media/${dayId}?kind=voice`) {
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: dayId, kind: 'voice', duration_ms: 1000 }));
     }
+    else if (request.url === `/api/v1/conversations/${routeId}/attachments/${dayId}?kind=pdf`) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: dayId, kind: 'pdf' }));
+    }
+    else if (request.url === `/api/v1/conversations/${routeId}/messages/${dayId}/attachments/${invitationId}?download=1`) {
+      response.writeHead(200, {
+        'content-type': 'application/pdf',
+        'content-length': '4',
+        'content-disposition': 'attachment; filename="route.pdf"',
+      }).end('%PDF');
+    }
+    else if (request.url === `/api/v1/conversations/${routeId}/messages/${dayId}/attachments/${invitationId}`) {
+      response.writeHead(200, { 'content-type': 'application/pdf', 'content-length': '4' }).end('%PDF');
+    }
     else if (request.url === `/api/v1/conversations/${routeId}/messages/${dayId}/media/${invitationId}`) {
       if (request.headers.range === 'bytes=100-') {
         response.writeHead(416, { 'content-range': 'bytes */4' }).end();
@@ -1569,6 +1582,37 @@ it('closes the upstream recording stream when the browser cancels playback', asy
     controller.abort();
   }
   await vi.waitFor(() => expect(interruptedPlayback).toBe(true), { timeout: 2000 });
+});
+
+it('proxies scoped chat attachments with a protected filename and private download response', async () => {
+  const root = `/api/v1/conversations/${routeId}`;
+  const upload = `${root}/attachments/${dayId}?kind=pdf`;
+  const download = `${root}/messages/${dayId}/attachments/${invitationId}?download=1`;
+  const headers = { 'cookie': 'tropio_session=chat-active; ignored=other', 'origin': 'https://trulala.test', 'x-csrf-token': 'chat-csrf' };
+  const name = encodeURIComponent('Маршрут.pdf');
+  const saved = await fetch(upload, {
+    method: 'PUT',
+    headers: { ...headers, 'content-type': 'application/pdf', 'x-attachment-name': name },
+    body: '%PDF',
+  });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ id: dayId, kind: 'pdf' });
+  expect(forwardedRouteView).toBe(upload);
+  expect(forwarded['x-attachment-name']).toBe(name);
+  expect(forwarded.cookie).toBe('tropio_session=chat-active');
+  expect(forwardedBody).toBe('%PDF');
+  const file = await fetch(download, { headers });
+  expect(file.status).toBe(200);
+  expect(file.headers.get('content-disposition')).toBe('attachment; filename="route.pdf"');
+  expect(file.headers.get('cache-control')).toBe('private, no-store');
+  expect(file.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(forwarded['x-attachment-name']).toBeUndefined();
+  expect(await file.text()).toBe('%PDF');
+  const unexpectedInlinePdf = await fetch(download.replace('?download=1', ''), { headers });
+  expect(unexpectedInlinePdf.status).toBe(503);
+  expect(unexpectedInlinePdf.headers.get('content-type')).toContain('application/problem+json');
+  const rejected = await fetch(upload, { method: 'PUT', headers: { ...headers, 'x-attachment-name': name, 'content-type': 'text/html' }, body: '<html>' });
+  expect(rejected.status).toBe(400);
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {

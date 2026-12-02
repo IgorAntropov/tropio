@@ -31,6 +31,12 @@ import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { fields } from '../travel/travel-input.js';
 import {
+  attachmentDownloadInput,
+  attachmentIdsInput,
+  attachmentUploadInput,
+  locationInput,
+} from './conversation-attachment-input.js';
+import {
   mediaUploadBytes,
   mediaUploadInput,
 } from './conversation-media-input.js';
@@ -45,6 +51,8 @@ import {
   messageSearchInput,
 } from './conversation-search-input.js';
 import { Conversations } from './conversations.js';
+
+type BinaryDownload = Awaited<ReturnType<Conversations['downloadMedia' | 'downloadAttachment']>>;
 
 @Controller('conversations')
 export class ConversationsController {
@@ -133,31 +141,57 @@ export class ConversationsController {
   @HttpCode(200)
   send(@Req() request: NodeRequest, @Param('conversationId') conversationId: string, @Body() body: unknown) {
     return this.withActor(request, (actor) => {
-      const { client_message_id, text, reply_to_message_id, media_id } = fields(body, ['client_message_id', 'text', 'reply_to_message_id', 'media_id']);
+      const { client_message_id, text, reply_to_message_id, media_id, attachment_ids, location } = fields(body, [
+        'client_message_id', 'text', 'reply_to_message_id', 'media_id', 'attachment_ids', 'location',
+      ]);
       const media = media_id === undefined ? undefined : uuid(media_id);
-      const message = text === undefined && media ? '' : text;
+      const attachmentIds = attachmentIdsInput(attachment_ids);
+      const point = locationInput(location);
+      const message = text === undefined && (media || attachmentIds || point) ? '' : text;
       if (typeof message !== 'string') {
         throw new BffProblem('INVALID_REQUEST');
       }
       return this.conversations.send(actor, conversationId, uuid(client_message_id), message,
-        reply_to_message_id === undefined ? undefined : uuid(reply_to_message_id), media);
+        reply_to_message_id === undefined ? undefined : uuid(reply_to_message_id), media, { attachmentIds, location: point });
     }, true);
   }
 
   @Put(':conversationId/media/:mediaId')
-  async uploadMedia(
+  uploadMedia(
     @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
     @Param('mediaId') mediaId: string, @Query() query: unknown,
   ) {
-    try {
-      const token = mutationSession(request, this.settings.browserOrigin);
-      const actor = await this.identity.authenticate(token);
+    return this.withUpload(request, (actor) => {
       const { kind, contentType, limit } = mediaUploadInput(request, query);
-      const uploaded = await this.conversations.uploadMedia(actor, conversationId, mediaId, async () => ({
+      return this.conversations.uploadMedia(actor, conversationId, mediaId, async () => ({
         kind,
         contentType,
         bytes: await mediaUploadBytes(request, limit),
       }));
+    });
+  }
+
+  @Put(':conversationId/attachments/:attachmentId')
+  uploadAttachment(
+    @Req() request: NodeRequest, @Param('conversationId') conversationId: string,
+    @Param('attachmentId') attachmentId: string, @Query() query: unknown,
+  ) {
+    return this.withUpload(request, (actor) => {
+      const { kind, name, contentType, limit } = attachmentUploadInput(request, query);
+      return this.conversations.uploadAttachment(actor, conversationId, attachmentId, async () => ({
+        kind,
+        name,
+        contentType,
+        bytes: await mediaUploadBytes(request, limit),
+      }));
+    });
+  }
+
+  private async withUpload<T>(request: NodeRequest, upload: (actor: string) => Promise<T>) {
+    try {
+      const token = mutationSession(request, this.settings.browserOrigin);
+      const actor = await this.identity.authenticate(token);
+      const uploaded = await upload(actor);
       await this.identity.authenticate(token);
       return uploaded;
     }
@@ -170,10 +204,25 @@ export class ConversationsController {
   }
 
   @Get(':conversationId/messages/:messageId/media/:mediaId')
-  async downloadMedia(
+  downloadMedia(
     @Req() request: NodeRequest, @Res() response: NodeResponse, @Param('conversationId') conversationId: string,
     @Param('messageId') messageId: string, @Param('mediaId') mediaId: string,
   ) {
+    return this.sendBinary(request, response,
+      (actor, signal) => this.conversations.downloadMedia(actor, conversationId, messageId, mediaId, request.headers.range, signal));
+  }
+
+  @Get(':conversationId/messages/:messageId/attachments/:attachmentId')
+  downloadAttachment(
+    @Req() request: NodeRequest, @Res() response: NodeResponse, @Param('conversationId') conversationId: string,
+    @Param('messageId') messageId: string, @Param('attachmentId') attachmentId: string, @Query() query: unknown,
+  ) {
+    return this.sendBinary(request, response, (actor, signal) => this.conversations.downloadAttachment(
+      actor, conversationId, messageId, attachmentId, attachmentDownloadInput(query), request.headers.range, signal,
+    ));
+  }
+
+  private async sendBinary(request: NodeRequest, response: NodeResponse, load: (actor: string, signal: AbortSignal) => Promise<BinaryDownload>) {
     const token = requireSession(request);
     const actor = await this.identity.authenticate(token);
     const controller = new AbortController();
@@ -181,7 +230,7 @@ export class ConversationsController {
     if (response.destroyed) {
       return;
     }
-    const download = await this.conversations.downloadMedia(actor, conversationId, messageId, mediaId, request.headers.range, controller.signal);
+    const download = await load(actor, controller.signal);
     try {
       await this.identity.authenticate(token);
     }
@@ -192,7 +241,9 @@ export class ConversationsController {
       throw error;
     }
     response.status(download.status);
-    response.setHeader('accept-ranges', 'bytes');
+    if (!('acceptsRanges' in download) || download.acceptsRanges) {
+      response.setHeader('accept-ranges', 'bytes');
+    }
     response.setHeader('x-content-type-options', 'nosniff');
     if (download.contentRange) {
       response.setHeader('content-range', download.contentRange);
@@ -203,6 +254,9 @@ export class ConversationsController {
     }
     response.setHeader('content-type', download.contentType);
     response.setHeader('content-length', download.contentLength);
+    if ('disposition' in download && download.disposition) {
+      response.setHeader('content-disposition', download.disposition);
+    }
     if (request.method === 'HEAD') {
       await download.stream.cancel().catch(() => undefined);
       response.end();

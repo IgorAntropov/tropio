@@ -10,6 +10,21 @@ import type { GroupChatMetadata } from '../travel/trip-chat-access.js';
 import type { ConversationIdentity } from './conversation-access.js';
 import { ConversationAccess } from './conversation-access.js';
 import {
+  attachmentIdsInput,
+  locationInput,
+} from './conversation-attachment-input.js';
+import type {
+  ConversationAttachmentsInput,
+  ConversationAttachmentUpload,
+  ConversationLocation,
+} from './conversation-attachment-input.js';
+import {
+  ConversationAttachments,
+  messageAttachmentsColumn,
+  publishMessageAttachments,
+} from './conversation-attachments.js';
+import type { MessageAttachment } from './conversation-attachments.js';
+import {
   cursorParts,
   encodeCursor,
   messagePosition,
@@ -61,6 +76,8 @@ type ActivityRow = {
   read_position: string | null;
   unread_count: number;
   media: MessageMedia | null;
+  attachments: MessageAttachment[] | null;
+  location: ConversationLocation | null;
 } & (
   { message_id: string; sender_id: string; text: string; message_at: string; position: string }
   | { message_id: null; sender_id: null; text: null; message_at: null; position: null }
@@ -68,6 +85,14 @@ type ActivityRow = {
 type ListPosition = { id: string; activity_at: string };
 type ListedConversation = ConversationRow & ListPosition;
 type VisibleConversation = { conversation: ListedConversation; groupWrite: boolean };
+type MessageCommand = {
+  body: string;
+  replyTo: string | null;
+  mediaId: string | null;
+  attachmentIds: string[];
+  location: ConversationLocation | null;
+};
+type UploadScope = { id: string; conversationId: string; actor: string };
 
 const pageSize = 50;
 const mediaUploadSlots = 2;
@@ -139,12 +164,19 @@ async function directConversation(client: PoolClient, actorId: string, peer: str
   return rows[0];
 }
 
-async function committedMessage(client: PoolClient, conversationId: string, senderId: string, command: string, body: string, replyTo: string | null, mediaId: string | null) {
+function commandMatches(previous: MessageRow, command: MessageCommand) {
+  const files = previous.attachments ?? [];
+  return previous.text === command.body && previous.reply_to_message_id === command.replyTo && previous.media_id === command.mediaId
+    && files.length === command.attachmentIds.length && files.every((file, index) => file.id === command.attachmentIds[index])
+    && previous.location?.latitude === command.location?.latitude && previous.location?.longitude === command.location?.longitude;
+}
+
+async function committedMessage(client: PoolClient, conversationId: string, senderId: string, command: string, contents: MessageCommand) {
   const { rows: [previous] } = await client.query<MessageRow>(
     `SELECT ${messageColumns} FROM messaging.messages m WHERE (conversation_id, sender_id, client_message_id) = ($1, $2, $3)`,
     [conversationId, senderId, command],
   );
-  if (previous && (previous.text !== body || previous.reply_to_message_id !== replyTo || previous.media_id !== mediaId)) {
+  if (previous && !commandMatches(previous, contents)) {
     throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
   }
   return previous && message(previous);
@@ -155,13 +187,15 @@ async function activity(client: PoolClient, actorId: string, chats: { id: string
     `SELECT ${activityColumn}, r.message_position AS read_position, last.position,
          last.id AS message_id, last.sender_id, last.text, ${utcTimestamp('last.created_at')} AS message_at,
          ${messageMediaColumns('last.media_id')} AS media,
+         last.location, ${messageAttachmentsColumn('last')} AS attachments,
          (SELECT count(*)::integer FROM messaging.messages m
           WHERE m.conversation_id = chat.id AND m.position > coalesce(r.message_position, 0) AND m.sender_id <> $1) AS unread_count
      FROM unnest($2::uuid[]) WITH ORDINALITY AS chat(id, ordinal)
      JOIN messaging.conversations c ON c.id = chat.id
      LEFT JOIN messaging.read_positions r ON r.conversation_id = chat.id AND r.user_id = $1
      LEFT JOIN LATERAL (
-         SELECT id, sender_id, text, created_at, position, media_id FROM messaging.messages WHERE conversation_id = chat.id
+         SELECT id, conversation_id, sender_id, text, created_at, position, media_id, location
+         FROM messaging.messages WHERE conversation_id = chat.id
          ORDER BY position DESC LIMIT 1
      ) last ON true
      ORDER BY chat.ordinal`,
@@ -202,6 +236,8 @@ function summary(
           created_at: last.message_at,
           position: last.position,
           ...(last.media && { media: last.media }),
+          ...(last.attachments && { attachments: last.attachments }),
+          ...(last.location && { location: last.location }),
         },
   };
 }
@@ -228,6 +264,7 @@ export class Conversations {
     @Inject(MessagingDatabase) private readonly database: MessagingDatabase,
     @Inject(ConversationAccess) private readonly access: ConversationAccess,
     @Inject(ConversationMedia) private readonly media: ConversationMedia,
+    @Inject(ConversationAttachments) private readonly attachments: ConversationAttachments,
   ) {}
 
   async ensureTrip(tripId: string) {
@@ -544,7 +581,10 @@ export class Conversations {
     };
   }
 
-  async send(actorId: string, conversationId: string, clientMessageId: string, text: string, replyToMessageId?: string, mediaId?: string) {
+  async send(
+    actorId: string, conversationId: string, clientMessageId: string, text: string, replyToMessageId?: string,
+    mediaId?: string, additional?: ConversationAttachmentsInput,
+  ) {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
     const command = canonicalId(clientMessageId);
@@ -554,9 +594,21 @@ export class Conversations {
       throw new BffProblem('NOT_FOUND');
     }
     const recording = mediaId === undefined ? null : canonicalId(mediaId);
-    const body = messageText(text, recording !== null);
+    const attachmentIds = attachmentIdsInput(additional?.attachmentIds) ?? [];
+    const location = locationInput(additional?.location) ?? null;
+    if (attachmentIds.length + Number(location !== null) > 5 || (recording && (attachmentIds.length || location))) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const body = messageText(text, Boolean(recording || attachmentIds.length || location));
     const replyTo = replyToMessageId === undefined ? null : canonicalId(replyToMessageId);
-    const previous = await this.database.transaction(client => committedMessage(client, id, actor, command, body, replyTo, recording));
+    const contents = {
+      body,
+      replyTo,
+      mediaId: recording,
+      attachmentIds,
+      location,
+    };
+    const previous = await this.database.transaction(client => committedMessage(client, id, actor, command, contents));
     if (previous) {
       return previous;
     }
@@ -565,7 +617,7 @@ export class Conversations {
     const recipients = peer === null ? group!.recipients : [{ recipient_user_id: peer, participant_id: null }];
     return this.database.transaction(async (client) => {
       await client.query('SELECT id FROM messaging.conversations WHERE id = $1 FOR NO KEY UPDATE', [id]);
-      const concurrent = await committedMessage(client, id, actor, command, body, replyTo, recording);
+      const concurrent = await committedMessage(client, id, actor, command, contents);
       if (concurrent) {
         return concurrent;
       }
@@ -583,17 +635,21 @@ export class Conversations {
            UPDATE messaging.conversations SET last_message_position = last_message_position + 1
            WHERE id = $1 RETURNING id, last_message_position
          ), saved AS (
-           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, reply_to_message_id, media_id)
-           SELECT id, last_message_position, $2, $3, $4, $6, $7 FROM advanced RETURNING *
+           INSERT INTO messaging.messages (conversation_id, position, sender_id, client_message_id, text, reply_to_message_id, media_id, attachment_count, location)
+           SELECT id, last_message_position, $2, $3, $4, $6, $7, $8, $9::jsonb FROM advanced RETURNING *
          ), facts AS (
            INSERT INTO messaging.chat_notification_facts (conversation_id, message_id, recipient_user_id, participant_id, occurred_at)
            SELECT saved.conversation_id, saved.id, recipient.recipient_user_id, recipient.participant_id, saved.created_at
            FROM saved CROSS JOIN jsonb_to_recordset($5::jsonb) AS recipient(recipient_user_id uuid, participant_id uuid)
          )
          SELECT ${messageColumns} FROM saved m`,
-        [id, actor, command, body, JSON.stringify(recipients), replyTo, recording],
+        [id, actor, command, body, JSON.stringify(recipients), replyTo, recording, attachmentIds.length, location],
       );
-      const saved = message(rows[0]!);
+      const row = rows[0]!;
+      if (attachmentIds.length) {
+        row.attachments = await publishMessageAttachments(client, id, actor, row.id, attachmentIds);
+      }
+      const saved = message(row);
       this.database.afterCommit(client, () => {
         this.messageCreated.emit('created', { type: 'message.created', conversation_id: id, message: saved });
       });
@@ -602,9 +658,20 @@ export class Conversations {
   }
 
   async uploadMedia(actorId: string, conversationId: string, mediaId: string, readUpload: () => Promise<ConversationMediaUpload>) {
+    return this.uploadBinary(actorId, conversationId, mediaId, readUpload, (scope, upload, check) => this.media.upload(scope, upload, check));
+  }
+
+  async uploadAttachment(actorId: string, conversationId: string, attachmentId: string, readUpload: () => Promise<ConversationAttachmentUpload>) {
+    return this.uploadBinary(actorId, conversationId, attachmentId, readUpload, (scope, upload, check) => this.attachments.upload(scope, upload, check));
+  }
+
+  private async uploadBinary<Input, Result>(
+    actorId: string, conversationId: string, objectId: string, readUpload: () => Promise<Input>,
+    store: (scope: UploadScope, input: Input, checkWrite: () => Promise<void>) => Promise<Result>,
+  ) {
     const actor = canonicalId(actorId);
     const conversation = canonicalId(conversationId);
-    const id = canonicalId(mediaId);
+    const id = canonicalId(objectId);
     const checkWrite = async () => {
       const { chat, groupWrite } = await this.readable(actor, conversation);
       const canSend = chat.kind === 'trip' ? groupWrite : await this.directWrite(actor, peerId(chat, actor));
@@ -620,7 +687,7 @@ export class Conversations {
     try {
       const upload = await readUpload();
       await checkWrite();
-      const saved = await this.media.upload({ id, conversationId: conversation, actor }, upload, checkWrite);
+      const saved = await store({ id, conversationId: conversation, actor }, upload, checkWrite);
       await checkWrite();
       return saved;
     }
@@ -630,10 +697,21 @@ export class Conversations {
   }
 
   async downloadMedia(actorId: string, conversationId: string, messageId: string, mediaId: string, range?: string, signal?: AbortSignal) {
+    return this.downloadBinary(actorId, conversationId, id => this.media.download(id, canonicalId(messageId), canonicalId(mediaId), range, signal));
+  }
+
+  async downloadAttachment(actorId: string, conversationId: string, messageId: string, attachmentId: string, asDownload: boolean, range?: string, signal?: AbortSignal) {
+    return this.downloadBinary(actorId, conversationId,
+      id => this.attachments.download(id, canonicalId(messageId), canonicalId(attachmentId), asDownload, range, signal));
+  }
+
+  private async downloadBinary<Result extends { status: 416 } | { stream: ReadableStream }>(
+    actorId: string, conversationId: string, load: (conversationId: string) => Promise<Result>,
+  ) {
     const actor = canonicalId(actorId);
     const id = canonicalId(conversationId);
     await this.readable(actor, id);
-    const download = await this.media.download(id, canonicalId(messageId), canonicalId(mediaId), range, signal);
+    const download = await load(id);
     try {
       await this.readable(actor, id);
       return download;

@@ -10,6 +10,7 @@ import {
 import { createApplication } from '../src/create-application.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { ConversationAccess } from '../src/messaging/conversation-access.js';
+import { ConversationAttachments } from '../src/messaging/conversation-attachments.js';
 import { ConversationMedia } from '../src/messaging/conversation-media.js';
 import { Conversations } from '../src/messaging/conversations.js';
 import { MessagingDatabase } from '../src/messaging/messaging-database.js';
@@ -172,7 +173,9 @@ describe('Deferred publication delivery', () => {
     const publicationId = publication.publication_id!;
     const intake = server.app.get(TripConversationIntake);
     const facts = server.app.get(TripChatPublicationFacts);
-    const unavailableStorage = new Conversations(new MessagingDatabase(), server.app.get(ConversationAccess), server.app.get(ConversationMedia));
+    const unavailableStorage = new Conversations(
+      new MessagingDatabase(), server.app.get(ConversationAccess), server.app.get(ConversationMedia), server.app.get(ConversationAttachments),
+    );
 
     await expect(new TripConversationIntake(facts, unavailableStorage).run()).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
     expect(await tripChats(owner, draft.trip_id)).toEqual([]);

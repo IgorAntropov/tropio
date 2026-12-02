@@ -10,11 +10,17 @@ export interface components {
             client_message_id: components["schemas"]["Uuid"];
             reply_to_message_id?: components["schemas"]["Uuid"];
             media_id?: components["schemas"]["Uuid"];
+            attachment_ids?: components["schemas"]["Uuid"][];
+            location?: components["schemas"]["ConversationLocation"];
             text?: string;
         } & ({
             text: string;
         } | {
             media_id: components["schemas"]["Uuid"];
+        } | {
+            attachment_ids: components["schemas"]["Uuid"][];
+        } | {
+            location: components["schemas"]["ConversationLocation"];
         });
         MarkConversationReadRequest: {
             through_message_id: components["schemas"]["Uuid"];
@@ -40,7 +46,23 @@ export interface components {
             client_message_id?: string;
             reply_to?: components["schemas"]["ConversationReply"];
             media?: components["schemas"]["ConversationMedia"];
+            attachments?: components["schemas"]["ConversationAttachment"][];
+            location?: components["schemas"]["ConversationLocation"];
         };
+        ConversationAttachmentKind: "photo" | "pdf" | "video";
+        ConversationAttachment: {
+            id: components["schemas"]["Uuid"];
+            kind: components["schemas"]["ConversationAttachmentKind"];
+            name: string;
+            size_bytes: number;
+            content_type: "image/jpeg" | "image/png" | "image/webp" | "application/pdf" | "video/mp4";
+            duration_ms?: number;
+        };
+        ConversationLocation: {
+            latitude: number;
+            longitude: number;
+        };
+        ConversationAttachmentFilterKind: "photo" | "pdf" | "video" | "location";
         ConversationMediaKind: "voice" | "video";
         ConversationMedia: {
             id: components["schemas"]["Uuid"];
@@ -118,6 +140,7 @@ export interface components {
         ConversationMessageSearchRequest: {
             q: string;
             author_id?: components["schemas"]["Uuid"];
+            attachment_kind?: components["schemas"]["ConversationAttachmentFilterKind"];
             from?: string;
             until?: string;
             cursor?: string;
@@ -688,6 +711,7 @@ export interface components {
         ChatPushDestination: {
             conversation_id: components["schemas"]["Uuid"];
             media_kind?: components["schemas"]["ConversationMediaKind"];
+            attachment_kind?: "attachments" | "location";
         };
         NotificationPushConfiguration: {
             public_key: string | null;
@@ -1965,6 +1989,7 @@ export interface components {
         CatalogRouteRevisionId: components["schemas"]["Uuid"];
         PoiId: components["schemas"]["Uuid"];
         IdempotencyKey: components["schemas"]["Uuid"];
+        CsrfToken: string;
         Bbox: number[];
         Cursor: string;
         Limit: number;
@@ -4262,6 +4287,106 @@ export interface operations {
             403: components["responses"]["ConversationSendForbidden"];
             404: components["responses"]["ConversationNotFound"];
             409: components["responses"]["ConversationMessageConflict"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    uploadConversationAttachment: {
+        parameters: {
+            query: {
+                kind: components["schemas"]["ConversationAttachmentKind"];
+            };
+            header: {
+                "X-Attachment-Name": string;
+                Origin: components["parameters"]["IdentityOrigin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                conversationId: components["schemas"]["Uuid"];
+                attachmentId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+                "image/webp": string;
+                "application/pdf": string;
+                "video/mp4": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAttachment"];
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            403: components["responses"]["ConversationSendForbidden"];
+            404: components["responses"]["ConversationNotFound"];
+            409: components["responses"]["ConversationMessageConflict"];
+            503: components["responses"]["ConversationUnavailable"];
+        };
+    };
+    downloadConversationAttachment: {
+        parameters: {
+            query?: {
+                download?: "1";
+            };
+            header?: {
+                Range?: string;
+            };
+            path: {
+                conversationId: components["schemas"]["Uuid"];
+                messageId: components["schemas"]["Uuid"];
+                attachmentId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                    "application/pdf": string;
+                    "video/mp4": string;
+                };
+            };
+            206: {
+                headers: {
+                    "Cache-Control": components["headers"]["ConversationCacheControl"];
+                    Vary: components["headers"]["ConversationVary"];
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": string;
+                };
+            };
+            400: components["responses"]["ConversationInvalidRequest"];
+            401: components["responses"]["ConversationSessionRequired"];
+            404: components["responses"]["ConversationNotFound"];
+            416: {
+                headers: {
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             503: components["responses"]["ConversationUnavailable"];
         };
     };

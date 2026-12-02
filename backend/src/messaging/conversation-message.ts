@@ -1,5 +1,8 @@
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
+import type { ConversationLocation } from './conversation-attachment-input.js';
+import { messageAttachmentsColumn } from './conversation-attachments.js';
+import type { MessageAttachment } from './conversation-attachments.js';
 import type { MessageMedia } from './conversation-media.js';
 import { messageMediaColumns } from './conversation-media.js';
 
@@ -16,10 +19,13 @@ export type MessageRow = {
   reply_to: MessageReply | null;
   media: MessageMedia | null;
   media_id: string | null;
+  attachments: MessageAttachment[] | null;
+  location: ConversationLocation | null;
 };
 
 export const messageColumns = `m.id, m.sender_id, m.text, ${utcTimestamp('m.created_at')} AS created_at,
   m.position, m.client_message_id, m.reply_to_message_id, m.media_id, ${messageMediaColumns('m.media_id')} AS media,
+  m.location, ${messageAttachmentsColumn('m')} AS attachments,
   CASE WHEN m.reply_to_message_id IS NOT NULL THEN (SELECT jsonb_build_object(
      'message_id', source.id,
      'sender_id', source.sender_id,
@@ -28,6 +34,8 @@ export const messageColumns = `m.id, m.sender_id, m.text, ${utcTimestamp('m.crea
        WHEN source.text <> '' THEN source.text
        WHEN media.kind = 'voice' THEN 'Голосовое сообщение'
        WHEN media.kind = 'video' THEN 'Круглое видео'
+       WHEN source.attachment_count > 0 THEN 'Вложения'
+       WHEN source.location IS NOT NULL THEN 'Геопозиция'
        ELSE source.text END)
    FROM messaging.messages source LEFT JOIN messaging.conversation_media media ON media.id = source.media_id
    WHERE (source.conversation_id, source.id) = (m.conversation_id, m.reply_to_message_id))
@@ -38,7 +46,7 @@ export function utcTimestamp(column: string) {
 }
 
 export function message(row: MessageRow) {
-  const { id, sender_id, text, created_at, position, client_message_id, reply_to, media } = row;
+  const { id, sender_id, text, created_at, position, client_message_id, reply_to, media, attachments, location } = row;
   return {
     id,
     sender_id,
@@ -48,6 +56,8 @@ export function message(row: MessageRow) {
     client_message_id,
     ...(reply_to && { reply_to }),
     ...(media && { media }),
+    ...(attachments && { attachments }),
+    ...(location && { location }),
   };
 }
 

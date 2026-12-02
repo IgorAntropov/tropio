@@ -1,0 +1,36 @@
+{
+  "version": 34,
+  "journeys": [
+    {
+      "id": "9343ddbb-a3e0-47b6-9cb6-d6ec80f19239",
+      "ownerId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71",
+      "title": "Через Университетскую рощу",
+      "description": "Прогулка от главного входа в университет к поляне в роще.",
+      "startsInDays": 25,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 8,
+      "admissionMode": "open",
+      "lifecycle": "planned",
+      "cover": "tomsk-walk.webp",
+      "stops": [
+        {"name": "Главный вход в университет", "lon": 84.94927, "lat": 56.46904},
+        {"name": "Поляна в роще", "lon": 84.94590, "lat": 56.46802}
+      ],
+      "confirmed": ["9bd97585-f99b-4a95-a93f-b28d6ffac261", "408ebed2-9c44-557a-a019-e227cb9f0d47"]
+    }
+  ],
+  "chats": {
+    "travelers": [],
+    "conversations": [
+      {
+        "tripId": "9343ddbb-a3e0-47b6-9cb6-d6ec80f19239",
+        "messages": [
+          {"authorId": "caba0438-c4b6-4eb6-bf6c-9541b8beee71", "text": "Расписание и ориентиры для субботней встречи.", "attachments": ["grovePhoto", "grovePdf", "groveVideo"]},
+          {"authorId": "408ebed2-9c44-557a-a019-e227cb9f0d47", "text": "Буду ждать здесь у входа.", "location": {"latitude": 56.46904, "longitude": 84.94927}},
+          {"authorId": "9bd97585-f99b-4a95-a93f-b28d6ffac261", "text": "План скачал, встречаемся у входа.", "replyTo": 0}
+        ]
+      }
+    ]
+  }
+}

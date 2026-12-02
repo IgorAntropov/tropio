@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -3829,6 +3829,88 @@ paths:
             Vary: {$ref: '#/components/headers/ConversationVary'}
             Content-Range: {schema: {type: string}}
         '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/attachments/{attachmentId}:
+    put:
+      operationId: uploadConversationAttachment
+      tags: [Messaging]
+      summary: Проверить и подготовить приватное вложение для отправки
+      security: [{session: [], csrf: []}]
+      parameters:
+        - {in: path, name: conversationId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: attachmentId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: query, name: kind, required: true, schema: {$ref: '#/components/schemas/ConversationAttachmentKind'}}
+        - in: header
+          name: X-Attachment-Name
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 3072}
+          description: Имя файла в UTF-8, закодированное функцией encodeURIComponent.
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/CsrfToken'}
+      requestBody:
+        required: true
+        description: Исходный файл. Для фото предел 10 000 000 байт, для PDF 20 000 000 байт, для MP4 50 000 000 байт и 120 секунд.
+        content:
+          image/jpeg: {schema: {type: string, format: binary}}
+          image/png: {schema: {type: string, format: binary}}
+          image/webp: {schema: {type: string, format: binary}}
+          application/pdf: {schema: {type: string, format: binary}}
+          video/mp4: {schema: {type: string, format: binary}}
+      responses:
+        '200':
+          description: Вложение готово к отправке. Повтор с прежними данными возвращает тот же результат.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConversationAttachment'}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '403': {$ref: '#/components/responses/ConversationSendForbidden'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '409': {$ref: '#/components/responses/ConversationMessageConflict'}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
+  /conversations/{conversationId}/messages/{messageId}/attachments/{attachmentId}:
+    get:
+      operationId: downloadConversationAttachment
+      tags: [Messaging]
+      summary: Получить файл из доступного сообщения
+      security: [{session: []}]
+      parameters:
+        - {in: path, name: conversationId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: messageId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: attachmentId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: query, name: download, schema: {type: string, enum: ['1']}, description: Включает скачивание с именем файла. PDF всегда скачивается.}
+        - {in: header, name: Range, schema: {type: string}, description: Одиночный диапазон байтов для MP4.}
+      responses:
+        '200':
+          description: Файл с приватными заголовками. При скачивании указан Content-Disposition.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+            Content-Disposition: {schema: {type: string}}
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+            application/pdf: {schema: {type: string, format: binary}}
+            video/mp4: {schema: {type: string, format: binary}}
+        '206':
+          description: Запрошенный диапазон MP4.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/ConversationCacheControl'}
+            Vary: {$ref: '#/components/headers/ConversationVary'}
+            Content-Range: {schema: {type: string}}
+          content:
+            video/mp4: {schema: {type: string, format: binary}}
+        '400': {$ref: '#/components/responses/ConversationInvalidRequest'}
+        '401': {$ref: '#/components/responses/ConversationSessionRequired'}
+        '404': {$ref: '#/components/responses/ConversationNotFound'}
+        '416':
+          description: Диапазон недоступен.
+          headers:
+            Content-Range: {schema: {type: string}}
+        '503': {$ref: '#/components/responses/ConversationUnavailable'}
   /conversations/{conversationId}/messages/{messageId}/listened:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -5136,13 +5218,29 @@ components:
               required: [media_id]
               properties:
                 media_id: {$ref: '#/components/schemas/Uuid'}
+            - type: object
+              required: [attachment_ids]
+              properties:
+                attachment_ids: {type: array, items: {$ref: '#/components/schemas/Uuid'}}
+            - type: object
+              required: [location]
+              properties:
+                location: {$ref: '#/components/schemas/ConversationLocation'}
       properties:
         client_message_id: {$ref: '#/components/schemas/Uuid'}
         reply_to_message_id: {$ref: '#/components/schemas/Uuid'}
         media_id: {$ref: '#/components/schemas/Uuid'}
+        attachment_ids:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Uuid'}
+          description: Подготовленные приватные файлы в порядке выбора. Общий предел 100 000 000 исходных байт. При добавленной точке доступно до четырёх файлов.
+        location: {$ref: '#/components/schemas/ConversationLocation'}
         text:
           type: string
-          description: После обрезки краевых пробелов текст содержит до 2 000 символов Unicode. Пустая строка или отсутствие поля допустимы с media_id. Тело запроса ограничено 32 КиБ.
+          description: После обрезки краевых пробелов текст содержит до 2 000 символов Unicode. Пустая строка или отсутствие поля допустимы с записью, файлами или точкой. Запись отправляется отдельно от файлов и точки. Тело запроса ограничено 32 КиБ.
     MarkConversationReadRequest:
       type: object
       additionalProperties: false
@@ -5185,7 +5283,7 @@ components:
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         sender_id: {$ref: '#/components/schemas/Uuid'}
-        text: {type: string, minLength: 1, maxLength: 2000}
+        text: {type: string, maxLength: 2000}
         created_at:
           type: string
           format: date-time
@@ -5200,6 +5298,36 @@ components:
           description: Идентификатор команды отправки, возвращаемый только автору. В списке бесед поле может отсутствовать.
         reply_to: {$ref: '#/components/schemas/ConversationReply'}
         media: {$ref: '#/components/schemas/ConversationMedia'}
+        attachments:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {$ref: '#/components/schemas/ConversationAttachment'}
+        location: {$ref: '#/components/schemas/ConversationLocation'}
+    ConversationAttachmentKind:
+      type: string
+      enum: [photo, pdf, video]
+    ConversationAttachment:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name, size_bytes, content_type]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {$ref: '#/components/schemas/ConversationAttachmentKind'}
+        name: {type: string, minLength: 1, maxLength: 255}
+        size_bytes: {type: integer, minimum: 1, maximum: 50000000}
+        content_type: {type: string, enum: [image/jpeg, image/png, image/webp, application/pdf, video/mp4]}
+        duration_ms: {type: integer, minimum: 1, maximum: 120000}
+    ConversationLocation:
+      type: object
+      additionalProperties: false
+      required: [latitude, longitude]
+      properties:
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
+    ConversationAttachmentFilterKind:
+      type: string
+      enum: [photo, pdf, video, location]
     ConversationMediaKind:
       type: string
       enum: [voice, video]
@@ -5374,6 +5502,7 @@ components:
           maxLength: 2000
           description: Пустая строка допустима вместе с заданным фильтром.
         author_id: {$ref: '#/components/schemas/Uuid'}
+        attachment_kind: {$ref: '#/components/schemas/ConversationAttachmentFilterKind'}
         from: {type: string, format: date-time, description: Включённое начало периода.}
         until: {type: string, format: date-time, description: Исключённый конец периода.}
         cursor: {type: string, minLength: 1, maxLength: 256}
@@ -6505,6 +6634,7 @@ components:
       properties:
         conversation_id: {$ref: '#/components/schemas/Uuid'}
         media_kind: {$ref: '#/components/schemas/ConversationMediaKind'}
+        attachment_kind: {type: string, enum: [attachments, location]}
     NotificationPushConfiguration:
       type: object
       additionalProperties: false

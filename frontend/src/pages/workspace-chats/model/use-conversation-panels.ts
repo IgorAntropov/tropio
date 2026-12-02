@@ -7,6 +7,7 @@ import {
 } from 'vue';
 import type { Ref } from 'vue';
 import {
+  type ConversationAttachmentFilterKind,
   type ConversationAuthor,
   type ConversationDetails,
   type ConversationHistoryWindow,
@@ -39,15 +40,18 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
   const panel = ref<Panel | null>(null);
   const query = ref('');
   const author = ref<readonly string[]>([]);
+  const attachmentKind = ref<readonly string[]>([]);
   const start = ref('');
   const end = ref('');
   const filters = computed<ConversationMessageSearchRequest>(() => ({
     q: query.value.trim(),
     ...(author.value[0] && { author_id: author.value[0] }),
+    ...(attachmentKind.value[0] && { attachment_kind: attachmentKind.value[0] as ConversationAttachmentFilterKind }),
     ...searchPeriod(start.value, end.value),
   }));
   const results = shallowRef<ConversationMessageSearchPage | null>(null);
   const resultsQuery = ref('');
+  const resultsAttachmentKind = ref<ConversationAttachmentFilterKind>();
   const searchState = ref<State>('idle');
   const searchMoreState = ref<State>('idle');
   const authorRows = shallowRef<ConversationAuthor[]>([]);
@@ -112,10 +116,12 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
     panel.value = null;
     query.value = '';
     author.value = [];
+    attachmentKind.value = [];
     start.value = '';
     end.value = '';
     results.value = null;
     resultsQuery.value = '';
+    resultsAttachmentKind.value = undefined;
     searchState.value = 'idle';
     searchMoreState.value = 'idle';
     authorRows.value = [];
@@ -135,7 +141,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
       return;
     }
     clearSearchRequest();
-    if (!value.q && !value.author_id && !value.from && !value.until) {
+    if (!value.q && !value.author_id && !value.from && !value.until && !value.attachment_kind) {
       searchState.value = 'idle';
       results.value = null;
       return;
@@ -158,6 +164,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
       }
       results.value = { ...page, items: [...items.values()], authors: { ...previous?.authors, ...page.authors } };
       resultsQuery.value = value.q;
+      resultsAttachmentKind.value = value.attachment_kind;
       state.value = 'ready';
     }
     catch (error) {
@@ -331,7 +338,7 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
       contextState.value = 'idle';
     }
     searchMoreState.value = 'idle';
-    if (!request.q && !request.author_id && !request.from && !request.until) {
+    if (!request.q && !request.author_id && !request.from && !request.until && !request.attachment_kind) {
       searchState.value = 'idle';
       return;
     }
@@ -346,10 +353,12 @@ export function useConversationPanels({ conversationId, viewerId, csrf, allowed,
     panel,
     query,
     author,
+    attachmentKind,
     start,
     end,
     results,
     resultsQuery,
+    resultsAttachmentKind,
     searchState,
     searchMoreState,
     authorRows,

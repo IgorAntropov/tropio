@@ -1247,10 +1247,14 @@ describe('Chat notifications', () => {
     expect(await json(await send('GET', link.replace(device.id, otherDevice.id), reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
     expect(await json(await send('GET', `/notifications/push/chat-messages/invalid/${device.id}`, reader), 404)).toMatchObject({ code: 'NOT_FOUND' });
     expect(await json(await send('GET', link, reader), 200)).toEqual({ conversation_id: path.split('/').at(-1) });
-    const mediaDestination = vi.spyOn(source, 'destination').mockResolvedValueOnce({ media_kind: 'voice' });
+    const mediaDestination = vi.spyOn(source, 'destination')
+      .mockResolvedValueOnce({ media_kind: 'voice' })
+      .mockResolvedValueOnce({ media_kind: null, attachment_kind: 'location' });
     try {
       expect(await json(await send('GET', link, reader), 200))
         .toEqual({ conversation_id: path.split('/').at(-1), media_kind: 'voice' });
+      expect(await json(await send('GET', link, reader), 200))
+        .toEqual({ conversation_id: path.split('/').at(-1), attachment_kind: 'location' });
     }
     finally {
       mediaDestination.mockRestore();

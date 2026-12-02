@@ -9,6 +9,7 @@ import {
   UiSelect,
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
+import { chatMediaLabel } from '../model/chat-playback';
 import {
   messageHighlights,
   pluralCountForm,
@@ -22,7 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [messageId: string] }>();
 const { locale, t } = useI18n();
 const {
-  query, author, start, end, results, resultsQuery, searchState, searchMoreState,
+  query, author, attachmentKind, start, end, results, resultsQuery, resultsAttachmentKind, searchState, searchMoreState,
   authorRows, authorsState, authorsCursor, selectedResult, contextState, search, loadAuthors,
 } = props.model;
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
@@ -30,12 +31,26 @@ const authorOptions = computed(() => [
   { value: '', label: t('chats.searchAllAuthors') },
   ...authorRows.value.map(row => ({ value: row.user_id, label: row.identity?.display_name || t('chats.traveler') })),
 ]);
-const rows = computed(() => results.value?.items.map(item => ({
-  item,
-  time: date.value.format(new Date(item.created_at)),
-  author: results.value?.authors[item.sender_id]?.display_name || t('chats.traveler'),
-  spans: messageHighlights(item.text, resultsQuery.value),
-})) ?? []);
+const kinds = ['photo', 'pdf', 'video', 'location'] as const;
+const kindOptions = computed(() => [
+  { value: '', label: t('chats.searchAttachmentAny') },
+  ...kinds.map(value => ({ value, label: t('chats.searchAttachmentKinds.' + value) })),
+]);
+const rows = computed(() => results.value?.items.map((item) => {
+  const query = resultsQuery.value;
+  const kind = resultsAttachmentKind.value;
+  const filenames = (item.attachments ?? []).filter(file => !kind || file.kind === kind)
+    .map(file => messageHighlights(file.name, query));
+  const filename = filenames.find(spans => !query || spans.some(span => span.highlighted));
+  const fallback = item.location ? t('chats.searchAttachmentKinds.location') : item.media ? t(chatMediaLabel(item.media.kind)) : '';
+  return {
+    item,
+    time: date.value.format(new Date(item.created_at)),
+    author: results.value?.authors[item.sender_id]?.display_name || t('chats.traveler'),
+    spans: item.text ? messageHighlights(item.text, query) : filename ?? filenames[0] ?? messageHighlights(fallback, query),
+    filename: item.text ? filename : undefined,
+  };
+}) ?? []);
 </script>
 
 <template>
@@ -56,6 +71,12 @@ const rows = computed(() => results.value?.items.map(item => ({
         searchable
       />
       <UiDateRange v-model:end="end" v-model:start="start" :label="t('chats.searchPeriod')" />
+      <UiSelect
+        v-model="attachmentKind"
+        :label="t('chats.searchAttachmentKind')"
+        :options="kindOptions"
+        :placeholder="t('chats.searchAttachmentAny')"
+      />
     </div>
     <div v-if="authorsState === 'error'" class="chat-panel-note" role="status">
       <span>{{ t('chats.searchAuthorsError') }}</span>
@@ -107,6 +128,7 @@ const rows = computed(() => results.value?.items.map(item => ({
         >
           <span class="chat-result-meta"><strong>{{ row.author }}</strong><time :datetime="row.item.created_at">{{ row.time }}</time></span>
           <span class="chat-result-text"><template v-for="(span, index) in row.spans" :key="index"><mark v-if="span.highlighted">{{ span.text }}</mark><template v-else>{{ span.text }}</template></template></span>
+          <span v-if="row.filename" class="chat-result-text"><template v-for="(span, index) in row.filename" :key="index"><mark v-if="span.highlighted">{{ span.text }}</mark><template v-else>{{ span.text }}</template></template></span>
         </button>
         <p v-if="selectedResult === row.item.id && contextState === 'loading'" class="chat-result-status" role="status">{{ t('chats.contextLoading') }}</p>
         <div v-else-if="selectedResult === row.item.id && contextState === 'error'" class="chat-panel-note" role="status">

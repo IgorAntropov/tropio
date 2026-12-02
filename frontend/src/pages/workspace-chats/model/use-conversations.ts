@@ -21,6 +21,11 @@ import {
   canRetryRead,
   readFailureStatus,
 } from '../../../shared/api/read-failure';
+import { validChatAttachments } from './chat-attachments';
+import type {
+  AttachmentSelection,
+  ChatFile,
+} from './chat-attachments';
 import type { CapturedChatRecording } from './chat-recording';
 import type { ConversationQuote } from './conversation-interactions';
 
@@ -32,8 +37,19 @@ type Inputs = {
   listUnreadOnly?: Ref<boolean>;
 };
 type Draft = { text: string; reply?: ConversationQuote };
+export type OutgoingFile = ChatFile & {
+  status: 'queued' | 'uploading' | 'processing' | 'ready' | 'failed';
+  loaded: number;
+  invalid?: boolean;
+};
+export type OutgoingAttachments = Omit<AttachmentSelection, 'files'> & {
+  files: OutgoingFile[];
+  editable: boolean;
+  cancelled?: boolean;
+};
 export type Outgoing = Draft & {
   media?: CapturedChatRecording & { id: string };
+  attachmentBatch?: OutgoingAttachments;
   clientId: string;
   createdAt: string;
   state: 'pending' | 'failed';
@@ -78,7 +94,8 @@ function isMessage(value: unknown): value is ConversationMessage {
     && 'position' in value && typeof value.position === 'string' && /^[1-9]\d{0,18}$/.test(value.position)
     && (!('client_message_id' in value) || typeof value.client_message_id === 'string')
     && (!('reply_to' in value) || isQuote(value.reply_to))
-    && (!('media' in value) || isMedia(value.media));
+    && (!('media' in value) || (isMedia(value.media) && !('attachments' in value) && !('location' in value)))
+    && validChatAttachments(value);
 }
 
 function isMedia(value: unknown) {
@@ -128,6 +145,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
   const attempts = shallowRef(new Map<string, Outgoing[]>());
   const mediaListened = shallowRef(new Set<string>());
   const pendingListened = new Map<string, Scope>();
+  const attachmentUploads = new Map<string, AbortController>();
   const reactionEvent = shallowRef<{ conversationId: string; messageId?: string }>();
   const activeDraft = computed(() => available.value && historyState.value !== 'revoked' && selectedId.value
     ? drafts.value.get(selectedId.value)
@@ -192,6 +210,23 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     attempts.value = map;
   }
 
+  function changeAttempt(id: string, command: string, change: (item: Outgoing) => Outgoing) {
+    const items = attempts.value.get(id);
+    if (items?.some(item => item.clientId === command)) {
+      setAttempts(id, items.map(item => item.clientId === command ? change(item) : item));
+    }
+  }
+
+  function clearAttachmentAttempts(id: string) {
+    const items = attempts.value.get(id) ?? [];
+    for (const item of items) {
+      if (item.attachmentBatch) {
+        attachmentUploads.get(item.clientId)?.abort();
+      }
+    }
+    setAttempts(id, items.filter(item => !item.attachmentBatch));
+  }
+
   function sortSummaries(rows: ConversationSummary[]) {
     return rows.sort((a, b) => normalizedActivity(b.activity_at).localeCompare(normalizedActivity(a.activity_at))
       || b.id.localeCompare(a.id));
@@ -240,6 +275,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
 
   function stopHistory() {
     if (active) {
+      clearAttachmentAttempts(active.id);
       const current = attempts.value.get(active.id) ?? [];
       if (current.some(item => item.media && item.state === 'pending')) {
         setAttempts(active.id, current.map(item => item.media && item.state === 'pending' ? { ...item, state: 'failed' } : item));
@@ -279,6 +315,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     const remaining = new Map(drafts.value);
     remaining.delete(id);
     drafts.value = remaining;
+    clearAttachmentAttempts(id);
     setAttempts(id, []);
     if (active?.id === id) {
       stopHistory();
@@ -596,6 +633,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     }
     permissions.set(id, canWrite);
     if (canWrite === false) {
+      clearAttachmentAttempts(id);
       setAttempts(id, (attempts.value.get(id) ?? []).filter(item => !item.media));
     }
     updateSummary(id, row => ({ ...row, can_send: canWrite }));
@@ -725,6 +763,44 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     connect();
   }
 
+  async function uploadAttachments(scope: Scope, item: Outgoing, batch: OutgoingAttachments, token: string) {
+    const controller = new AbortController();
+    attachmentUploads.set(item.clientId, controller);
+    const updateFile = (fileId: string, change: Partial<OutgoingFile>) => {
+      changeAttempt(scope.id, item.clientId, current => ({
+        ...current,
+        attachmentBatch: {
+          ...current.attachmentBatch!,
+          files: current.attachmentBatch!.files.map(file => file.id === fileId ? { ...file, ...change } : file),
+        },
+      }));
+    };
+    try {
+      for (const { file, id, kind } of batch.files) {
+        const signal = AbortSignal.any([controller.signal, scope.abort.signal, AbortSignal.timeout(180_000)]);
+        signal.throwIfAborted();
+        updateFile(id, { loaded: 0, status: 'uploading', invalid: false });
+        try {
+          await conversationsApi.uploadAttachment(scope.id, id, kind, file, token, signal, (loaded, total) => {
+            if (!signal.aborted) {
+              updateFile(id, { loaded: Math.min(loaded, file.size), status: loaded >= (total || file.size) ? 'processing' : 'uploading' });
+            }
+          });
+          signal.throwIfAborted();
+          updateFile(id, { loaded: file.size, status: 'ready' });
+        }
+        catch (error) {
+          const invalid = typeof error === 'object' && error !== null && 'code' in error && error.code === 'INVALID_REQUEST';
+          updateFile(id, { status: controller.signal.aborted ? 'queued' : 'failed', loaded: 0, invalid });
+          throw error;
+        }
+      }
+    }
+    finally {
+      attachmentUploads.delete(item.clientId);
+    }
+  }
+
   async function send(item: Outgoing) {
     const scope = active;
     const token = csrf.value;
@@ -732,7 +808,12 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       return;
     }
     const items = attempts.value.get(scope.id) ?? [];
-    setAttempts(scope.id, [...items.filter(other => other.clientId !== item.clientId), { ...item, state: 'pending' }]);
+    const pending: Outgoing = {
+      ...item,
+      state: 'pending',
+      ...(item.attachmentBatch && { attachmentBatch: { ...item.attachmentBatch, cancelled: false } }),
+    };
+    setAttempts(scope.id, [...items.filter(other => other.clientId !== item.clientId), pending]);
     try {
       if (item.media) {
         const uploadSignal = AbortSignal.any([scope.abort.signal, AbortSignal.timeout(120_000)]);
@@ -742,12 +823,25 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
           return;
         }
       }
+      if (item.attachmentBatch) {
+        await uploadAttachments(scope, item, item.attachmentBatch, token);
+        scope.abort.signal.throwIfAborted();
+        if (scope !== active || permissions.get(scope.id) === false) {
+          return;
+        }
+        changeAttempt(scope.id, item.clientId, current => ({
+          ...current,
+          attachmentBatch: { ...current.attachmentBatch!, editable: false },
+        }));
+      }
       const signal = signalFor(scope.abort);
       const result = await conversationsApi.send(scope.id, {
         client_message_id: item.clientId,
         text: item.text,
         ...(item.reply && { reply_to_message_id: item.reply.message_id }),
         ...(item.media && { media_id: item.media.id }),
+        ...(item.attachmentBatch?.files.length && { attachment_ids: item.attachmentBatch.files.map(file => file.id) }),
+        ...(item.attachmentBatch?.location && { location: item.attachmentBatch.location }),
       }, token, signal);
       signal.throwIfAborted();
       setAttempts(scope.id, (attempts.value.get(scope.id) ?? []).filter(other => other.clientId !== item.clientId));
@@ -759,7 +853,7 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       if (scope.abort.signal.aborted) {
         return;
       }
-      const denied = item.reply || item.media
+      const denied = item.reply || item.media || item.attachmentBatch
         ? await reportMessageFailure(scope.id, error, signalFor(scope.abort))
         : reportRestrictedRead(scope.id, error);
       if (denied || scope !== active || scope.abort.signal.aborted) {
@@ -773,9 +867,10 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     }
   }
 
-  async function sendDraft() {
+  async function sendDraft(selection?: AttachmentSelection) {
     const text = draft.value.trim();
-    if (!canSend.value || !text || text.includes('\0') || /[\uD800-\uDFFF]/u.test(text) || [...text].length > 2000) {
+    const attached = Boolean(selection && (selection.files.length || selection.location));
+    if (!canSend.value || (!text && !attached) || text.includes('\0') || /[\uD800-\uDFFF]/u.test(text) || [...text].length > 2000) {
       return;
     }
     const clientId = crypto.randomUUID();
@@ -785,6 +880,13 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
       clientId,
       text,
       reply,
+      ...(attached && selection && {
+        attachmentBatch: {
+          files: selection.files.map(file => ({ ...file, loaded: 0, status: 'queued' as const })),
+          location: selection.location,
+          editable: true,
+        },
+      }),
       createdAt: new Date().toISOString(),
       state: 'pending',
     });
@@ -836,6 +938,36 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     if (item) {
       await send(item);
     }
+  }
+
+  function cancelAttachmentUpload(clientId: string) {
+    const id = active?.id;
+    const upload = attachmentUploads.get(clientId);
+    if (id && upload) {
+      changeAttempt(id, clientId, current => ({
+        ...current,
+        attachmentBatch: { ...current.attachmentBatch!, cancelled: true },
+      }));
+      upload.abort();
+    }
+  }
+
+  function removeOutgoingAttachment(clientId: string, attachmentId?: string) {
+    const id = active?.id;
+    const item = outgoing.value.find(message => message.clientId === clientId);
+    if (!id || !canSend.value || item?.state !== 'failed' || !item.attachmentBatch?.editable) {
+      return;
+    }
+    const files = item.attachmentBatch.files.filter(file => file.id !== attachmentId);
+    const location = attachmentId ? item.attachmentBatch.location : undefined;
+    if (!files.length && !location && !item.text) {
+      setAttempts(id, outgoing.value.filter(message => message.clientId !== clientId));
+      return;
+    }
+    changeAttempt(id, clientId, current => ({
+      ...current,
+      attachmentBatch: { files, location, editable: true },
+    }));
   }
 
   async function flushRead() {
@@ -1094,6 +1226,8 @@ export function useConversations({ conversationId, viewerId, csrf, listQuery = r
     markMediaListened,
     mediaListened,
     retryMessage,
+    cancelAttachmentUpload,
+    removeOutgoingAttachment,
     markVisible,
     markContextVisible,
     advanceReadPosition,

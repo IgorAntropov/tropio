@@ -48,6 +48,8 @@ const props = withDefaults(defineProps<{
 });
 const emit = defineEmits<{
   retry: [clientId: string];
+  cancelUpload: [clientId: string];
+  removeAttachment: [clientId: string, attachmentId?: string];
   visible: [message: ConversationMessage];
   reply: [message: ConversationMessage];
   jump: [id: string];
@@ -281,6 +283,7 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
       <ConversationOutgoing
         v-for="message in outgoing"
         :key="message.clientId"
+        :attachment-batch="message.attachmentBatch"
         :can-retry="canSend"
         :created-at="message.createdAt"
         :media-kind="message.media?.kind"
@@ -289,7 +292,9 @@ watch(() => [viewport.value, initialPlacement.value, props.messages, currentRead
         :state="message.state"
         :text="message.text"
         :time="clock.format(new Date(message.createdAt))"
+        @cancel-upload="emit('cancelUpload', message.clientId)"
         @jump="emit('jump', $event)"
+        @remove-attachment="emit('removeAttachment', message.clientId, $event)"
         @retry="retryFromHistory(message.clientId)"
       />
       <div v-if="newerCursor" class="chat-history-more">

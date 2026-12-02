@@ -47,6 +47,7 @@ import chatScenariosVersion from '../../fixtures/demo/0030-chat-scenarios.json' 
 import chatSearchScenariosVersion from '../../fixtures/demo/0031-chat-search-scenarios.json' with { type: 'json' };
 import chatInteractionsVersion from '../../fixtures/demo/0032-chat-interactions-scenarios.json' with { type: 'json' };
 import chatRecordingVersion from '../../fixtures/demo/0033-chat-recording-scenarios.json' with { type: 'json' };
+import chatAttachmentVersion from '../../fixtures/demo/0034-chat-attachment-scenarios.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -1942,6 +1943,60 @@ it('adds playable recordings over an existing demo and preserves playback state 
   expect(await history()).toEqual(before);
 }, 120_000);
 
+it('adds ordered downloadable attachments, a point and filename search to an existing demo', async () => {
+  const [trip] = chatAttachmentVersion.journeys;
+  const filename = '0034-chat-attachment-scenarios.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const { items: chats } = await read<{ items: { id: string; trip_id: string | null }[] }>('/conversations', auth);
+  const chat = chats.find(item => item.trip_id === trip!.id)!;
+  const path = '/conversations/' + chat.id + '/messages';
+  type AttachmentMessage = {
+    id: string;
+    location?: { latitude: number; longitude: number };
+    attachments?: { id: string; kind: string; name: string }[];
+  };
+  const history = () => read<{ items: AttachmentMessage[] }>(path, auth);
+  const before = await history();
+  const [reply, point, mixed] = before.items;
+  expect(reply).toBeDefined();
+  expect(point?.location).toEqual({ latitude: 56.46904, longitude: 84.94927 });
+  expect(mixed?.attachments?.map(file => file.kind)).toEqual(['photo', 'pdf', 'video']);
+  const pdf = mixed!.attachments![1]!;
+  const download = await fetch(base + path + '/' + mixed!.id + '/attachments/' + pdf.id, { headers: auth });
+  expect(download.status).toBe(200);
+  expect(download.headers.get('content-disposition')).toContain('attachment;');
+  expect(download.headers.get('cache-control')).toContain('private');
+  expect((await download.text()).startsWith('%PDF-')).toBe(true);
+
+  async function search(q: string, attachment_kind: string) {
+    const response = await fetch(base + path + '/search', {
+      method: 'POST',
+      headers: { ...auth, origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ q, attachment_kind }),
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+  expect(await search('план', 'pdf')).toMatchObject({ total_count: 1, items: [{ id: mixed!.id }] });
+  expect(await search('роще', 'pdf')).toMatchObject({ total_count: 0, items: [] });
+  expect(await search('', 'location')).toMatchObject({ total_count: 1, items: [{ id: point!.id }] });
+
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [chatAttachmentVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await history()).toEqual(before);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -1951,7 +2006,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = chatRecordingVersion.version + 1;
+  const version = chatAttachmentVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2015,7 +2070,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = chatRecordingVersion.version + 2;
+  const version = chatAttachmentVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

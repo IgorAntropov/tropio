@@ -48,7 +48,7 @@ export function listSearchInput(value: unknown) {
 }
 
 export function messageSearchInput(value: unknown) {
-  const body = fields(value, ['q', 'author_id', 'from', 'until', 'cursor']);
+  const body = fields(value, ['q', 'author_id', 'from', 'until', 'cursor', 'attachment_kind']);
   if (typeof body.q !== 'string' || (body.q.trim() === '' && body.q.length > 2000)) {
     throw new BffProblem('INVALID_REQUEST');
   }
@@ -56,7 +56,12 @@ export function messageSearchInput(value: unknown) {
   const author = body.author_id === undefined ? undefined : uuid(body.author_id).toLowerCase();
   const from = timestamp(body.from);
   const until = timestamp(body.until);
-  if ((!q && !author && !from && !until) || (from && until && from >= until)) {
+  const attachmentKind = body.attachment_kind;
+  if (attachmentKind !== undefined && attachmentKind !== 'photo' && attachmentKind !== 'pdf'
+    && attachmentKind !== 'video' && attachmentKind !== 'location') {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  if ((!q && !author && !from && !until && !attachmentKind) || (from && until && from >= until)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return {
@@ -64,6 +69,7 @@ export function messageSearchInput(value: unknown) {
     author,
     from,
     until,
+    ...(attachmentKind && { attachmentKind }),
     cursor: cursorValue(body.cursor),
   };
 }

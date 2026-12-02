@@ -1,5 +1,12 @@
-import { identityRequest } from './identity';
+import {
+  identityRequest,
+  IdentityResponseError,
+} from './identity';
 import type { components } from './openapi';
+import {
+  browserSession,
+  reportSessionFailure,
+} from './session-store';
 
 type Schemas = components['schemas'];
 
@@ -16,6 +23,10 @@ export type ConversationAuthor = Schemas['ConversationAuthor'];
 export type ConversationDetails = Schemas['ConversationDetails'];
 export type ConversationMedia = Schemas['ConversationMedia'];
 export type ConversationMediaKind = Schemas['ConversationMediaKind'];
+export type ConversationAttachment = Schemas['ConversationAttachment'];
+export type ConversationAttachmentKind = Schemas['ConversationAttachmentKind'];
+export type ConversationAttachmentFilterKind = Schemas['ConversationAttachmentFilterKind'];
+export type ConversationLocation = Schemas['ConversationLocation'];
 export type ConversationReply = Schemas['ConversationReply'];
 export type ConversationReactions = Schemas['ConversationReactions'];
 export type ConversationReactionPeoplePage = Schemas['ConversationReactionPeoplePage'];
@@ -31,6 +42,46 @@ function messagePath(id: string, messageId: string) {
 
 function pagePath(path: string, cursor?: string) {
   return cursor ? path + '?' + new URLSearchParams({ cursor }).toString() : path;
+}
+
+function uploadAttachment(
+  id: string, attachmentId: string, kind: ConversationAttachmentKind, file: File,
+  csrf: string, signal: AbortSignal, onProgress?: (loaded: number, total: number) => void,
+): Promise<ConversationAttachment> {
+  const path = conversationPath(id) + '/attachments/' + encodeURIComponent(attachmentId) + '?' + new URLSearchParams({ kind });
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const request = new XMLHttpRequest();
+    const revision = browserSession?.revision();
+    const abort = () => request.abort();
+    request.open('PUT', '/api/v1' + path);
+    request.responseType = 'json';
+    request.setRequestHeader('accept', 'application/json, application/problem+json');
+    request.setRequestHeader('content-type', file.type);
+    request.setRequestHeader('x-csrf-token', csrf);
+    request.setRequestHeader('x-attachment-name', encodeURIComponent(file.name));
+    request.upload.onprogress = event => onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
+    request.onload = () => {
+      if (request.status === 200 && request.response !== null) {
+        resolve(request.response as ConversationAttachment);
+        return;
+      }
+      const code = typeof request.response?.code === 'string' ? request.response.code : '';
+      reportSessionFailure(request.status, code, revision);
+      reject(new IdentityResponseError(request.status, code));
+    };
+    request.onerror = () => reject(new TypeError('Attachment upload failed'));
+    request.onabort = () => reject(signal.reason ?? new DOMException('Attachment upload cancelled', 'AbortError'));
+    request.onloadend = () => signal.removeEventListener('abort', abort);
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      request.send(file);
+    }
+    catch (error) {
+      signal.removeEventListener('abort', abort);
+      reject(error);
+    }
+  });
 }
 
 export const conversationsApi = {
@@ -109,6 +160,11 @@ export const conversationsApi = {
   },
   mediaUrl(id: string, messageId: string, mediaId: string) {
     return '/api/v1' + messagePath(id, messageId) + '/media/' + encodeURIComponent(mediaId);
+  },
+  uploadAttachment,
+  attachmentUrl(id: string, messageId: string, attachmentId: string, download = false) {
+    const path = '/api/v1' + messagePath(id, messageId) + '/attachments/' + encodeURIComponent(attachmentId);
+    return download ? path + '?download=1' : path;
   },
   markMediaListened(id: string, messageId: string, csrf: string, signal: AbortSignal) {
     return identityRequest<Schemas['ConversationMediaListened']>(messagePath(id, messageId) + '/listened', {

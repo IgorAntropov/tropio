@@ -176,6 +176,22 @@ it.each([
   expect(showNotification).toHaveBeenCalledExactlyOnceWith('Тру-ла-ла', expect.objectContaining({ body }));
 });
 
+it.each([
+  ['attachments', 'Вложения в беседе'],
+  ['location', 'Геопозиция в беседе'],
+])('uses a safe label for %s without exposing filenames or coordinates', async (kind, body) => {
+  const { push, optedIn, network, showNotification } = worker();
+  optedIn();
+  network.mockImplementation(async () => Response.json({
+    conversation_id: conversationId,
+    attachment_kind: kind,
+    name: 'План.pdf',
+    location: { latitude: 56.47, longitude: 84.95 },
+  }));
+  await push(() => ({ ...chatPayload, text: 'Частный текст' }));
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Тру-ла-ла', expect.objectContaining({ body }));
+});
+
 it('revalidates chat pushes on click and uses only the returned scoped conversation UUID', async () => {
   const { click, optedIn, network, close, openWindow, matchAll } = worker();
   optedIn();

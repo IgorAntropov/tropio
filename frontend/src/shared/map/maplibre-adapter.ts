@@ -238,6 +238,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private clusters?: PointClusters;
   private readonly flight: TripFlightCamera;
   private styleUrl?: string;
+  private readonly localBasemap: boolean;
   private fallbackActive = false;
   private bootstrapTimer?: number;
   private hoveredPoint: string | null = null;
@@ -246,10 +247,11 @@ export class MapLibreRenderer implements MapRendererAdapter {
   constructor(
     container: HTMLElement,
     private readonly events: MapEvents,
-    options: { baseURL: string; center?: MapPosition; styleUrl?: string; clusterLabels?: ClusterLabels },
+    options: { baseURL: string; center?: MapPosition; styleUrl?: string; localBasemap?: boolean; clusterLabels?: ClusterLabels },
   ) {
     this.basemap = pilotBasemap(options.baseURL);
     this.styleUrl = localResource(options.styleUrl);
+    this.localBasemap = options.localBasemap === true;
     this.map = new Map({
       container,
       center: coords(options.center ?? tomskCenter),
@@ -260,7 +262,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
       renderWorldCopies: false,
       attributionControl: false,
       transformRequest: (url) => {
-        const resource = this.styleUrl || this.fallbackActive ? localResource(url) : openFreeMapResource(url);
+        const resource = this.localBasemap || this.styleUrl || this.fallbackActive ? localResource(url) : openFreeMapResource(url);
         return { url: resource ?? 'about:blank', credentials: 'same-origin' };
       },
       locale: {
@@ -348,7 +350,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.attribution.options.customAttribution = overrideStyle
       ? '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
       : undefined;
-    if (this.fallbackActive || overrideStyle) {
+    if (this.localBasemap || this.fallbackActive || overrideStyle) {
       this.map.setStyle(overrideStyle ?? this.basemap, { diff: false });
       return;
     }

@@ -160,10 +160,14 @@ interface DemoConversation {
     authorId: string;
     text?: string;
     media?: 'voice' | 'video';
+    attachments?: DemoAttachment[];
+    location?: { latitude: number; longitude: number };
     replyTo?: number;
     reactions?: { userId: string; emoji: string }[];
   }[];
 }
+
+type DemoAttachment = 'grovePhoto' | 'grovePdf' | 'groveVideo';
 
 export interface ChatVersion extends JourneysVersion {
   chats: {
@@ -190,6 +194,27 @@ interface DemoContext {
 const demoChatMedia = {
   voice: { filename: 'meeting-point.m4a', contentType: 'audio/mp4' },
   video: { filename: 'meeting-point.mp4', contentType: 'video/mp4' },
+} as const;
+
+const demoChatAttachments = {
+  grovePhoto: {
+    kind: 'photo',
+    file: 'places/grove.webp',
+    name: 'Университетская роща.webp',
+    contentType: 'image/webp',
+  },
+  grovePdf: {
+    kind: 'pdf',
+    file: 'grove-meeting.pdf',
+    name: 'План прогулки.pdf',
+    contentType: 'application/pdf',
+  },
+  groveVideo: {
+    kind: 'video',
+    file: 'grove-approach.mp4',
+    name: 'Подход к роще.mp4',
+    contentType: 'video/mp4',
+  },
 } as const;
 
 function commandKey(tripId: string, version: number, action: string) {
@@ -472,7 +497,7 @@ async function seedJourneyChats(
   organizerId: string,
   travelerId: string,
   key: (action: string) => string,
-  mediaDirectory?: string,
+  { assetsDirectory, mediaDirectory }: Pick<DemoContext, 'assetsDirectory' | 'mediaDirectory'>,
 ) {
   for (const { tripId, peerId, messages } of examples) {
     const chat = await unlessTripChanged(peerId
@@ -483,7 +508,7 @@ async function seedJourneyChats(
     }
     const scope = peerId ? `demo-chat/direct/${peerId}` : 'demo-chat/trip';
     const savedIds = new Map<number, string>();
-    for (const [index, { authorId, text, media, replyTo, reactions }] of messages.entries()) {
+    for (const [index, { authorId, text, media, replyTo, reactions, attachments, location }] of messages.entries()) {
       const target = replyTo === undefined ? undefined : savedIds.get(replyTo);
       if (replyTo !== undefined && !target) {
         continue;
@@ -501,7 +526,26 @@ async function seedJourneyChats(
             bytes: await readFile(join(mediaDirectory, filename)),
           }));
         }
-        return conversations.send(authorId, chat.id, key(`${scope}/${index}`), text ?? '', target, mediaId);
+        const attachmentIds: string[] = [];
+        for (const [position, attachment] of (attachments ?? []).entries()) {
+          const { kind, file, name, contentType } = demoChatAttachments[attachment];
+          const directory = kind === 'photo' ? assetsDirectory : mediaDirectory;
+          if (!directory) {
+            throw new Error('Для демонстрационного вложения нужен каталог медиафайлов.');
+          }
+          const id = key(`${scope}/${index}/attachment/${position}`);
+          await conversations.uploadAttachment(authorId, chat.id, id, async () => ({
+            kind,
+            name,
+            contentType,
+            bytes: await readFile(join(directory, file)),
+          }));
+          attachmentIds.push(id);
+        }
+        return conversations.send(authorId, chat.id, key(`${scope}/${index}`), text ?? '', target, mediaId, {
+          ...(attachmentIds.length && { attachmentIds }),
+          ...(location && { location }),
+        });
       })(), ['NOT_FOUND', 'CONVERSATION_READ_ONLY']);
       if (!saved) {
         continue;
@@ -550,7 +594,7 @@ async function seedJourney(
       await seedJourneyRelations(database, application.get(CatalogService), journey, context.travelerId, owner);
     }
     if (chats.length) {
-      await seedJourneyChats(application.get(Conversations), chats, editor.userId, context.travelerId, key, context.mediaDirectory);
+      await seedJourneyChats(application.get(Conversations), chats, editor.userId, context.travelerId, key, context);
     }
     const date = new Intl.DateTimeFormat('en-CA', {
       timeZone: journey.timezone,

@@ -20,7 +20,7 @@
 
    Для первого выпуска бесед примени актуальный [Caddyfile](Caddyfile) на VPS. Маршрут WebSocket на хосте приложения направляет upgrade к backend на порту 3001.
 
-   Перед выкладкой голосовых сообщений и круглых видео установи на VPS пакет `ffmpeg` командой `apt-get install --no-install-recommends ffmpeg`. Проверь наличие `ffprobe` и кодировщиков `aac` и `libx264` в выводе `ffmpeg -encoders`. Обнови установленный скрипт активации из проверенной ревизии командой `install -m 0755 infra/deploy/activate-release.sh /usr/local/libexec/trulala-activate-release`. Он проверит FFmpeg перед остановкой служб. Перекодирование записей использует временный каталог сервиса backend. Оставь в нём не менее 200 МиБ свободного места для двух параллельных обработок.
+   Перед выкладкой вложений и записей в беседах установи на VPS `apt-get install --no-install-recommends ffmpeg poppler-utils`. Проверь наличие `ffprobe`, кодировщиков `aac` и `libx264` в выводе `ffmpeg -encoders` и команды `pdfinfo` для проверки документов. Обнови установленный скрипт активации из проверенной ревизии командой `install -m 0755 infra/deploy/activate-release.sh /usr/local/libexec/trulala-activate-release`. Он проверит наличие инструментов перед остановкой служб. Перекодирование записей использует временный каталог сервиса backend. Оставь в нём не менее 200 МиБ свободного места для двух параллельных обработок.
 
 ## GitHub Actions
 

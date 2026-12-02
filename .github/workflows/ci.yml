@@ -50,10 +50,10 @@ jobs:
           npm --prefix docs ci
           npm --prefix docs run build:deploy
 
-      - name: Install FFmpeg
+      - name: Install attachment processors
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg poppler-utils
 
       - name: Start PostgreSQL, ClickHouse and SeaweedFS
         run: docker compose -f compose.yaml -f infra/deploy/compose.production.yml up -d --wait --wait-timeout 180 postgres clickhouse seaweedfs

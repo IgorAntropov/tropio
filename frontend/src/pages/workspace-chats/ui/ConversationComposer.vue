@@ -6,16 +6,29 @@ import {
   useId,
   watch,
 } from 'vue';
+import {
+  PhFilePdf,
+  PhImage,
+  PhPaperclip,
+  PhVideoCamera,
+} from '@phosphor-icons/vue';
 import { EmojiPicker } from '@fsd/shared/ui/emoji';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiButton,
+  UiDialog,
+  UiImage,
   UiTextField,
 } from '@fsd/shared/ui/kit';
+import { chatFileAccept } from '../model/chat-attachments';
+import type { AttachmentSelection } from '../model/chat-attachments';
 import type { CapturedChatRecording } from '../model/chat-recording';
 import { insertChatEmoji } from '../model/conversation-interactions';
 import type { ConversationQuote as Quote } from '../model/conversation-interactions';
 import { useChatPopover } from '../model/use-chat-popover';
+import { useChatAttachmentDraft } from '../model/use-chat-attachment-draft';
+import ConversationAttachmentVideo from './ConversationAttachmentVideo.vue';
+import ConversationLocationCard from './ConversationLocationCard.vue';
 import ConversationQuote from './ConversationQuote.vue';
 import ConversationRecorder from './ConversationRecorder.vue';
 
@@ -27,7 +40,7 @@ const props = defineProps<{
   quoteAuthor: string;
 }>();
 const draft = defineModel<string>({ required: true });
-const emit = defineEmits<{ send: []; sendRecording: [recording: CapturedChatRecording]; cancelReply: []; jump: [id: string] }>();
+const emit = defineEmits<{ send: [selection: AttachmentSelection]; sendRecording: [recording: CapturedChatRecording]; cancelReply: []; jump: [id: string] }>();
 const { t } = useI18n();
 const form = ref<HTMLFormElement>();
 const panel = ref<HTMLElement>();
@@ -36,6 +49,35 @@ const pickerId = useId();
 const popover = useChatPopover(panel, computed(() => button.value?.$el as HTMLElement | undefined), true);
 const limitNotice = ref(false);
 const recordingBusy = ref(false);
+const attachmentPanel = ref<HTMLElement>();
+const attachmentButton = ref<InstanceType<typeof UiButton>>();
+const attachmentPanelId = useId();
+const attachmentMenu = useChatPopover(attachmentPanel, computed(() => attachmentButton.value?.$el as HTMLElement | undefined), true);
+const fileInput = ref<HTMLInputElement>();
+const attaching = computed(() => props.canSend && props.active && !recordingBusy.value);
+const {
+  files, fileIssues, location, locationIssue, pickingLocation, hasSelection, canAddLocation, tooLong,
+  selectFiles, dragFiles, dropFiles, pasteFiles, checkDuration, chooseLocation, removeFile, removeLocation, clearSelection,
+} = useChatAttachmentDraft(attaching);
+const readyToSend = computed(() => props.validDraft && !tooLong.value.size && !pickingLocation.value
+  && Boolean(hasSelection.value || draft.value.trim()));
+const previewId = ref<string>();
+const preview = computed(() => files.value.find(item => item.id === previewId.value));
+const previewOpen = computed({
+  get: () => Boolean(preview.value) && attaching.value,
+  set: (open: boolean) => {
+    if (!open) {
+      previewId.value = undefined;
+    }
+  },
+});
+const fileIssueLabels = {
+  empty: 'chats.attachmentEmpty',
+  unsupported: 'chats.attachmentUnsupported',
+  tooLarge: 'chats.attachmentTooLarge',
+  count: 'chats.attachmentLimit',
+  total: 'chats.attachmentTotalLimit',
+} as const;
 let selection: { start: number; end: number } | undefined;
 
 function textarea() {
@@ -61,13 +103,35 @@ function togglePicker(event: MouseEvent) {
   if (event.detail === 0 || !selection) {
     rememberSelection();
   }
+  attachmentMenu.dismiss();
   void popover.show(undefined, !window.matchMedia('(pointer: coarse)').matches);
+}
+
+function toggleAttachments() {
+  if (attachmentMenu.open.value) {
+    attachmentMenu.dismiss(true);
+    return;
+  }
+  popover.dismiss();
+  void attachmentMenu.show();
+}
+
+function chooseFiles() {
+  attachmentMenu.dismiss(true);
+  fileInput.value?.click();
+}
+
+function shareCurrentLocation() {
+  attachmentMenu.dismiss(true);
+  chooseLocation();
 }
 
 function send() {
   popover.dismiss();
-  if (props.canSend && props.validDraft && !recordingBusy.value) {
-    emit('send');
+  attachmentMenu.dismiss();
+  if (attaching.value && readyToSend.value) {
+    emit('send', { files: files.value.map(({ file, id, kind }) => ({ file, id, kind })), location: location.value });
+    clearSelection();
   }
 }
 
@@ -118,12 +182,25 @@ watch(() => props.canSend, (allowed) => {
     popover.dismiss();
   }
 });
+watch(attaching, (allowed) => {
+  if (!allowed) {
+    attachmentMenu.dismiss();
+    previewId.value = undefined;
+  }
+});
 
 defineExpose({ focus });
 </script>
 
 <template>
-  <form ref="form" class="chat-compose" @submit.prevent="send">
+  <form
+    ref="form"
+    class="chat-compose chat-compose-with-attachments"
+    @dragover="dragFiles"
+    @drop="dropFiles"
+    @paste="pasteFiles"
+    @submit.prevent="send"
+  >
     <div v-if="quote" class="chat-compose-quote">
       <ConversationQuote
         :author="quoteAuthor"
@@ -140,6 +217,123 @@ defineExpose({ focus });
       ><UiIcon name="close" /></UiButton>
     </div>
     <p v-if="limitNotice" class="chat-compose-notice" role="status">{{ t('chats.emojiLimit') }}</p>
+    <div v-if="pickingLocation || locationIssue || fileIssues.length" class="chat-compose-notice" role="status">
+      <p v-if="pickingLocation">{{ t('chats.locationLoading') }}</p>
+      <p v-if="locationIssue">{{ t(locationIssue === 'denied' ? 'chats.locationDenied' : 'chats.locationUnavailable') }}</p>
+      <ul v-if="fileIssues.length" class="chat-attachment-issues">
+        <li v-for="(issue, index) in fileIssues" :key="index">{{ t(fileIssueLabels[issue.reason], { name: issue.name }) }}</li>
+      </ul>
+    </div>
+    <ul v-if="hasSelection" :aria-label="t('chats.attachmentSelection')" class="chat-compose-attachments">
+      <li
+        v-for="item in files"
+        :key="item.id"
+        class="chat-compose-attachment"
+        :data-attachment-draft="item.kind"
+      >
+        <UiButton
+          v-if="item.preview"
+          :aria-label="t('chats.previewAttachment', { name: item.file.name })"
+          class="chat-attachment-preview-trigger"
+          icon-only
+          :title="t('chats.previewAttachment', { name: item.file.name })"
+          variant="ghost"
+          @click="previewId = item.id"
+        >
+          <UiImage
+            v-if="item.kind === 'photo'"
+            alt=""
+            class="chat-attachment-thumb"
+            :src="item.preview"
+          />
+          <PhVideoCamera v-else aria-hidden="true" />
+        </UiButton>
+        <template v-if="item.kind === 'video'">
+          <video
+            hidden
+            preload="metadata"
+            :src="item.preview"
+            @loadedmetadata="checkDuration(item.id, $event)"
+          />
+        </template>
+        <PhFilePdf v-if="item.kind === 'pdf'" aria-hidden="true" />
+        <span class="chat-attachment-draft-name">
+          <span>{{ item.file.name }}</span>
+          <small v-if="tooLong.has(item.id)" class="chat-attachment-invalid" role="status">{{ t('chats.attachmentVideoTooLong') }}</small>
+        </span>
+        <UiButton
+          :aria-label="t('chats.removeAttachment', { name: item.file.name })"
+          icon-only
+          variant="ghost"
+          @click="removeFile(item)"
+        ><UiIcon name="close" /></UiButton>
+      </li>
+      <li v-if="location" class="chat-compose-attachment" data-attachment-draft="location">
+        <ConversationLocationCard :active="active" :location="location" />
+        <UiButton
+          :aria-label="t('chats.removeLocation')"
+          icon-only
+          variant="ghost"
+          @click="removeLocation"
+        >
+          <UiIcon name="close" />
+        </UiButton>
+      </li>
+    </ul>
+    <UiDialog v-model="previewOpen" size="large" :title="preview?.file.name ?? t('chats.attachmentSelection')">
+      <template v-if="previewOpen && preview?.preview">
+        <div v-if="preview.kind === 'photo'" class="chat-attachment-gallery-stage">
+          <UiImage :alt="preview.file.name" fit="contain" :src="preview.preview">
+            <template #error><span class="chat-attachment-media-unavailable">{{ t('chats.attachmentPreviewUnavailable') }}</span></template>
+          </UiImage>
+        </div>
+        <ConversationAttachmentVideo
+          v-else
+          :active="attaching"
+          :name="preview.file.name"
+          :url="preview.preview"
+        />
+      </template>
+    </UiDialog>
+    <UiButton
+      ref="attachmentButton"
+      :aria-controls="attachmentPanelId"
+      :aria-expanded="attachmentMenu.open.value"
+      aria-haspopup="dialog"
+      :aria-label="t('chats.attach')"
+      class="chat-compose-attach"
+      :disabled="!attaching"
+      icon-only
+      :title="t('chats.attach')"
+      variant="ghost"
+      @click="toggleAttachments"
+    ><PhPaperclip aria-hidden="true" /></UiButton>
+    <input
+      ref="fileInput"
+      :accept="chatFileAccept"
+      data-chat-file-input
+      hidden
+      multiple
+      type="file"
+      @change="selectFiles"
+    >
+    <div
+      :id="attachmentPanelId"
+      ref="attachmentPanel"
+      :aria-label="t('chats.attach')"
+      class="chat-message-menu chat-attachment-menu"
+      popover="auto"
+      role="dialog"
+      @keydown.esc="attachmentMenu.onEscape"
+      @toggle="attachmentMenu.onToggle"
+    >
+      <UiButton variant="ghost" @click="chooseFiles">
+        <template #leading><PhImage aria-hidden="true" /></template>{{ t('chats.chooseAttachments') }}
+      </UiButton>
+      <UiButton :disabled="!canAddLocation || pickingLocation" variant="ghost" @click="shareCurrentLocation">
+        <template #leading><UiIcon name="mapPin" /></template>{{ t('chats.myLocation') }}
+      </UiButton>
+    </div>
     <UiTextField
       v-model="draft"
       :disabled="!canSend || recordingBusy"
@@ -167,7 +361,7 @@ defineExpose({ focus });
       </template>
     </UiTextField>
     <ConversationRecorder
-      v-if="recordingBusy || !draft.trim()"
+      v-if="recordingBusy || (!draft.trim() && !hasSelection)"
       :active="active"
       :can-send="canSend"
       @busy="recordingBusy = $event"
@@ -176,7 +370,7 @@ defineExpose({ focus });
     <UiButton
       v-else
       :aria-label="t('chats.send')"
-      :disabled="!canSend || !validDraft"
+      :disabled="!attaching || !readyToSend"
       icon-only
       type="submit"
       variant="primary"

@@ -48,7 +48,7 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
   if ('chats' in data) {
-    return /-chat(?:-search|-interactions|-recording)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
+    return /-chat(?:-search|-interactions|-recording|-attachment)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
       && Object.keys(data).every(key => ['version', 'journeys', 'chats'].includes(key));
   }
   if ('friendInvitations' in data) {
@@ -139,11 +139,20 @@ function registerChatDemo(data: ChatVersion, filename: string, users: Set<string
     }
     const authors = peerId ? [demoAccount.id, peerId] : [journey.ownerId, ...journey.confirmed];
     for (const [index, message] of conversation.messages.entries()) {
+      const location = message?.location;
+      const attachments = message?.attachments;
+      const attachmentScenario = filename.endsWith('-chat-attachment-scenarios.json');
       if (!message || !authors.includes(message.authorId)
         || (message.media !== undefined && (!filename.endsWith('-chat-recording-scenarios.json')
           || !['voice', 'video'].includes(message.media)))
+        || (attachments !== undefined && (!attachmentScenario || !Array.isArray(attachments) || !attachments.length
+          || attachments.length + Number(!!location) > 5
+          || attachments.some(item => !['grovePhoto', 'grovePdf', 'groveVideo'].includes(item))))
+        || (location !== undefined && (!attachmentScenario || !location
+          || !Number.isFinite(location.latitude) || Math.abs(location.latitude) > 90
+          || !Number.isFinite(location.longitude) || Math.abs(location.longitude) > 180))
         || (message.text === undefined
-          ? !message.media
+          ? !message.media && !attachments && !location
           : typeof message.text !== 'string'
             || !message.text.trim() || Array.from(message.text).length > 2000)
           || (message.replyTo !== undefined && (!Number.isInteger(message.replyTo) || message.replyTo < 0 || message.replyTo >= index))) {

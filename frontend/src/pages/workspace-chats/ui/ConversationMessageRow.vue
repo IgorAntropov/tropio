@@ -24,6 +24,8 @@ import {
   UiButton,
 } from '@fsd/shared/ui/kit';
 import { useChatPopover } from '../model/use-chat-popover';
+import ConversationFileAttachments from './ConversationFileAttachments.vue';
+import ConversationLocationCard from './ConversationLocationCard.vue';
 import ConversationMediaPlayer from './ConversationMediaPlayer.vue';
 import ConversationQuote from './ConversationQuote.vue';
 
@@ -69,6 +71,9 @@ function openMenu(point?: { x: number; y: number }) {
 }
 
 function contextMenu(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('a, video')) {
+    return;
+  }
   if (props.active && props.canSend) {
     event.preventDefault();
     if (!hold) {
@@ -86,7 +91,7 @@ function showByKey(event: KeyboardEvent) {
 
 function startHold(event: PointerEvent) {
   if (event.pointerType !== 'touch' || !props.active || !props.canSend
-    || (event.target instanceof Element && Boolean(event.target.closest('button')))) {
+    || (event.target instanceof Element && Boolean(event.target.closest('button, a, video')))) {
     return;
   }
   const { clientX: x, clientY: y, pointerId: id } = event;
@@ -178,6 +183,14 @@ onBeforeUnmount(cancelHold);
         @jump="emit('jump', $event)"
       />
       <p v-if="message.text">{{ message.text }}</p>
+      <ConversationFileAttachments
+        v-if="message.attachments?.length"
+        :active="active"
+        :attachments="message.attachments"
+        :conversation-id="conversationId"
+        :message-id="message.id"
+      />
+      <ConversationLocationCard v-if="message.location" :active="active" :location="message.location" />
       <ConversationMediaPlayer
         v-if="message.media"
         :duration-ms="message.media.duration_ms"

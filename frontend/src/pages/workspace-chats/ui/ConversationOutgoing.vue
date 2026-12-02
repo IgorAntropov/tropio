@@ -7,13 +7,16 @@ import {
   watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
+import { UiButton } from '@fsd/shared/ui/kit';
 import { chatMediaLabel } from '../model/chat-playback';
 import type { ChatRecordingKind } from '../model/chat-recording';
 import type { ConversationQuote as Quote } from '../model/conversation-interactions';
+import type { OutgoingAttachments } from '../model/use-conversations';
 import ConversationQuote from './ConversationQuote.vue';
 
 const props = defineProps<{
   text: string;
+  attachmentBatch?: OutgoingAttachments;
   mediaKind?: ChatRecordingKind;
   time: string;
   createdAt: string;
@@ -22,7 +25,7 @@ const props = defineProps<{
   quote?: Quote;
   quoteAuthor: string;
 }>();
-const emit = defineEmits<{ retry: []; jump: [id: string] }>();
+const emit = defineEmits<{ retry: []; jump: [id: string]; cancelUpload: []; removeAttachment: [id?: string] }>();
 const { t } = useI18n();
 const menuId = useId();
 const menu = ref<HTMLElement>();
@@ -109,7 +112,8 @@ function showByKey(event: KeyboardEvent) {
 }
 
 function startHold(event: PointerEvent) {
-  if (event.pointerType !== 'touch' || !props.canRetry || props.state !== 'failed') {
+  if (event.pointerType !== 'touch' || !props.canRetry || props.state !== 'failed'
+    || (event.target instanceof Element && Boolean(event.target.closest('button')))) {
     return;
   }
   cancelHold();
@@ -164,7 +168,55 @@ onBeforeUnmount(() => {
         :quote="quote"
         @jump="emit('jump', $event)"
       />
-      <p>{{ mediaKind ? t(chatMediaLabel(mediaKind)) : text }}</p>
+      <p v-if="mediaKind || text">{{ mediaKind ? t(chatMediaLabel(mediaKind)) : text }}</p>
+      <ul v-if="attachmentBatch" class="chat-outgoing-files" data-chat-attachment-transfer>
+        <li
+          v-for="entry in attachmentBatch.files"
+          :key="entry.id"
+          class="chat-outgoing-file"
+          :data-upload-state="entry.status"
+        >
+          <div class="chat-attachment-label">
+            <strong>{{ entry.file.name }}</strong>
+            <span v-if="entry.status === 'processing'" role="status">{{ t('chats.attachmentProcessing') }}</span>
+            <span v-else-if="entry.status === 'ready'">{{ t('chats.attachmentReady') }}</span>
+            <span v-else-if="entry.status === 'failed'" class="chat-attachment-invalid" role="status">
+              {{ t(entry.invalid ? 'chats.attachmentRejected' : 'chats.attachmentUploadError') }}
+            </span>
+            <progress
+              v-else-if="entry.status === 'uploading'"
+              :aria-label="t('chats.attachmentUploading', { name: entry.file.name })"
+              :max="entry.file.size"
+              :value="entry.loaded"
+            />
+          </div>
+          <UiButton
+            v-if="state === 'failed' && attachmentBatch.editable && canRetry"
+            :aria-label="t('chats.removeAttachment', { name: entry.file.name })"
+            icon-only
+            variant="ghost"
+            @click="emit('removeAttachment', entry.id)"
+          ><UiIcon name="close" /></UiButton>
+        </li>
+        <li v-if="attachmentBatch.location" class="chat-outgoing-file">
+          <span class="chat-attachment-label"><strong>{{ t('chats.locationLabel') }}</strong></span>
+          <UiButton
+            v-if="state === 'failed' && attachmentBatch.editable && canRetry"
+            :aria-label="t('chats.removeLocation')"
+            icon-only
+            variant="ghost"
+            @click="emit('removeAttachment')"
+          ><UiIcon name="close" /></UiButton>
+        </li>
+      </ul>
+      <p v-if="attachmentBatch?.cancelled" class="chat-attachment-invalid" role="status">{{ t('chats.attachmentUploadCancelled') }}</p>
+      <UiButton
+        v-if="state === 'pending' && attachmentBatch?.editable && attachmentBatch.files.length"
+        class="chat-outgoing-cancel"
+        size="sm"
+        variant="ghost"
+        @click="emit('cancelUpload')"
+      >{{ t('chats.cancelAttachmentUpload') }}</UiButton>
       <div class="chat-message-meta">
         <time :datetime="createdAt">{{ time }}</time>
         <button

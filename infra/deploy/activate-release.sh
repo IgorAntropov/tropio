@@ -13,6 +13,11 @@ if ! command -v ffprobe >/dev/null || ! encoders=$(ffmpeg -hide_banner -encoders
   exit 1
 fi
 
+if ! command -v pdfinfo >/dev/null; then
+  printf '%s\n' 'Install poppler-utils with pdfinfo before activating this release.' >&2
+  exit 1
+fi
+
 root=/srv/trulala
 shared=$root/shared
 release=$root/releases/$1
