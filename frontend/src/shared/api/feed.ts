@@ -10,6 +10,7 @@ import { browserSession } from './session-store';
 
 type Schemas = components['schemas'];
 type Operation = operations['listFeed'];
+type FeedPeopleQuery = NonNullable<operations['listFeedPeople']['parameters']['query']>;
 export type FeedAudience = Schemas['FeedAudience'];
 export type FeedPage = Operation['responses'][200]['content']['application/json'];
 export type FeedPublication = FeedPage['items'][number];
@@ -86,11 +87,12 @@ export const feedApi = {
   list(audience: FeedAudience, cursor: string | undefined, signal: AbortSignal, author?: string) {
     return identityRequest<FeedPage>(queryPath('/feed', { audience, cursor, author }), { signal });
   },
-  people(kind: 'all' | 'friends', q: string, cursor: string | undefined, signal: AbortSignal, limit?: number) {
+  people({ kind, q, cursor, sort, limit }: FeedPeopleQuery, signal: AbortSignal) {
     return identityRequest<FeedPeoplePage>(queryPath('/feed/people', {
       kind,
       q,
       cursor,
+      sort,
       limit: limit?.toString(),
     }), { signal });
   },

@@ -18,20 +18,26 @@ import {
   travelUuid,
 } from '../travel/travel-input.js';
 import {
-  publicOrganizerRatings,
-  unratedOrganizer,
+  organizerRatingCursor,
+  organizerRatingRanks,
+} from './organizer-rating-order.js';
+import {
+  organizerRating,
+  publicOrganizerRatingTotals,
 } from './public-organizer-ratings.js';
 
 function directoryInput(query: unknown) {
-  const { kind = 'all', q = '', cursor, limit = '24' } = fields(query, ['kind', 'q', 'cursor', 'limit']);
+  const { kind = 'all', q = '', cursor, limit = '24', sort = 'recent' } = fields(query, ['kind', 'q', 'cursor', 'limit', 'sort']);
   if ((kind !== 'all' && kind !== 'friends') || typeof q !== 'string' || q.length > 100
+    || (sort !== 'recent' && sort !== 'rating') || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 256))
     || typeof limit !== 'string' || !/^(?:[1-9]|[1-4]\d|50)$/.test(limit)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return {
     kind,
     q: q.trim(),
-    cursor: cursor === undefined ? undefined : travelUuid(cursor),
+    sort,
+    cursor: sort === 'recent' && cursor !== undefined ? travelUuid(cursor) : cursor,
     limit: Number(limit),
   } as const;
 }
@@ -45,19 +51,31 @@ export class FeedPeopleController {
     @Inject(CatalogService) private readonly catalog: CatalogService,
   ) {}
 
+  private async rankedPage(viewerId: string, kind: 'all' | 'friends', q: string, owners: string[] | null, cursor: string | undefined, limit: number) {
+    const position = organizerRatingCursor(viewerId, kind, q, cursor);
+    const eligible = owners && new Set(owners);
+    const rated = await this.social.ratedOrganizerIds();
+    const candidates = await this.identity.matchingTravelerIds(viewerId, q, eligible ? rated.filter(id => eligible.has(id)) : rated);
+    const ratings = await publicOrganizerRatingTotals(this.catalog, this.social, candidates);
+    const { after, encode } = position(owners, ratings);
+    const people = await this.identity.findTravelers(viewerId, q, owners, after, limit, organizerRatingRanks(ratings));
+    return { people, ratings, encode };
+  }
+
   @Get()
   @Header('Cache-Control', 'private, no-store')
   @Header('Vary', 'Cookie')
   async list(@Req() request: NodeRequest, @Query() query: unknown) {
     const token = requireSession(request);
     const viewerId = await this.identity.authenticate(token);
-    const { kind, q, cursor, limit } = directoryInput(query);
+    const { kind, q, cursor, limit, sort } = directoryInput(query);
     await this.identity.markSessionActive(token);
     const owners = kind === 'friends' ? await this.friendships.activeFriendIds(viewerId) : null;
-    const people = await this.identity.findTravelers(viewerId, q, owners, cursor, limit + 1);
+    const ranked = sort === 'rating' ? await this.rankedPage(viewerId, kind, q, owners, cursor, limit + 1) : undefined;
+    const people = ranked?.people ?? await this.identity.findTravelers(viewerId, q, owners, cursor, limit + 1);
     const users = people.slice(0, limit);
     const ids = users.map(user => user.id);
-    const ratings = await publicOrganizerRatings(this.catalog, this.social, ids);
+    const ratings = ranked?.ratings ?? await publicOrganizerRatingTotals(this.catalog, this.social, ids);
     const states = ids.length ? await this.friendships.states(viewerId, ids) : new Map();
     const matches = await this.identity.activeTravelers(ids.filter(id => states.get(id) === 'friends'));
     const current = ids.length ? await this.friendships.states(viewerId, ids) : states;
@@ -72,9 +90,11 @@ export class FeedPeopleController {
         user,
         state,
         presence,
-        rating: ratings.get(user.id) ?? unratedOrganizer,
+        rating: organizerRating(ratings.get(user.id)),
       }];
     });
-    return { viewer_id: viewerId, items, next_cursor: people.length > limit ? users.at(-1)!.id : null };
+    const last = users.at(-1);
+    const next_cursor = last && people.length > limit ? ranked?.encode(last.id) ?? last.id : null;
+    return { viewer_id: viewerId, items, next_cursor };
   }
 }

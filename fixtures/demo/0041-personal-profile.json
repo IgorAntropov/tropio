@@ -1,0 +1,65 @@
+{
+  "version": 41,
+  "journeys": [
+    {
+      "id": "a7c941b9-bcf7-4481-8742-4d8aebde4b9a",
+      "ownerId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+      "title": "Вечерняя прогулка по Михайловской роще",
+      "description": "Прогулялись по дорожкам рощи и остановились у Михайловского озера.",
+      "startsInDays": -24,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 4,
+      "admissionMode": "open",
+      "lifecycle": "completed",
+      "stops": [
+        { "name": "Вход в Михайловскую рощу", "lon": 85.0007, "lat": 56.4891 },
+        { "name": "Михайловское озеро", "lon": 85.0062, "lat": 56.4919 }
+      ],
+      "confirmed": ["5404f57d-84bc-548f-8180-63b4652f7788"]
+    },
+    {
+      "id": "67b87696-b019-4550-8b77-50c974fed69f",
+      "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+      "title": "Прогулка от Белого озера к Воскресенской горе",
+      "description": "Прошли от Белого озера по тихим улицам до смотровой площадки над Томью.",
+      "startsInDays": -18,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "freeCapacity": 6,
+      "admissionMode": "open",
+      "lifecycle": "completed",
+      "stops": [
+        { "name": "Сквер у Белого озера", "lon": 84.9655, "lat": 56.4976 },
+        { "name": "Смотровая площадка на Воскресенской горе", "lon": 84.9521, "lat": 56.4911 }
+      ],
+      "confirmed": [
+        "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+        "408ebed2-9c44-557a-a019-e227cb9f0d47",
+        "5404f57d-84bc-548f-8180-63b4652f7788"
+      ]
+    }
+  ],
+  "completions": [
+    {
+      "tripId": "a7c941b9-bcf7-4481-8742-4d8aebde4b9a",
+      "participantId": "5404f57d-84bc-548f-8180-63b4652f7788",
+      "stars": 5
+    },
+    {
+      "tripId": "67b87696-b019-4550-8b77-50c974fed69f",
+      "participantId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+      "stars": 5
+    },
+    {
+      "tripId": "67b87696-b019-4550-8b77-50c974fed69f",
+      "participantId": "408ebed2-9c44-557a-a019-e227cb9f0d47",
+      "stars": 5
+    },
+    {
+      "tripId": "67b87696-b019-4550-8b77-50c974fed69f",
+      "participantId": "5404f57d-84bc-548f-8180-63b4652f7788",
+      "stars": 4
+    }
+  ]
+}

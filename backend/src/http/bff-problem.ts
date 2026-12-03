@@ -20,6 +20,7 @@ const problems = {
   EQUIPMENT_DETAILS_CONFLICT: [409, 'Equipment with this name has different details'],
   FEED_COMMENT_STATE_CHANGED: [409, 'Feed comment state changed'],
   FEED_ENTRY_STATE_CHANGED: [409, 'Feed entry state changed'],
+  FEED_PEOPLE_ORDER_CHANGED: [409, 'Feed people order changed'],
   TRIP_REVIEW_STATE_CHANGED: [409, 'Trip review state changed'],
   TRIP_REVISION_CONFLICT: [409, 'Trip revision conflict'],
   TRIP_COMPLETION_VERSION_CONFLICT: [409, 'Trip completion version conflict'],

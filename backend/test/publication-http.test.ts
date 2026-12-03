@@ -836,6 +836,24 @@ describe('GIS-06 through the BFF', () => {
     }
     expect(await listedRating('/me/friends?kind=friends')).toEqual(publicOwner.rating);
     expect(await listedRating('/feed/people?kind=friends')).toEqual(publicOwner.rating);
+    type PeoplePage = { items: { user: { id: string }; rating: Overview['rating'] }[]; next_cursor: string | null };
+    const ranked = '/feed/people?sort=rating&limit=1';
+    const rankedFirst = await json<PeoplePage>(await send('GET', ranked, blank), 200);
+    expect(rankedFirst.items).toMatchObject([{ user: { id: owner.id }, rating: { average: 4.5, count: 2 } }]);
+    expect(rankedFirst.items[0]?.rating).toEqual({ average: 4.5, count: 2 });
+    expect(rankedFirst.next_cursor).toBeTruthy();
+    const next = '&cursor=' + rankedFirst.next_cursor;
+    const rankedSecond = await json<PeoplePage>(await send('GET', ranked + next, blank), 200);
+    expect(rankedSecond.items).toHaveLength(1);
+    expect(rankedSecond.items[0]?.user.id).not.toBe(owner.id);
+    expect((await send('GET', ranked + next + '&kind=friends', blank)).status).toBe(400);
+    expect((await send('GET', ranked + next + '&q=другое', blank)).status).toBe(400);
+    expect((await send('GET', ranked + next, guest)).status).toBe(400);
+    expect((await send('GET', '/feed/people?limit=1' + next, blank)).status).toBe(400);
+    expect((await send('GET', '/feed/people?sort=unknown', blank)).status).toBe(400);
+    expect(await listedRating('/feed/people?sort=rating&kind=friends')).toEqual(publicOwner.rating);
+    const unmatched = await json<PeoplePage>(await send('GET', ranked + '&q=' + encodeURIComponent('путешественник %_\''), blank), 200);
+    expect(unmatched).toMatchObject({ items: [], next_cursor: null });
 
     await json(await send('PATCH', '/pois/' + place.poi_id + '/visibility', owner, {
       poi_revision_id: placeRevision.poi_revision_id,
@@ -850,6 +868,8 @@ describe('GIS-06 through the BFF', () => {
     expect(withdrawn.achievements.every(group => !group.earned.length && !group.progress)).toBe(true);
     expect(await listedRating('/me/friends?kind=friends')).toEqual(withdrawn.rating);
     expect(await listedRating('/feed/people?kind=friends')).toEqual(withdrawn.rating);
+    expect(await listedRating('/feed/people?sort=rating&kind=friends')).toEqual(withdrawn.rating);
+    expect(await json(await send('GET', ranked + next, blank), 409)).toMatchObject({ code: 'FEED_PEOPLE_ORDER_CHANGED' });
 
     await socialDb.transaction(async (client) => {
       const ids = Array.from({ length: 20 }, () => randomUUID());

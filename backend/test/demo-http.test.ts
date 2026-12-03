@@ -54,6 +54,7 @@ import entryModerationVersion from '../../fixtures/demo/0037-feed.json' with { t
 import tripReviewsVersion from '../../fixtures/demo/0038-trip-reviews.json' with { type: 'json' };
 import tripReviewReportsVersion from '../../fixtures/demo/0039-trip-review-reports.json' with { type: 'json' };
 import tripReviewDiscussionsVersion from '../../fixtures/demo/0040-trip-review-discussions.json' with { type: 'json' };
+import organizerRatingsVersion from '../../fixtures/demo/0041-personal-profile.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -64,6 +65,7 @@ import { ApplicationNotificationIntake } from '../src/notification/application-n
 import type { PushSender } from '../src/notification/web-push.js';
 import { SocialFriendships } from '../src/social/friendships.js';
 import { SocialDatabase } from '../src/social/profile-social.js';
+import { updateTripInput } from '../src/travel/travel-input.js';
 import { TravelService } from '../src/travel/travel.service.js';
 import { TripFriendInvitations } from '../src/travel/trip-friend-invitations.js';
 
@@ -2311,6 +2313,55 @@ it('adds review replies and a report to existing demo journeys and preserves lat
   }
 }, 120_000);
 
+it('adds organizer ratings on upgrade and preserves trip edits and ratings on replay', async () => {
+  const [anna, maria] = organizerRatingsVersion.journeys;
+  const publicCatalog = () => read('/catalog/trips?limit=100');
+  const personalTrips = () => read('/me/trips?limit=100', auth);
+  const lists = await Promise.all([publicCatalog(), personalTrips()]);
+  type Rating = { average: number | null; count: number };
+  const rating = async (id: string) => {
+    const name = travelersVersion.travelers.find(user => user.id === id)!.displayName;
+    const path = '/feed/people?' + new URLSearchParams({ q: name });
+    const { items } = await read<{ items: { user: { id: string }; rating: Rating }[] }>(path, auth);
+    const item = items.find(row => row.user.id === id);
+    expect(item).toBeDefined();
+    return item!.rating;
+  };
+  const ratings = () => Promise.all([rating(anna!.ownerId), rating(maria!.ownerId)]);
+  expect(await ratings()).toEqual([{ average: null, count: 0 }, { average: null, count: 0 }]);
+  const filename = '0041-personal-profile.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await Promise.all([publicCatalog(), personalTrips()])).toEqual(lists);
+  const expected = [{ average: 5, count: 1 }, { average: 14 / 3, count: 3 }];
+  expect(await ratings()).toEqual(expected);
+
+  const travel = app.get(TravelService);
+  const { ownerId, id } = anna!;
+  const draft = await travel.readDraft(ownerId, id);
+  const title = 'Прогулка по Михайловской роще после дождя';
+  await travel.updateTrip({
+    userId: ownerId,
+    confirmSession: async () => {
+      await app.get(IdentityService).getPublicProfile(ownerId);
+    },
+  }, id, randomUUID(), updateTripInput({ trip_revision_id: draft.trip_revision_id, title }));
+
+  const client = new pg.Client({ connectionString: databases.travelUrl });
+  await client.connect();
+  try {
+    await client.query('SET ROLE tropio_travel_runtime');
+    await client.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [organizerRatingsVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await travel.readDraft(ownerId, id)).toMatchObject({ title });
+    expect(await ratings()).toEqual(expected);
+    expect(await Promise.all([publicCatalog(), personalTrips()])).toEqual(lists);
+  }
+  finally {
+    await client.end();
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2320,7 +2371,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = tripReviewDiscussionsVersion.version + 1;
+  const version = organizerRatingsVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2384,7 +2435,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = tripReviewDiscussionsVersion.version + 2;
+  const version = organizerRatingsVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

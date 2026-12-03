@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.16.0
+  version: 0.17.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -1314,7 +1314,14 @@ paths:
       parameters:
         - {in: query, name: q, schema: {type: string, maxLength: 100}}
         - {in: query, name: kind, schema: {type: string, enum: [all, friends]}}
-        - {in: query, name: cursor, schema: {$ref: '#/components/schemas/Uuid'}}
+        - in: query
+          name: sort
+          description: Порядок регистрации или убывание сглаженного рейтинга организатора с обычным порядком при равенстве.
+          schema: {type: string, enum: [recent, rating], default: recent}
+        - in: query
+          name: cursor
+          description: UUID в режиме recent. В режиме rating используется непрозрачный курсор того же путешественника, вкладки и поиска.
+          schema: {type: string, minLength: 1, maxLength: 256}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 24}}
       responses:
         '200':
@@ -1325,6 +1332,11 @@ paths:
         '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: FEED_PEOPLE_ORDER_CHANGED, повторить выдачу с первой страницы.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /feed/posts:
     post:
@@ -8164,7 +8176,7 @@ components:
       required: [viewer_id, items, next_cursor]
       properties:
         viewer_id: {$ref: '#/components/schemas/Uuid'}
-        next_cursor: {$ref: '#/components/schemas/NullableUuid'}
+        next_cursor: {type: [string, 'null'], minLength: 1, maxLength: 256}
         items:
           type: array
           items:

@@ -41,6 +41,9 @@ type AuthFlow = 'register' | 'resend-verification' | 'verify-email' | 'login' | 
 // Credential-dependent paths for email and privileged roles still require a verified address.
 const activeProfile = `u.status = 'active' AND (u.email_verified_at IS NOT NULL
   OR EXISTS (SELECT 1 FROM identity.auth_identities a WHERE a.user_id = u.id))`;
+const matchingTravelers = `u.id <> $1 AND ${activeProfile}
+  AND ($2::text = '' OR strpos(lower(u.display_name), lower($2)) > 0)
+  AND ($3::uuid[] IS NULL OR u.id = ANY($3))`;
 const activeSession = `s.revoked_at IS NULL AND s.expires_at > clock_timestamp() AND ${activeProfile}`;
 const validSession = `s.refresh_token_hash = $1 AND ${activeSession}`;
 const ownerProfile = `u.status = 'active' AND u.password_hash IS NOT NULL AND u.email_verified_at IS NOT NULL
@@ -754,19 +757,42 @@ export class IdentityService {
     }));
   }
 
-  async findTravelers(viewerId: string, q: string, owners: string[] | null, cursor: string | undefined, limit: number) {
+  async matchingTravelerIds(viewerId: string, q: string, owners: string[]) {
+    if (!owners.length) {
+      return [];
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT u.id FROM identity.users u WHERE ${matchingTravelers}`,
+        [viewerId, q, owners],
+      );
+      return rows.map(({ id }) => id);
+    });
+  }
+
+  async findTravelers(viewerId: string, q: string, owners: string[] | null, cursor: string | undefined, limit: number, ranks?: ReadonlyMap<string, number>) {
+    const positions = ranks?.size
+      ? 'WITH positions AS (SELECT * FROM unnest($6::uuid[], $7::integer[]) AS rank(user_id, priority))'
+      : '';
+    const join = positions ? 'LEFT JOIN positions ON positions.user_id = u.id' : '';
+    const columns = positions ? ['COALESCE(positions.priority, 0)', 'u.created_at', 'u.id'] : ['u.created_at', 'u.id'];
+    const order = columns.join(', ');
+    const parameters: (string | string[] | number | number[] | null)[] = [viewerId, q, owners, cursor ?? null, limit];
+    if (ranks?.size) {
+      parameters.push([...ranks.keys()], [...ranks.values()].map(rank => ranks.size - rank + 1));
+    }
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<ProfileRow>(
-        `SELECT u.id, u.display_name, NULL::text AS bio, a.id AS avatar_id, a.object_key, custom.id AS custom_avatar_id
+        `${positions}
+         SELECT u.id, u.display_name, NULL::text AS bio, a.id AS avatar_id, a.object_key, custom.id AS custom_avatar_id
          FROM identity.users u
          LEFT JOIN identity.avatar_assets a ON a.id = u.avatar_asset_id
          LEFT JOIN identity.custom_avatars custom ON custom.user_id = u.id AND custom.id::text = u.custom_avatar_object_key
-         WHERE u.id <> $1 AND ${activeProfile}
-           AND ($2::text = '' OR strpos(lower(u.display_name), lower($2)) > 0)
-           AND ($3::uuid[] IS NULL OR u.id = ANY($3))
-           AND ($4::uuid IS NULL OR (u.created_at, u.id) < (SELECT created_at, id FROM identity.users WHERE id = $4))
-         ORDER BY u.created_at DESC, u.id DESC LIMIT $5`,
-        [viewerId, q, owners, cursor ?? null, limit],
+         ${join}
+         WHERE ${matchingTravelers}
+           AND ($4::uuid IS NULL OR (${order}) < (SELECT ${order} FROM identity.users u ${join} WHERE u.id = $4))
+         ORDER BY ${columns.map(column => column + ' DESC').join(', ')} LIMIT $5`,
+        parameters,
       );
       return rows.map((row) => {
         const { id, display_name, avatar } = profile(row);

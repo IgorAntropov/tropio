@@ -1266,7 +1266,7 @@ export interface components {
         };
         FeedPeoplePage: {
             viewer_id: components["schemas"]["Uuid"];
-            next_cursor: components["schemas"]["NullableUuid"];
+            next_cursor: string | null;
             items: {
                 user: components["schemas"]["PublicOrganizer"];
                 rating: components["schemas"]["OrganizerRating"];
@@ -2894,7 +2894,8 @@ export interface operations {
             query?: {
                 q?: string;
                 kind?: "all" | "friends";
-                cursor?: components["schemas"]["Uuid"];
+                sort?: "recent" | "rating";
+                cursor?: string;
                 limit?: number;
             };
             header?: never;
@@ -2914,6 +2915,14 @@ export interface operations {
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             404: components["responses"]["NotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             503: components["responses"]["IdentityUnavailable"];
         };
     };

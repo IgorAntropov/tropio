@@ -22,6 +22,7 @@ import {
   UiButton,
   UiSearchField,
   UiSegmented,
+  UiSelect,
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 
@@ -33,6 +34,12 @@ const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const search = ref('');
 const selected = ref('all');
 const options = computed(() => ['all', 'friends'].map(value => ({ value, label: t('feedPeople.' + value) })));
+const sort = ref<readonly string[]>(['recent']);
+const ratingSort = computed(() => sort.value[0] === 'rating');
+const sortOptions = computed(() => [
+  { value: 'recent', label: t('feedPeople.sortRecent') },
+  { value: 'rating', label: t('feedPeople.sortRating') },
+]);
 const people = shallowRef<FeedPeoplePage['items']>([]);
 const cursor = ref<string>();
 const issue = ref('');
@@ -53,10 +60,17 @@ async function read(more = false) {
   const request = new AbortController();
   loadRequest = request;
   const { signal } = request;
+  const sortBy = !props.compact && ratingSort.value ? 'rating' : undefined;
   pending.value = true;
   issue.value = '';
   try {
-    const page = await feedApi.people(selected.value === 'friends' ? 'friends' : 'all', search.value.trim(), more ? cursor.value : undefined, signal, props.compact ? 3 : undefined);
+    const page = await feedApi.people({
+      kind: selected.value === 'friends' ? 'friends' : 'all',
+      q: search.value.trim(),
+      cursor: more ? cursor.value : undefined,
+      sort: sortBy,
+      limit: props.compact ? 3 : undefined,
+    }, signal);
     signal.throwIfAborted();
     if (page.viewer_id !== viewerId || member.value?.id !== viewerId) {
       recover();
@@ -74,6 +88,10 @@ async function read(more = false) {
       if (error instanceof IdentityResponseError && error.code === 'SESSION_REQUIRED') {
         recover();
       }
+      else if (more && sortBy === 'rating' && error instanceof IdentityResponseError && error.code === 'FEED_PEOPLE_ORDER_CHANGED') {
+        reset();
+        await read();
+      }
       else {
         issue.value = t('feedPeople.error');
       }
@@ -86,14 +104,14 @@ async function read(more = false) {
   }
 }
 
-function schedule() {
+function reset() {
   clearTimeout(timer);
   loadRequest?.abort();
+  loadRequest = undefined;
   pending.value = true;
   people.value = [];
   cursor.value = undefined;
   issue.value = '';
-  timer = setTimeout(() => void read(), 200);
 }
 
 async function send(userId: string) {
@@ -140,22 +158,20 @@ async function send(userId: string) {
 }
 
 onMounted(() => {
-  watch(search, schedule);
-  watch(selected, () => {
-    clearTimeout(timer);
-    people.value = [];
-    cursor.value = undefined;
+  watch(search, () => {
+    reset();
+    timer = setTimeout(() => void read(), 200);
+  });
+  watch([selected, ratingSort], () => {
+    reset();
     void read();
   });
-  watch(() => member.value?.id, (id, previous) => {
-    if (id !== previous) {
-      sendRequests.forEach(request => request.abort());
-      sendKeys.clear();
-      people.value = [];
-      cursor.value = undefined;
-      if (id) {
-        void read();
-      }
+  watch(() => member.value?.id, (id) => {
+    sendRequests.forEach(request => request.abort());
+    sendKeys.clear();
+    reset();
+    if (id) {
+      void read();
     }
   }, { immediate: true });
 });
@@ -176,6 +192,13 @@ onBeforeUnmount(() => {
       :options="options"
     />
     <strong v-else-if="!search.trim()" class="feed-people-heading">{{ t('feedPeople.recent') }}</strong>
+    <UiSelect
+      v-if="!compact"
+      v-model="sort"
+      class="feed-people-sort"
+      :label="t('feedPeople.sort')"
+      :options="sortOptions"
+    />
     <template v-if="pending && !people.length">
       <span class="tk-sr-only" role="status">{{ t('feedPeople.loading') }}</span>
       <ul aria-hidden="true" class="feed-people-list feed-people-skeleton">
@@ -197,7 +220,7 @@ onBeforeUnmount(() => {
           <UiAvatar :name="user.display_name" :presence="presence" :src="user.avatar?.url" />
           <div class="feed-person-name">
             <strong>{{ user.display_name }}</strong>
-            <TravelerRating compact hide-votes :rating="rating" />
+            <TravelerRating compact :hide-votes="compact" :rating="rating" />
           </div>
         </NuxtLink>
         <UiButton
@@ -231,6 +254,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .feed-people-directory { display: grid; gap: var(--tk-space-2); min-inline-size: 0; }
 .feed-people-directory :deep(.tk-segmented) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block-end: var(--tk-space-2); }
+.feed-people-sort { inline-size: min(100%, 19rem); }
 .feed-people-heading { margin-block-start: var(--tk-space-1); font-size: var(--tk-text-sm); }
 .feed-people-list { margin: 0; padding: 0; list-style: none; }
 .feed-people-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--tk-space-2); padding-block: var(--tk-space-2); }
@@ -249,4 +273,7 @@ onBeforeUnmount(() => {
 .feed-person-placeholder-avatar { border-radius: 50%; }
 .feed-people-skeleton .feed-person-name > :first-child { inline-size: min(65%, 9rem); }
 .feed-people-skeleton .feed-person-name > :last-child { inline-size: min(48%, 6rem); block-size: .75rem; }
+@media (max-width: 639px) {
+  .feed-people-sort { inline-size: 100%; }
+}
 </style>
