@@ -76,7 +76,7 @@ function reportTitle(report: AdminModerationReportSummary) {
 function authorLabel(report: AdminModerationReportSummary) {
   const name = report.author_name ?? t('admin.moderation.authorUnavailable');
   if ('review_state' in report) {
-    return t('admin.moderation.reviewAuthor', { name });
+    return t(report.reply_id ? 'admin.moderation.replyAuthor' : 'admin.moderation.reviewAuthor', { name });
   }
   return 'entry_state' in report
     ? t('admin.moderation.entryAuthor', { kind: t(`admin.moderation.entryKind.${report.entry_kind}`), name })
@@ -91,7 +91,7 @@ function resultLabel(report: AdminModerationReportSummary) {
     return t('admin.moderation.entryActions.hide.result');
   }
   if ('review_state' in report && report.decision.action === 'hide') {
-    return t('admin.moderation.reviewActions.hide.result');
+    return t(report.reply_id ? 'admin.moderation.replyActions.hide.result' : 'admin.moderation.reviewActions.hide.result');
   }
   return t(`admin.moderation.actions.${report.decision.action}.result`);
 }
@@ -304,7 +304,11 @@ onUnmounted(() => {
             <UiStatus class="report-status" :tone="report.decision ? (report.decision.action === 'hide' ? 'success' : 'muted') : 'warning'">
               {{ resultLabel(report) }}
             </UiStatus>
-            <UiButton :aria-label="t('admin.moderation.openLabel', { entry: reportTitle(report) })" class="open-report" @click="openReport(report, $event)">
+            <UiButton
+              :aria-label="t('review_state' in report && report.reply_id ? 'admin.moderation.openReplyLabel' : 'admin.moderation.openLabel', { entry: reportTitle(report) })"
+              class="open-report"
+              @click="openReport(report, $event)"
+            >
               {{ t('admin.moderation.open') }}
             </UiButton>
           </li>

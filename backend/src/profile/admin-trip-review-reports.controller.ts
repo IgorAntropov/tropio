@@ -55,6 +55,7 @@ function present(row: TripReviewReportSummary, tripTitle?: string, authorName?: 
     id: row.id,
     trip_id: row.trip_id,
     review_id: row.review_id,
+    reply_id: row.reply_id,
     author_name: available ? authorName : null,
     trip_title: available ? tripTitle : null,
     reported_at: row.reported_at,
@@ -74,13 +75,15 @@ export class AdminTripReviewReportsController {
 
   private async presentation(rows: TripReviewReportSummary[]) {
     const tripIds = [...new Set(rows.map(row => row.trip_id))];
-    const authorIds = [...new Set(rows.map(row => row.author_id))];
+    const authorIds = [...new Set(rows.flatMap(row => [row.author_id, row.review_author_id]))];
     const [trips, authors] = await Promise.all([
       Promise.all(tripIds.map(async id => [id, await this.catalog.tripReviewTitle(id)] as const)),
       this.identity.publicOrganizers(authorIds),
     ]);
     const titles = new Map(trips);
-    return (row: TripReviewReportSummary) => present(row, titles.get(row.trip_id)?.title, authors.get(row.author_id)?.display_name);
+    return (row: TripReviewReportSummary) => present(
+      row, titles.get(row.trip_id)?.title, authors.has(row.review_author_id) ? authors.get(row.author_id)?.display_name : undefined,
+    );
   }
 
   private async detailView(report: TripReviewReport, confirmOwner: () => Promise<void>) {
@@ -140,8 +143,13 @@ export class AdminTripReviewReportsController {
     const report = initial.decision
       ? initial
       : await this.catalog.withTripReviewContext(initial.trip_id, tripVisible =>
-          this.reports.resolve(id, input, actor.id, actor.confirm, async () =>
-            await tripVisible() && (await this.identity.publicOrganizers([initial.author_id])).has(initial.author_id)));
+          this.reports.resolve(id, input, actor.id, actor.confirm, async () => {
+            if (!await tripVisible()) {
+              return false;
+            }
+            const authors = await this.identity.publicOrganizers([...new Set([initial.author_id, initial.review_author_id])]);
+            return authors.has(initial.author_id) && authors.has(initial.review_author_id);
+          }));
     return this.detailView(report, actor.confirm);
   }
 }

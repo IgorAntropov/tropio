@@ -30,9 +30,11 @@ const emit = defineEmits<{ closed: []; decided: [report: AdminModerationReportDe
 const { t, locale } = useI18n();
 const isEntry = computed(() => 'entry_state' in props.report);
 const isReview = computed(() => 'review_state' in props.report);
+const isReply = computed(() => 'review_state' in props.report && Boolean(props.report.reply_id));
+const reviewSubject = computed(() => isReply.value ? 'reply' : 'review');
 const api = computed(() => isReview.value ? reviewModerationApi : isEntry.value ? entryModerationApi : moderationApi);
 const detailTitle = computed(() => t(isReview.value
-  ? 'admin.moderation.reviewDetailTitle'
+  ? `admin.moderation.${reviewSubject.value}DetailTitle`
   : isEntry.value ? 'admin.moderation.entryDetailTitle' : 'admin.moderation.detailTitle'));
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const date = computed(() => dateFormat.value.format(new Date(props.report.reported_at)));
@@ -48,6 +50,9 @@ const state = computed(() => {
   return 'entry_state' in report ? report.entry_state : report.comment_state;
 });
 const unavailable = computed(() => state.value === 'unavailable' || state.value === 'hidden');
+const reviewCurrentNote = computed(() => t(state.value === 'hidden'
+  ? `admin.moderation.${reviewSubject.value}HiddenNote`
+  : reviewDetail.value?.trip_title ? 'admin.moderation.reviewUnavailableNote' : 'admin.moderation.tripUnavailableNote'));
 const pending = ref(true);
 const failed = ref(false);
 const saving = ref(false);
@@ -71,7 +76,8 @@ const stateTone = {
 
 function actionText(action: AdminFeedCommentReportDecisionInput['action'], field: 'label' | 'hint' | 'result' | 'confirm') {
   const contextual = field === 'hint' || (action === 'hide' && field !== 'confirm');
-  const group = contextual && isReview.value ? 'reviewActions' : contextual && isEntry.value ? 'entryActions' : 'actions';
+  const reviewGroup = `${reviewSubject.value}Actions`;
+  const group = contextual && isReview.value ? reviewGroup : contextual && isEntry.value ? 'entryActions' : 'actions';
   return t(`admin.moderation.${group}.${action}.${field}`);
 }
 
@@ -173,7 +179,7 @@ async function submit() {
     if (error instanceof IdentityResponseError && (error.status === 409 || error.status === 404)) {
       action.value = undefined;
       serverNotice.value = t(isReview.value
-        ? 'admin.moderation.reviewChanged'
+        ? `admin.moderation.${reviewSubject.value}Changed`
         : isEntry.value ? 'admin.moderation.entryChanged' : 'admin.moderation.changed');
       await load();
       if (isReview.value && detail.value?.decision) {
@@ -287,20 +293,16 @@ onBeforeUnmount(() => {
                 <h3 id="report-context-title">{{ reviewDetail.trip_title ?? t('admin.moderation.tripUnavailable') }}</h3>
                 <UiStatus :tone="stateTone[state]">{{ t(`admin.moderation.reviewState.${state}`) }}</UiStatus>
               </div>
-              <p class="tk-muted">{{ t('admin.moderation.reviewAuthor', { name: reviewDetail.author_name ?? t('admin.moderation.authorUnavailable') }) }}</p>
+              <p class="tk-muted">{{ t(`admin.moderation.${reviewSubject}Author`, { name: reviewDetail.author_name ?? t('admin.moderation.authorUnavailable') }) }}</p>
             </section>
             <section aria-labelledby="report-evidence-title" class="report-detail">
-              <h3 id="report-evidence-title">{{ t('admin.moderation.entrySnapshot') }}</h3>
+              <h3 id="report-evidence-title">{{ t(isReply ? 'admin.moderation.replySnapshot' : 'admin.moderation.entrySnapshot') }}</h3>
               <blockquote><p>{{ reviewDetail.snapshot_text }}</p></blockquote>
             </section>
             <section v-if="state !== 'visible'" aria-labelledby="report-current-title" class="report-detail">
-              <h3 id="report-current-title">{{ t('admin.moderation.currentReview') }}</h3>
+              <h3 id="report-current-title">{{ t(isReply ? 'admin.moderation.currentReply' : 'admin.moderation.currentReview') }}</h3>
               <blockquote v-if="reviewDetail.current_text && !unavailable"><p>{{ reviewDetail.current_text }}</p></blockquote>
-              <p v-else class="tk-muted">
-                {{ t(state === 'hidden'
-                  ? 'admin.moderation.reviewHiddenNote'
-                  : reviewDetail.trip_title ? 'admin.moderation.reviewUnavailableNote' : 'admin.moderation.tripUnavailableNote') }}
-              </p>
+              <p v-else class="tk-muted">{{ reviewCurrentNote }}</p>
             </section>
           </template>
           <template v-else-if="commentDetail">

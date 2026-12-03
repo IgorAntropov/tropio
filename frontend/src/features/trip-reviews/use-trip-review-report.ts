@@ -2,8 +2,12 @@ import {
   browserSession,
   readFailureStatus,
   reportTripReview,
+  reportTripReviewReply,
 } from '@fsd/shared/api';
-import type { TripReview } from '@fsd/shared/api';
+import type {
+  TripReview,
+  TripReviewReply,
+} from '@fsd/shared/api';
 import {
   computed,
   onScopeDispose,
@@ -11,7 +15,8 @@ import {
   watch,
 } from 'vue';
 
-type ReportTarget = { tripId: string; review: TripReview; viewerId: string | null };
+type ReviewTarget = Pick<TripReview, 'id' | 'author' | 'text' | 'text_hidden'>;
+type ReportTarget = { tripId: string; review: ReviewTarget; reply?: TripReviewReply; viewerId: string | null };
 type ReportIssue = 'send' | 'unavailable';
 
 export const tripReviewReportReasonLimit = 500;
@@ -26,8 +31,16 @@ export function reviewReportReasonIssue(text: string) {
   }
 }
 
-export function mayReportTripReview(review: TripReview, viewerId: string | null) {
-  return Boolean(viewerId && review.author.id !== viewerId && !review.text_hidden && review.text.trim());
+function mayReportText(item: Pick<TripReview, 'author' | 'text'>, viewerId: string | null) {
+  return Boolean(viewerId && item.author.id !== viewerId && item.text.trim());
+}
+
+export function mayReportTripReview(review: ReviewTarget, viewerId: string | null) {
+  return !review.text_hidden && mayReportText(review, viewerId);
+}
+
+export function mayReportTripReviewReply(reply: TripReviewReply, viewerId: string | null) {
+  return mayReportText(reply, viewerId);
 }
 
 export function useTripReviewReport(target: () => ReportTarget) {
@@ -36,8 +49,9 @@ export function useTripReviewReport(target: () => ReportTarget) {
   const issue = ref<ReportIssue>();
   const profile = computed(() => browserSession?.profile.value);
   const available = computed(() => {
-    const { review, viewerId } = target();
-    return profile.value?.id === viewerId && Boolean(profile.value?.csrf_token) && mayReportTripReview(review, viewerId);
+    const { review, reply, viewerId } = target();
+    return profile.value?.id === viewerId && Boolean(profile.value?.csrf_token)
+      && (reply ? mayReportTripReviewReply(reply, viewerId) : mayReportTripReview(review, viewerId));
   });
   let active: AbortController | undefined;
 
@@ -49,11 +63,11 @@ export function useTripReviewReport(target: () => ReportTarget) {
     issue.value = undefined;
   }
 
-  watch([() => target().tripId, () => target().review.id, () => target().viewerId, profile, available], reset, { flush: 'sync' });
+  watch([() => target().tripId, () => target().review.id, () => target().reply?.id, () => target().viewerId, profile, available], reset, { flush: 'sync' });
   onScopeDispose(reset);
 
   async function submit(rawReason: string) {
-    const { tripId, review } = target();
+    const { tripId, review, reply } = target();
     const csrf = profile.value?.csrf_token;
     if (!available.value || !csrf || active || reported.value || reviewReportReasonIssue(rawReason)) {
       return false;
@@ -65,7 +79,13 @@ export function useTripReviewReport(target: () => ReportTarget) {
     pending.value = true;
     issue.value = undefined;
     try {
-      await reportTripReview(tripId, review.id, { reason: rawReason.trim() }, csrf, request.signal);
+      const input = { reason: rawReason.trim() };
+      if (reply) {
+        await reportTripReviewReply(tripId, review.id, reply.id, input, csrf, request.signal);
+      }
+      else {
+        await reportTripReview(tripId, review.id, input, csrf, request.signal);
+      }
       if (!current()) {
         return false;
       }

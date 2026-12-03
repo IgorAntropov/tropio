@@ -71,6 +71,15 @@ function matchesDemoFile(filename: string, data: DemoVersion) {
         && report.reason.trim().length > 0 && report.reason.length <= 500)
       && Object.keys(data).every(key => ['version', 'journeys', 'reviewReports'].includes(key));
   }
+  if ('reviewDiscussions' in data) {
+    return filename.endsWith('-trip-review-discussions.json') && Array.isArray(data.journeys) && Array.isArray(data.reviewDiscussions)
+      && Object.keys(data).every(key => ['version', 'journeys', 'reviewDiscussions'].includes(key))
+      && data.reviewDiscussions.every(discussion => uuidPattern.test(discussion.tripId) && uuidPattern.test(discussion.authorId)
+        && Array.isArray(discussion.replies) && discussion.replies.every(reply => uuidPattern.test(reply.userId)
+          && uuidPattern.test(reply.clientRequestId) && typeof reply.text === 'string' && reply.text.trim().length > 0
+          && reply.text.length <= 500 && (!reply.report || (uuidPattern.test(reply.report.reporterId)
+            && typeof reply.report.reason === 'string' && reply.report.reason.trim().length > 0 && reply.report.reason.length <= 500))));
+  }
   if ('friendRequests' in data) {
     return filename.endsWith('-personal-friends.json') && Array.isArray(data.friendRequests);
   }

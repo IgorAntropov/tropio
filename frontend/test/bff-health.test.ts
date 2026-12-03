@@ -148,7 +148,8 @@ const upstream = createServer(async (request, response) => {
     || request.url?.startsWith('/api/v1/admin/trip-review-reports')
     || request.url === `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`
     || request.url === `/api/v1/feed/entries/post/${routeId}/reports`
-    || request.url === `/api/v1/trips/${routeId}/reviews/${dayId}/reports`) {
+    || request.url === `/api/v1/trips/${routeId}/reviews/${dayId}/reports`
+    || request.url === `/api/v1/trips/${routeId}/reviews/${dayId}/replies/${routeId}/reports`) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
@@ -161,7 +162,9 @@ const upstream = createServer(async (request, response) => {
     return;
   }
   if (request.url?.startsWith(`/api/v1/catalog/trips/${routeId}/reviews`)
-    || request.url === `/api/v1/trips/${routeId}/review`) {
+    || request.url === `/api/v1/trips/${routeId}/review`
+    || request.url === `/api/v1/trips/${routeId}/reviews/${dayId}/replies`
+    || request.url === `/api/v1/trips/${routeId}/reviews/${dayId}/useful`) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
@@ -728,6 +731,50 @@ it('forwards guest and signed-in review reads and protects the review write', as
   expect(JSON.parse(forwardedBody)).toEqual(body);
   expect((await fetch(write, { headers })).status).toBe(404);
   expect((await fetch(list, { method: 'PUT', headers })).status).toBe(404);
+});
+
+it('proxies review threads and mutations with private cache headers and scoped credentials', async () => {
+  const replies = `/api/v1/catalog/trips/${routeId}/reviews/${dayId}/replies?cursor=next`;
+  const write = `/api/v1/trips/${routeId}/reviews/${dayId}`;
+  const session = { cookie: `tropio_session=${ownerProof}; unrelated=test` };
+  const read = await fetch(replies);
+  expect(read.status).toBe(200);
+  expect(read.headers.get('cache-control')).toBe('private, no-store');
+  expect(read.headers.get('vary')).toContain('Cookie');
+  expect(forwardedRouteView).toBe(replies);
+  expect(forwarded.cookie).toBeUndefined();
+  expect((await fetch(replies, { headers: session })).status).toBe(200);
+  expect(forwarded.cookie).toBe(`tropio_session=${ownerProof}`);
+  const headers = { ...session, 'content-type': 'application/json', 'x-csrf-token': ownerProof };
+  const mutations = [
+    {
+      path: '/replies',
+      method: 'POST',
+      body: { text: 'Спасибо за отзыв.', client_request_id: routeId },
+      status: 200,
+    },
+    {
+      path: '/useful',
+      method: 'PUT',
+      body: { useful: true },
+      status: 200,
+    },
+    {
+      path: `/replies/${routeId}/reports`,
+      method: 'POST',
+      body: { reason: 'Проверить ответ.' },
+      status: 204,
+    },
+  ];
+  for (const { path, method, body, status } of mutations) {
+    const response = await fetch(write + path, { method, headers, body: JSON.stringify(body) });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(forwardedRouteView).toBe(write + path);
+    expect(forwarded['x-csrf-token']).toBe(ownerProof);
+    expect(JSON.parse(forwardedBody)).toEqual(body);
+  }
+  expect((await fetch(write + '/useful', { headers: session })).status).toBe(404);
 });
 
 it.each(['/', '/login', '/feed', '/chats', '/trips', '/map', '/profile'])('renders the shared session splash in SSR at %s without the API-scoped cookie', async (path) => {

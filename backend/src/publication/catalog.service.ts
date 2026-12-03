@@ -365,9 +365,9 @@ export class CatalogService {
     return Boolean(geo[0] && people.has(candidate.ownerId));
   }
 
-  withTripReviewContext<T>(tripId: string, operate: (visible: () => Promise<boolean>) => Promise<T>) {
+  withTripReviewContext<T>(tripId: string, operate: (visible: () => Promise<boolean>, organizerId: string | undefined) => Promise<T>) {
     return this.travel.withTripReviewContext(tripId, candidate =>
-      operate(async () => Boolean(candidate && await this.tripReviewsVisible(candidate))));
+      operate(async () => Boolean(candidate && await this.tripReviewsVisible(candidate)), candidate?.ownerId));
   }
 
   async tripReviewTitle(tripId: string) {
@@ -394,7 +394,7 @@ export class CatalogService {
       if (!await this.tripReviewsVisible(candidate)) {
         return null;
       }
-      return { data, canReview: participant?.current_lifecycle === 'completed' && matches(candidate, participant) };
+      return { data, organizerId: candidate.ownerId, canReview: participant?.current_lifecycle === 'completed' && matches(candidate, participant) };
     });
   }
 

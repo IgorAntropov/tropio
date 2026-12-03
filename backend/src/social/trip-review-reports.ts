@@ -19,8 +19,10 @@ import { SocialDatabase } from './profile-social.js';
 export type TripReviewReportSummary = {
   id: string;
   review_id: string;
+  reply_id: string | null;
   trip_id: string;
   author_id: string;
+  review_author_id: string;
   reported_at: string;
   review_state: FeedCommentReportState;
   decision: FeedCommentReportDecision | null;
@@ -37,43 +39,69 @@ export type TripReviewReport = TripReviewReportSummary & {
   review_version: string | null;
 };
 type TripReviewReportPosition = Pick<TripReviewReportSummary, 'id' | 'reported_at'>;
+type ReportTarget = { author_id: string; text: string; hidden: boolean };
 
-const summary = `r.id, r.review_id, v.trip_id, v.author_id,
+const summary = `r.id, r.review_id, r.reply_id, v.trip_id, target.author_id, v.author_id AS review_author_id,
   ${timestamp('r.reported_at')} AS reported_at,
-  CASE WHEN v.text_hidden_at IS NOT NULL THEN 'hidden'
-       WHEN v.review_text = '' THEN 'unavailable'
-       WHEN v.review_text <> r.snapshot_text THEN 'edited'
+  CASE WHEN target.hidden_at IS NOT NULL THEN 'hidden'
+       WHEN nullif(target.text, '') IS NULL THEN 'unavailable'
+       WHEN target.text <> r.snapshot_text THEN 'edited'
        ELSE 'visible' END AS review_state,
   CASE WHEN d.report_id IS NOT NULL THEN json_build_object(
     'action', d.action, 'basis', d.basis, 'decided_at', ${timestamp('d.decided_at')}, 'decided_by', d.decided_by
   ) END AS decision`;
 const reports = `FROM social.trip_review_reports r
   JOIN social.trip_reviews v ON v.id = r.review_id
+  LEFT JOIN social.trip_review_replies p ON (p.id,p.review_id) = (r.reply_id,r.review_id)
+  CROSS JOIN LATERAL (
+    SELECT CASE WHEN r.reply_id IS NULL THEN v.author_id ELSE p.author_id END AS author_id,
+           CASE WHEN r.reply_id IS NULL THEN v.review_text ELSE p.reply_text END AS text,
+           CASE WHEN r.reply_id IS NULL THEN v.text_hidden_at ELSE p.hidden_at END AS hidden_at,
+           CASE WHEN r.reply_id IS NULL THEN v.updated_at ELSE p.created_at END AS version_at
+  ) target
   LEFT JOIN social.trip_review_report_decisions d ON d.report_id = r.id`;
 
-async function reportId(client: PoolClient, reviewId: string, reporterId: string) {
+async function reportId(client: PoolClient, reviewId: string, replyId: string | null, reporterId: string) {
+  const target = replyId ? 'reply_id = $1' : 'review_id = $1 AND reply_id IS NULL';
   const { rows: [report] } = await client.query<{ id: string }>(
-    'SELECT id FROM social.trip_review_reports WHERE review_id = $1 AND reporter_id = $2',
-    [reviewId, reporterId],
+    `SELECT id FROM social.trip_review_reports WHERE reporter_id = $2 AND ${target}`,
+    [replyId ?? reviewId, reporterId],
   );
   return report?.id;
 }
 
 async function reportById(client: PoolClient, id: string): Promise<TripReviewReport> {
-  const { rows: [row] } = await client.query<Omit<TripReviewReport, 'review_version'> & { updated_at: string }>(
+  const { rows: [row] } = await client.query<Omit<TripReviewReport, 'review_version'> & { version_at: string }>(
     `SELECT ${summary}, r.reason, r.snapshot_text,
-       CASE WHEN v.text_hidden_at IS NULL THEN nullif(v.review_text, '') END AS current_text,
-       ${timestamp('v.updated_at')} AS updated_at
+       CASE WHEN target.hidden_at IS NULL THEN nullif(target.text, '') END AS current_text,
+       ${timestamp('target.version_at')} AS version_at
      ${reports} WHERE r.id = $1`, [id],
   );
   if (!row) {
     throw new BffProblem('NOT_FOUND');
   }
-  const { updated_at, ...report } = row;
+  const { version_at, ...report } = row;
   return {
     ...report,
-    review_version: row.current_text ? feedFingerprint([row.review_id, updated_at]) : null,
+    review_version: row.current_text ? feedFingerprint([row.reply_id ?? row.review_id, version_at]) : null,
   };
+}
+
+async function lockReportTarget(client: PoolClient, tripId: string, reviewId: string, replyId: string | null) {
+  const { rows: [review] } = await client.query<ReportTarget>(
+    `SELECT author_id, review_text AS text, text_hidden_at IS NOT NULL AS hidden
+     FROM social.trip_reviews WHERE (trip_id,id) = ($1,$2) FOR SHARE`,
+    [tripId, reviewId],
+  );
+  if (!review || !replyId) {
+    return review && { ...review, review_author_id: review.author_id };
+  }
+  const { rows: [reply] } = await client.query<ReportTarget>(
+    `SELECT author_id, reply_text AS text, hidden_at IS NOT NULL AS hidden
+     FROM social.trip_review_replies WHERE (review_id,id) = ($1,$2) FOR SHARE`,
+    [reviewId, replyId],
+  );
+  return reply && { ...reply, review_author_id: review.author_id };
 }
 
 @Injectable()
@@ -81,31 +109,39 @@ export class TripReviewReports {
   constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
 
   report(reporterId: string, tripId: string, reviewId: string, reason: string, confirmAccess: (authorId: string) => Promise<void>) {
+    return this.reportTarget(reporterId, tripId, reviewId, null, reason, confirmAccess);
+  }
+
+  reportReply(reporterId: string, tripId: string, reviewId: string, replyId: string, reason: string,
+    confirmAccess: (authorId: string, reviewAuthorId: string) => Promise<void>) {
+    return this.reportTarget(reporterId, tripId, reviewId, replyId, reason, confirmAccess);
+  }
+
+  private reportTarget(reporterId: string, tripId: string, reviewId: string, replyId: string | null, reason: string,
+    confirmAccess: (authorId: string, reviewAuthorId: string) => Promise<void>) {
     const reportReason = feedText(reason, 500, false);
     return this.database.transaction(async (client) => {
-      const { rows: [review] } = await client.query<{ author_id: string; review_text: string; text_hidden: boolean }>(
-        `SELECT author_id, review_text, text_hidden_at IS NOT NULL AS text_hidden
-         FROM social.trip_reviews
-         WHERE (trip_id,id) = ($1,$2) AND author_id <> $3 FOR SHARE`,
-        [tripId, reviewId, reporterId],
-      );
-      if (!review) {
+      const target = await lockReportTarget(client, tripId, reviewId, replyId);
+      if (!target || target.author_id === reporterId) {
         throw new BffProblem('NOT_FOUND');
       }
-      await confirmAccess(review.author_id);
-      const previous = await reportId(client, reviewId, reporterId);
+      await confirmAccess(target.author_id, target.review_author_id);
+      const previous = await reportId(client, reviewId, replyId, reporterId);
       if (previous) {
         return previous;
       }
-      if (review.text_hidden || !review.review_text) {
+      if (target.hidden || !target.text) {
         throw new BffProblem('NOT_FOUND');
       }
+      const conflict = replyId
+        ? '(reply_id, reporter_id) WHERE reply_id IS NOT NULL'
+        : '(review_id, reporter_id) WHERE reply_id IS NULL';
       const { rows: [inserted] } = await client.query<{ id: string }>(
-        `INSERT INTO social.trip_review_reports (review_id, reporter_id, snapshot_text, reason)
-         VALUES ($1,$2,$3,$4) ON CONFLICT (review_id, reporter_id) DO NOTHING RETURNING id`,
-        [reviewId, reporterId, review.review_text, reportReason],
+        `INSERT INTO social.trip_review_reports (review_id, reply_id, reporter_id, snapshot_text, reason)
+         VALUES ($1,$2,$3,$4,$5) ON CONFLICT ${conflict} DO NOTHING RETURNING id`,
+        [reviewId, replyId, reporterId, target.text, reportReason],
       );
-      return inserted?.id ?? (await reportId(client, reviewId, reporterId))!;
+      return inserted?.id ?? (await reportId(client, reviewId, replyId, reporterId))!;
     });
   }
 
@@ -139,10 +175,17 @@ export class TripReviewReports {
   resolve(id: string, input: TripReviewReportDecisionInput, ownerId: string, confirmOwner: () => Promise<void>, tripVisible: () => Promise<boolean>) {
     const basis = feedText(input.basis, 500, false);
     return this.database.transaction(async (client) => {
-      await client.query(
-        'SELECT id FROM social.trip_reviews WHERE id = (SELECT review_id FROM social.trip_review_reports WHERE id = $1) FOR UPDATE',
+      const { rows: [target] } = await client.query<{ reply_id: string | null }>(
+        `SELECT r.reply_id FROM social.trip_review_reports r
+         JOIN social.trip_reviews v ON v.id = r.review_id WHERE r.id = $1 FOR UPDATE OF v`,
         [id],
       );
+      if (!target) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (target.reply_id) {
+        await client.query('SELECT id FROM social.trip_review_replies WHERE id = $1 FOR UPDATE', [target.reply_id]);
+      }
       const report = await reportById(client, id);
       await confirmOwner();
       if (report.decision) {
@@ -154,7 +197,12 @@ export class TripReviewReports {
         throw new BffProblem('TRIP_REVIEW_STATE_CHANGED');
       }
       if (input.action === 'hide') {
-        await client.query('UPDATE social.trip_reviews SET text_hidden_at = clock_timestamp() WHERE id = $1', [report.review_id]);
+        if (report.reply_id) {
+          await client.query('UPDATE social.trip_review_replies SET hidden_at = clock_timestamp() WHERE id = $1', [report.reply_id]);
+        }
+        else {
+          await client.query('UPDATE social.trip_reviews SET text_hidden_at = clock_timestamp() WHERE id = $1', [report.review_id]);
+        }
       }
       await client.query(
         'INSERT INTO social.trip_review_report_decisions (report_id, action, basis, decided_by) VALUES ($1,$2,$3,$4)',

@@ -18,6 +18,7 @@ import { FeedTimeline } from './feed-timeline.js';
 import { FeedController } from './feed.controller.js';
 import { FriendshipsController } from './friendships.controller.js';
 import { ProfileController } from './profile.controller.js';
+import { TripReviewDiscussionsController } from './trip-review-discussions.controller.js';
 import { TripReviewsController } from './trip-reviews.controller.js';
 
 @Module({})
@@ -26,7 +27,7 @@ export class ProfileModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController],
       providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow],
     };
   }

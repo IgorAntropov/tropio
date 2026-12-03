@@ -4,7 +4,10 @@ import {
   PhFlag,
 } from '@phosphor-icons/vue';
 import { browserSession } from '@fsd/shared/api';
-import type { TripReview } from '@fsd/shared/api';
+import type {
+  TripReview,
+  TripReviewReply,
+} from '@fsd/shared/api';
 import {
   UiButton,
   UiDialog,
@@ -20,6 +23,7 @@ const props = defineProps<{
   tripId: string;
   tripTitle: string;
   review: TripReview;
+  reply?: TripReviewReply;
   viewerId: string | null;
 }>();
 const emit = defineEmits<{ reported: []; refresh: [] }>();
@@ -90,7 +94,7 @@ watch(expanded, (open, _previous, cleanup) => {
   });
 });
 
-watch([available, () => props.tripId, () => props.viewerId, () => props.review.id, () => browserSession?.profile.value], () => {
+watch([available, () => props.tripId, () => props.viewerId, () => props.review.id, () => props.reply?.id, () => browserSession?.profile.value], () => {
   closeMenu();
   dialogOpen.value = false;
   reason.value = '';
@@ -134,7 +138,7 @@ async function report() {
       :aria-controls="expanded ? menuId : undefined"
       :aria-expanded="expanded"
       aria-haspopup="menu"
-      :aria-label="t('tripReviews.report.menu', { author: review.author.display_name })"
+      :aria-label="t(reply ? 'tripReviews.report.replyMenu' : 'tripReviews.report.menu', { author: (reply ?? review).author.display_name })"
       class="trip-review-report-trigger"
       icon-only
       variant="ghost"
@@ -165,8 +169,8 @@ async function report() {
       v-model="dialogOpen"
       layout="compact"
       :persistent="pending"
-      :subtitle="tripTitle"
-      :title="t('tripReviews.report.title')"
+      :subtitle="reply?.author.display_name ?? tripTitle"
+      :title="t(reply ? 'tripReviews.report.replyTitle' : 'tripReviews.report.title')"
       @closed="restoreAfterDialog"
     >
       <form class="trip-review-report-form" novalidate @submit.prevent="report">
@@ -180,7 +184,7 @@ async function report() {
           :rows="3"
           @blur="touched = true"
         />
-        <p v-if="issue" class="tk-field-error" role="alert">{{ t('tripReviews.report.' + issue) }}</p>
+        <p v-if="issue" class="tk-field-error" role="alert">{{ t('tripReviews.report.' + (reply && issue === 'unavailable' ? 'replyUnavailable' : issue)) }}</p>
         <div class="trip-review-report-buttons">
           <UiButton :disabled="pending" @click="dialogOpen = false">{{ t('tripReviews.report.cancel') }}</UiButton>
           <UiButton

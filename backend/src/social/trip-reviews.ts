@@ -44,20 +44,6 @@ async function findOwn(client: PoolClient, tripId: string, authorId: string | nu
 export class TripReviews {
   constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
 
-  async textVisibility(tripId: string, reviewIds: string[]) {
-    if (reviewIds.length === 0) {
-      return new Map<string, boolean>();
-    }
-    return this.database.transaction(async (client) => {
-      const { rows } = await client.query<{ id: string; hidden: boolean }>(
-        `SELECT id, text_hidden_at IS NOT NULL AS hidden FROM social.trip_reviews
-         WHERE trip_id = $1 AND id = ANY($2::uuid[])`,
-        [tripId, reviewIds],
-      );
-      return new Map(rows.map(({ id, hidden }) => [id, hidden]));
-    });
-  }
-
   list(tripId: string, viewerId: string | null, after: TripReviewPosition | null, limit: number) {
     return this.database.transaction(async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');

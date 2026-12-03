@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   beforeAll,
   expect,
@@ -7,6 +8,7 @@ import {
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { CatalogService } from '../src/publication/catalog.service.js';
 import { SocialDatabase } from '../src/social/profile-social.js';
+import { TripReviewDiscussions } from '../src/social/trip-review-discussions.js';
 import { TripReviews } from '../src/social/trip-reviews.js';
 import type {
   Actor,
@@ -32,6 +34,7 @@ type Review = {
   stars: number;
   text: string;
   text_hidden: boolean;
+  discussion: { reply_count: number; useful_count: number; marked_useful: boolean; can_reply: boolean; can_mark_useful: boolean };
   author: { id: string };
   created_at: string;
   updated_at: string;
@@ -47,6 +50,7 @@ type Page = {
 type Report = {
   id: string;
   review_id: string;
+  reply_id: string | null;
   trip_id: string;
   trip_title: string | null;
   author_name: string | null;
@@ -59,6 +63,16 @@ type Report = {
   decision: { action: 'hide' | 'reject' | 'close'; basis: string; decided_by: string } | null;
 };
 type Queue = { items: Report[]; next_cursor: string | null; counts: { pending: number; resolved: number } };
+type Reply = { id: string; author: { id: string }; role: 'organizer' | 'author'; text: string; created_at: string };
+type Replies = {
+  items: Reply[];
+  next_cursor: string | null;
+  viewer_id: string | null;
+  reply_count: number;
+  can_reply: boolean;
+  visibility_revision: string;
+  text_visible: boolean;
+};
 
 const queue = '/admin/trip-review-reports';
 let operator: Actor;
@@ -472,4 +486,184 @@ it('refreshes public and administrative review text after a moderator hides it d
   finally {
     hideDuringEnrichment.mockRestore();
   }
+}, 25_000);
+
+it('allows the organizer to start a discussion and keeps repeat replies and useful marks independent from the rating', async () => {
+  const [owner, author, participant, traveler] = await Promise.all([actor(), actor(), actor(), actor()]);
+  const journey = await publishedTrip(owner, [author, participant]);
+  await complete(journey.path, owner);
+  const { review, rating } = await saveReview(journey.write, author, 4, 'Текст оценки о поездке');
+  const write = `${journey.path}/reviews/${review.id}/replies`;
+  const read = `${journey.list}/${review.id}/replies`;
+  const useful = `${journey.path}/reviews/${review.id}/useful`;
+  const replyInput = { text: 'Комментарий организатора к поездке', client_request_id: randomUUID() };
+
+  expect((await page(journey.list, owner)).items[0]?.discussion).toEqual({
+    reply_count: 0,
+    useful_count: 0,
+    marked_useful: false,
+    can_reply: true,
+    can_mark_useful: true,
+  });
+  expect(await json<Replies>(await send('GET', read, author), 200)).toMatchObject({
+    items: [],
+    viewer_id: author.id,
+    can_reply: false,
+  });
+  expect((await send('POST', write, undefined, replyInput)).status).toBe(401);
+  expect((await send('POST', write, author, replyInput)).status).toBe(404);
+  expect((await send('POST', write, participant, replyInput)).status).toBe(404);
+  expect((await send('POST', write, traveler, replyInput)).status).toBe(404);
+  expect((await send('POST', write, owner, { ...replyInput, role: 'author' })).status).toBe(400);
+  expect((await send('POST', write, owner, { ...replyInput, text: ' ' })).status).toBe(400);
+  expect((await send('POST', write, owner, { ...replyInput, text: 'а'.repeat(501) })).status).toBe(400);
+  expect((await send('POST', write, owner, replyInput, { csrf: 'invalid' })).status).toBe(403);
+
+  const publish = () => send('POST', write, owner, replyInput).then(response => json<Reply>(response, 200));
+  const [first, repeated] = await Promise.all([publish(), publish()]);
+  expect(first).toMatchObject({ role: 'organizer', author: { id: owner.id }, text: replyInput.text });
+  expect(repeated).toEqual(first);
+  expect(await json(await send('POST', write, owner, { ...replyInput, text: 'Другой ответ' }), 409)).toMatchObject({
+    code: 'IDEMPOTENCY_KEY_REUSED',
+  });
+  expect((await page(journey.list, author)).own?.discussion.can_reply).toBe(true);
+  const following = await json<Reply>(await send('POST', write, author, {
+    text: 'Спасибо, учту. <strong>Это текст ответа.</strong>',
+    client_request_id: randomUUID(),
+  }), 200);
+  expect(following).toMatchObject({ role: 'author', author: { id: author.id } });
+  const head = await json<Replies>(await send('GET', read + '?limit=1'), 200);
+  expect(head).toMatchObject({
+    items: [first],
+    viewer_id: null,
+    reply_count: 2,
+    can_reply: false,
+  });
+  expect(head.next_cursor).toBeTruthy();
+  const tail = read + '?limit=1&cursor=' + head.next_cursor;
+  expect((await send('GET', tail, owner)).status).toBe(400);
+  expect(await json<Replies>(await send('GET', tail), 200)).toMatchObject({ items: [following], next_cursor: null });
+
+  expect((await send('PUT', useful, undefined, { useful: true })).status).toBe(401);
+  expect((await send('PUT', useful, author, { useful: true })).status).toBe(404);
+  expect((await send('PUT', useful, traveler, { useful: 'yes' })).status).toBe(400);
+  const expected = { useful_count: 1, marked_useful: true };
+  const mark = () => send('PUT', useful, traveler, { useful: true }).then(response => json(response, 200));
+  expect(await Promise.all([mark(), mark()])).toEqual([expected, expected]);
+  expect((await page(journey.list, traveler)).items[0]?.discussion).toMatchObject(expected);
+  expect((await page(journey.list, author)).own?.discussion).toMatchObject({ useful_count: 1, marked_useful: false });
+  expect(await page(journey.list)).toMatchObject({ items: [{ discussion: { useful_count: 1, marked_useful: false, reply_count: 2 } }], rating });
+  expect(await json(await send('PUT', useful, traveler, { useful: false }), 200)).toEqual({ useful_count: 0, marked_useful: false });
+  const draft = await json<Trip>(await send('GET', journey.path + '/draft', owner), 200);
+  expect((await send('POST', journey.path + '/unpublish', owner, {
+    trip_revision_id: draft.trip_revision_id,
+    publication_id: journey.publicationId,
+  })).status).toBe(200);
+  expect((await send('GET', tail)).status).toBe(404);
+  expect((await send('PUT', useful, traveler, { useful: true })).status).toBe(404);
+  expect((await send('POST', write, owner, { ...replyInput, client_request_id: randomUUID() })).status).toBe(404);
+}, 25_000);
+
+it('keeps the neighboring reply and matched rating after report moderation, including an in-flight reply page', async () => {
+  const [owner, author, traveler] = await Promise.all([actor(), actor(), actor()]);
+  const journey = await publishedTrip(owner, [author]);
+  await complete(journey.path, owner);
+  const { review, rating } = await saveReview(journey.write, author, 5, 'Текст отзыва перед скрытием');
+  const write = `${journey.path}/reviews/${review.id}/replies`;
+  const read = `${journey.list}/${review.id}/replies`;
+  const firstInput = { text: 'Первый ответ организатора', client_request_id: randomUUID() };
+  const first = await json<Reply>(await send('POST', write, owner, firstInput), 200);
+  const following = await json<Reply>(await send('POST', write, author, {
+    text: 'Ответ читателю и организатору',
+    client_request_id: randomUUID(),
+  }), 200);
+  const rootReport = reportPath(journey.path, review.id);
+  const report = `${write}/${first.id}/reports`;
+  const reason = { reason: 'Оспариваемая формулировка' };
+  expect((await send('POST', report, owner, reason)).status).toBe(404);
+  expect((await send('POST', report, author, reason, { csrf: 'invalid' })).status).toBe(403);
+  expect((await send('POST', report, author, reason)).status).toBe(204);
+  expect((await send('POST', report, author, { reason: 'Повтор жалобы' })).status).toBe(204);
+  expect((await send('POST', rootReport, traveler, reason)).status).toBe(204);
+  const { items } = await json<Queue>(await send('GET', queue + '?limit=50', operator), 200);
+  const relevant = items.filter(item => item.review_id === review.id);
+  expect(relevant).toHaveLength(2);
+  const replyReport = relevant.find(item => item.reply_id === first.id)!;
+  const parentReport = relevant.find(item => item.reply_id === null)!;
+  const replyModeration = `${queue}/${replyReport.id}`;
+  const parentModeration = `${queue}/${parentReport.id}`;
+  const replyDetail = await json<Report>(await send('GET', replyModeration, operator), 200);
+  expect(replyDetail).toMatchObject({
+    reply_id: first.id,
+    review_state: 'visible',
+    reason: reason.reason,
+    snapshot_text: first.text,
+    current_text: first.text,
+  });
+  const head = await json<Replies>(await send('GET', read + '?limit=1'), 200);
+  expect(head.items).toEqual([first]);
+  expect(head.reply_count).toBe(2);
+  expect(head.visibility_revision).toMatch(/^[a-f0-9]{64}$/);
+  expect(head.text_visible).toBe(true);
+  const discussions = server.app.get(TripReviewDiscussions);
+  const list = discussions.list.bind(discussions);
+  const hideDuringRead = vi.spyOn(discussions, 'list').mockImplementationOnce(async (...args) => {
+    const snapshot = await list(...args);
+    expect(snapshot.replies[0]?.text).toBe(first.text);
+    expect(await json<Report>(await send('POST', replyModeration + '/decision', operator, {
+      action: 'hide',
+      basis: reason.reason,
+      review_version: replyDetail.review_version,
+    }), 200)).toMatchObject({
+      reply_id: first.id,
+      review_state: 'hidden',
+      snapshot_text: first.text,
+      current_text: null,
+    });
+    return snapshot;
+  });
+  try {
+    expect(await json<Replies>(await send('GET', read), 200)).toMatchObject({ items: [following], reply_count: 1 });
+    expect(hideDuringRead).toHaveBeenCalledOnce();
+  }
+  finally {
+    hideDuringRead.mockRestore();
+  }
+  const afterHide = await json<Replies>(await send('GET', read + '?cursor=' + head.next_cursor), 200);
+  expect(afterHide).toMatchObject({
+    items: [following],
+    reply_count: 1,
+  });
+  expect(afterHide.visibility_revision).not.toBe(head.visibility_revision);
+  expect((await send('POST', write, owner, firstInput)).status).toBe(404);
+  expect((await page(journey.list, author)).own?.discussion.can_reply).toBe(true);
+  expect(await page(journey.list)).toMatchObject({ rating, items: [{ text: review.text, discussion: { reply_count: 1 } }] });
+  const newer = await json<Reply>(await send('POST', write, owner, {
+    text: 'Новый ответ организатора',
+    client_request_id: randomUUID(),
+  }), 200);
+  const afterNewReply = await json<Replies>(await send('GET', read + '?cursor=' + head.next_cursor), 200);
+  expect(afterNewReply.items).toEqual([following, newer]);
+  expect(afterNewReply.reply_count).toBe(head.reply_count);
+  expect(afterNewReply.visibility_revision).toBe(afterHide.visibility_revision);
+  const parentDetail = await json<Report>(await send('GET', parentModeration, operator), 200);
+  expect(await json<Report>(await send('POST', parentModeration + '/decision', operator, {
+    action: 'hide',
+    basis: reason.reason,
+    review_version: parentDetail.review_version,
+  }), 200)).toMatchObject({ reply_id: null, review_state: 'hidden' });
+  expect(await page(journey.list, traveler)).toMatchObject({
+    rating,
+    items: [{ text: '', text_hidden: true, discussion: { reply_count: 2, can_reply: false, can_mark_useful: false } }],
+  });
+  expect(await json<Replies>(await send('GET', read, owner), 200)).toMatchObject({
+    items: [following, newer],
+    reply_count: 2,
+    can_reply: false,
+    text_visible: false,
+    visibility_revision: afterNewReply.visibility_revision,
+  });
+  expect((await send('POST', write, owner, { ...firstInput, client_request_id: randomUUID() })).status).toBe(404);
+  expect((await send('PUT', `${journey.path}/reviews/${review.id}/useful`, traveler, { useful: true })).status).toBe(404);
+  expect((await send('POST', `${write}/${following.id}/reports`, traveler, reason)).status).toBe(204);
 }, 25_000);

@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.15.0
+  version: 0.16.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -569,7 +569,7 @@ paths:
     get:
       operationId: listAdminTripReviewReports
       tags: [Trip reviews]
-      summary: Получить очередь жалоб на отзывы о путешествиях
+      summary: Получить очередь жалоб на отзывы о путешествиях и ответы
       description: Доступно владельцу платформы. Поиск учитывает доступные название поездки и имя автора. Сортировка по времени подачи и UUID по убыванию.
       parameters:
         - {in: query, name: status, schema: {type: string, enum: [pending, resolved], default: pending}}
@@ -593,7 +593,7 @@ paths:
     get:
       operationId: getAdminTripReviewReport
       tags: [Trip reviews]
-      summary: Прочитать исходный текст жалобы и доступный текущий отзыв
+      summary: Прочитать копию и актуальный текст отзыва или ответа
       parameters:
         - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
       responses:
@@ -613,8 +613,8 @@ paths:
     post:
       operationId: decideAdminTripReviewReport
       tags: [Trip reviews]
-      summary: Сохранить первое решение по жалобе на отзыв
-      description: Владелец платформы скрывает текущую версию видимого текста, отклоняет жалобу или закрывает её для скрытого или недоступного текста. Скрытие сохраняет звёзды в списке и агрегате.
+      summary: Сохранить первое решение по жалобе на отзыв или ответ
+      description: Владелец платформы скрывает текущую версию видимого текста, отклоняет жалобу или закрывает её для скрытого или недоступного текста. Скрытие сохраняет звёзды в списке и агрегате. Скрытие ответа исключает его из обсуждения и счётчика.
       security:
         - session: []
           csrf: []
@@ -1049,6 +1049,92 @@ paths:
       parameters:
         - $ref: '#/components/parameters/TripId'
         - {in: path, name: reviewId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TripReviewReportInput'}
+      responses:
+        '204':
+          description: Жалоба принята.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /trips/{tripId}/reviews/{reviewId}/replies:
+    post:
+      operationId: createTripReviewReply
+      tags: [Trip reviews]
+      summary: Ответить на видимый текст отзыва
+      description: Организатор отвечает первым, автор может продолжить обсуждение. У ответа один уровень. Повтор с тем же client_request_id возвращает созданную реплику.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/TripId'
+        - {in: path, name: reviewId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TripReviewReplyInput'}
+      responses:
+        '200':
+          description: Опубликованная реплика.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripReviewReply'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /trips/{tripId}/reviews/{reviewId}/useful:
+    put:
+      operationId: setTripReviewUseful
+      tags: [Trip reviews]
+      summary: Поставить или снять отметку «Полезно»
+      description: Одна отметка от вошедшего читателя на чужой видимый текст. Звёзды и средняя оценка учитываются отдельно.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/TripId'
+        - {in: path, name: reviewId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TripReviewUsefulInput'}
+      responses:
+        '200':
+          description: Текущее состояние отметки и её счётчик.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripReviewUseful'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /trips/{tripId}/reviews/{reviewId}/replies/{replyId}/reports:
+    post:
+      operationId: reportTripReviewReply
+      tags: [Trip reviews]
+      summary: Пожаловаться на чужую видимую реплику
+      description: Social сохраняет копию видимой реплики и одну жалобу от пользователя на неё. Повтор сохраняет исходные материалы жалобы.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/TripId'
+        - {in: path, name: reviewId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: replyId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
         - $ref: '#/components/parameters/IdentityOrigin'
       requestBody:
         required: true
@@ -3053,6 +3139,33 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/TripReviewsPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/trips/{tripId}/reviews/{reviewId}/replies:
+    get:
+      operationId: listTripReviewReplies
+      tags: [Trip reviews]
+      summary: Прочитать видимые ответы на отзыв
+      description: Текущий доступ к выезду действует при чтении каждой страницы. После скрытия исходного текста видимые ответы доступны для чтения. Сортировка по времени и UUID по возрастанию.
+      security:
+        - {}
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/TripId'
+        - {in: path, name: reviewId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Страница ответов, их число, видимость текста отзыва, ревизия видимых ответов и право на публикацию.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripReviewRepliesPage'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -7511,22 +7624,76 @@ components:
     TripReview:
       type: object
       additionalProperties: false
-      required: [id, author, stars, text, text_hidden, created_at, updated_at]
+      required: [id, author, stars, text, text_hidden, created_at, updated_at, discussion]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
-        author:
-          type: object
-          additionalProperties: false
-          required: [id, display_name]
-          properties:
-            id: {$ref: '#/components/schemas/Uuid'}
-            display_name: {type: string}
-            avatar: {$ref: '#/components/schemas/ProfileAvatar'}
+        author: {$ref: '#/components/schemas/TripReviewAuthor'}
         stars: {type: integer, minimum: 1, maximum: 5}
         text: {type: string, maxLength: 2000, description: Пустая строка для скрытого текста.}
         text_hidden: {type: boolean, description: Статус скрытия текста модератором.}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        discussion: {$ref: '#/components/schemas/TripReviewDiscussion'}
+    TripReviewAuthor:
+      type: object
+      additionalProperties: false
+      required: [id, display_name]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        display_name: {type: string}
+        avatar: {$ref: '#/components/schemas/ProfileAvatar'}
+    TripReviewDiscussion:
+      type: object
+      additionalProperties: false
+      required: [reply_count, useful_count, marked_useful, can_reply, can_mark_useful]
+      properties:
+        reply_count: {type: integer, minimum: 0}
+        useful_count: {type: integer, minimum: 0}
+        marked_useful: {type: boolean}
+        can_reply: {type: boolean}
+        can_mark_useful: {type: boolean}
+    TripReviewReplyInput:
+      type: object
+      additionalProperties: false
+      required: [text, client_request_id]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 500}
+        client_request_id: {$ref: '#/components/schemas/Uuid'}
+    TripReviewReply:
+      type: object
+      additionalProperties: false
+      required: [id, author, role, text, created_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        author: {$ref: '#/components/schemas/TripReviewAuthor'}
+        role: {type: string, enum: [organizer, author]}
+        text: {type: string, minLength: 1, maxLength: 500}
+        created_at: {type: string, format: date-time}
+    TripReviewRepliesPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, viewer_id, reply_count, can_reply, text_visible, visibility_revision]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/TripReviewReply'}}
+        next_cursor: {type: [string, 'null']}
+        viewer_id: {$ref: '#/components/schemas/NullableUuid'}
+        reply_count: {type: integer, minimum: 0}
+        can_reply: {type: boolean}
+        text_visible: {type: boolean, description: Сейчас виден непустой текст отзыва.}
+        visibility_revision: {type: string, pattern: '^[a-f0-9]{64}$', description: Меняется при скрытии реплики. При несовпадении клиент начинает чтение с первой страницы.}
+    TripReviewUsefulInput:
+      type: object
+      additionalProperties: false
+      required: [useful]
+      properties:
+        useful: {type: boolean}
+    TripReviewUseful:
+      type: object
+      additionalProperties: false
+      required: [useful_count, marked_useful]
+      properties:
+        useful_count: {type: integer, minimum: 0}
+        marked_useful: {type: boolean}
     TripReviewRating:
       type: object
       additionalProperties: false
@@ -7955,11 +8122,12 @@ components:
         required: [review_version]
     AdminTripReviewReportSummary:
       type: object
-      required: [id, trip_id, review_id, author_name, trip_title, reported_at, review_state, decision]
+      required: [id, trip_id, review_id, reply_id, author_name, trip_title, reported_at, review_state, decision]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         trip_id: {$ref: '#/components/schemas/Uuid'}
         review_id: {$ref: '#/components/schemas/Uuid'}
+        reply_id: {$ref: '#/components/schemas/NullableUuid'}
         author_name: {type: [string, 'null']}
         trip_title: {type: [string, 'null']}
         reported_at: {type: string, format: date-time}

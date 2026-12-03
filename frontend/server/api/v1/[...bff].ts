@@ -110,8 +110,11 @@ const editorPaths = [
   /^POST trips\/[^/]+\/complete$/,
   /^(GET|PUT) trips\/[^/]+\/completion$/,
   /^GET catalog\/trips\/[^/]+\/reviews$/,
+  /^GET catalog\/trips\/[^/]+\/reviews\/[^/]+\/replies$/,
   /^PUT trips\/[^/]+\/review$/,
   /^POST trips\/[^/]+\/reviews\/[^/]+\/reports$/,
+  /^POST trips\/[^/]+\/reviews\/[^/]+\/replies(?:\/[^/]+\/reports)?$/,
+  /^PUT trips\/[^/]+\/reviews\/[^/]+\/useful$/,
   /^GET me\/visiting\/[^/]+$/,
   /^(GET|PUT) me\/friend-requests\/with\/[^/]+$/,
   /^POST me\/friend-requests\/[^/]+\/[^/]+$/,
@@ -293,7 +296,7 @@ export default defineEventHandler(async (event) => {
   const routeMedia = /^routes\/[^/]+\/media(?:\/|$)/.test(path);
   const feed = path === 'feed' || path.startsWith('feed/');
   const tripCompletion = /^trips\/[^/]+\/completion$/.test(path);
-  const tripReviews = /^(?:catalog\/trips\/[^/]+\/reviews|trips\/[^/]+\/(?:review|reviews\/[^/]+\/reports))$/.test(path);
+  const tripReviews = /^(?:catalog\/trips\/[^/]+\/reviews(?:\/[^/]+\/replies)?|trips\/[^/]+\/(?:review|reviews\/[^/]+\/(?:reports|useful|replies(?:\/[^/]+\/reports)?)))$/.test(path);
   const notifications = path === 'notifications' || path.startsWith('notifications/');
   const conversations = path === 'conversations' || path.startsWith('conversations/');
   const account = feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;

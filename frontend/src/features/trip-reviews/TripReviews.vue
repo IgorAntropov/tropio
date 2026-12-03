@@ -10,6 +10,7 @@ import {
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import TripReviewDiscussion from './TripReviewDiscussion.vue';
 import TripReviewReportMenu from './TripReviewReportMenu.vue';
 import { mayReportTripReview } from './use-trip-review-report';
 import {
@@ -298,6 +299,14 @@ async function publish() {
                 <time class="tk-muted" :datetime="review.created_at">{{ dateFormat.format(new Date(review.created_at)) }}</time>
                 <p v-if="review.text_hidden && review.id === own?.id" class="tk-muted">{{ t('tripReviews.textHidden') }}</p>
                 <p v-else-if="!review.text_hidden && review.text">{{ review.text }}</p>
+                <TripReviewDiscussion
+                  :review="review"
+                  :scroll-root="scrollRoot"
+                  :trip-id="tripId"
+                  :trip-title="title"
+                  :viewer-id="viewerId"
+                  @refresh="retry"
+                />
               </div>
             </li>
           </ul>

@@ -56,6 +56,7 @@ const feedCommentReportsMigration = '0012_feed_comment_reports.sql';
 const feedEntryReportsMigration = '0013_feed_entry_reports.sql';
 const tripReviewsMigration = '0014_trip_reviews.sql';
 const tripReviewReportsMigration = '0015_trip_review_reports.sql';
+const tripReviewDiscussionsMigration = '0016_trip_review_discussions.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
@@ -79,6 +80,7 @@ const decisionMigrations = [
   feedEntryReportsMigration,
   tripReviewsMigration,
   tripReviewReportsMigration,
+  tripReviewDiscussionsMigration,
   chatRosterMigration,
   chatPublicationMigration,
   chatNotificationsMigration,
@@ -524,7 +526,10 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![feedCommentReportsMigration, feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration].includes(basename(entry)),
+      filter: entry => ![
+        feedCommentReportsMigration, feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration,
+        tripReviewDiscussionsMigration,
+      ].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -573,7 +578,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration].includes(basename(entry)),
+      filter: entry => ![feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration, tripReviewDiscussionsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -609,7 +614,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![tripReviewsMigration, tripReviewReportsMigration].includes(basename(entry)),
+      filter: entry => ![tripReviewsMigration, tripReviewReportsMigration, tripReviewDiscussionsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -643,7 +648,10 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-review-reports-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripReviewReportsMigration });
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => ![tripReviewReportsMigration, tripReviewDiscussionsMigration].includes(basename(entry)),
+    });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -668,6 +676,50 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Обновление Social 0014 → 0015 сохраняет текст и звёзды существующего отзыва.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-review-discussions-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripReviewDiscussionsMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+WITH review AS (
+    INSERT INTO social.trip_reviews (trip_id, author_id, stars, review_text)
+    VALUES (gen_random_uuid(), gen_random_uuid(), 5, 'Original review') RETURNING id, review_text
+), report AS (
+    INSERT INTO social.trip_review_reports (review_id, reporter_id, snapshot_text, reason)
+    SELECT id, gen_random_uuid(), review_text, 'Original report' FROM review RETURNING id
+)
+INSERT INTO social.trip_review_report_decisions (report_id, action, basis, decided_by)
+SELECT id, 'reject', 'Original decision', gen_random_uuid() FROM report;
+`);
+    applyMigrations({ database });
+    sql(contract);
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM social.trip_review_reports r
+        JOIN social.trip_review_report_decisions d ON d.report_id = r.id
+        JOIN social.trip_reviews v ON v.id = r.review_id
+        WHERE r.reply_id IS NULL AND r.snapshot_text = 'Original review' AND r.reason = 'Original report'
+        AND d.action = 'reject' AND d.basis = 'Original decision' AND v.stars = 5) <> 1
+      OR EXISTS (SELECT FROM social.trip_review_replies)
+      OR EXISTS (SELECT FROM social.trip_review_useful) THEN
+        RAISE EXCEPTION 'Trip discussion upgrade changed an existing review or a resolved report';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Social 0015 → 0016 сохраняет отзыв, жалобу и решение. Ответы и полезность начинают с пустых таблиц.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

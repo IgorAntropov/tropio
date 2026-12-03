@@ -13,6 +13,7 @@ import { useTripReviewReport } from './use-trip-review-report';
 const api = vi.hoisted(() => ({
   session: undefined as ReturnType<typeof sessionStore> | undefined,
   report: vi.fn(),
+  reportReply: vi.fn(),
 }));
 
 vi.mock('@fsd/shared/api', async () => ({
@@ -21,6 +22,7 @@ vi.mock('@fsd/shared/api', async () => ({
     return api.session;
   },
   reportTripReview: api.report,
+  reportTripReviewReply: api.reportReply,
 }));
 
 function sessionStore(id: string) {
@@ -94,6 +96,28 @@ it('keeps the form open after a failure and submits a valid reason only once suc
     expect(await report.submit('Другая причина')).toBe(false);
     expect(api.report).toHaveBeenCalledTimes(2);
     expect(api.report).toHaveBeenLastCalledWith('trip', 'review', { reason: 'Есть нарушение' }, 'csrf', expect.any(AbortSignal));
+  }
+  finally {
+    scope.stop();
+  }
+});
+
+it('reports a visible reply by its own ID even after the original review text was hidden', async () => {
+  api.reportReply.mockResolvedValueOnce(undefined);
+  const scope = effectScope();
+  const source = target('traveler', true);
+  const reply = {
+    id: 'reply',
+    author: { id: 'writer', display_name: 'Павел' },
+    role: 'organizer' as const,
+    text: 'Реплика',
+    created_at: '2026-12-03T10:00:00Z',
+  };
+  try {
+    const report = scope.run(() => useTripReviewReport(() => ({ ...source, reply })))!;
+    expect(await report.submit('  Причина  ')).toBe(true);
+    expect(api.reportReply).toHaveBeenCalledWith('trip', 'review', 'reply', { reason: 'Причина' }, 'csrf', expect.any(AbortSignal));
+    expect(api.report).not.toHaveBeenCalled();
   }
   finally {
     scope.stop();

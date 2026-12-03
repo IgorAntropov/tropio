@@ -45,6 +45,13 @@ function review(id: string, stars: number, author = id) {
     author: { id: author, display_name: author },
     text: '',
     text_hidden: false,
+    discussion: {
+      reply_count: 0,
+      useful_count: 0,
+      marked_useful: false,
+      can_reply: false,
+      can_mark_useful: false,
+    },
     created_at: '2026-12-01T10:00:00Z',
     updated_at: '2026-12-01T10:00:00Z',
   };

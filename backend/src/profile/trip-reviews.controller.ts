@@ -27,6 +27,7 @@ import {
   feedFingerprint,
   feedText,
 } from '../social/feed-content-input.js';
+import { TripReviewDiscussions } from '../social/trip-review-discussions.js';
 import { TripReviewReports } from '../social/trip-review-reports.js';
 import { TripReviews } from '../social/trip-reviews.js';
 import type {
@@ -42,12 +43,12 @@ import {
 
 const reviewTime = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{6}Z$/;
 
-function listInput(query: unknown, tripId: string, viewerId: string | null) {
+export function tripReviewPageInput(query: unknown, scopeParts: readonly (string | null)[]) {
   const { limit = '25', cursor } = fields(query, ['limit', 'cursor']);
   if (typeof limit !== 'string' || !/^(?:[1-9]|[1-4]\d|50)$/.test(limit)) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  const scope = feedFingerprint(['trip-reviews', tripId, viewerId]);
+  const scope = feedFingerprint(scopeParts);
   const encode = ({ id, created_at }: TripReviewPosition) => Buffer.from([scope, id, created_at].join('|')).toString('base64url');
   let after: TripReviewPosition | null = null;
   if (cursor !== undefined) {
@@ -79,12 +80,24 @@ function reviewWithAuthor(review: TripReviewRow, { id, display_name, avatar }: P
   };
 }
 
-function currentReviewText(review: ReturnType<typeof reviewWithAuthor>, visibility: ReadonlyMap<string, boolean>) {
-  const hidden = visibility.get(review.id);
-  if (hidden === undefined) {
+function currentReviewText(review: ReturnType<typeof reviewWithAuthor>, current: Awaited<ReturnType<TripReviewDiscussions['summaries']>>) {
+  const summary = current.get(review.id);
+  if (!summary) {
     return null;
   }
-  return hidden ? { ...review, text: '', text_hidden: true } : review;
+  const { text_hidden, text_visible, reply_count, useful_count, marked_useful, can_reply, can_mark_useful } = summary;
+  return {
+    ...review,
+    text: text_visible ? review.text : '',
+    text_hidden,
+    discussion: {
+      reply_count,
+      useful_count,
+      marked_useful,
+      can_reply,
+      can_mark_useful,
+    },
+  };
 }
 
 @Controller()
@@ -95,6 +108,7 @@ export class TripReviewsController {
     @Inject(IDENTITY_SETTINGS) private readonly settings: IdentitySettings,
     @Inject(TripReviews) private readonly reviews: TripReviews,
     @Inject(TripReviewReports) private readonly reports: TripReviewReports,
+    @Inject(TripReviewDiscussions) private readonly discussions: TripReviewDiscussions,
   ) {}
 
   @Get('catalog/trips/:id/reviews')
@@ -104,8 +118,8 @@ export class TripReviewsController {
     const tripId = travelUuid(rawId);
     const token = readToken(request, sessionCookie);
     const viewer_id = await this.identity.optionalViewer(token);
-    const { data, canReview } = await this.catalog.readTripReviews(tripId, viewer_id, async () => {
-      const { limit, after, encode } = listInput(query, tripId, viewer_id);
+    const { data, canReview, organizerId } = await this.catalog.readTripReviews(tripId, viewer_id, async () => {
+      const { limit, after, encode } = tripReviewPageInput(query, ['trip-reviews', tripId, viewer_id]);
       const { items, own, rating } = await this.reviews.list(tripId, viewer_id, after, limit + 1);
       const page = items.slice(0, limit);
       const authorIds = page.map(row => row.author_id);
@@ -131,14 +145,14 @@ export class TripReviewsController {
     if (data.own) {
       reviewIds.add(data.own.id);
     }
-    const visibility = await this.reviews.textVisibility(tripId, [...reviewIds]);
+    const currentReviews = await this.discussions.summaries(tripId, [...reviewIds], viewer_id, organizerId);
     return {
       ...data,
       viewer_id,
       can_review: canReview,
-      own: data.own && currentReviewText(data.own, visibility),
+      own: data.own && currentReviewText(data.own, currentReviews),
       items: data.items.flatMap((review) => {
-        const current = currentReviewText(review, visibility);
+        const current = currentReviewText(review, currentReviews);
         return current ? [current] : [];
       }),
     };
@@ -157,15 +171,15 @@ export class TripReviewsController {
     }
     const { review, rating } = await this.catalog.submitTripReview(tripId, editor,
       confirmWrite => this.reviews.save(tripId, editor.userId, { stars, text }, { confirmWrite }));
-    const { data: { author } } = await this.catalog.readTripReviews(tripId, null, async () => ({
+    const { data: { author }, organizerId } = await this.catalog.readTripReviews(tripId, null, async () => ({
       author: (await this.identity.publicOrganizers([editor.userId])).get(editor.userId),
     }));
     await editor.confirmSession();
     if (!author) {
       throw new BffProblem('NOT_FOUND');
     }
-    const visibility = await this.reviews.textVisibility(tripId, [review.id]);
-    const current = currentReviewText(reviewWithAuthor(review, author), visibility);
+    const currentReviews = await this.discussions.summaries(tripId, [review.id], editor.userId, organizerId);
+    const current = currentReviewText(reviewWithAuthor(review, author), currentReviews);
     if (!current) {
       throw new BffProblem('NOT_FOUND');
     }

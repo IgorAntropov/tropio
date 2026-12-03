@@ -53,6 +53,7 @@ import moderationVersion from '../../fixtures/demo/0036-feed.json' with { type: 
 import entryModerationVersion from '../../fixtures/demo/0037-feed.json' with { type: 'json' };
 import tripReviewsVersion from '../../fixtures/demo/0038-trip-reviews.json' with { type: 'json' };
 import tripReviewReportsVersion from '../../fixtures/demo/0039-trip-review-reports.json' with { type: 'json' };
+import tripReviewDiscussionsVersion from '../../fixtures/demo/0040-trip-review-discussions.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -2260,6 +2261,56 @@ it('adds review reports to an existing demo and preserves the original copies on
   }
 }, 120_000);
 
+it('adds review replies and a report to existing demo journeys and preserves later replies on replay', async () => {
+  const [discussion] = tripReviewDiscussionsVersion.reviewDiscussions;
+  const [organizer, author] = discussion!.replies;
+  const catalog = () => read('/catalog/trips?limit=100');
+  const personal = () => read('/me/trips?collection=joined&limit=100', auth);
+  const before = await Promise.all([catalog(), personal()]);
+  const filename = '0040-trip-review-discussions.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await Promise.all([catalog(), personal()])).toEqual(before);
+  const reviewsPath = '/catalog/trips/' + discussion!.tripId + '/reviews';
+  const { items, rating } = await read<{ items: { id: string; author: { id: string }; discussion: { reply_count: number } }[]; rating: unknown }>(reviewsPath);
+  const review = items.find(item => item.author.id === discussion!.authorId)!;
+  expect(review.discussion.reply_count).toBe(2);
+  const repliesPath = reviewsPath + '/' + review.id + '/replies';
+  const replies = () => read<{ items: { id: string; text: string }[]; reply_count: number }>(repliesPath);
+  const original = await replies();
+  expect(original.items.map(item => item.text)).toEqual([organizer!.text, author!.text]);
+  const manual = await fetch(`${base}/trips/${discussion!.tripId}/reviews/${review.id}/replies`, {
+    method: 'POST',
+    headers: { ...auth, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'Уточнение организатора после обновления.', client_request_id: randomUUID() }),
+  });
+  expect(manual.status).toBe(200);
+  const manualReply = await manual.json();
+  const social = new pg.Client({ connectionString: databases.socialUrl });
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await social.connect();
+  await travel.connect();
+  try {
+    await social.query('SET ROLE tropio_social_runtime');
+    await travel.query('SET ROLE tropio_travel_runtime');
+    const records = async () => (await social.query(
+      'SELECT id, snapshot_text, reason FROM social.trip_review_reports WHERE reply_id = $1',
+      [original.items[0]!.id],
+    )).rows;
+    const initialReport = await records();
+    expect(initialReport).toEqual([expect.objectContaining({ snapshot_text: organizer!.text, reason: organizer!.report!.reason })]);
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [tripReviewDiscussionsVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await records()).toEqual(initialReport);
+    expect(await replies()).toMatchObject({ items: [...original.items, manualReply], reply_count: 3 });
+    expect(await read(reviewsPath)).toMatchObject({ rating });
+  }
+  finally {
+    await travel.end();
+    await social.end();
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2269,7 +2320,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = tripReviewReportsVersion.version + 1;
+  const version = tripReviewDiscussionsVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2333,7 +2384,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = tripReviewReportsVersion.version + 2;
+  const version = tripReviewDiscussionsVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

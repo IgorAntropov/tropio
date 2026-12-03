@@ -128,15 +128,23 @@ export type {
 } from './conversations';
 export { meetingPushApi } from './meeting-push';
 export {
+  postTripReviewReply,
   reportTripReview,
+  reportTripReviewReply,
   saveTripReview,
+  setTripReviewUseful,
+  tripReviewReplies,
   tripReviews,
 } from './trip-reviews';
 export type {
   TripReview,
   TripReviewInput,
+  TripReviewRepliesPage,
+  TripReviewReply,
+  TripReviewReplyInput,
   TripReviewsPage,
   TripReviewSaved,
+  TripReviewUseful,
 } from './trip-reviews';
 export type { NotificationPushCategory } from './meeting-push';
 export type {
