@@ -182,6 +182,7 @@ const testCommands = {
   'test-geo': 'geo',
   'test-publication': 'publication',
   'test-feed-moderation': 'feed-moderation',
+  'test-trip-reviews': 'trip-reviews',
   'test-demo': 'demo',
   'test-friendships': 'friendships',
 };

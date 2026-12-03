@@ -35,6 +35,8 @@ const editorOperations = [
   'completeTrip',
   'getTripCompletion',
   'confirmTripCompletion',
+  'tripReviews',
+  'saveTripReview',
   'getAdminTripCompletion',
   'revokeAdminTripCompletion',
   'listRouteMedia',

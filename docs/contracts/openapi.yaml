@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.13.0
+  version: 0.14.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -923,6 +923,35 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/TripCompletion'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /trips/{tripId}/review:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    put:
+      operationId: saveTripReview
+      tags: [Trip reviews]
+      summary: Опубликовать или изменить свою оценку путешествия
+      description: Travel проверяет доступность выезда, статус завершения и подтверждённое участие. Организатор не может оценить свой выезд. Social сохраняет одну оценку на участника и выезд. Повтор с теми же данными сохраняет прежнюю запись и время обновления.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TripReviewInput'}
+      responses:
+        '200':
+          description: Свой сохранённый отзыв и текущая оценка поездки.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripReviewSaved'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/ForbiddenRequest'}
@@ -2895,6 +2924,33 @@ paths:
           $ref: '#/components/responses/TravelDraftNotFound'
         '503':
           $ref: '#/components/responses/TravelUnavailable'
+  /catalog/trips/{tripId}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: tripReviews
+      tags: [Trip reviews]
+      summary: Прочитать отзывы о доступной поездке
+      description: Гость видит список отзывов и общую оценку. Действующая сессия добавляет право автора и его отзыв. Текущий доступ к выезду проверяется и при чтении следующей страницы.
+      security:
+        - {}
+        - session: []
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 512}}
+      responses:
+        '200':
+          description: Страница отзывов, средняя оценка и состояние для текущего зрителя.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TripReviewsPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /catalog/trips/{tripId}/route-view:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -7339,6 +7395,64 @@ components:
       properties:
         code: {type: string, enum: [first_trip, on_the_road_1, on_the_road_2, on_the_road_3, on_the_road_4, first_friend, sociable, life_of_the_party, cartographer_1, cartographer_2, cartographer_3, cartographer_4, guide_1, guide_2, guide_3, guide_4]}
         threshold: {type: integer, minimum: 1}
+    TripReviewInput:
+      type: object
+      additionalProperties: false
+      required: [stars, text]
+      properties:
+        stars: {type: integer, minimum: 1, maximum: 5}
+        text: {type: string, maxLength: 2000, description: Текст отзыва. Пустая строка сохраняет оценку без текста.}
+    TripReview:
+      type: object
+      additionalProperties: false
+      required: [id, author, stars, text, created_at, updated_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        author:
+          type: object
+          additionalProperties: false
+          required: [id, display_name]
+          properties:
+            id: {$ref: '#/components/schemas/Uuid'}
+            display_name: {type: string}
+            avatar: {$ref: '#/components/schemas/ProfileAvatar'}
+        stars: {type: integer, minimum: 1, maximum: 5}
+        text: {type: string, maxLength: 2000}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    TripReviewRating:
+      type: object
+      additionalProperties: false
+      required: [average, count]
+      properties:
+        average: {type: [number, 'null'], minimum: 1, maximum: 5}
+        count: {type: integer, minimum: 0}
+    TripReviewsPage:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, can_review, rating, own, items, next_cursor]
+      properties:
+        viewer_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        can_review: {type: boolean}
+        rating: {$ref: '#/components/schemas/TripReviewRating'}
+        own:
+          anyOf:
+            - $ref: '#/components/schemas/TripReview'
+            - type: 'null'
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/TripReview'}
+        next_cursor: {type: [string, 'null']}
+    TripReviewSaved:
+      type: object
+      additionalProperties: false
+      required: [review, rating]
+      properties:
+        review: {$ref: '#/components/schemas/TripReview'}
+        rating: {$ref: '#/components/schemas/TripReviewRating'}
     TripCompletion:
       type: object
       additionalProperties: false

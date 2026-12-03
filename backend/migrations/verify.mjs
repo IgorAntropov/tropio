@@ -54,6 +54,7 @@ const completionRevocationMigration = '0028_trip_completion_revocation_commands.
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const feedCommentReportsMigration = '0012_feed_comment_reports.sql';
 const feedEntryReportsMigration = '0013_feed_entry_reports.sql';
+const tripReviewsMigration = '0014_trip_reviews.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
@@ -75,6 +76,7 @@ const decisionMigrations = [
   completionProjectionMigration,
   feedCommentReportsMigration,
   feedEntryReportsMigration,
+  tripReviewsMigration,
   chatRosterMigration,
   chatPublicationMigration,
   chatNotificationsMigration,
@@ -520,7 +522,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![feedCommentReportsMigration, feedEntryReportsMigration].includes(basename(entry)),
+      filter: entry => ![feedCommentReportsMigration, feedEntryReportsMigration, tripReviewsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -567,7 +569,10 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-entry-reports-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== feedEntryReportsMigration });
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => ![feedEntryReportsMigration, tripReviewsMigration].includes(basename(entry)),
+    });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -591,6 +596,39 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Обновление Social 0012 → 0013 сохраняет старые жалобы без снимков, решений и скрытия записей.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-reviews-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripReviewsMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.organizer_ratings (organizer_id, participant_id, trip_id, stars)
+VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 4);
+`);
+    applyMigrations({ database });
+    sql(contract);
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM social.organizer_ratings WHERE stars = 4) <> 1
+      OR EXISTS (SELECT FROM social.trip_reviews)
+      OR EXISTS (SELECT FROM social.trip_review_rating_changes) THEN
+        RAISE EXCEPTION 'Trip reviews upgrade altered the organizer rating';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Social 0013 → 0014 сохраняет оценки организаторов и создаёт отдельные отзывы о поездках.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

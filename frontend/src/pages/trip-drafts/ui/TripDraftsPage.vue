@@ -12,6 +12,7 @@ import { OpenConversationButton } from '@fsd/features/open-conversation';
 import { TripPublication } from '@fsd/features/publish-trip';
 import { OfflineTripDownload } from '@fsd/features/save-offline-trip';
 import { TripDraftDialog } from '@fsd/features/trip-draft-dialog';
+import { TripReviews } from '@fsd/features/trip-reviews';
 import { TripRoster } from '@fsd/features/trip-roster';
 import {
   browserSession,
@@ -23,6 +24,7 @@ import { accountTripsReturnPath } from '@fsd/shared/session';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
+  UiButton,
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
@@ -134,11 +136,11 @@ onBeforeUnmount(() => request.abort());
       <UiBackLink class="trip-workspace__back" :to="returnPath">
         ← {{ t('workspace.trips') }}
       </UiBackLink>
-      <header v-if="loading && !draft" aria-hidden="true">
+      <header v-if="loading && !draft" aria-hidden="true" class="trip-workspace__header">
         <UiSkeleton class="workspace-page-title trip-workspace__skeleton-title" />
         <UiSkeleton class="trip-workspace__skeleton-settings" />
       </header>
-      <header v-else>
+      <header v-else class="trip-workspace__header">
         <h1 class="workspace-page-title">{{ draft?.title || t('tripDrafts.programTitle') }}</h1>
         <div v-if="draft" class="trip-workspace__actions">
           <OpenConversationButton
@@ -147,12 +149,9 @@ onBeforeUnmount(() => request.abort());
             :target-id="chatTripId"
             :viewer-id="ownerId"
           />
-          <button
-            class="tk-button"
-            :disabled="publication?.locked"
-            type="button"
-            @click="editing = true"
-          >{{ t('tripDrafts.settings') }}</button>
+          <UiButton class="trip-workspace__settings" :disabled="publication?.locked" @click="editing = true">
+            {{ t('tripDrafts.settings') }}
+          </UiButton>
         </div>
       </header>
       <TripDraftDialog
@@ -210,6 +209,12 @@ onBeforeUnmount(() => request.abort());
               size="compact"
             />
           </section>
+          <TripReviews
+            v-if="draft.lifecycle === 'completed' && draft.visibility === 'public' && draft.publication_id"
+            :key="draft.trip_id"
+            :title="draft.title"
+            :trip-id="draft.trip_id"
+          />
         </div>
         <div class="trip-workspace__column">
           <TripRoster
@@ -235,9 +240,10 @@ onBeforeUnmount(() => request.abort());
 <style scoped>
 .trip-workspace__unavailable { min-block-size: 100%; }
 .trip-workspace__content { container-type: inline-size; max-inline-size: 84rem; margin-inline: auto; overflow-wrap: anywhere; }
-.trip-workspace__content header { display: flex; justify-content: space-between; align-items: center; gap: var(--tk-space-4); flex-wrap: wrap; margin-block-end: var(--tk-space-5); }
-.trip-workspace__actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--tk-space-2); }
-.trip-workspace__layout, .trip-workspace__column { display: grid; align-content: start; min-inline-size: 0; gap: var(--tk-space-4); }
+.trip-workspace__header, .trip-workspace__layout, .trip-workspace__column { display: grid; align-content: start; min-inline-size: 0; gap: var(--tk-space-4); }
+.trip-workspace__header { align-items: center; margin-block-end: var(--tk-space-5); }
+.trip-workspace__actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-start; gap: var(--tk-space-2); }
+.trip-workspace__settings { inline-size: auto; max-inline-size: 100%; }
 .trip-workspace__placeholder { display: grid; align-content: start; gap: var(--tk-space-3); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .trip-workspace__loading { align-items: start; }
 .trip-workspace__skeleton-title { inline-size: min(100%, 26rem); block-size: 1.16em; }
@@ -247,13 +253,13 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__skeleton-section { inline-size: min(100%, 12rem); block-size: 1.25rem; }
 .trip-workspace__skeleton-control { block-size: var(--tk-target); }
 .trip-workspace__back { color: var(--tk-accent); font-weight: 650; text-decoration: none; }
-.trip-workspace__back + header { margin-block-start: var(--tk-space-3); }
+.trip-workspace__back + .trip-workspace__header { margin-block-start: var(--tk-space-3); }
 .trip-workspace__list { list-style: none; display: grid; gap: .75rem; margin: 0; padding: 0; }
 .trip-workspace__list li { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .75rem; padding: 1rem; border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .trip-workspace__list p { margin: .35rem 0 0; white-space: pre-wrap; color: var(--tk-muted); }
 .trip-workspace :deep(a.tk-button) { text-decoration: none; }
 .trip-workspace__message { color: var(--tk-danger); }
 @container (min-width: 60rem) {
-  .trip-workspace__layout { grid-template-columns: minmax(0, 1fr) minmax(23rem, 26rem); gap: var(--tk-space-5); }
+  .trip-workspace__header, .trip-workspace__layout { grid-template-columns: minmax(0, 1fr) minmax(23rem, 26rem); gap: var(--tk-space-5); }
 }
 </style>

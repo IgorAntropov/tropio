@@ -60,6 +60,10 @@ function matchesDemoFile(filename: string, data: DemoVersion) {
     return filename.endsWith('-feed.json') && Array.isArray(data.journeys)
       && Array.isArray(data.feed?.posts) && Array.isArray(data.feed?.stories);
   }
+  if ('reviews' in data) {
+    return filename.endsWith('-trip-reviews.json') && Array.isArray(data.journeys) && Array.isArray(data.reviews)
+      && Object.keys(data).every(key => ['version', 'journeys', 'reviews'].includes(key));
+  }
   if ('friendRequests' in data) {
     return filename.endsWith('-personal-friends.json') && Array.isArray(data.friendRequests);
   }
@@ -350,6 +354,22 @@ function readDemoVersions(directory: string) {
         || post.comments?.some(({ authorId, text, report }) => !users.has(authorId) || !text?.trim()
           || invalidReport(post, authorId, report)))) {
         throw new Error(`Некорректные примеры публикаций и историй: ${filename}`);
+      }
+    }
+    if ('reviews' in data) {
+      const seen = new Set<string>();
+      for (const review of data.reviews) {
+        if (!review || !canonicalDemoUuid(review.tripId) || !canonicalDemoUuid(review.authorId)
+          || !completed.get(review.tripId)?.confirmed?.includes(review.authorId)
+          || !Number.isInteger(review.stars) || review.stars < 1 || review.stars > 5
+          || typeof review.text !== 'string' || Array.from(review.text).length > 2000) {
+          throw new Error(`Некорректный отзыв о демонстрационной поездке: ${filename}`);
+        }
+        const key = review.tripId + '/' + review.authorId;
+        if (seen.has(key)) {
+          throw new Error(`Повтор отзыва о демонстрационной поездке: ${key}`);
+        }
+        seen.add(key);
       }
     }
     if ('accountTrips' in data) {

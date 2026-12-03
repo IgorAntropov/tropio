@@ -3,6 +3,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { GeoManifest } from '../geo/publication/geo-publication.service.js';
+import { BffProblem } from '../http/bff-problem.js';
 import type {
   catalogInput,
   CatalogPosition,
@@ -120,6 +121,30 @@ export class PublicCatalog {
     return this.database.transaction(async (client) => {
       const { rows: [row] } = await client.query<Candidate>(`${candidateQuery('0', meetingProjection)} AND t.id = $1`, [id]);
       return row;
+    });
+  }
+
+  withReviewAccess<T>(candidate: Candidate, reviewerId: string, write: () => Promise<T>) {
+    return this.database.transaction(async (client) => {
+      const { rowCount: eligible } = await client.query(
+        `SELECT id FROM travel.trips WHERE id = $1 AND owner_user_id <> $2
+           AND publication_id = $3 AND access_generation = $4
+           AND visibility = 'public' AND lifecycle = 'completed' AND archived_at IS NULL
+         FOR SHARE`,
+        [candidate.tripId, reviewerId, candidate.publication_id, candidate.access_generation],
+      );
+      if (!eligible) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const { rowCount: joined } = await client.query(
+        `SELECT id FROM travel.trip_participants WHERE trip_id = $1 AND user_id = $2
+           AND status = 'confirmed' FOR SHARE`,
+        [candidate.tripId, reviewerId],
+      );
+      if (!joined) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return write();
     });
   }
 

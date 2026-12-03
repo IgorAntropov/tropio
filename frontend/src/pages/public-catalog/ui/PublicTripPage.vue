@@ -9,6 +9,7 @@ import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
 import { OpenConversationButton } from '@fsd/features/open-conversation';
 import { TripFavoriteButton } from '@fsd/features/trip-favorite';
 import { TripParticipationAction } from '@fsd/features/trip-participation';
+import { TripReviews } from '@fsd/features/trip-reviews';
 import type {
   PublicTripDetail,
   PublicTripRouteScheme,
@@ -109,6 +110,12 @@ watch(() => [props.trip?.trip_id, props.pending, props.status], focusDetails, { 
           />
           <CatalogTimelineSkeleton v-else :days="card.day_count" />
           <TripEquipmentList v-if="trip" :items="trip.equipment" />
+          <TripReviews
+            v-if="trip?.lifecycle === 'completed'"
+            :key="trip.trip_id"
+            :title="trip.title"
+            :trip-id="trip.trip_id"
+          />
         </template>
       </TripCard>
       <CatalogDetailSkeleton v-else-if="!status || status === 200" @close="emit('close')" />

@@ -17,6 +17,7 @@ import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
 import { SocialFriendships } from '../src/social/friendships.js';
 import { ProfileSocial } from '../src/social/profile-social.js';
+import { TripReviews } from '../src/social/trip-reviews.js';
 import { parsePersonalEquipment } from '../src/travel/equipment/equipment-input.js';
 import { EquipmentLibrary } from '../src/travel/equipment/equipment-library.service.js';
 import { ProfileTrips } from '../src/travel/profile-trips.js';
@@ -149,6 +150,10 @@ interface FeedVersion extends JourneysVersion {
   feed: FeedDemo;
 }
 
+interface TripReviewsVersion extends JourneysVersion {
+  reviews: { tripId: string; authorId: string; stars: number; text: string }[];
+}
+
 export interface FriendInvitationVersion extends JourneysVersion {
   friendInvitations: FriendInvitationDemo;
 }
@@ -178,7 +183,7 @@ export interface ChatVersion extends JourneysVersion {
 }
 
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
-  | FeedVersion | FriendInvitationVersion | ChatVersion;
+  | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -758,6 +763,14 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
       if ('feed' in version) {
         await seedFeedDemo(application, version.feed, context.assetsDirectory,
           (ownerId, operation) => commandKey(ownerId, version.version, operation));
+      }
+      if ('reviews' in version) {
+        const catalog = application.get(CatalogService);
+        const reviews = application.get(TripReviews);
+        for (const { tripId, authorId, stars, text } of version.reviews) {
+          await unlessTripChanged(catalog.submitTripReview(tripId, owner(authorId),
+            confirmWrite => reviews.save(tripId, authorId, { stars, text }, { initialOnly: true, confirmWrite })), ['NOT_FOUND']);
+        }
       }
       return;
     }

@@ -51,6 +51,7 @@ import chatAttachmentVersion from '../../fixtures/demo/0034-chat-attachment-scen
 import chatReceiptVersion from '../../fixtures/demo/0035-chat-receipt-scenarios.json' with { type: 'json' };
 import moderationVersion from '../../fixtures/demo/0036-feed.json' with { type: 'json' };
 import entryModerationVersion from '../../fixtures/demo/0037-feed.json' with { type: 'json' };
+import tripReviewsVersion from '../../fixtures/demo/0038-trip-reviews.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -2171,6 +2172,45 @@ it('adds entry reports to local demo data while preserving catalog, personal tri
   }
 }, 120_000);
 
+it('adds trip reviews to existing demo journeys and preserves later edits on replay', async () => {
+  const [own, publicReview] = tripReviewsVersion.reviews;
+  const readers = () => Promise.all([
+    read('/catalog/trips?limit=100'),
+    read('/me/trips?collection=joined&limit=100', auth),
+  ]);
+  const before = await readers();
+  const filename = '0038-trip-reviews.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await readers()).toEqual(before);
+  const list = '/catalog/trips/' + own!.tripId + '/reviews';
+  const reviews = () => read<{ own: { id: string; stars: number; text: string }; rating: { count: number } }>(list, auth);
+  const initial = await reviews();
+  expect(initial).toMatchObject({ own: { stars: own!.stars, text: own!.text }, rating: { count: 1 } });
+  expect(await read('/catalog/trips/' + publicReview!.tripId + '/reviews')).toMatchObject({
+    own: null,
+    rating: { average: 4.5, count: 2 },
+  });
+  const edits = { stars: 3, text: 'Уточнённая оценка прогулки.' };
+  const response = await fetch(`${base}/trips/${own!.tripId}/review`, {
+    method: 'PUT',
+    headers: { ...auth, origin, 'content-type': 'application/json' },
+    body: JSON.stringify(edits),
+  });
+  expect(response.status).toBe(200);
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [tripReviewsVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await reviews()).toMatchObject({ own: { id: initial.own.id, ...edits }, rating: { count: 1 } });
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2180,7 +2220,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = entryModerationVersion.version + 1;
+  const version = tripReviewsVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2244,7 +2284,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = entryModerationVersion.version + 2;
+  const version = tripReviewsVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

@@ -357,6 +357,44 @@ export class CatalogService {
     });
   }
 
+  private async tripReviewsVisible(candidate: Candidate) {
+    const [geo, people] = await Promise.all([
+      this.geo.readSummaries([manifest(candidate)]),
+      this.identity.publicOrganizers([candidate.ownerId]),
+    ]);
+    return Boolean(geo[0] && people.has(candidate.ownerId));
+  }
+
+  readTripReviews<T extends object>(tripId: string, reviewerId: string | null, read: () => Promise<T>) {
+    return this.readCurrent(tripId, async (candidate) => {
+      const data = await read();
+      const participant = reviewerId && reviewerId !== candidate.ownerId && candidate.current_lifecycle === 'completed'
+        ? (await this.travel.confirm([candidate], reviewerId)).get(tripId)
+        : undefined;
+      if (!await this.tripReviewsVisible(candidate)) {
+        return null;
+      }
+      return { data, canReview: participant?.current_lifecycle === 'completed' && matches(candidate, participant) };
+    });
+  }
+
+  async submitTripReview<T>(tripId: string, editor: TravelEditor, save: (confirmWrite: () => Promise<void>) => Promise<T>): Promise<T> {
+    const candidate = await this.travel.candidate(tripId);
+    if (!candidate) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const confirmWrite = async () => {
+      if (!await this.tripReviewsVisible(candidate)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      await editor.confirmSession();
+    };
+    return this.travel.withReviewAccess(candidate, editor.userId, async () => {
+      await confirmWrite();
+      return save(confirmWrite);
+    });
+  }
+
   routeView(id: string) {
     return this.readCurrent(id, async (candidate) => {
       const geo = await this.geo.readRouteView(manifest(candidate));

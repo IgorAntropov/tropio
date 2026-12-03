@@ -127,6 +127,16 @@ export type {
   ConversationSummary,
 } from './conversations';
 export { meetingPushApi } from './meeting-push';
+export {
+  saveTripReview,
+  tripReviews,
+} from './trip-reviews';
+export type {
+  TripReview,
+  TripReviewInput,
+  TripReviewsPage,
+  TripReviewSaved,
+} from './trip-reviews';
 export type { NotificationPushCategory } from './meeting-push';
 export type {
   NotificationItem,

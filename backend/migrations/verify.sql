@@ -100,7 +100,8 @@ BEGIN
     END IF;
 
     FOREACH domain_table IN ARRAY ARRAY[
-        'feed_comment_reports', 'feed_comment_report_decisions', 'feed_entry_report_decisions', 'hidden_feed_entries'
+        'feed_comment_reports', 'feed_comment_report_decisions', 'feed_entry_report_decisions', 'hidden_feed_entries',
+        'trip_review_rating_changes'
     ] LOOP
         IF NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'SELECT')
             OR NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'INSERT')
@@ -111,6 +112,19 @@ BEGIN
             RAISE EXCEPTION 'Unexpected Social moderation grants for %', domain_table;
         END IF;
     END LOOP;
+
+    IF NOT has_table_privilege('tropio_social_runtime', 'social.trip_reviews', 'SELECT')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.trip_reviews', 'INSERT')
+        OR has_table_privilege('tropio_social_runtime', 'social.trip_reviews', 'UPDATE,DELETE,TRUNCATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'trip_id', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'author_id', 'UPDATE')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'stars', 'UPDATE')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'review_text', 'UPDATE')
+        OR has_table_privilege('tropio_travel_runtime', 'social.trip_reviews', 'SELECT')
+        OR has_table_privilege('tropio_identity_runtime', 'social.trip_reviews', 'SELECT')
+    THEN
+        RAISE EXCEPTION 'Unexpected trip review runtime grants';
+    END IF;
 
     IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'SELECT')
         OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'INSERT')

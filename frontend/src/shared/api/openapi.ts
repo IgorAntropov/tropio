@@ -936,6 +936,38 @@ export interface components {
             code: "first_trip" | "on_the_road_1" | "on_the_road_2" | "on_the_road_3" | "on_the_road_4" | "first_friend" | "sociable" | "life_of_the_party" | "cartographer_1" | "cartographer_2" | "cartographer_3" | "cartographer_4" | "guide_1" | "guide_2" | "guide_3" | "guide_4";
             threshold: number;
         };
+        TripReviewInput: {
+            stars: number;
+            text: string;
+        };
+        TripReview: {
+            id: components["schemas"]["Uuid"];
+            author: {
+                id: components["schemas"]["Uuid"];
+                display_name: string;
+                avatar?: components["schemas"]["ProfileAvatar"];
+            };
+            stars: number;
+            text: string;
+            created_at: string;
+            updated_at: string;
+        };
+        TripReviewRating: {
+            average: number | null;
+            count: number;
+        };
+        TripReviewsPage: {
+            viewer_id: components["schemas"]["Uuid"] | null;
+            can_review: boolean;
+            rating: components["schemas"]["TripReviewRating"];
+            own: components["schemas"]["TripReview"] | null;
+            items: components["schemas"]["TripReview"][];
+            next_cursor: string | null;
+        };
+        TripReviewSaved: {
+            review: components["schemas"]["TripReview"];
+            rating: components["schemas"]["TripReviewRating"];
+        };
         TripCompletion: {
             viewer_id: components["schemas"]["Uuid"];
             state: "unavailable" | "ready" | "confirmed";
@@ -2382,6 +2414,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TripCompletion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    tripReviews: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripReviewsPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveTripReview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripReviewInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripReviewSaved"];
                 };
             };
             400: components["responses"]["BadRequest"];

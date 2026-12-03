@@ -158,6 +158,14 @@ const upstream = createServer(async (request, response) => {
     }
     return;
   }
+  if (request.url?.startsWith(`/api/v1/catalog/trips/${routeId}/reviews`)
+    || request.url === `/api/v1/trips/${routeId}/review`) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
   if (request.url?.startsWith('/api/v1/conversations')) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -691,6 +699,30 @@ it.each(['comment', 'entry'])('forwards %s reports and moderation through privat
   expect(forwardedRouteView).toBe(report);
   expect(JSON.parse(forwardedBody)).toEqual({ reason: 'На проверку' });
   expect((await fetch(`${queue}/${dayId}/decision`, { method: 'GET', headers })).status).toBe(404);
+});
+
+it('forwards guest and signed-in review reads and protects the review write', async () => {
+  const list = `/api/v1/catalog/trips/${routeId}/reviews?cursor=next`;
+  const write = `/api/v1/trips/${routeId}/review`;
+  const response = await fetch(list);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toContain('Cookie');
+  expect(forwardedRouteView).toBe(list);
+  expect(forwarded.cookie).toBeUndefined();
+  const headers = { cookie: `tropio_session=${ownerProof}; unrelated=test` };
+  expect((await fetch(list, { headers })).status).toBe(200);
+  expect(forwarded.cookie).toBe(`tropio_session=${ownerProof}`);
+  const body = { stars: 4, text: '' };
+  expect((await fetch(write, {
+    method: 'PUT',
+    headers: { ...headers, 'content-type': 'application/json', 'x-csrf-token': ownerProof },
+    body: JSON.stringify(body),
+  })).status).toBe(200);
+  expect(forwarded['x-csrf-token']).toBe(ownerProof);
+  expect(JSON.parse(forwardedBody)).toEqual(body);
+  expect((await fetch(write, { headers })).status).toBe(404);
+  expect((await fetch(list, { method: 'PUT', headers })).status).toBe(404);
 });
 
 it.each(['/', '/login', '/feed', '/chats', '/trips', '/map', '/profile'])('renders the shared session splash in SSR at %s without the API-scoped cookie', async (path) => {
