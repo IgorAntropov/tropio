@@ -6,17 +6,25 @@ import {
   PhTrash,
 } from '@phosphor-icons/vue';
 import { feedApi } from '@fsd/shared/api';
-import type { FeedPublication } from '@fsd/shared/api';
+import type { FeedEntryKind } from '@fsd/shared/api';
 import {
   UiButton,
   UiDialog,
   UiTextField,
 } from '@fsd/shared/ui/kit';
 
-const props = defineProps<{ entry: FeedPublication; viewerId: string }>();
+const props = defineProps<{
+  kind: FeedEntryKind;
+  entryId: string;
+  authorId: string;
+  viewerId: string;
+  commentId?: string;
+  commentAuthor?: string;
+  disabled?: boolean;
+}>();
 const emit = defineEmits<{ edit: []; removed: []; reported: [] }>();
 const { t } = useI18n();
-const own = computed(() => props.entry.organizer.id === props.viewerId);
+const own = computed(() => props.authorId === props.viewerId);
 const expanded = ref(false);
 const root = useTemplateRef<HTMLElement>('root');
 const menu = useTemplateRef<HTMLElement>('menu');
@@ -26,11 +34,17 @@ const reason = ref('');
 const busy = ref(false);
 const issue = ref(false);
 const reported = ref(false);
+const touched = ref(false);
+const reasonMissing = computed(() => Boolean(props.commentId) && !reason.value.trim());
+
+function focusTrigger() {
+  root.value?.querySelector('button')?.focus({ preventScroll: true });
+}
 
 function close(returnFocus = false) {
   expanded.value = false;
   if (returnFocus) {
-    root.value?.querySelector('button')?.focus({ preventScroll: true });
+    focusTrigger();
   }
 }
 
@@ -86,23 +100,30 @@ function focusMoved(event: FocusEvent) {
 function confirm() {
   close(true);
   reason.value = '';
+  touched.value = false;
   issue.value = false;
   confirmation.value = true;
 }
 
 async function submit() {
-  if (busy.value) {
+  if (busy.value || reasonMissing.value) {
     return;
   }
   busy.value = true;
   issue.value = false;
   try {
     if (own.value) {
-      await feedApi.deletePost(props.entry.id);
+      await feedApi.deletePost(props.entryId);
       emit('removed');
     }
     else {
-      await feedApi.report(props.entry.kind, props.entry.id, { reason: reason.value.trim() });
+      const input = { reason: reason.value.trim() };
+      if (props.commentId) {
+        await feedApi.reportComment(props.kind, props.entryId, props.commentId, input);
+      }
+      else {
+        await feedApi.report(props.kind, props.entryId, input);
+      }
       reported.value = true;
       emit('reported');
     }
@@ -123,8 +144,9 @@ async function submit() {
       :aria-controls="expanded ? menuId : undefined"
       :aria-expanded="expanded"
       aria-haspopup="menu"
-      :aria-label="t('workspace.feed.actions.label')"
+      :aria-label="commentId ? t('workspace.feed.comments.actions', { name: commentAuthor }) : t('workspace.feed.actions.label')"
       class="entry-trigger"
+      :disabled="disabled"
       icon-only
       variant="ghost"
       @click="toggle"
@@ -168,7 +190,8 @@ async function submit() {
       v-model="confirmation"
       :layout="own ? 'confirmation' : 'compact'"
       :persistent="busy"
-      :title="t(own ? 'workspace.feed.actions.deleteTitle' : 'workspace.feed.actions.reportTitle')"
+      :title="t(own ? 'workspace.feed.actions.deleteTitle' : commentId ? 'workspace.feed.comments.reportTitle' : 'workspace.feed.actions.reportTitle')"
+      @closed="focusTrigger"
     >
       <form class="entry-confirm" novalidate @submit.prevent="submit">
         <p v-if="own">{{ t('workspace.feed.actions.deleteMessage') }}</p>
@@ -176,14 +199,22 @@ async function submit() {
           v-else
           v-model="reason"
           :disabled="busy"
+          :error="touched && reasonMissing ? t('workspace.feed.comments.reportReasonRequired') : undefined"
           :label="t('workspace.feed.actions.reason')"
           :maxlength="500"
+          :required="Boolean(commentId)"
           :rows="3"
+          @blur="touched = true"
         />
         <p v-if="issue" class="tk-field-error" role="alert">{{ t(own ? 'workspace.feed.actions.deleteError' : 'workspace.feed.actions.reportError') }}</p>
         <div class="entry-confirm-buttons">
           <UiButton :disabled="busy" @click="confirmation = false">{{ t('workspace.feed.cancel') }}</UiButton>
-          <UiButton :loading="busy" type="submit" :variant="own ? 'danger' : 'primary'">
+          <UiButton
+            :disabled="reasonMissing"
+            :loading="busy"
+            type="submit"
+            :variant="own ? 'danger' : 'primary'"
+          >
             {{ t(own ? 'workspace.feed.actions.delete' : 'workspace.feed.actions.sendReport') }}
           </UiButton>
         </div>

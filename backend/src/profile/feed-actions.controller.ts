@@ -20,6 +20,7 @@ import type {
   NodeResponse,
 } from '@nestjs/platform-node';
 import { BffProblem } from '../http/bff-problem.js';
+import { requireJson } from '../http/json-request.js';
 import {
   mutationSession,
   requireSession,
@@ -30,6 +31,7 @@ import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
 import { CatalogService } from '../publication/catalog.service.js';
 import { FeedProgress } from '../publication/feed-progress.js';
+import { FeedCommentReports } from '../social/feed-comment-reports.js';
 import { FeedContent } from '../social/feed-content.js';
 import type {
   FeedManualPost,
@@ -44,6 +46,7 @@ import {
   feedPostInput,
   feedStoryInput,
   feedTarget,
+  feedText,
   reportFeedInput,
 } from '../social/feed-content-input.js';
 import { FeedEngagement } from '../social/feed-engagement.js';
@@ -104,6 +107,7 @@ export class FeedActionsController {
     @Inject(FeedContent) private readonly content: FeedContent,
     @Inject(FeedEngagement) private readonly engagement: FeedEngagement,
     @Inject(FeedProgress) private readonly progress: FeedProgress,
+    @Inject(FeedCommentReports) private readonly commentReports: FeedCommentReports,
   ) {}
 
   private async viewer(request: NodeRequest, write = false) {
@@ -350,5 +354,27 @@ export class FeedActionsController {
   async report(@Req() request: NodeRequest, @Param() params: EntryParams, @Body() body: unknown) {
     const { viewer, target } = await this.entry(request, params, true);
     await this.engagement.report(viewer.id, target, reportFeedInput(body));
+  }
+
+  @Post('entries/:kind/:id/comments/:commentId/reports')
+  @HttpCode(204)
+  @privateFeed()
+  async reportComment(@Req() request: NodeRequest, @Param() params: CommentParams, @Body() body: unknown) {
+    const { viewer, target } = await this.entry(request, params, true);
+    requireJson(request);
+    const reason = feedText(fields(body, ['reason']).reason, 500, false);
+    await this.commentReports.report(viewer.id, target, travelUuid(params.commentId), reason, async (authorId, entryAuthorId, connection) => {
+      await this.identity.getPublicProfile(authorId);
+      if (entryAuthorId && entryAuthorId !== authorId) {
+        await this.identity.getPublicProfile(entryAuthorId);
+      }
+      await this.confirmViewer(viewer);
+      if (target.kind === 'trip' && !await this.catalog.canAccessFeedTrip(target.id)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (target.kind === 'progress' && !await this.progress.canRead(target.id, viewer.id, connection)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+    });
   }
 }

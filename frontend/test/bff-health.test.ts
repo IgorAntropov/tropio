@@ -143,6 +143,19 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"has_more":false}');
     return;
   }
+  if (request.url?.startsWith('/api/v1/admin/feed-comment-reports')
+    || request.url === `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    if (request.url.startsWith('/api/v1/feed/')) {
+      response.writeHead(204).end();
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[],"next_cursor":null,"counts":{"pending":0,"resolved":0}}');
+    }
+    return;
+  }
   if (request.url?.startsWith('/api/v1/conversations')) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -641,6 +654,40 @@ it('returns the BFF health response through the Nuxt origin', async () => {
 
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ status: 'ok' });
+});
+
+it('forwards comment reports and moderation through private scoped routes', async () => {
+  const queue = '/api/v1/admin/feed-comment-reports';
+  const url = `${queue}?q=%D1%82%D1%80%D0%BE%D0%BF%D0%B0&status=pending&limit=2`;
+  const headers = { cookie: `tropio_session=${ownerProof}; tropio_owner=irrelevant; unrelated=test` };
+  const response = await fetch(url, { headers });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toContain('Cookie');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(forwardedRouteView).toBe(url);
+  expect(forwarded.cookie).toBe(`tropio_session=${ownerProof}`);
+
+  expect((await fetch(`${queue}/${dayId}`, { headers })).status).toBe(200);
+  const mutation = { ...headers, 'content-type': 'application/json', 'x-csrf-token': ownerProof };
+  const decision = { action: 'hide', basis: 'Проверено' };
+  expect((await fetch(`${queue}/${dayId}/decision`, {
+    method: 'POST',
+    headers: mutation,
+    body: JSON.stringify(decision),
+  })).status).toBe(200);
+  expect(forwarded['x-csrf-token']).toBe(ownerProof);
+  expect(JSON.parse(forwardedBody)).toEqual(decision);
+
+  const report = `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`;
+  expect((await fetch(report, {
+    method: 'POST',
+    headers: mutation,
+    body: JSON.stringify({ reason: 'На проверку' }),
+  })).status).toBe(204);
+  expect(forwardedRouteView).toBe(report);
+  expect(JSON.parse(forwardedBody)).toEqual({ reason: 'На проверку' });
+  expect((await fetch(`${queue}/${dayId}/decision`, { method: 'GET', headers })).status).toBe(404);
 });
 
 it.each(['/', '/login', '/feed', '/chats', '/trips', '/map', '/profile'])('renders the shared session splash in SSR at %s without the API-scoped cookie', async (path) => {

@@ -180,7 +180,9 @@ onBeforeUnmount(() => {
       </div>
       <FeedEntryMenu
         v-if="!own || publication.kind === 'post'"
-        :entry="publication"
+        :author-id="publication.organizer.id"
+        :entry-id="publication.id"
+        :kind="publication.kind"
         :viewer-id="viewerId"
         @edit="publication.kind === 'post' && emit('edit', publication)"
         @removed="emit('removed', publication.id)"

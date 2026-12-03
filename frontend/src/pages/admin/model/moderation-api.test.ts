@@ -1,0 +1,53 @@
+import {
+  afterEach,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { feedApi } from '../../../shared/api/feed';
+import { moderationApi } from '../../../shared/api/moderation';
+
+const reportId = '227c3468-c503-4eb8-93d2-136a9576f95a';
+const entryId = '549502be-2927-4a52-a1f8-272836a0413a';
+const commentId = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
+const csrf = 'csrf-token';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('loads a private moderation queue page with server search and an encoded cursor', async () => {
+  const page = { items: [], next_cursor: null, counts: { pending: 0, resolved: 0 } };
+  const request = vi.fn().mockResolvedValue(Response.json(page));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  await expect(moderationApi.list({ status: 'pending', q: 'a & b', cursor: 'opaque+=' }, signal)).resolves.toEqual(page);
+  expect(request).toHaveBeenCalledWith('/api/v1/admin/feed-comment-reports?status=pending&q=a+%26+b&cursor=opaque%2B%3D', expect.objectContaining({
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  }));
+});
+
+it('submits a decision with CSRF and returns an existing server outcome', async () => {
+  const saved = { id: reportId, decision: { action: 'reject', basis: 'Решение принято ранее' } };
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ csrf_token: csrf })).mockResolvedValueOnce(Response.json(saved));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  await expect(moderationApi.decide(reportId, { action: 'hide', basis: 'Причина скрытия' }, signal)).resolves.toEqual(saved);
+  expect(request).toHaveBeenLastCalledWith(`/api/v1/admin/feed-comment-reports/${reportId}/decision`, expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ action: 'hide', basis: 'Причина скрытия' }),
+  }));
+  expect(request.mock.lastCall?.[1].headers.get('x-csrf-token')).toBe(csrf);
+});
+
+it('submits a report on a concrete comment with the normal feed session', async () => {
+  const request = vi.fn().mockResolvedValueOnce(Response.json({ csrf_token: csrf })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal('fetch', request);
+  await expect(feedApi.reportComment('trip', entryId, commentId, { reason: 'Личные оскорбления' })).resolves.toBeUndefined();
+  expect(request).toHaveBeenLastCalledWith(`/api/v1/feed/entries/trip/${entryId}/comments/${commentId}/reports`, expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ reason: 'Личные оскорбления' }),
+  }));
+  expect(request.mock.lastCall?.[1].headers.get('x-csrf-token')).toBe(csrf);
+});

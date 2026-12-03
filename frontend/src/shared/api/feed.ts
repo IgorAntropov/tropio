@@ -123,6 +123,8 @@ export const feedApi = {
     change<Schemas['FeedCommentReaction']>(comment(kind, id, commentId) + '/like', liked ? 'PUT' : 'DELETE'),
   report: (kind: FeedEntryKind, id: string, input: Schemas['FeedReportInput']) =>
     change<undefined>(entry(kind, id) + '/reports', 'POST', input),
+  reportComment: (kind: FeedEntryKind, id: string, commentId: string, input: Schemas['FeedCommentReportInput'], signal?: AbortSignal) =>
+    change<undefined>(comment(kind, id, commentId) + '/reports', 'POST', input, undefined, signal),
   listStories: (audience: FeedAudience, signal?: AbortSignal) =>
     identityRequest<Schemas['FeedStoriesPage']>(queryPath('/feed/stories', { audience }), { signal }),
   createStories: (input: Schemas['FeedStoryInput'], key?: string) =>

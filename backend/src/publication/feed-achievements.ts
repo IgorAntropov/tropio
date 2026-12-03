@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
 import { AchievementFeedIndex } from '../social/achievement-feed-index.js';
 import type { IndexedAchievement } from '../social/achievement-feed-index.js';
@@ -62,8 +63,8 @@ export class FeedAchievements {
     return progressEntries(candidates.map(item => indexed.get(item.id) ?? item));
   }
 
-  async find(ids: string[]) {
-    return progressEntries(await this.index.find(ids));
+  async find(ids: string[], connection?: PoolClient) {
+    return progressEntries(await this.index.find(ids, [], connection));
   }
 
   async remember(entries: AchievementMilestone[]) {

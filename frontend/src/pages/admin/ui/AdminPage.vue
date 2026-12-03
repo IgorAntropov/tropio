@@ -18,6 +18,7 @@ import {
   tabs,
 } from '../model/demo';
 import AdminChart from './AdminChart.vue';
+import AdminCommentReportsPanel from './AdminCommentReportsPanel.vue';
 import AdminIcon from './AdminIcon.vue';
 import AdminRecordDetail from './AdminRecordDetail.vue';
 import AdminRecords from './AdminRecords.vue';
@@ -49,8 +50,10 @@ let detailButton: HTMLElement | undefined;
 let narrowScreen: MediaQueryList | undefined;
 const pending = computed(() => data.value?.reviews.filter(item => item.status === 'pending').length ?? 0);
 const current = computed<{ title: string; description?: string }>(() => sections[section.value]);
-const sectionTabs = computed(() => tabs[section.value]);
 const viewingUsers = computed(() => section.value === 'people' && activeTab.value === 0);
+const viewingReports = computed(() => props.live && section.value === 'moderation');
+const sectionTabs = computed(() => viewingReports.value ? undefined : tabs[section.value]);
+const pageTitle = computed(() => viewingReports.value ? t('admin.moderation.title') : current.value.title);
 const stats = computed(() => [
   {
     name: 'Публикации за 7 дней',
@@ -75,7 +78,7 @@ const stats = computed(() => [
 const reportMetrics = ['Публикации', 'Снятия с публикации', 'Разделения треков'].map((label, index) => ({ label, value: String(index) }));
 
 useSeoMeta({
-  title: () => `${current.value.title} · Администрирование · Тру-ла-ла`,
+  title: () => `${pageTitle.value} · Администрирование · Тру-ла-ла`,
   robots: 'noindex, nofollow',
 });
 
@@ -334,7 +337,7 @@ onUnmounted(() => {
         <main id="workspace" ref="workspace" tabindex="-1">
           <div class="page-head">
             <div>
-              <h1>{{ current.title }}</h1>
+              <h1>{{ pageTitle }}</h1>
               <p v-if="current.description && (!live || section === 'people')">{{ current.description }}</p>
             </div>
             <time v-if="data && section === 'overview'" datetime="2026-11-23">Понедельник, 23 ноября</time>
@@ -432,7 +435,8 @@ onUnmounted(() => {
                 <div v-show="viewingUsers">
                   <AdminUsersPanel ref="usersPanel" :active="viewingUsers" />
                 </div>
-                <div v-if="!viewingUsers" class="panel admin-section-notice">
+                <AdminCommentReportsPanel v-if="viewingReports" />
+                <div v-else-if="!viewingUsers" class="panel admin-section-notice">
                   <p>{{ t('admin.unavailableSection') }}</p>
                   <a class="button" data-route="people" href="#people">{{ sections.people.title }}</a>
                 </div>

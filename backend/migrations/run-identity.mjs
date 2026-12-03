@@ -181,6 +181,7 @@ const testCommands = {
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',
+  'test-feed-moderation': 'feed-moderation',
   'test-demo': 'demo',
   'test-friendships': 'friendships',
 };

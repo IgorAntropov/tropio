@@ -188,7 +188,8 @@ export class FeedEngagement {
   updateComment(viewerId: string, target: FeedEntry, commentId: string, text: string) {
     return this.forEntry(viewerId, target, async (client) => {
       const result = await client.query(
-        `UPDATE social.feed_comments c SET text = $1 WHERE (c.entry_kind,c.entry_id,c.id,c.author_id) = ($2,$3,$4,$5)
+        `UPDATE social.feed_comments c SET text = $1, edited_at = CASE WHEN c.text <> $1 THEN clock_timestamp() ELSE c.edited_at END
+         WHERE (c.entry_kind,c.entry_id,c.id,c.author_id) = ($2,$3,$4,$5)
            AND ${visibleComment('c')}`, [text, target.kind, target.id, commentId, viewerId],
       );
       if (!result.rowCount) {

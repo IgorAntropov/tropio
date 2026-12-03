@@ -49,6 +49,7 @@ import chatInteractionsVersion from '../../fixtures/demo/0032-chat-interactions-
 import chatRecordingVersion from '../../fixtures/demo/0033-chat-recording-scenarios.json' with { type: 'json' };
 import chatAttachmentVersion from '../../fixtures/demo/0034-chat-attachment-scenarios.json' with { type: 'json' };
 import chatReceiptVersion from '../../fixtures/demo/0035-chat-receipt-scenarios.json' with { type: 'json' };
+import moderationVersion from '../../fixtures/demo/0036-feed.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -2064,6 +2065,57 @@ it('adds distinct message receipts to an existing demo and preserves later reads
   expect(await readers()).toEqual(advanced);
 }, 120_000);
 
+it('adds a comment report to local demo data and preserves the snapshot and manual edits on retry', async () => {
+  const [demoPost] = moderationVersion.feed.posts;
+  const [demoComment] = demoPost!.comments;
+  const catalog = () => read('/catalog/trips?limit=100');
+  const personal = () => read('/me/trips?collection=joined&limit=100', auth);
+  const before = await Promise.all([catalog(), personal()]);
+  const filename = '0036-feed.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await Promise.all([catalog(), personal()])).toEqual(before);
+  const author = [versionOne.organizer, ...travelersVersion.travelers].find(user => user.id === demoComment!.authorId)!;
+  await ensureLocalDemoAccount(databases.identityUrl, { ...author, password: account.password });
+  const authorAuth = await session({ ...author, password: account.password });
+  const client = new pg.Client({ connectionString: databases.socialUrl });
+  const report = async () => (await client.query<{ id: string; entry_id: string; comment_id: string }>(
+    `SELECT r.id, c.entry_id, r.comment_id, r.comment_text, r.reason FROM social.feed_comment_reports r
+     JOIN social.feed_comments c ON c.id = r.comment_id WHERE r.reason = $1`, [demoComment!.report!.reason],
+  )).rows;
+  await client.connect();
+  try {
+    await client.query('SET ROLE tropio_social_runtime');
+    const records = await report();
+    expect(records).toEqual([expect.objectContaining({ comment_text: demoComment!.text, reason: demoComment!.report!.reason })]);
+    const comment = records[0]!;
+    const edit = 'Уточню: встречаемся у остановки.';
+    const path = `/feed/entries/post/${comment.entry_id}/comments`;
+    const response = await fetch(`${base}${path}/${comment.comment_id}`, {
+      method: 'PATCH',
+      headers: { ...authorAuth, origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: edit }),
+    });
+    expect(response.status).toBe(200);
+    const travel = new pg.Client({ connectionString: databases.travelUrl });
+    await travel.connect();
+    try {
+      await travel.query('SET ROLE tropio_travel_runtime');
+      await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [moderationVersion.version]);
+      expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    }
+    finally {
+      await travel.end();
+    }
+    expect(await report()).toEqual(records);
+    const { items } = await read<{ items: { id: string; text: string }[] }>(path, auth);
+    expect(items).toContainEqual(expect.objectContaining({ id: comment.comment_id, text: edit }));
+  }
+  finally {
+    await client.end();
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2073,7 +2125,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = chatReceiptVersion.version + 1;
+  const version = moderationVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2137,7 +2189,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = chatReceiptVersion.version + 2;
+  const version = moderationVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

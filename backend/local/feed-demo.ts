@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import type { INestApplicationContext } from '@nestjs/common';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { FeedCommentReports } from '../src/social/feed-comment-reports.js';
 import { FeedContent } from '../src/social/feed-content.js';
 import {
   feedPostInput,
@@ -16,7 +17,7 @@ export type FeedDemo = {
     audience: 'friends' | 'world';
     text: string;
     photos: string[];
-    comments?: { authorId: string; text: string }[];
+    comments?: { authorId: string; text: string; report?: { reporterId: string; reason: string } }[];
   }[];
   stories: {
     authorId: string;
@@ -47,6 +48,7 @@ export async function seedFeedDemo(
   const identity = application.get(IdentityService);
   const content = application.get(FeedContent);
   const engagement = application.get(FeedEngagement);
+  const reports = application.get(FeedCommentReports);
   async function upload(ownerId: string, photos: string[], operation: string) {
     await identity.getPublicProfile(ownerId);
     return Promise.all(photos.map(async (photo, position) => {
@@ -64,13 +66,21 @@ export async function seedFeedDemo(
         audience: entry.audience,
         photos: photos.map(photo => ({ media_id: photo.id })),
       }), commandKey(entry.authorId, operation));
+      const target = { kind: 'post', id: post.id } as const;
       for (const [position, comment] of (entry.comments ?? []).entries()) {
         await identity.getPublicProfile(comment.authorId);
         try {
-          await engagement.createComment(comment.authorId, { kind: 'post', id: post.id }, {
+          const created = await engagement.createComment(comment.authorId, target, {
             text: comment.text,
             parent_id: null,
           }, commandKey(comment.authorId, operation + '/comment/' + position));
+          if (comment.report) {
+            const { reporterId, reason } = comment.report;
+            await identity.getPublicProfile(reporterId);
+            await reports.report(reporterId, target, created.id, reason, async (authorId) => {
+              await identity.getPublicProfile(authorId);
+            });
+          }
         }
         catch (error) {
           if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {

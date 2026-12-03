@@ -28,6 +28,7 @@ const identityRoutes = new Set([
 const editorRoutes = new Set([
   'GET feed',
   'GET feed/people',
+  'GET admin/feed-comment-reports',
   'POST feed/posts',
   'POST feed/media',
   'GET feed/stories',
@@ -99,6 +100,9 @@ const editorPaths = [
   /^(GET|POST) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments$/,
   /^(PATCH|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+$/,
   /^(PUT|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/like$/,
+  /^POST feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/reports$/,
+  /^GET admin\/feed-comment-reports\/[^/]+$/,
+  /^POST admin\/feed-comment-reports\/[^/]+\/decision$/,
   /^(GET|POST) routes\/[^/]+\/media$/,
   /^GET routes\/[^/]+\/media\/[^/]+$/,
   /^POST trips\/[^/]+\/complete$/,
@@ -277,6 +281,7 @@ export default defineEventHandler(async (event) => {
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
   const adminUsers = methodPath === 'GET admin/users';
+  const moderation = path === 'admin/feed-comment-reports' || path.startsWith('admin/feed-comment-reports/');
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
@@ -286,13 +291,13 @@ export default defineEventHandler(async (event) => {
   const notifications = path === 'notifications' || path.startsWith('notifications/');
   const conversations = path === 'conversations' || path.startsWith('conversations/');
   const account = feed || routeMedia || tripCompletion || notifications || conversations || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  if (account || draftRouteRead || adminUsers) {
+  if (account || draftRouteRead || adminUsers || moderation) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
-  if (participation || account || draftRouteRead || adminUsers) {
+  if (participation || account || draftRouteRead || adminUsers || moderation) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (invitation || oauth || adminUsers || notifications || conversations) {
+  if (invitation || oauth || adminUsers || moderation || notifications || conversations) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);

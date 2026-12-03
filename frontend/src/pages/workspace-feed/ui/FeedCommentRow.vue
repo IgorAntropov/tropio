@@ -4,13 +4,27 @@ import {
   PhPencilSimple,
   PhTrash,
 } from '@phosphor-icons/vue';
-import type { FeedComment } from '@fsd/shared/api';
+import type {
+  FeedComment,
+  FeedEntryKind,
+} from '@fsd/shared/api';
 import { UiButton } from '@fsd/shared/ui/kit';
 import FeedAuthorLink from './FeedAuthorLink.vue';
+import FeedEntryMenu from './FeedEntryMenu.vue';
 
-defineProps<{ comment: FeedComment; viewerId: string; returnTo: string; pending?: boolean; mention?: string; inactive?: boolean }>();
+defineProps<{
+  comment: FeedComment;
+  kind: FeedEntryKind;
+  entryId: string;
+  viewerId: string;
+  returnTo: string;
+  pending?: boolean;
+  mention?: string;
+  inactive?: boolean;
+}>();
 const emit = defineEmits<{ like: []; reply: []; edit: []; remove: [] }>();
 const { t } = useI18n();
+const reported = ref(false);
 </script>
 
 <template>
@@ -65,7 +79,19 @@ const { t } = useI18n();
             @click="emit('remove')"
           ><PhTrash aria-hidden="true" /></UiButton>
         </template>
+        <FeedEntryMenu
+          v-else-if="viewerId"
+          :author-id="comment.author.id"
+          :comment-author="comment.author.display_name"
+          :comment-id="comment.id"
+          :disabled="inactive"
+          :entry-id="entryId"
+          :kind="kind"
+          :viewer-id="viewerId"
+          @reported="reported = true"
+        />
       </div>
+      <p v-if="reported" class="feed-comment-reported" role="status">{{ t('workspace.feed.actions.reported') }}</p>
     </div>
   </div>
 </template>
@@ -78,10 +104,11 @@ const { t } = useI18n();
 .feed-comment-body p { margin: 0; font-size: var(--tk-text-sm); line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
 .feed-comment-mention { color: var(--tk-accent); }
 .feed-comment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-1); }
-.feed-comment-actions :deep(.tk-ui-button) { flex: none; inline-size: auto; min-inline-size: 2.75rem; min-block-size: 2rem; padding-inline: var(--tk-space-1); }
+.feed-comment-actions > :deep(.tk-ui-button) { flex: none; inline-size: auto; min-inline-size: 2.75rem; min-block-size: 2rem; padding-inline: var(--tk-space-1); }
 .feed-comment-reply { margin-inline-start: calc(-1 * var(--tk-space-1)); }
 .feed-comment-like :deep(.tk-ui-button-content) { gap: var(--tk-space-1); }
+.feed-comment-reported { color: var(--tk-success); }
 @media (pointer: coarse) {
-  .feed-comment-actions :deep(.tk-ui-button) { min-block-size: var(--tk-target); }
+  .feed-comment-actions > :deep(.tk-ui-button) { min-block-size: var(--tk-target); }
 }
 </style>

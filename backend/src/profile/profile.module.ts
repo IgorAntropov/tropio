@@ -7,6 +7,7 @@ import { FeedContent } from '../social/feed-content.js';
 import { FeedEngagement } from '../social/feed-engagement.js';
 import { FeedRankSnapshots } from '../social/feed-rank-snapshots.js';
 import { ProfileSocial } from '../social/profile-social.js';
+import { AdminFeedCommentReportsController } from './admin-feed-comment-reports.controller.js';
 import { AdminTripCompletionController } from './admin-trip-completion.controller.js';
 import { CompletionProgressShadow } from './completion-progress-shadow.js';
 import { FeedActionsController } from './feed-actions.controller.js';
@@ -22,7 +23,7 @@ export class ProfileModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController],
       providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow],
     };
   }

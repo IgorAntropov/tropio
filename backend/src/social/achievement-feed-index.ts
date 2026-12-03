@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { timestamp } from './feed-queries.js';
 import type { FeedPosition } from './feed-queries.js';
 import { SocialDatabase } from './profile-social.js';
@@ -22,11 +23,11 @@ export interface IndexedCompletion extends FeedPosition {
 export class AchievementFeedIndex {
   constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
 
-  find(ids: string[], entries: IndexedAchievement[] = []) {
+  find(ids: string[], entries: IndexedAchievement[] = [], connection?: PoolClient) {
     if (!ids.length) {
       return Promise.resolve([]);
     }
-    return this.database.transaction(async (client) => {
+    const read = async (client: PoolClient) => {
       if (entries.length) {
         await client.query(
           `INSERT INTO social.achievement_feed_entries (id, participant_id, code, published_at, source_ids)
@@ -41,14 +42,15 @@ export class AchievementFeedIndex {
          FROM social.achievement_feed_entries WHERE id = ANY($1::uuid[])`, [ids],
       );
       return rows;
-    });
+    };
+    return connection ? read(connection) : this.database.transaction(read);
   }
 
-  completionEntries(ids: string[], entries: IndexedCompletion[] = []): Promise<IndexedCompletion[]> {
+  completionEntries(ids: string[], entries: IndexedCompletion[] = [], connection?: PoolClient): Promise<IndexedCompletion[]> {
     if (!ids.length) {
       return Promise.resolve([]);
     }
-    return this.database.transaction(async (client) => {
+    const read = async (client: PoolClient) => {
       if (entries.length) {
         await client.query(
           `INSERT INTO social.completion_feed_entries (id, participant_id, completed, published_at, source_ids)
@@ -63,6 +65,7 @@ export class AchievementFeedIndex {
          FROM social.completion_feed_entries WHERE id = ANY($1::uuid[])`, [ids],
       );
       return rows;
-    });
+    };
+    return connection ? read(connection) : this.database.transaction(read);
   }
 }

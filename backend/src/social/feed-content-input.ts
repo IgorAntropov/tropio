@@ -24,7 +24,7 @@ export function feedAudience(value: unknown): FeedAudience {
   return value;
 }
 
-function feedText(value: unknown, max: number, empty: boolean) {
+export function feedText(value: unknown, max: number, empty: boolean) {
   if (typeof value !== 'string' || [...value].length > max || value.includes('\0') || /[\uD800-\uDFFF]/u.test(value)
     || (!empty && !value.trim())) {
     throw new BffProblem('INVALID_REQUEST');

@@ -18,6 +18,7 @@ const problems = {
   NOT_FOUND: [404, 'Not found'],
   IDEMPOTENCY_KEY_REUSED: [409, 'Idempotency key reused'],
   EQUIPMENT_DETAILS_CONFLICT: [409, 'Equipment with this name has different details'],
+  FEED_COMMENT_STATE_CHANGED: [409, 'Feed comment state changed'],
   TRIP_REVISION_CONFLICT: [409, 'Trip revision conflict'],
   TRIP_COMPLETION_VERSION_CONFLICT: [409, 'Trip completion version conflict'],
   TRIP_FAVORITE_OWN: [409, 'Organizers cannot save their own trip'],

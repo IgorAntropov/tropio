@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
 import { AchievementFeedIndex } from '../social/achievement-feed-index.js';
@@ -109,9 +110,14 @@ export class FeedProgress {
     });
   }
 
-  private async indexedMilestones(ids: string[], asOf?: string) {
-    const [travel, achievements] = await Promise.all([this.index.completionEntries(ids), this.achievements.find(ids)]);
+  private async indexedMilestones(ids: string[], asOf?: string, connection?: PoolClient) {
+    const [travel, achievements] = connection
+      ? [await this.index.completionEntries(ids, [], connection), await this.achievements.find(ids, connection)]
+      : await Promise.all([this.index.completionEntries(ids), this.achievements.find(ids)]);
     const indexed = [...travel, ...achievements];
+    if (connection) {
+      return indexed;
+    }
     const indexedIds = new Set(indexed.map(anchor => anchor.id));
     const missingIds = ids.filter(id => !indexedIds.has(id));
     if (!missingIds.length) {
@@ -126,14 +132,14 @@ export class FeedProgress {
     return [...indexed, ...await this.anchorCompletions(candidates)];
   }
 
-  private async visible(viewerId: string, scope: Scope, candidates: Milestone[]): Promise<FeedProgressEntry[]> {
+  private async visible(viewerId: string, scope: Scope, candidates: Milestone[], connection?: PoolClient): Promise<FeedProgressEntry[]> {
     if (!candidates.length) {
       return [];
     }
     const authors = [...new Set(candidates.map(candidate => candidate.participant_id))];
     const [profiles, friends] = await Promise.all([
       this.identity.achievementProfiles(authors),
-      scope !== 'world' && authors.some(author => author !== viewerId) ? this.friendships.activeFriendIds(viewerId) : [],
+      scope !== 'world' && authors.some(author => author !== viewerId) ? this.friendships.activeFriendIds(viewerId, connection) : [],
     ]);
     const connections = new Set(friends);
     const allowed = candidates.filter(({ participant_id }) => {
@@ -212,7 +218,11 @@ export class FeedProgress {
     return results.sort(latestFirst).slice(0, query.limit);
   }
 
-  async canRead(id: string, viewerId: string) {
+  async canRead(id: string, viewerId: string, connection?: PoolClient) {
+    if (connection) {
+      const anchors = await this.indexedMilestones([id], undefined, connection);
+      return (await this.visible(viewerId, 'profile', anchors, connection)).length > 0;
+    }
     return (await this.list(viewerId, {
       owners: null,
       includeIds: [id],

@@ -413,6 +413,82 @@ paths:
           $ref: '#/components/responses/IdentityNotFound'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /admin/feed-comment-reports:
+    get:
+      operationId: listAdminFeedCommentReports
+      tags: [Social]
+      summary: Получить очередь жалоб на комментарии
+      description: Доступно владельцу платформы. Поиск учитывает доступные название записи и имя автора. Сначала идут новые по времени жалобы, при совпадении даты применяется сортировка по UUID по убыванию.
+      parameters:
+        - {in: query, name: status, schema: {type: string, enum: [pending, resolved], default: pending}}
+        - {in: query, name: q, schema: {type: string, maxLength: 120}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        '200':
+          description: Страница защищённой очереди жалоб.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminFeedCommentReportPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/feed-comment-reports/{reportId}:
+    get:
+      operationId: getAdminFeedCommentReport
+      tags: [Social]
+      summary: Получить жалобу и текст комментария на момент подачи
+      parameters:
+        - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Снимок комментария и контекст в пределах актуального доступа владельца.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminFeedCommentReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/feed-comment-reports/{reportId}/decision:
+    post:
+      operationId: decideAdminFeedCommentReport
+      tags: [Social]
+      summary: Зафиксировать решение по жалобе на комментарий
+      description: Доступно владельцу платформы. Первое решение сохраняется однократно. Повторы возвращают сохранённый результат. Для недоступного или ранее скрытого комментария применяется закрытие жалобы. Для видимого или изменённого комментария применяется скрытие либо отклонение жалобы.
+      parameters:
+        - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminFeedCommentReportDecisionInput'}
+      responses:
+        '200':
+          description: Жалоба с сохранённым решением.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminFeedCommentReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: FEED_COMMENT_STATE_CHANGED, действие несовместимо с текущим состоянием комментария.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /admin/trips/{tripId}/participants/{participantId}/completion:
     get:
       operationId: getAdminTripCompletion
@@ -1328,6 +1404,29 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/FeedCommentReaction'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /feed/entries/{kind}/{id}/comments/{comment_id}/reports:
+    post:
+      operationId: reportFeedComment
+      tags: [Social]
+      summary: Пожаловаться на чужой видимый комментарий
+      description: Первая жалоба сохраняет причину и копию текста на момент подачи. Повтор от того же пользователя на этот комментарий сохраняет исходную жалобу.
+      parameters:
+        - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
+        - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - {in: path, name: comment_id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedCommentReportInput'}
+      responses:
+        '204':
+          description: Жалоба сохранена или была подана ранее.
         '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/ForbiddenRequest'}
@@ -7422,6 +7521,68 @@ components:
       additionalProperties: false
       properties:
         reason: {type: string, maxLength: 500}
+    FeedCommentReportInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+    AdminFeedCommentReportAction:
+      type: string
+      enum: [hide, reject, close]
+    AdminFeedCommentReportDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [action, basis]
+      properties:
+        action: {$ref: '#/components/schemas/AdminFeedCommentReportAction'}
+        basis: {type: string, minLength: 1, maxLength: 500}
+    AdminFeedCommentReportDecision:
+      type: object
+      required: [action, basis, decided_at, decided_by]
+      properties:
+        action: {$ref: '#/components/schemas/AdminFeedCommentReportAction'}
+        basis: {type: string}
+        decided_at: {type: string, format: date-time}
+        decided_by: {$ref: '#/components/schemas/Uuid'}
+    AdminFeedCommentReportSummary:
+      type: object
+      required: [id, entry_kind, entry_id, comment_id, author_name, entry_title, reported_at, comment_state, decision]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        entry_kind: {$ref: '#/components/schemas/FeedEntryKind'}
+        entry_id: {$ref: '#/components/schemas/Uuid'}
+        comment_id: {$ref: '#/components/schemas/Uuid'}
+        author_name: {type: [string, 'null']}
+        entry_title: {type: [string, 'null']}
+        reported_at: {type: string, format: date-time}
+        comment_state: {type: string, enum: [visible, edited, unavailable, hidden]}
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/AdminFeedCommentReportDecision'
+            - {type: 'null'}
+    AdminFeedCommentReportDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminFeedCommentReportSummary'
+        - type: object
+          required: [reason, comment_text, entry_context]
+          properties:
+            reason: {type: string}
+            comment_text: {type: string}
+            entry_context: {type: [string, 'null']}
+    AdminFeedCommentReportPage:
+      type: object
+      required: [items, next_cursor, counts]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminFeedCommentReportSummary'}}
+        next_cursor: {type: [string, 'null']}
+        counts:
+          type: object
+          description: Число жалоб по вкладкам до применения поиска.
+          required: [pending, resolved]
+          properties:
+            pending: {type: integer, minimum: 0}
+            resolved: {type: integer, minimum: 0}
     FeedPeoplePage:
       type: object
       required: [viewer_id, items, next_cursor]

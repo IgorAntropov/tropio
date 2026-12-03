@@ -1,6 +1,7 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { CompletionProgressProjection } from './completion-progress-projection.js';
+import { FeedCommentReports } from './feed-comment-reports.js';
 import { FeedMediaRetention } from './feed-media-retention.js';
 import { SocialFriendships } from './friendships.js';
 import {
@@ -13,8 +14,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports],
     };
   }
 }

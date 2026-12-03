@@ -99,6 +99,17 @@ BEGIN
         RAISE EXCEPTION 'Unexpected notification runtime grants';
     END IF;
 
+    FOREACH domain_table IN ARRAY ARRAY['feed_comment_reports', 'feed_comment_report_decisions'] LOOP
+        IF NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'SELECT')
+            OR NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'INSERT')
+            OR has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'UPDATE,DELETE,TRUNCATE')
+            OR has_table_privilege('tropio_identity_runtime', format('social.%I', domain_table), 'SELECT')
+            OR has_table_privilege('tropio_travel_runtime', format('social.%I', domain_table), 'SELECT')
+        THEN
+            RAISE EXCEPTION 'Unexpected Social moderation grants for %', domain_table;
+        END IF;
+    END LOOP;
+
     IF NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'SELECT')
         OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'INSERT')
         OR NOT has_table_privilege('tropio_travel_runtime', 'travel.trip_application_email_facts', 'DELETE')

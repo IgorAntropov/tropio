@@ -231,7 +231,9 @@ onBeforeUnmount(() => read?.abort());
       <li v-for="{ comment, replies } in threads" :key="comment.id">
         <FeedCommentRow
           :comment="comment"
+          :entry-id="entryId"
           :inactive="inactive"
+          :kind="kind"
           :mention="mention(comment)"
           :pending="likePending.has(comment.id)"
           :return-to="returnTo"
@@ -245,7 +247,9 @@ onBeforeUnmount(() => read?.abort());
           <li v-for="response in replies" :key="response.id">
             <FeedCommentRow
               :comment="response"
+              :entry-id="entryId"
               :inactive="inactive"
+              :kind="kind"
               :mention="mention(response)"
               :pending="likePending.has(response.id)"
               :return-to="returnTo"

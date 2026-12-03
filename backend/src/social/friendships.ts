@@ -242,8 +242,8 @@ export class SocialFriendships {
     });
   }
 
-  activeFriendIds(userId: string) {
-    return this.database.transaction(async (client) => {
+  activeFriendIds(userId: string, connection?: PoolClient) {
+    const read = async (client: PoolClient) => {
       const { rows } = await client.query<{ user_id: string }>(
         `SELECT second_user_id AS user_id FROM social.friendships WHERE first_user_id = $1 AND ended_at IS NULL
          UNION ALL
@@ -251,7 +251,8 @@ export class SocialFriendships {
         [userId],
       );
       return rows.map(row => row.user_id);
-    });
+    };
+    return connection ? read(connection) : this.database.transaction(read);
   }
 
   milestones(owners: string[] | null, thresholds: number[]) {

@@ -52,6 +52,7 @@ const completionReadMigrations = {
 };
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
+const feedCommentReportsMigration = '0012_feed_comment_reports.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
@@ -71,6 +72,7 @@ const decisionMigrations = [
   ...Object.values(completionReadMigrations),
   completionRevocationMigration,
   completionProjectionMigration,
+  feedCommentReportsMigration,
   chatRosterMigration,
   chatPublicationMigration,
   chatNotificationsMigration,
@@ -509,6 +511,52 @@ inTestDatabase((database, sql) => {
   assert.equal(sql(lifecycleRolloutQuery), enabledAt);
   checkHistory(sql, migrationCount);
   log('Чистая база без PostGIS, права владельцев, доменные ограничения и повторный запуск проверены.');
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-comment-reports-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== feedCommentReportsMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+WITH entry AS (
+    INSERT INTO social.feed_posts (author_id, audience, text)
+    VALUES (gen_random_uuid(), 'world', 'Moderation upgrade fixture') RETURNING id, author_id
+), comment AS (
+    INSERT INTO social.feed_comments (entry_kind, entry_id, author_id, text)
+    SELECT 'post', id, author_id, 'Original comment' FROM entry RETURNING id, entry_id
+), reaction AS (
+    INSERT INTO social.feed_comment_likes (comment_id, viewer_id)
+    SELECT id, gen_random_uuid() FROM comment
+)
+INSERT INTO social.feed_reports (entry_kind, entry_id, reporter_id, reason)
+SELECT 'post', entry_id, gen_random_uuid(), 'Original entry report' FROM comment;
+`);
+    applyMigrations({ database });
+    sql(contract);
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM social.feed_comments c JOIN social.feed_comment_likes l ON l.comment_id = c.id
+        JOIN social.feed_reports r ON (r.entry_kind,r.entry_id) = (c.entry_kind,c.entry_id)
+        WHERE c.text = 'Original comment' AND c.edited_at IS NULL AND c.hidden_at IS NULL AND r.reason = 'Original entry report'
+    ) OR EXISTS (SELECT FROM social.feed_comment_reports)
+      OR EXISTS (SELECT FROM social.feed_comment_report_decisions) THEN
+        RAISE EXCEPTION 'Comment moderation upgrade changed existing discussion or inferred reports';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Social 0011 → 0012 сохраняет старые комментарии, реакции и жалобы на записи. Очередь модерации пуста.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
 });
 
 inTestDatabase((database, sql) => {

@@ -1094,6 +1094,44 @@ export interface components {
         FeedReportInput: {
             reason?: string;
         };
+        FeedCommentReportInput: {
+            reason: string;
+        };
+        AdminFeedCommentReportAction: "hide" | "reject" | "close";
+        AdminFeedCommentReportDecisionInput: {
+            action: components["schemas"]["AdminFeedCommentReportAction"];
+            basis: string;
+        };
+        AdminFeedCommentReportDecision: {
+            action: components["schemas"]["AdminFeedCommentReportAction"];
+            basis: string;
+            decided_at: string;
+            decided_by: components["schemas"]["Uuid"];
+        };
+        AdminFeedCommentReportSummary: {
+            id: components["schemas"]["Uuid"];
+            entry_kind: components["schemas"]["FeedEntryKind"];
+            entry_id: components["schemas"]["Uuid"];
+            comment_id: components["schemas"]["Uuid"];
+            author_name: string | null;
+            entry_title: string | null;
+            reported_at: string;
+            comment_state: "visible" | "edited" | "unavailable" | "hidden";
+            decision: components["schemas"]["AdminFeedCommentReportDecision"] | null;
+        };
+        AdminFeedCommentReportDetail: components["schemas"]["AdminFeedCommentReportSummary"] & {
+            reason: string;
+            comment_text: string;
+            entry_context: string | null;
+        };
+        AdminFeedCommentReportPage: {
+            items: components["schemas"]["AdminFeedCommentReportSummary"][];
+            next_cursor: string | null;
+            counts: {
+                pending: number;
+                resolved: number;
+            };
+        };
         FeedPeoplePage: {
             viewer_id: components["schemas"]["Uuid"];
             next_cursor: components["schemas"]["NullableUuid"];
@@ -3028,6 +3066,133 @@ export interface operations {
             401: components["responses"]["IdentitySessionRequired"];
             403: components["responses"]["ForbiddenRequest"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    reportFeedComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: components["schemas"]["FeedEntryKind"];
+                id: components["schemas"]["Uuid"];
+                comment_id: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedCommentReportInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listAdminFeedCommentReports: {
+        parameters: {
+            query?: {
+                status?: "pending" | "resolved";
+                q?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedCommentReportPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getAdminFeedCommentReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedCommentReportDetail"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    decideAdminFeedCommentReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminFeedCommentReportDecisionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFeedCommentReportDetail"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             503: components["responses"]["IdentityUnavailable"];
         };
     };
