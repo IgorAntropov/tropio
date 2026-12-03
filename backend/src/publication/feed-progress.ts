@@ -218,16 +218,20 @@ export class FeedProgress {
     return results.sort(latestFirst).slice(0, query.limit);
   }
 
-  async canRead(id: string, viewerId: string, connection?: PoolClient) {
+  async readableEntry(id: string, viewerId: string, connection?: PoolClient) {
     if (connection) {
       const anchors = await this.indexedMilestones([id], undefined, connection);
-      return (await this.visible(viewerId, 'profile', anchors, connection)).length > 0;
+      return (await this.visible(viewerId, 'profile', anchors, connection))[0];
     }
     return (await this.list(viewerId, {
       owners: null,
       includeIds: [id],
       limit: 1,
       scope: 'profile',
-    })).length === 1;
+    }))[0];
+  }
+
+  async canRead(id: string, viewerId: string, connection?: PoolClient) {
+    return Boolean(await this.readableEntry(id, viewerId, connection));
   }
 }

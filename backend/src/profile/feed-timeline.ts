@@ -10,6 +10,7 @@ import { FeedProgress } from '../publication/feed-progress.js';
 import type { FeedProgressEntry } from '../publication/feed-progress.js';
 import { FeedContent } from '../social/feed-content.js';
 import { FeedEngagement } from '../social/feed-engagement.js';
+import { FeedEntryReports } from '../social/feed-entry-reports.js';
 import type { FeedEntry } from '../social/feed-queries.js';
 import { FeedRankSnapshots } from '../social/feed-rank-snapshots.js';
 import type { FeedRankRef } from '../social/feed-rank-snapshots.js';
@@ -61,6 +62,7 @@ export class FeedTimeline {
     @Inject(FeedEngagement) private readonly engagement: FeedEngagement,
     @Inject(FeedRankSnapshots) private readonly snapshots: FeedRankSnapshots,
     @Inject(FeedProgress) private readonly progress: FeedProgress,
+    @Inject(FeedEntryReports) private readonly reports: FeedEntryReports,
   ) {}
 
   private sources(viewerId: string, input: Input, owners: string[] | null, asOf: string) {
@@ -167,6 +169,26 @@ export class FeedTimeline {
     ];
   }
 
+  private async chronologicalEntries(
+    sources: ReturnType<FeedTimeline['sources']>,
+    limit: number,
+    after?: FeedPosition,
+    excluded?: FeedEntry[],
+  ) {
+    const result: Entry[] = [];
+    let size = limit;
+    while (result.length < limit) {
+      const candidates = (await this.entries(sources, size, after, undefined, excluded)).sort(laterFirst).slice(0, size);
+      result.push(...await this.reports.visible(candidates));
+      if (candidates.length < size) {
+        break;
+      }
+      after = candidates.at(-1);
+      size = Math.max(limit, batchSize);
+    }
+    return result.slice(0, limit);
+  }
+
   private async orderedEntries(input: Input, viewerId: string, owners: string[] | null, asOf: string) {
     const limit = input.limit + 1;
     const sources = this.sources(viewerId, input, owners, asOf);
@@ -174,7 +196,7 @@ export class FeedTimeline {
       if (input.snapshot) {
         throw new BffProblem('INVALID_REQUEST');
       }
-      return { entries: (await this.entries(sources, limit, input.after)).sort(laterFirst).slice(0, limit), rank: undefined };
+      return { entries: await this.chronologicalEntries(sources, limit, input.after), rank: undefined };
     }
 
     const rank = await this.frozenRank(viewerId, input, asOf);
@@ -183,7 +205,7 @@ export class FeedTimeline {
     if (!input.after || index >= 0) {
       for (let start = index + 1; start < rank.items.length && result.length < limit; start += batchSize) {
         const next = rank.items.slice(start, start + batchSize);
-        const available = await this.entries(sources, batchSize, undefined, next);
+        const available = await this.reports.visible(await this.entries(sources, batchSize, undefined, next));
         const indexed = new Map(available.map(item => [targetKey(item), item]));
         for (const target of next) {
           const item = indexed.get(targetKey(target));
@@ -195,8 +217,7 @@ export class FeedTimeline {
     }
     if (result.length < limit) {
       const remaining = limit - result.length;
-      const unranked = await this.entries(sources, remaining, index >= 0 ? undefined : input.after, undefined, rank.items);
-      result.push(...unranked.sort(laterFirst).slice(0, remaining));
+      result.push(...await this.chronologicalEntries(sources, remaining, index >= 0 ? undefined : input.after, rank.items));
     }
     return { entries: result.slice(0, limit), rank };
   }

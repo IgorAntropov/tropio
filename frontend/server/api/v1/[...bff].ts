@@ -29,6 +29,7 @@ const editorRoutes = new Set([
   'GET feed',
   'GET feed/people',
   'GET admin/feed-comment-reports',
+  'GET admin/feed-entry-reports',
   'POST feed/posts',
   'POST feed/media',
   'GET feed/stories',
@@ -101,8 +102,8 @@ const editorPaths = [
   /^(PATCH|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+$/,
   /^(PUT|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/like$/,
   /^POST feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/reports$/,
-  /^GET admin\/feed-comment-reports\/[^/]+$/,
-  /^POST admin\/feed-comment-reports\/[^/]+\/decision$/,
+  /^GET admin\/feed-(?:comment|entry)-reports\/[^/]+$/,
+  /^POST admin\/feed-(?:comment|entry)-reports\/[^/]+\/decision$/,
   /^(GET|POST) routes\/[^/]+\/media$/,
   /^GET routes\/[^/]+\/media\/[^/]+$/,
   /^POST trips\/[^/]+\/complete$/,
@@ -281,7 +282,7 @@ export default defineEventHandler(async (event) => {
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
   const adminUsers = methodPath === 'GET admin/users';
-  const moderation = path === 'admin/feed-comment-reports' || path.startsWith('admin/feed-comment-reports/');
+  const moderation = /^admin\/feed-(?:comment|entry)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);

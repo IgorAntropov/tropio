@@ -7,6 +7,7 @@ import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import type { commentPageInput } from './feed-content-input.js';
 import { feedFingerprint } from './feed-content-input.js';
+import { FeedEntryReports } from './feed-entry-reports.js';
 import {
   readablePost,
   timestamp,
@@ -92,7 +93,10 @@ async function replyTarget(client: PoolClient, target: FeedEntry, id: string) {
 
 @Injectable()
 export class FeedEngagement {
-  constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
+  constructor(
+    @Inject(SocialDatabase) private readonly database: SocialDatabase,
+    @Inject(FeedEntryReports) private readonly reports: FeedEntryReports,
+  ) {}
 
   async metrics(viewerId: string, targets: FeedEntry[]) {
     if (!targets.length) {
@@ -112,7 +116,9 @@ export class FeedEngagement {
            UNION ALL
            SELECT entry_kind, entry_id, 10 * count(*) FROM social.feed_comments c
              WHERE ${visibleComment('c')} GROUP BY entry_kind, entry_id
-         ) signals GROUP BY entry_kind, entry_id ORDER BY score DESC, id DESC, kind`,
+         ) signals WHERE NOT EXISTS (SELECT FROM social.hidden_feed_entries h
+           WHERE (h.entry_kind,h.entry_id) = (signals.entry_kind,signals.entry_id))
+         GROUP BY entry_kind, entry_id ORDER BY score DESC, id DESC, kind`,
       );
       return rows;
     });
@@ -120,6 +126,7 @@ export class FeedEngagement {
 
   private forEntry<T>(viewerId: string, target: FeedEntry, operation: (client: PoolClient) => Promise<T>) {
     return this.database.transaction(async (client) => {
+      await this.reports.lockVisible(target, client);
       if (target.kind === 'post') {
         await readablePost(client, target.id, viewerId, true);
       }
@@ -221,15 +228,6 @@ export class FeedEngagement {
       [commentId, viewerId]);
       const comment = await commentById(client, viewerId, target, commentId);
       return { likes: comment.likes, liked: comment.liked };
-    });
-  }
-
-  report(viewerId: string, target: FeedEntry, reason: string) {
-    return this.forEntry(viewerId, target, async (client) => {
-      await client.query(
-        'INSERT INTO social.feed_reports (entry_kind,entry_id,reporter_id,reason) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-        [target.kind, target.id, viewerId, reason],
-      );
     });
   }
 }

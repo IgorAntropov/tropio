@@ -155,6 +155,16 @@ export class FeedContent {
     return this.database.transaction(async client => (await readablePost(client, id, viewerId)).author_id);
   }
 
+  async reportPost(id: string, viewerId: string, connection: PoolClient) {
+    const { author_id } = await readablePost(connection, id, viewerId, true);
+    const { rows: [post] } = await connection.query<{ text: string; has_photos: boolean }>(
+      `SELECT p.text, EXISTS (SELECT FROM social.feed_media m WHERE m.post_id = p.id) AS has_photos
+       FROM social.feed_posts p WHERE p.id = $1`,
+      [id],
+    );
+    return { author_id, ...post! };
+  }
+
   createPost(ownerId: string, input: FeedPostInput, key?: string) {
     return this.database.transaction(async (client) => {
       const hash = key ? feedFingerprint(input) : null;

@@ -33,6 +33,7 @@ import {
   feedText,
 } from '../social/feed-content-input.js';
 import { FeedContent } from '../social/feed-content.js';
+import { FeedEntryReports } from '../social/feed-entry-reports.js';
 import type { FeedEntry } from '../social/feed-queries.js';
 import {
   date,
@@ -91,7 +92,7 @@ function listInput(query: unknown, ownerId: string) {
 }
 
 type Context = { title: string; text: string | null };
-type Presentation = { authorName: string | null; context: Context | undefined };
+type Presentation = { authorName: string | null; context: Context | undefined; entryHidden: boolean };
 
 function present(row: FeedCommentReportSummary, details: Presentation) {
   return {
@@ -102,7 +103,7 @@ function present(row: FeedCommentReportSummary, details: Presentation) {
     author_name: details.authorName,
     entry_title: details.context?.title ?? null,
     reported_at: row.reported_at,
-    comment_state: row.comment_state,
+    comment_state: details.entryHidden ? 'unavailable' as const : row.comment_state,
     decision: row.decision,
   };
 }
@@ -120,6 +121,7 @@ export class AdminFeedCommentReportsController {
     @Inject(FeedContent) private readonly content: FeedContent,
     @Inject(FeedProgress) private readonly progress: FeedProgress,
     @Inject(FeedCommentReports) private readonly reports: FeedCommentReports,
+    @Inject(FeedEntryReports) private readonly entries: FeedEntryReports,
   ) {}
 
   private async owner(token: string) {
@@ -135,9 +137,10 @@ export class AdminFeedCommentReportsController {
   }
 
   private async presentation(owner: string, rows: FeedCommentReportSummary[]) {
-    const tripIds = targetIds(rows, 'trip');
-    const postIds = targetIds(rows, 'post');
-    const progressIds = targetIds(rows, 'progress');
+    const active = rows.filter(row => !row.entry_hidden);
+    const tripIds = targetIds(active, 'trip');
+    const postIds = targetIds(active, 'post');
+    const progressIds = targetIds(active, 'progress');
     const [trips, posts] = await Promise.all([
       tripIds.length ? this.catalog.listFeedTrips({ owners: null, includeIds: tripIds, limit: tripIds.length }) : [],
       postIds.length ? this.content.posts(owner, { audience: 'profile', includeIds: postIds, limit: postIds.length }) : [],
@@ -159,6 +162,8 @@ export class AdminFeedCommentReportsController {
           })
         : [],
     ]);
+    const visible = new Set((await this.entries.visible(active.map(row => ({ kind: row.entry_kind, id: row.entry_id }))))
+      .map(({ kind, id }) => `${kind}:${id}`));
     const contexts = new Map<string, Context>([
       ...trips.filter(({ candidate }) => confirmedTrips.has(candidate.entry_id) && profiles.has(candidate.ownerId))
         .map(({ candidate }) => [`trip:${candidate.entry_id}`, { title: candidate.snapshot.title, text: candidate.snapshot.description }] as const),
@@ -168,10 +173,15 @@ export class AdminFeedCommentReportsController {
       }] as const),
       ...progress.map(entry => [`progress:${entry.id}`, { title: 'Достижение', text: entry.organizer.display_name }] as const),
     ]);
-    return rows.map(row => ({
-      authorName: profiles.get(row.author_id)?.display_name ?? null,
-      context: contexts.get(`${row.entry_kind}:${row.entry_id}`),
-    }));
+    return rows.map((row) => {
+      const target = `${row.entry_kind}:${row.entry_id}`;
+      const entryHidden = !visible.has(target);
+      return {
+        authorName: profiles.get(row.author_id)?.display_name ?? null,
+        context: entryHidden ? undefined : contexts.get(target),
+        entryHidden,
+      };
+    });
   }
 
   private async detailView(owner: string, report: Awaited<ReturnType<FeedCommentReports['detail']>>) {

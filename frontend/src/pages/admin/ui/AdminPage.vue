@@ -18,7 +18,7 @@ import {
   tabs,
 } from '../model/demo';
 import AdminChart from './AdminChart.vue';
-import AdminCommentReportsPanel from './AdminCommentReportsPanel.vue';
+import AdminModerationReportsPanel from './AdminModerationReportsPanel.vue';
 import AdminIcon from './AdminIcon.vue';
 import AdminRecordDetail from './AdminRecordDetail.vue';
 import AdminRecords from './AdminRecords.vue';
@@ -435,7 +435,7 @@ onUnmounted(() => {
                 <div v-show="viewingUsers">
                   <AdminUsersPanel ref="usersPanel" :active="viewingUsers" />
                 </div>
-                <AdminCommentReportsPanel v-if="viewingReports" />
+                <AdminModerationReportsPanel v-if="viewingReports" />
                 <div v-else-if="!viewingUsers" class="panel admin-section-notice">
                   <p>{{ t('admin.unavailableSection') }}</p>
                   <a class="button" data-route="people" href="#people">{{ sections.people.title }}</a>

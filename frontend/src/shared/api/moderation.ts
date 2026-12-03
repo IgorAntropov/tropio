@@ -2,46 +2,58 @@ import {
   identityApi,
   identityRequest,
 } from './identity';
-import type { components } from './openapi';
+import type {
+  components,
+  operations,
+} from './openapi';
 import { browserSession } from './session-store';
 
 type Schemas = components['schemas'];
+type ListQuery = NonNullable<operations['listAdminFeedEntryReports']['parameters']['query']>;
 export type AdminFeedCommentReportSummary = Schemas['AdminFeedCommentReportSummary'];
 export type AdminFeedCommentReportDetail = Schemas['AdminFeedCommentReportDetail'];
 export type AdminFeedCommentReportDecisionInput = Schemas['AdminFeedCommentReportDecisionInput'];
-export type AdminFeedCommentReportStatus = 'pending' | 'resolved';
+export type AdminFeedReportStatus = NonNullable<ListQuery['status']>;
+export type AdminFeedEntryReportSummary = Schemas['AdminFeedEntryReportSummary'];
+export type AdminFeedEntryReportDetail = Schemas['AdminFeedEntryReportDetail'];
+export type AdminFeedReportSummary = AdminFeedCommentReportSummary | AdminFeedEntryReportSummary;
+export type AdminFeedReportDetail = AdminFeedCommentReportDetail | AdminFeedEntryReportDetail;
 
-const queue = '/admin/feed-comment-reports';
+function reportApi<Page, Detail>(queue: string) {
+  const detail = (id: string) => `${queue}/${encodeURIComponent(id)}`;
 
-function detail(id: string) {
-  return `${queue}/${encodeURIComponent(id)}`;
+  return {
+    list(query: ListQuery & { status: AdminFeedReportStatus }, signal: AbortSignal) {
+      const params = new URLSearchParams({ status: query.status });
+      if (query.q) {
+        params.set('q', query.q);
+      }
+      if (query.limit !== undefined) {
+        params.set('limit', String(query.limit));
+      }
+      if (query.cursor) {
+        params.set('cursor', query.cursor);
+      }
+      return identityRequest<Page>(`${queue}?${params}`, { signal });
+    },
+    detail: (id: string, signal: AbortSignal) => identityRequest<Detail>(detail(id), { signal }),
+    async decide(id: string, body: AdminFeedCommentReportDecisionInput, parentSignal: AbortSignal) {
+      const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(30000)]);
+      const revision = browserSession?.revision();
+      const { csrf_token: csrf } = await identityApi.me(signal);
+      signal.throwIfAborted();
+      if (browserSession?.revision() !== revision) {
+        throw new DOMException('Session changed', 'AbortError');
+      }
+      return identityRequest<Detail>(`${detail(id)}/decision`, {
+        method: 'POST',
+        body,
+        csrf,
+        signal,
+      });
+    },
+  };
 }
 
-export const moderationApi = {
-  list(query: { status: AdminFeedCommentReportStatus; q: string; cursor?: string }, signal: AbortSignal) {
-    const params = new URLSearchParams({ status: query.status });
-    if (query.q) {
-      params.set('q', query.q);
-    }
-    if (query.cursor) {
-      params.set('cursor', query.cursor);
-    }
-    return identityRequest<Schemas['AdminFeedCommentReportPage']>(`${queue}?${params}`, { signal });
-  },
-  detail: (id: string, signal: AbortSignal) => identityRequest<AdminFeedCommentReportDetail>(detail(id), { signal }),
-  async decide(id: string, body: AdminFeedCommentReportDecisionInput, parentSignal: AbortSignal) {
-    const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(30000)]);
-    const revision = browserSession?.revision();
-    const { csrf_token: csrf } = await identityApi.me(signal);
-    signal.throwIfAborted();
-    if (browserSession?.revision() !== revision) {
-      throw new DOMException('Session changed', 'AbortError');
-    }
-    return identityRequest<AdminFeedCommentReportDetail>(`${detail(id)}/decision`, {
-      method: 'POST',
-      body,
-      csrf,
-      signal,
-    });
-  },
-};
+export const moderationApi = reportApi<Schemas['AdminFeedCommentReportPage'], AdminFeedCommentReportDetail>('/admin/feed-comment-reports');
+export const entryModerationApi = reportApi<Schemas['AdminFeedEntryReportPage'], AdminFeedEntryReportDetail>('/admin/feed-entry-reports');

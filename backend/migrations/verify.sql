@@ -99,7 +99,9 @@ BEGIN
         RAISE EXCEPTION 'Unexpected notification runtime grants';
     END IF;
 
-    FOREACH domain_table IN ARRAY ARRAY['feed_comment_reports', 'feed_comment_report_decisions'] LOOP
+    FOREACH domain_table IN ARRAY ARRAY[
+        'feed_comment_reports', 'feed_comment_report_decisions', 'feed_entry_report_decisions', 'hidden_feed_entries'
+    ] LOOP
         IF NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'SELECT')
             OR NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'INSERT')
             OR has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'UPDATE,DELETE,TRUNCATE')

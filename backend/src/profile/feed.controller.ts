@@ -14,6 +14,7 @@ import { requireSession } from '../identity/identity-session.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { CatalogService } from '../publication/catalog.service.js';
 import { feedInput } from '../publication/feed-input.js';
+import { FeedEntryReports } from '../social/feed-entry-reports.js';
 import { SocialFriendships } from '../social/friendships.js';
 import { travelUuid } from '../travel/travel-input.js';
 import { FeedTimeline } from './feed-timeline.js';
@@ -25,6 +26,7 @@ export class FeedController {
     @Inject(SocialFriendships) private readonly friendships: SocialFriendships,
     @Inject(CatalogService) private readonly catalog: CatalogService,
     @Inject(FeedTimeline) private readonly timeline: FeedTimeline,
+    @Inject(FeedEntryReports) private readonly reports: FeedEntryReports,
   ) {}
 
   @Get()
@@ -52,6 +54,9 @@ export class FeedController {
       if (await this.identity.authenticate(token) !== viewerId) {
         throw new BffProblem('SESSION_REQUIRED');
       }
+      if ((await this.reports.visible(page.items)).length !== page.items.length) {
+        continue;
+      }
       return {
         viewer_id: viewerId,
         ...page,
@@ -74,8 +79,12 @@ export class FeedController {
   async image(@Param('id') id: string, @Param('mediaId') mediaId: string, @Req() request: NodeRequest) {
     const token = requireSession(request);
     await this.identity.authenticate(token);
-    const file = await this.catalog.feedImage(travelUuid(id), travelUuid(mediaId));
+    const target = { kind: 'trip' as const, id: travelUuid(id) };
+    const file = await this.catalog.feedImage(target.id, travelUuid(mediaId));
     await this.identity.authenticate(token);
+    if (await this.reports.hidden(target)) {
+      throw new BffProblem('NOT_FOUND');
+    }
     return new StreamableFile(file.bytes, { type: file.contentType, length: file.bytes.length });
   }
 }

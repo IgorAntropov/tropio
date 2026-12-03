@@ -5,14 +5,18 @@ import {
 } from '@fsd/shared/api';
 import type {
   AdminFeedCommentReportDecisionInput,
-  AdminFeedCommentReportDetail,
-  AdminFeedCommentReportSummary,
+  AdminFeedReportDetail,
+  AdminFeedReportSummary,
 } from '@fsd/shared/api/moderation';
-import { moderationApi } from '@fsd/shared/api/moderation';
+import {
+  entryModerationApi,
+  moderationApi,
+} from '@fsd/shared/api/moderation';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiButton,
   UiDialog,
+  UiImage,
   UiScrollArea,
   UiSkeleton,
   UiStatus,
@@ -20,12 +24,21 @@ import {
 } from '@fsd/shared/ui/kit';
 
 const open = defineModel<boolean>({ required: true });
-const props = defineProps<{ report: AdminFeedCommentReportSummary }>();
-const emit = defineEmits<{ closed: []; decided: [report: AdminFeedCommentReportDetail]; accessLost: [] }>();
+const props = defineProps<{ report: AdminFeedReportSummary }>();
+const emit = defineEmits<{ closed: []; decided: [report: AdminFeedReportDetail]; accessLost: [] }>();
 const { t, locale } = useI18n();
+const isEntry = computed(() => 'entry_state' in props.report);
+const api = computed(() => isEntry.value ? entryModerationApi : moderationApi);
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const date = computed(() => dateFormat.value.format(new Date(props.report.reported_at)));
-const detail = shallowRef<AdminFeedCommentReportDetail>();
+const detail = shallowRef<AdminFeedReportDetail>();
+const entryDetail = computed(() => detail.value && 'entry_state' in detail.value ? detail.value : undefined);
+const commentDetail = computed(() => detail.value && 'comment_state' in detail.value ? detail.value : undefined);
+const state = computed(() => {
+  const report = detail.value ?? props.report;
+  return 'entry_state' in report ? report.entry_state : report.comment_state;
+});
+const unavailable = computed(() => state.value === 'unavailable' || state.value === 'hidden');
 const pending = ref(true);
 const failed = ref(false);
 const saving = ref(false);
@@ -39,16 +52,18 @@ const dialogActions = useTemplateRef<HTMLElement>('dialogActions');
 let read: AbortController | undefined;
 let write: AbortController | undefined;
 
-const actionOptions = computed<AdminFeedCommentReportDecisionInput['action'][]>(() => {
-  const state = (detail.value ?? props.report).comment_state;
-  return state === 'unavailable' || state === 'hidden' ? ['close'] : ['reject', 'hide'];
-});
+const actionOptions = computed<AdminFeedCommentReportDecisionInput['action'][]>(() => unavailable.value ? ['close'] : ['reject', 'hide']);
 const stateTone = {
   visible: 'success',
   edited: 'warning',
   unavailable: 'danger',
   hidden: 'muted',
 } as const;
+
+function actionText(action: AdminFeedCommentReportDecisionInput['action'], field: 'label' | 'hint' | 'result' | 'confirm') {
+  const useEntryText = isEntry.value && (field === 'hint' || (action === 'hide' && field !== 'confirm'));
+  return t(`admin.moderation.${useEntryText ? 'entryActions' : 'actions'}.${action}.${field}`);
+}
 
 async function load() {
   read?.abort();
@@ -59,7 +74,7 @@ async function load() {
   pending.value = true;
   failed.value = false;
   try {
-    const response = await moderationApi.detail(props.report.id, request.signal);
+    const response = await api.value.detail(props.report.id, request.signal);
     if (!request.signal.aborted && browserSession?.revision() === revision) {
       detail.value = response;
     }
@@ -112,7 +127,7 @@ async function submit() {
   saving.value = true;
   serverNotice.value = '';
   try {
-    const saved = await moderationApi.decide(detail.value.id, { action: next, basis: reason }, request.signal);
+    const saved = await api.value.decide(detail.value.id, { action: next, basis: reason }, request.signal);
     if (request.signal.aborted || browserSession?.revision() !== revision) {
       return;
     }
@@ -140,7 +155,7 @@ async function submit() {
     }
     if (error instanceof IdentityResponseError && (error.status === 409 || error.status === 404)) {
       action.value = undefined;
-      serverNotice.value = t('admin.moderation.changed');
+      serverNotice.value = t(isEntry.value ? 'admin.moderation.entryChanged' : 'admin.moderation.changed');
       await load();
       await nextTick();
       dialogActions.value?.querySelector('button')?.focus();
@@ -166,14 +181,20 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <UiDialog
       v-model="open"
-      class="comment-report-dialog"
+      class="moderation-report-dialog"
+      :class="isEntry ? 'entry-report-dialog' : 'comment-report-dialog'"
       :persistent="saving"
       size="medium"
       :subtitle="t('admin.moderation.detailDate', { date })"
-      :title="t('admin.moderation.detailTitle')"
+      :title="t(isEntry ? 'admin.moderation.entryDetailTitle' : 'admin.moderation.detailTitle')"
       @closed="emit('closed')"
     >
-      <UiScrollArea :aria-busy="pending || undefined" class="report-body" tabindex="0">
+      <UiScrollArea
+        :aria-busy="pending || undefined"
+        :aria-label="t('admin.moderation.detailContent')"
+        class="report-body"
+        tabindex="0"
+      >
         <p v-if="serverNotice && !action" class="tk-muted report-notice" role="status">{{ serverNotice }}</p>
         <div v-if="pending" class="report-loading" role="status">
           <span class="tk-sr-only">{{ t('admin.moderation.detailLoading') }}</span>
@@ -193,28 +214,73 @@ onBeforeUnmount(() => {
         <template v-else-if="detail">
           <section aria-labelledby="report-reason-title" class="report-detail">
             <h3 id="report-reason-title">{{ t('admin.moderation.reason') }}</h3>
-            <p>{{ detail.reason }}</p>
+            <p :class="{ 'tk-muted': !detail.reason }">{{ detail.reason || t('admin.moderation.noReason') }}</p>
           </section>
-          <section aria-labelledby="report-evidence-title" class="report-detail">
-            <div class="report-detail-heading">
-              <h3 id="report-evidence-title">{{ t('admin.moderation.snapshot') }}</h3>
-              <UiStatus :tone="stateTone[detail.comment_state]">{{ t(`admin.moderation.commentState.${detail.comment_state}`) }}</UiStatus>
-            </div>
-            <p v-if="detail.comment_state === 'edited'" class="tk-muted">{{ t('admin.moderation.editedNote') }}</p>
-            <p v-else-if="detail.comment_state === 'unavailable'" class="tk-muted">{{ t('admin.moderation.unavailableNote') }}</p>
-            <blockquote>
-              <p>{{ detail.comment_text }}</p>
-              <footer class="tk-muted">{{ detail.author_name ?? t('admin.moderation.authorUnavailable') }}</footer>
-            </blockquote>
-          </section>
-          <section aria-labelledby="report-context-title" class="report-detail">
-            <h3 id="report-context-title">{{ t('admin.moderation.context') }}</h3>
-            <strong>{{ detail.entry_title ?? t('admin.moderation.entryUnavailable') }}</strong>
-            <p v-if="detail.entry_context && detail.entry_context !== detail.entry_title" class="tk-muted">{{ detail.entry_context }}</p>
-          </section>
+          <template v-if="entryDetail">
+            <section aria-labelledby="report-context-title" class="report-detail">
+              <div class="report-detail-heading">
+                <h3 id="report-context-title">{{ entryDetail.entry_title ?? t('admin.moderation.entryUnavailable') }}</h3>
+                <UiStatus :tone="state === 'hidden' ? 'success' : stateTone[state]">{{ t(`admin.moderation.entryState.${state}`) }}</UiStatus>
+              </div>
+              <p class="tk-muted">{{ t('admin.moderation.entryAuthor', { kind: t(`admin.moderation.entryKind.${entryDetail.entry_kind}`), name: entryDetail.author_name ?? t('admin.moderation.authorUnavailable') }) }}</p>
+            </section>
+            <section aria-labelledby="report-evidence-title" class="report-detail">
+              <template v-if="entryDetail.snapshot">
+                <h3 id="report-evidence-title">{{ t('admin.moderation.entrySnapshot') }}</h3>
+                <blockquote v-if="entryDetail.snapshot.text"><p>{{ entryDetail.snapshot.text }}</p></blockquote>
+                <p v-else class="tk-muted">{{ t('admin.moderation.noSnapshotText') }}</p>
+                <div v-if="entryDetail.snapshot.caption" class="report-caption">
+                  <h4>{{ t('admin.moderation.captionSnapshot') }}</h4>
+                  <blockquote><p>{{ entryDetail.snapshot.caption }}</p></blockquote>
+                </div>
+              </template>
+              <template v-else>
+                <h3 id="report-evidence-title">{{ t('admin.moderation.currentEntry') }}</h3>
+                <p class="tk-muted">{{ t('admin.moderation.noSnapshot') }}</p>
+                <blockquote v-if="entryDetail.current_text && !unavailable"><p>{{ entryDetail.current_text }}</p></blockquote>
+                <p v-else class="tk-muted">{{ t('admin.moderation.currentEntryUnavailable') }}</p>
+              </template>
+            </section>
+            <section v-if="unavailable || entryDetail.photos.length" aria-labelledby="report-photos-title" class="report-detail">
+              <h3 id="report-photos-title">{{ t('admin.moderation.currentPhotos') }}</h3>
+              <p v-if="unavailable" class="tk-muted">{{ t('admin.moderation.photosUnavailable') }}</p>
+              <div v-else class="report-photos">
+                <UiImage
+                  v-for="(photo, index) in entryDetail.photos"
+                  :key="photo.id"
+                  :alt="t('admin.moderation.photoAlt', { number: index + 1 })"
+                  class="report-photo"
+                  fit="contain"
+                  loading="lazy"
+                  :src="photo.url"
+                >
+                  <template #error><span class="report-photo-error tk-muted">{{ t('admin.moderation.photoUnavailable') }}</span></template>
+                </UiImage>
+              </div>
+            </section>
+          </template>
+          <template v-else-if="commentDetail">
+            <section aria-labelledby="report-evidence-title" class="report-detail">
+              <div class="report-detail-heading">
+                <h3 id="report-evidence-title">{{ t('admin.moderation.snapshot') }}</h3>
+                <UiStatus :tone="stateTone[state]">{{ t(`admin.moderation.commentState.${state}`) }}</UiStatus>
+              </div>
+              <p v-if="state === 'edited'" class="tk-muted">{{ t('admin.moderation.editedNote') }}</p>
+              <p v-else-if="state === 'unavailable'" class="tk-muted">{{ t('admin.moderation.unavailableNote') }}</p>
+              <blockquote>
+                <p>{{ commentDetail.comment_text }}</p>
+                <footer class="tk-muted">{{ commentDetail.author_name ?? t('admin.moderation.authorUnavailable') }}</footer>
+              </blockquote>
+            </section>
+            <section aria-labelledby="report-context-title" class="report-detail">
+              <h3 id="report-context-title">{{ t('admin.moderation.context') }}</h3>
+              <strong>{{ commentDetail.entry_title ?? t('admin.moderation.entryUnavailable') }}</strong>
+              <p v-if="commentDetail.entry_context && commentDetail.entry_context !== commentDetail.entry_title" class="tk-muted">{{ commentDetail.entry_context }}</p>
+            </section>
+          </template>
           <section v-if="detail.decision" aria-labelledby="report-outcome-title" class="report-detail">
             <h3 id="report-outcome-title">{{ t('admin.moderation.decision') }}</h3>
-            <strong>{{ t(`admin.moderation.actions.${detail.decision.action}.result`) }}</strong>
+            <strong>{{ actionText(detail.decision.action, 'result') }}</strong>
             <p>{{ detail.decision.basis }}</p>
             <p class="tk-muted">{{ t('admin.moderation.byOwner', { date: dateFormat.format(new Date(detail.decision.decided_at)) }) }}</p>
           </section>
@@ -225,8 +291,8 @@ onBeforeUnmount(() => {
             class="report-detail decision-form"
             @submit.prevent="submit"
           >
-            <h3>{{ t(`admin.moderation.actions.${action}.label`) }}</h3>
-            <p class="tk-muted">{{ t(`admin.moderation.actions.${action}.hint`) }}</p>
+            <h3>{{ actionText(action, 'label') }}</h3>
+            <p class="tk-muted">{{ actionText(action, 'hint') }}</p>
             <UiTextField
               v-model="basis"
               :disabled="saving"
@@ -254,7 +320,7 @@ onBeforeUnmount(() => {
             :loading="saving"
             type="submit"
             :variant="action === 'hide' ? 'danger' : 'primary'"
-          >{{ t(`admin.moderation.actions.${action}.confirm`) }}</UiButton>
+          >{{ actionText(action, 'confirm') }}</UiButton>
         </template>
         <template v-else>
           <UiButton
@@ -263,7 +329,7 @@ onBeforeUnmount(() => {
             :data-decision-option="option"
             :variant="option === 'hide' ? 'danger' : option === 'close' ? 'primary' : 'secondary'"
             @click="choose(option)"
-          >{{ t(`admin.moderation.actions.${option}.label`) }}</UiButton>
+          >{{ actionText(option, 'label') }}</UiButton>
         </template>
       </div>
     </UiDialog>
@@ -271,15 +337,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.comment-report-dialog :deep(.tk-dialog-inner) { box-sizing: border-box; grid-template-rows: auto minmax(0, 1fr) auto; block-size: min(33rem, var(--tk-dialog-max-height)); }
+.moderation-report-dialog :deep(.tk-dialog-inner) { box-sizing: border-box; grid-template-rows: auto minmax(0, 1fr) auto; block-size: min(33rem, var(--tk-dialog-max-height)); }
 .report-body, .report-loading { display: grid; align-content: start; gap: var(--tk-space-4); }
 .report-detail { min-inline-size: 0; }
 .report-detail + .report-detail { padding-block-start: var(--tk-space-4); border-block-start: 1px solid var(--tk-line); }
-.report-detail h3 { margin: 0 0 var(--tk-space-1); font-size: var(--tk-text-md); }
+.report-detail h3 { margin: 0 0 var(--tk-space-1); font-size: var(--tk-text-md); overflow-wrap: anywhere; }
 .report-detail p, .report-notice { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .report-detail-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--tk-space-1) var(--tk-space-2); }
 .report-body blockquote { margin: var(--tk-space-2) 0 0; padding: var(--tk-space-3) var(--tk-space-4); border-radius: var(--tk-radius); background: var(--tk-raised); }
 .report-body blockquote footer { margin-block-start: var(--tk-space-2); overflow-wrap: anywhere; }
+.report-caption { margin-block-start: var(--tk-space-3); }
+.report-caption h4 { margin: 0; font-size: var(--tk-text-sm); }
+.report-photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--tk-space-2); }
+.report-photo { overflow: hidden; aspect-ratio: 3 / 2; border-radius: var(--tk-radius); background: var(--tk-raised); }
+.report-photo-error { display: grid; block-size: 100%; padding: var(--tk-space-2); place-content: center; text-align: center; }
 .decision-form > .tk-field, .decision-form > .tk-field-error { margin-block-start: var(--tk-space-3); }
 .report-actions { display: flex; justify-content: flex-end; gap: var(--tk-space-2); }
 .report-actions > .tk-ui-button { inline-size: auto; }
@@ -288,7 +359,7 @@ onBeforeUnmount(() => {
 .report-detail-skeleton > :first-child { inline-size: 40%; }
 .report-detail-skeleton:nth-of-type(2) > :last-child { block-size: 5rem; }
 @media (max-width: 639px) {
-  .comment-report-dialog :deep(.tk-dialog-inner) { block-size: 100%; gap: var(--tk-space-3); }
+  .moderation-report-dialog :deep(.tk-dialog-inner) { block-size: 100%; gap: var(--tk-space-3); }
   .report-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
   .report-actions > .tk-ui-button, .report-action-skeleton { inline-size: 100%; }
 }

@@ -19,6 +19,7 @@ import type {
   NodeRequest,
   NodeResponse,
 } from '@nestjs/platform-node';
+import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import { requireJson } from '../http/json-request.js';
 import {
@@ -51,6 +52,12 @@ import {
 } from '../social/feed-content-input.js';
 import { FeedEngagement } from '../social/feed-engagement.js';
 import type { FeedCommentRow } from '../social/feed-engagement.js';
+import {
+  FeedEntryReports,
+  postReportSnapshot,
+  progressReportSnapshot,
+  tripReportSnapshot,
+} from '../social/feed-entry-reports.js';
 import type { FeedEntry } from '../social/feed-queries.js';
 import {
   fields,
@@ -108,6 +115,7 @@ export class FeedActionsController {
     @Inject(FeedEngagement) private readonly engagement: FeedEngagement,
     @Inject(FeedProgress) private readonly progress: FeedProgress,
     @Inject(FeedCommentReports) private readonly commentReports: FeedCommentReports,
+    @Inject(FeedEntryReports) private readonly entryReports: FeedEntryReports,
   ) {}
 
   private async viewer(request: NodeRequest, write = false) {
@@ -295,6 +303,9 @@ export class FeedActionsController {
       if (!page.next_cursor || items.length === input.limit) {
         await this.requireEntry(target, viewer.id);
         await this.confirmViewer(viewer);
+        if (await this.entryReports.hidden(target)) {
+          throw new BffProblem('NOT_FOUND');
+        }
         return { items, next_cursor: page.next_cursor };
       }
       after = commentPageInput({ cursor: page.next_cursor }, viewer.id, target).after;
@@ -353,7 +364,32 @@ export class FeedActionsController {
   @privateFeed()
   async report(@Req() request: NodeRequest, @Param() params: EntryParams, @Body() body: unknown) {
     const { viewer, target } = await this.entry(request, params, true);
-    await this.engagement.report(viewer.id, target, reportFeedInput(body));
+    await this.entryReports.report(viewer.id, target, reportFeedInput(body), async (connection) => {
+      const snapshot = await this.reportSnapshot(viewer.id, target, connection);
+      await this.confirmViewer(viewer);
+      return snapshot;
+    });
+  }
+
+  private async reportSnapshot(viewerId: string, target: FeedEntry, connection: PoolClient) {
+    if (target.kind === 'post') {
+      const post = await this.content.reportPost(target.id, viewerId, connection);
+      await this.identity.getPublicProfile(post.author_id);
+      return postReportSnapshot(post.text, post.has_photos);
+    }
+    if (target.kind === 'progress') {
+      const entry = await this.progress.readableEntry(target.id, viewerId, connection);
+      if (!entry) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return progressReportSnapshot(entry.progress);
+    }
+    const [trip] = await this.catalog.listFeedTrips({ owners: null, includeIds: [target.id], limit: 1 });
+    if (!trip) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const { description, title } = trip.candidate.snapshot;
+    return tripReportSnapshot(description, title);
   }
 
   @Post('entries/:kind/:id/comments/:commentId/reports')

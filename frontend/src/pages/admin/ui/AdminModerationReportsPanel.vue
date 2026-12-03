@@ -5,11 +5,14 @@ import {
   sessionEvents,
 } from '@fsd/shared/api';
 import type {
-  AdminFeedCommentReportDetail,
-  AdminFeedCommentReportStatus,
-  AdminFeedCommentReportSummary,
+  AdminFeedReportDetail,
+  AdminFeedReportStatus,
+  AdminFeedReportSummary,
 } from '@fsd/shared/api/moderation';
-import { moderationApi } from '@fsd/shared/api/moderation';
+import {
+  entryModerationApi,
+  moderationApi,
+} from '@fsd/shared/api/moderation';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
@@ -19,17 +22,22 @@ import {
   UiSkeleton,
   UiStatus,
 } from '@fsd/shared/ui/kit';
-import AdminCommentReportDialog from './AdminCommentReportDialog.vue';
+import AdminModerationReportDialog from './AdminModerationReportDialog.vue';
 
 const { t, locale } = useI18n();
 const search = ref('');
 const list = ref('pending');
+const kind = ref('entry');
 const query = computed(() => search.value.trim());
-const status = computed<AdminFeedCommentReportStatus>(() => list.value === 'resolved' ? 'resolved' : 'pending');
-const counts = shallowRef<Record<AdminFeedCommentReportStatus, number>>();
-function tabLabel(label: string, value: AdminFeedCommentReportStatus) {
+const status = computed<AdminFeedReportStatus>(() => list.value === 'resolved' ? 'resolved' : 'pending');
+const counts = shallowRef<Record<AdminFeedReportStatus, number>>();
+function tabLabel(label: string, value: AdminFeedReportStatus) {
   return counts.value ? `${t(label)} ${counts.value[value]}` : t(label);
 }
+const kinds = computed(() => [
+  { value: 'entry', label: t('admin.moderation.entries') },
+  { value: 'comment', label: t('admin.moderation.comments') },
+]);
 const options = computed(() => [
   { value: 'pending', label: tabLabel('admin.moderation.new', 'pending') },
   { value: 'resolved', label: tabLabel('admin.moderation.resolved', 'resolved') },
@@ -37,12 +45,12 @@ const options = computed(() => [
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }));
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { timeStyle: 'short' }));
 const enabled = ref(false);
-const items = shallowRef<AdminFeedCommentReportSummary[]>([]);
+const items = shallowRef<AdminFeedReportSummary[]>([]);
 const cursor = ref<string | null>(null);
 const loading = ref(true);
 const failed = ref(false);
 const moreFailed = ref(false);
-const selected = shallowRef<AdminFeedCommentReportSummary>();
+const selected = shallowRef<AdminFeedReportSummary>();
 const dialogOpen = ref(false);
 const notice = ref('');
 const queue = useTemplateRef<HTMLElement>('queue');
@@ -56,8 +64,25 @@ const emptyTitle = computed(() => t(query.value
   ? 'admin.moderation.searchEmpty'
   : status.value === 'pending' ? 'admin.moderation.emptyNew' : 'admin.moderation.emptyResolved'));
 
-function entryTitle(report: AdminFeedCommentReportSummary) {
+function entryTitle(report: AdminFeedReportSummary) {
   return report.entry_title ?? t('admin.moderation.entryUnavailable');
+}
+
+function authorLabel(report: AdminFeedReportSummary) {
+  const name = report.author_name ?? t('admin.moderation.authorUnavailable');
+  return 'entry_state' in report
+    ? t('admin.moderation.entryAuthor', { kind: t(`admin.moderation.entryKind.${report.entry_kind}`), name })
+    : t('admin.moderation.author', { name });
+}
+
+function resultLabel(report: AdminFeedReportSummary) {
+  if (!report.decision) {
+    return t('admin.moderation.pending');
+  }
+  if ('entry_state' in report && report.decision.action === 'hide') {
+    return t('admin.moderation.entryActions.hide.result');
+  }
+  return t(`admin.moderation.actions.${report.decision.action}.result`);
 }
 
 function stopRead() {
@@ -94,7 +119,8 @@ async function load(next?: string) {
   failed.value = false;
   moreFailed.value = false;
   try {
-    const response = await moderationApi.list({ status: status.value, q: query.value, cursor: next }, request.signal);
+    const api = kind.value === 'entry' ? entryModerationApi : moderationApi;
+    const response = await api.list({ status: status.value, q: query.value, cursor: next }, request.signal);
     if (!request.signal.aborted && browserSession?.revision() === revision) {
       const reports = new Map((next ? items.value : []).map(report => [report.id, report]));
       for (const report of response.items) {
@@ -131,8 +157,12 @@ async function load(next?: string) {
   }
 }
 
-watch([enabled, status, query], ([ready, _status, q], [, , previousQuery]) => {
+watch([enabled, kind, status, query], ([ready, currentKind, _status, q], [, previousKind, , previousQuery]) => {
   stopRead();
+  if (currentKind !== previousKind) {
+    counts.value = undefined;
+    notice.value = '';
+  }
   items.value = [];
   cursor.value = null;
   failed.value = false;
@@ -143,7 +173,7 @@ watch([enabled, status, query], ([ready, _status, q], [, , previousQuery]) => {
   }
 });
 
-function openReport(report: AdminFeedCommentReportSummary, event: MouseEvent) {
+function openReport(report: AdminFeedReportSummary, event: MouseEvent) {
   opener = event.currentTarget as HTMLElement;
   selected.value = report;
   dialogOpen.value = true;
@@ -167,12 +197,12 @@ async function dialogClosed() {
   opener = undefined;
 }
 
-function decisionSaved(report: AdminFeedCommentReportDetail) {
+function decisionSaved(report: AdminFeedReportDetail) {
   if (!report.decision) {
     return;
   }
   items.value = items.value.flatMap(item => item.id !== report.id ? [item] : status.value === 'resolved' ? [report] : []);
-  notice.value = t('admin.moderation.decisionSaved', { result: t(`admin.moderation.actions.${report.decision.action}.result`) });
+  notice.value = t('admin.moderation.decisionSaved', { result: resultLabel(report) });
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => {
     notice.value = '';
@@ -206,7 +236,10 @@ onUnmounted(() => {
 <template>
   <div ref="queue" class="moderation-queue">
     <div class="queue-tools">
-      <UiSegmented v-model="list" :label="t('admin.moderation.tabs')" :options="options" />
+      <div class="queue-filters">
+        <UiSegmented v-model="kind" :label="t('admin.moderation.kinds')" :options="kinds" />
+        <UiSegmented v-model="list" :label="t('admin.moderation.tabs')" :options="options" />
+      </div>
       <UiSearchField
         ref="searchField"
         v-model="search"
@@ -243,7 +276,7 @@ onUnmounted(() => {
       />
       <div v-else class="panel report-panel">
         <div aria-hidden="true" class="report-columns">
-          <span>{{ t('admin.moderation.entry') }}</span><span>{{ t('admin.moderation.received') }}</span><span>{{ t('admin.moderation.status') }}</span>
+          <span>{{ t(kind === 'entry' ? 'admin.moderation.entryColumn' : 'admin.moderation.entry') }}</span><span>{{ t('admin.moderation.received') }}</span><span>{{ t('admin.moderation.status') }}</span>
         </div>
         <ul :aria-label="t('admin.moderation.title')" class="queue-rows">
           <li v-for="report in items" :key="report.id" class="report-row">
@@ -251,14 +284,14 @@ onUnmounted(() => {
               <span class="item-icon"><UiIcon name="chat" /></span>
               <div>
                 <strong class="record-main">{{ entryTitle(report) }}</strong>
-                <span class="meta">{{ t('admin.moderation.author', { name: report.author_name ?? t('admin.moderation.authorUnavailable') }) }}</span>
+                <span class="meta">{{ authorLabel(report) }}</span>
               </div>
             </div>
             <time class="report-time tk-muted" :datetime="report.reported_at">
               <span>{{ dateFormat.format(new Date(report.reported_at)) }}</span><span>{{ timeFormat.format(new Date(report.reported_at)) }}</span>
             </time>
             <UiStatus class="report-status" :tone="report.decision ? (report.decision.action === 'hide' ? 'success' : 'muted') : 'warning'">
-              {{ report.decision ? t(`admin.moderation.actions.${report.decision.action}.result`) : t('admin.moderation.pending') }}
+              {{ resultLabel(report) }}
             </UiStatus>
             <UiButton :aria-label="t('admin.moderation.openLabel', { entry: entryTitle(report) })" class="open-report" @click="openReport(report, $event)">
               {{ t('admin.moderation.open') }}
@@ -274,7 +307,7 @@ onUnmounted(() => {
       </UiButton>
     </div>
     <div aria-live="polite" class="toast" role="status">{{ notice }}</div>
-    <AdminCommentReportDialog
+    <AdminModerationReportDialog
       v-if="selected"
       :key="selected.id"
       v-model="dialogOpen"
@@ -289,6 +322,7 @@ onUnmounted(() => {
 <style scoped>
 .queue-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tk-space-4); margin-bottom: var(--tk-space-3); }
 .queue-tools > :last-child { flex: 0 1 18.5rem; }
+.queue-filters { display: flex; flex-wrap: wrap; gap: var(--tk-space-2) var(--tk-space-3); min-inline-size: 0; }
 .queue-rows { margin: 0; padding: 0; list-style: none; }
 .report-panel { overflow: clip; }
 .report-columns, .report-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(6rem, .65fr) minmax(6rem, .7fr) minmax(6.5rem, auto); align-items: center; gap: var(--tk-space-4); padding-inline: var(--tk-space-4); }

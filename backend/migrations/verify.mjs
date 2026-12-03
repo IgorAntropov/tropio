@@ -53,6 +53,7 @@ const completionReadMigrations = {
 const completionRevocationMigration = '0028_trip_completion_revocation_commands.sql';
 const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const feedCommentReportsMigration = '0012_feed_comment_reports.sql';
+const feedEntryReportsMigration = '0013_feed_entry_reports.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
@@ -73,6 +74,7 @@ const decisionMigrations = [
   completionRevocationMigration,
   completionProjectionMigration,
   feedCommentReportsMigration,
+  feedEntryReportsMigration,
   chatRosterMigration,
   chatPublicationMigration,
   chatNotificationsMigration,
@@ -516,7 +518,10 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-comment-reports-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== feedCommentReportsMigration });
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => ![feedCommentReportsMigration, feedEntryReportsMigration].includes(basename(entry)),
+    });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -553,6 +558,39 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Обновление Social 0011 → 0012 сохраняет старые комментарии, реакции и жалобы на записи. Очередь модерации пуста.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-entry-reports-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== feedEntryReportsMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.feed_reports (entry_kind, entry_id, reporter_id, reason)
+VALUES ('post', gen_random_uuid(), gen_random_uuid(), 'Original report');
+`);
+    applyMigrations({ database });
+    sql(contract);
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (SELECT FROM social.feed_reports WHERE reason = 'Original report' AND snapshot IS NULL)
+      OR EXISTS (SELECT FROM social.feed_entry_report_decisions)
+      OR EXISTS (SELECT FROM social.hidden_feed_entries) THEN
+        RAISE EXCEPTION 'Entry moderation upgrade altered historical reports or inferred decisions';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Social 0012 → 0013 сохраняет старые жалобы без снимков, решений и скрытия записей.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

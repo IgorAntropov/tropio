@@ -489,6 +489,82 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/feed-entry-reports:
+    get:
+      operationId: listAdminFeedEntryReports
+      tags: [Social]
+      summary: Получить очередь жалоб на записи
+      description: Доступно владельцу платформы. Поиск учитывает доступные название записи и имя автора. Сначала идут новые по времени жалобы, при совпадении даты применяется сортировка по UUID по убыванию.
+      parameters:
+        - {in: query, name: status, schema: {type: string, enum: [pending, resolved], default: pending}}
+        - {in: query, name: q, schema: {type: string, maxLength: 120}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        '200':
+          description: Страница защищённой очереди жалоб.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminFeedEntryReportPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/feed-entry-reports/{reportId}:
+    get:
+      operationId: getAdminFeedEntryReport
+      tags: [Social]
+      summary: Получить жалобу на запись и её материалы
+      parameters:
+        - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Текст и подпись на момент жалобы, текущая версия и фотографии по актуальным правам.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminFeedEntryReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/feed-entry-reports/{reportId}/decision:
+    post:
+      operationId: decideAdminFeedEntryReport
+      tags: [Social]
+      summary: Зафиксировать решение по жалобе на запись
+      description: Доступно владельцу платформы. Первое решение сохраняется однократно. Повторы возвращают сохранённый результат. Если запись недоступна или уже скрыта, жалобу можно закрыть. Если запись видна, её можно скрыть в ленте или отклонить жалобу.
+      parameters:
+        - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminFeedCommentReportDecisionInput'}
+      responses:
+        '200':
+          description: Жалоба с сохранённым решением.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminFeedEntryReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: FEED_ENTRY_STATE_CHANGED, действие несовместимо с текущим состоянием записи.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /admin/trips/{tripId}/participants/{participantId}/completion:
     get:
       operationId: getAdminTripCompletion
@@ -1437,6 +1513,7 @@ paths:
       operationId: reportFeedEntry
       tags: [Social]
       summary: Пожаловаться на запись
+      description: Первая жалоба сохраняет причину и доступные текст и подпись на момент отправки. Повтор того же пользователя сохраняет исходную жалобу.
       parameters:
         - {in: path, name: kind, required: true, schema: {$ref: '#/components/schemas/FeedEntryKind'}}
         - {in: path, name: id, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
@@ -7575,6 +7652,59 @@ components:
       required: [items, next_cursor, counts]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/AdminFeedCommentReportSummary'}}
+        next_cursor: {type: [string, 'null']}
+        counts:
+          type: object
+          description: Число жалоб по вкладкам до применения поиска.
+          required: [pending, resolved]
+          properties:
+            pending: {type: integer, minimum: 0}
+            resolved: {type: integer, minimum: 0}
+    AdminFeedEntryReportSummary:
+      type: object
+      required: [id, entry_kind, entry_id, author_name, entry_title, reported_at, entry_state, decision]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        entry_kind: {$ref: '#/components/schemas/FeedEntryKind'}
+        entry_id: {$ref: '#/components/schemas/Uuid'}
+        author_name: {type: [string, 'null']}
+        entry_title: {type: [string, 'null']}
+        reported_at: {type: string, format: date-time}
+        entry_state: {type: string, enum: [visible, edited, unavailable, hidden]}
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/AdminFeedCommentReportDecision'
+            - {type: 'null'}
+    AdminFeedEntryReportDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminFeedEntryReportSummary'
+        - type: object
+          required: [reason, snapshot, current_text, photos]
+          properties:
+            reason: {type: string}
+            snapshot:
+              description: Материал на момент подачи жалобы. Для накопленных жалоб возвращается null.
+              oneOf:
+                - type: object
+                  required: [text, caption]
+                  properties:
+                    text: {type: [string, 'null']}
+                    caption: {type: [string, 'null']}
+                - {type: 'null'}
+            current_text: {type: [string, 'null']}
+            photos:
+              type: array
+              items:
+                type: object
+                required: [id, url]
+                properties:
+                  id: {$ref: '#/components/schemas/Uuid'}
+                  url: {type: string}
+    AdminFeedEntryReportPage:
+      type: object
+      required: [items, next_cursor, counts]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminFeedEntryReportSummary'}}
         next_cursor: {type: [string, 'null']}
         counts:
           type: object

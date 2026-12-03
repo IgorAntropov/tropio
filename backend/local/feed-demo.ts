@@ -10,6 +10,10 @@ import {
   feedStoryInput,
 } from '../src/social/feed-content-input.js';
 import { FeedEngagement } from '../src/social/feed-engagement.js';
+import {
+  FeedEntryReports,
+  postReportSnapshot,
+} from '../src/social/feed-entry-reports.js';
 
 export type FeedDemo = {
   posts: {
@@ -17,6 +21,7 @@ export type FeedDemo = {
     audience: 'friends' | 'world';
     text: string;
     photos: string[];
+    report?: { reporterId: string; reason: string };
     comments?: { authorId: string; text: string; report?: { reporterId: string; reason: string } }[];
   }[];
   stories: {
@@ -49,6 +54,7 @@ export async function seedFeedDemo(
   const content = application.get(FeedContent);
   const engagement = application.get(FeedEngagement);
   const reports = application.get(FeedCommentReports);
+  const entryReports = application.get(FeedEntryReports);
   async function upload(ownerId: string, photos: string[], operation: string) {
     await identity.getPublicProfile(ownerId);
     return Promise.all(photos.map(async (photo, position) => {
@@ -67,6 +73,15 @@ export async function seedFeedDemo(
         photos: photos.map(photo => ({ media_id: photo.id })),
       }), commandKey(entry.authorId, operation));
       const target = { kind: 'post', id: post.id } as const;
+      if (entry.report) {
+        const { reporterId, reason } = entry.report;
+        await identity.getPublicProfile(reporterId);
+        await entryReports.report(reporterId, target, reason, async (connection) => {
+          const current = await content.reportPost(post.id, reporterId, connection);
+          await identity.getPublicProfile(current.author_id);
+          return postReportSnapshot(current.text, current.has_photos);
+        });
+      }
       for (const [position, comment] of (entry.comments ?? []).entries()) {
         await identity.getPublicProfile(comment.authorId);
         try {

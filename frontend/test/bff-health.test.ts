@@ -144,7 +144,9 @@ const upstream = createServer(async (request, response) => {
     return;
   }
   if (request.url?.startsWith('/api/v1/admin/feed-comment-reports')
-    || request.url === `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`) {
+    || request.url?.startsWith('/api/v1/admin/feed-entry-reports')
+    || request.url === `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`
+    || request.url === `/api/v1/feed/entries/post/${routeId}/reports`) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
@@ -656,8 +658,8 @@ it('returns the BFF health response through the Nuxt origin', async () => {
   expect(await response.json()).toEqual({ status: 'ok' });
 });
 
-it('forwards comment reports and moderation through private scoped routes', async () => {
-  const queue = '/api/v1/admin/feed-comment-reports';
+it.each(['comment', 'entry'])('forwards %s reports and moderation through private scoped routes', async (kind) => {
+  const queue = `/api/v1/admin/feed-${kind}-reports`;
   const url = `${queue}?q=%D1%82%D1%80%D0%BE%D0%BF%D0%B0&status=pending&limit=2`;
   const headers = { cookie: `tropio_session=${ownerProof}; tropio_owner=irrelevant; unrelated=test` };
   const response = await fetch(url, { headers });
@@ -679,7 +681,8 @@ it('forwards comment reports and moderation through private scoped routes', asyn
   expect(forwarded['x-csrf-token']).toBe(ownerProof);
   expect(JSON.parse(forwardedBody)).toEqual(decision);
 
-  const report = `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`;
+  const subject = kind === 'comment' ? `/comments/${dayId}` : '';
+  const report = `/api/v1/feed/entries/post/${routeId}${subject}/reports`;
   expect((await fetch(report, {
     method: 'POST',
     headers: mutation,

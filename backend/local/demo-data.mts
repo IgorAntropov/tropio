@@ -28,6 +28,7 @@ import {
   allowLocalDemoData,
   ensureLocalDemoAccount,
 } from './demo-account.mts';
+import type { FeedDemo } from './feed-demo.js';
 
 interface DemoDatabases {
   identityUrl: string;
@@ -339,12 +340,15 @@ function readDemoVersions(directory: string) {
     }
     if ('feed' in data) {
       const entries = [...data.feed.posts, ...data.feed.stories];
+      const invalidReport = (post: FeedDemo['posts'][number], authorId: string, report: typeof post.report) =>
+        report !== undefined && (!report || post.audience !== 'world' || report.reporterId === authorId
+          || !users.has(report.reporterId) || typeof report.reason !== 'string' || !report.reason.trim()
+          || Array.from(report.reason).length > 500);
       if (entries.some(entry => !users.has(entry.authorId) || !['friends', 'world'].includes(entry.audience)
         || !Array.isArray(entry.photos) || entry.photos.some(photo => typeof photo !== 'string'))
-      || data.feed.posts.some(post => post.comments?.some(({ authorId, text, report }) => !users.has(authorId) || !text?.trim()
-        || (report !== undefined && (!report || post.audience !== 'world' || report.reporterId === authorId
-          || !users.has(report.reporterId) || typeof report.reason !== 'string' || !report.reason.trim()
-          || Array.from(report.reason).length > 500))))) {
+      || data.feed.posts.some(post => invalidReport(post, post.authorId, post.report)
+        || post.comments?.some(({ authorId, text, report }) => !users.has(authorId) || !text?.trim()
+          || invalidReport(post, authorId, report)))) {
         throw new Error(`Некорректные примеры публикаций и историй: ${filename}`);
       }
     }

@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
+import { FeedEntryReports } from './feed-entry-reports.js';
 import {
   readablePost,
   timestamp,
@@ -23,6 +24,7 @@ export type FeedCommentReportSummary = {
   id: string;
   entry_kind: FeedEntry['kind'];
   entry_id: string;
+  entry_hidden: boolean;
   comment_id: string;
   author_id: string;
   reported_at: string;
@@ -32,9 +34,9 @@ export type FeedCommentReportSummary = {
 type FeedCommentReport = FeedCommentReportSummary & { reason: string; comment_text: string };
 export type FeedCommentReportPosition = Pick<FeedCommentReportSummary, 'id' | 'reported_at'>;
 
-const summary = `r.id, c.entry_kind, c.entry_id, r.comment_id, c.author_id,
+const summary = `r.id, c.entry_kind, c.entry_id, h.entry_id IS NOT NULL AS entry_hidden, r.comment_id, c.author_id,
   ${timestamp('r.reported_at')} AS reported_at,
-  CASE WHEN c.deleted_at IS NOT NULL THEN 'unavailable'
+  CASE WHEN h.entry_id IS NOT NULL OR c.deleted_at IS NOT NULL THEN 'unavailable'
        WHEN c.hidden_at IS NOT NULL THEN 'hidden'
        WHEN c.edited_at > r.reported_at THEN 'edited'
        ELSE 'visible' END AS comment_state,
@@ -43,6 +45,7 @@ const summary = `r.id, c.entry_kind, c.entry_id, r.comment_id, c.author_id,
   ) END AS decision`;
 const reports = `FROM social.feed_comment_reports r
   JOIN social.feed_comments c ON c.id = r.comment_id
+  LEFT JOIN social.hidden_feed_entries h ON (h.entry_kind,h.entry_id) = (c.entry_kind,c.entry_id)
   LEFT JOIN social.feed_comment_report_decisions d ON d.report_id = r.id`;
 
 async function reportById(client: PoolClient, id: string) {
@@ -57,11 +60,15 @@ async function reportById(client: PoolClient, id: string) {
 
 @Injectable()
 export class FeedCommentReports {
-  constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
+  constructor(
+    @Inject(SocialDatabase) private readonly database: SocialDatabase,
+    @Inject(FeedEntryReports) private readonly entryReports: FeedEntryReports,
+  ) {}
 
   report(viewerId: string, target: FeedEntry, commentId: string, reason: string,
     confirmAccess: (authorId: string, entryAuthorId: string | undefined, connection: PoolClient) => Promise<void>) {
     return this.database.transaction(async (client) => {
+      await this.entryReports.lockVisible(target, client);
       const post = target.kind === 'post' ? await readablePost(client, target.id, viewerId, true) : undefined;
       const { rows: [comment] } = await client.query<{ author_id: string; text: string }>(
         `SELECT c.author_id, c.text FROM social.feed_comments c
@@ -110,13 +117,9 @@ export class FeedCommentReports {
 
   resolve(id: string, input: { action: FeedCommentReportAction; basis: string }, ownerId: string, confirmOwner: () => Promise<void>) {
     return this.database.transaction(async (client) => {
-      const { rows: [comment] } = await client.query<{ id: string }>(
-        `SELECT c.id FROM social.feed_comment_reports r JOIN social.feed_comments c ON c.id = r.comment_id
-         WHERE r.id = $1 FOR UPDATE OF c`, [id],
-      );
-      if (!comment) {
-        throw new BffProblem('NOT_FOUND');
-      }
+      const { entry_kind, entry_id, comment_id } = await reportById(client, id);
+      await this.entryReports.lockShared({ kind: entry_kind, id: entry_id }, client);
+      await client.query('SELECT id FROM social.feed_comments WHERE id = $1 FOR UPDATE', [comment_id]);
       const report = await reportById(client, id);
       await confirmOwner();
       if (report.decision) {
@@ -127,7 +130,7 @@ export class FeedCommentReports {
         throw new BffProblem('FEED_COMMENT_STATE_CHANGED');
       }
       if (input.action === 'hide') {
-        await client.query('UPDATE social.feed_comments SET hidden_at = clock_timestamp() WHERE id = $1', [comment.id]);
+        await client.query('UPDATE social.feed_comments SET hidden_at = clock_timestamp() WHERE id = $1', [comment_id]);
       }
       await client.query(
         'INSERT INTO social.feed_comment_report_decisions (report_id, action, basis, decided_by) VALUES ($1,$2,$3,$4)',
