@@ -424,6 +424,16 @@ export class IdentityService {
     return this.database.transaction(async client => (await loadSession(client, token)).id);
   }
 
+  async isActiveVerifiedAccount(userId: string): Promise<boolean> {
+    return this.database.transaction(async (client) => {
+      const { rowCount } = await client.query(
+        `SELECT 1 FROM identity.users
+         WHERE id = $1 AND status = 'active' AND email_verified_at IS NOT NULL`, [userId],
+      );
+      return rowCount === 1;
+    });
+  }
+
   async applicationEmailAddress(userId: string): Promise<string | null> {
     return this.database.transaction(async (client) => {
       const { rows: [user] } = await client.query<{ email_normalized: string | null }>(

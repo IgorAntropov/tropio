@@ -36,6 +36,7 @@ interface DemoDatabases {
   geoUrl: string;
   socialUrl: string;
   messagingUrl?: string;
+  commerceUrl?: string;
 }
 
 interface AppliedVersion {
@@ -48,6 +49,14 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('organizations' in data) {
+    return filename.endsWith('-organizations.json') && Array.isArray(data.organizations) && data.organizations.length > 0
+      && Object.keys(data).every(key => ['version', 'organizations'].includes(key))
+      && data.organizations.every(org => org && canonicalDemoUuid(org.id) && canonicalDemoUuid(org.ownerId)
+        && canonicalDemoUuid(org.editorId) && org.ownerId !== org.editorId
+        && typeof org.name === 'string' && org.name.trim() && typeof org.template?.title === 'string'
+        && Array.isArray(org.template.days) && org.departure && typeof org.departure === 'object');
+  }
   if ('chats' in data) {
     return /-chat(?:-search|-interactions|-recording|-attachment|-receipt)?-scenarios\.json$/.test(filename) && Array.isArray(data.journeys)
       && Object.keys(data).every(key => ['version', 'journeys', 'chats'].includes(key));
@@ -263,6 +272,7 @@ function readDemoVersions(directory: string) {
     throw new Error('Нет версий локальных демонстрационных данных.');
   }
   const ids = new Set<string>();
+  const organizationIds = new Set<string>();
   const slugs = new Set<string>();
   const users = new Set([demoAccount.id]);
   const requestIds = new Set<string>();
@@ -285,6 +295,14 @@ function readDemoVersions(directory: string) {
     }
     if ('organizer' in data) {
       users.add(data.organizer.id);
+    }
+    if ('organizations' in data) {
+      for (const org of data.organizations) {
+        if (organizationIds.has(org.id) || !users.has(org.ownerId) || !users.has(org.editorId)) {
+          throw new Error(`Некорректная демонстрационная организация: ${filename}`);
+        }
+        organizationIds.add(org.id);
+      }
     }
     if ('travelers' in data) {
       for (const user of data.travelers) {
@@ -496,13 +514,16 @@ export async function applyLocalDemoData(
   databases: DemoDatabases,
   directory = fileURLToPath(new URL('../../fixtures/demo/', import.meta.url)),
 ): Promise<boolean> {
-  const { messagingUrl, ...core } = databases;
-  if (!allowLocalDemoData([...Object.values(core), ...(messagingUrl ? [messagingUrl] : [])])) {
+  const { messagingUrl, commerceUrl, ...core } = databases;
+  if (!allowLocalDemoData([...Object.values(core), ...(messagingUrl ? [messagingUrl] : []), ...(commerceUrl ? [commerceUrl] : [])])) {
     return false;
   }
   const versions = readDemoVersions(directory);
   if (!messagingUrl && versions.some(({ data }) => 'chats' in data)) {
     throw new Error('Для демонстрационных бесед нужен локальный адрес базы Messaging.');
+  }
+  if (!commerceUrl && versions.some(({ data }) => 'organizations' in data)) {
+    throw new Error('Для демонстрационных организаций нужен локальный адрес базы Commerce.');
   }
   const client = new pg.Client({ connectionString: databases.travelUrl, connectionTimeoutMillis: 5000 });
   client.on('error', () => {});

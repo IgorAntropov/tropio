@@ -1,6 +1,7 @@
 import process from 'node:process';
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { CommerceModule } from './commerce/commerce.module.js';
 import type { GeoOptions } from './geo/geo.config.js';
 import { GeoModule } from './geo/geo.module.js';
 import { HealthController } from './health/health.controller.js';
@@ -28,9 +29,11 @@ export class AppModule {
     notification: NotificationOptions = {},
     messagingDatabaseUrl = process.env.TROPIO_MESSAGING_DATABASE_URL,
     tripConversationIntakeWorker = true,
+    commerceUrl = process.env.TROPIO_COMMERCE_DATABASE_URL,
   ): DynamicModule {
     const identityModule = IdentityModule.configure(identity);
-    const travelModule = TravelModule.configure(travel, identityModule);
+    const commerceModule = CommerceModule.configure(identityModule, commerceUrl);
+    const travelModule = TravelModule.configure(travel, identityModule, commerceModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
     const socialModule = SocialModule.configure(socialUrl);
     const hasTravelDatabase = Boolean(travelDatabaseUrl(travel));
@@ -53,6 +56,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [
+        commerceModule,
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
         notifications,
         messaging,

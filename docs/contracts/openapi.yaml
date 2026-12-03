@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.17.0
+  version: 0.18.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -413,6 +413,35 @@ paths:
           $ref: '#/components/responses/IdentityNotFound'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /admin/organizations:
+    post:
+      operationId: createOrganization
+      tags: [Commerce]
+      summary: Создать организацию и назначить владельца
+      description: Доступно владельцу платформы. Владелец организации должен иметь активный аккаунт с подтверждённым email.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOrganizationRequest'}
+      responses:
+        '201':
+          description: Созданная организация.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatedOrganization'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /admin/feed-comment-reports:
     get:
       operationId: listAdminFeedCommentReports
@@ -2177,6 +2206,208 @@ paths:
         '403': {$ref: '#/components/responses/TravelCsrfRejected'}
         '404': {$ref: '#/components/responses/TravelDraftNotFound'}
         '409': {$ref: '#/components/responses/OwnTripFavorite'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations:
+    get:
+      operationId: listMyOrganizations
+      tags: [Commerce]
+      summary: Открыть список своих организаций
+      responses:
+        '200':
+          description: Организации с действующим членством.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MyOrganizationList'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organizationId}/members:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: listOrganizationMembers
+      tags: [Commerce]
+      summary: Открыть состав организации
+      description: Доступно владельцу организации.
+      responses:
+        '200':
+          description: Состав организации.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationMemberList'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organizationId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - {name: userId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    put:
+      operationId: updateOrganizationDepartureEditor
+      tags: [Commerce]
+      summary: Выдать или отозвать право редактирования выездов
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Состояние права сотрудника.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationMember'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organizationId}/templates:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: listOrganizationTemplates
+      tags: [Commerce]
+      summary: Открыть шаблоны организации
+      responses:
+        '200':
+          description: Доступные версии шаблонов.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationTemplateList'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+    post:
+      operationId: createOrganizationTemplate
+      tags: [Commerce]
+      summary: Создать шаблон организации
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOrganizationTemplateRequest'}
+      responses:
+        '201':
+          description: Созданный шаблон.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationTemplate'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/TravelKeyReused'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+    get:
+      operationId: readOrganizationTemplate
+      tags: [Commerce]
+      summary: Открыть шаблон организации
+      responses:
+        '200':
+          description: Текущая версия шаблона.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationTemplate'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+    patch:
+      operationId: updateOrganizationTemplate
+      tags: [Commerce]
+      summary: Сохранить новую версию шаблона
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateOrganizationTemplateRequest'}
+      responses:
+        '200':
+          description: Сохранённая версия шаблона.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationTemplate'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/OrganizationDepartureConflict'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+    get:
+      operationId: listOrganizationDepartures
+      tags: [Commerce]
+      summary: Открыть даты выездов по шаблону
+      responses:
+        '200':
+          description: Доступные черновики шаблона.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationDepartureList'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+    post:
+      operationId: createOrganizationDeparture
+      tags: [Commerce]
+      summary: Создать отдельный черновик выезда
+      description: Travel закрепляет версию шаблона и создаёт приватный черновик. Цена и окно продаж описывают черновик. Набор и оплата в этом режиме выключены.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOrganizationDepartureRequest'}
+      responses:
+        '201':
+          description: Самостоятельный черновик выезда.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationDeparture'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/OrganizationDepartureConflict'}
+        '422': {$ref: '#/components/responses/TravelInvalidDates'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
   /trips:
     get:
@@ -4871,6 +5102,16 @@ components:
       in: path
       required: true
       schema: {$ref: '#/components/schemas/Uuid'}
+    OrganizationId:
+      name: organizationId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
+    OrganizationTemplateId:
+      name: templateId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
     TripId:
       name: tripId
       in: path
@@ -5750,6 +5991,17 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    OrganizationDepartureConflict:
+      description: Изменилась версия шаблона, диапазон уже занят или использован ключ команды.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [TRIP_REVISION_CONFLICT, TRIP_DEPARTURE_DATES_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
     Conflict:
       description: Изменилась ожидаемая ревизия или уже использован ключ команды
       content:
@@ -5769,6 +6021,139 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    OrganizationRole:
+      type: string
+      enum: [owner, departure_editor]
+    MyOrganizationList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, role]
+            properties:
+              id: {$ref: '#/components/schemas/Uuid'}
+              name: {type: string}
+              role: {$ref: '#/components/schemas/OrganizationRole'}
+    CreateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [name, owner_user_id]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120}
+        owner_user_id: {$ref: '#/components/schemas/Uuid'}
+    CreatedOrganization:
+      type: object
+      additionalProperties: false
+      required: [id, name, owner_user_id]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string}
+        owner_user_id: {$ref: '#/components/schemas/Uuid'}
+    OrganizationMember:
+      type: object
+      additionalProperties: false
+      required: [user_id, role, enabled]
+      properties:
+        user_id: {$ref: '#/components/schemas/Uuid'}
+        role: {$ref: '#/components/schemas/OrganizationRole'}
+        enabled: {type: boolean}
+    OrganizationMemberList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OrganizationMember'}}
+    OrganizationTemplateDayInput:
+      type: object
+      additionalProperties: false
+      properties:
+        description: {$ref: '#/components/schemas/TripText'}
+    CreateOrganizationTemplateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, days]
+      properties:
+        title: {$ref: '#/components/schemas/TripTitle'}
+        description: {$ref: '#/components/schemas/TripText'}
+        days: {type: array, minItems: 1, maxItems: 31, items: {$ref: '#/components/schemas/OrganizationTemplateDayInput'}}
+    UpdateOrganizationTemplateRequest:
+      type: object
+      additionalProperties: false
+      required: [template_revision_id, title, days]
+      properties:
+        template_revision_id: {$ref: '#/components/schemas/Uuid'}
+        title: {$ref: '#/components/schemas/TripTitle'}
+        description: {$ref: '#/components/schemas/TripText'}
+        days: {type: array, minItems: 1, maxItems: 31, items: {$ref: '#/components/schemas/OrganizationTemplateDayInput'}}
+    OrganizationTemplate:
+      type: object
+      additionalProperties: false
+      required: [id, organization_id, template_revision_id, title, description, days]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        organization_id: {$ref: '#/components/schemas/Uuid'}
+        template_revision_id: {$ref: '#/components/schemas/Uuid'}
+        title: {$ref: '#/components/schemas/TripTitle'}
+        description: {$ref: '#/components/schemas/TripText'}
+        days:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [position, description]
+            properties:
+              position: {type: integer, minimum: 1, maximum: 31}
+              description: {$ref: '#/components/schemas/TripText'}
+    OrganizationTemplateList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OrganizationTemplate'}}
+    OrganizationDepartureCurrency:
+      type: string
+      enum: [RUB, EUR, USD]
+    CreateOrganizationDepartureRequest:
+      type: object
+      additionalProperties: false
+      required: [template_revision_id, start_date, capacity, price_minor, currency]
+      properties:
+        template_revision_id: {$ref: '#/components/schemas/Uuid'}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        capacity: {type: integer, minimum: 1, maximum: 2147483647}
+        price_minor: {type: integer, minimum: 0, maximum: 9007199254740991}
+        currency: {$ref: '#/components/schemas/OrganizationDepartureCurrency'}
+        sales_start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        sales_end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+    OrganizationDeparture:
+      type: object
+      additionalProperties: false
+      required: [id, organization_id, template_id, template_revision_id, trip_revision_id, start_date, end_date, capacity, price_minor, currency, sales_start_date, sales_end_date]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        organization_id: {$ref: '#/components/schemas/Uuid'}
+        template_id: {$ref: '#/components/schemas/Uuid'}
+        template_revision_id: {$ref: '#/components/schemas/Uuid'}
+        trip_revision_id: {$ref: '#/components/schemas/Uuid'}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        capacity: {type: integer, minimum: 1, maximum: 2147483647}
+        price_minor: {type: integer, minimum: 0, maximum: 9007199254740991}
+        currency: {$ref: '#/components/schemas/OrganizationDepartureCurrency'}
+        sales_start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        sales_end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+    OrganizationDepartureList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/OrganizationDeparture'}}
     OpenDirectConversationRequest:
       type: object
       additionalProperties: false
@@ -6612,6 +6997,7 @@ components:
       additionalProperties: false
       required: [admission_mode, trip_id, trip_revision_id, publication_id, visibility, title, description, start_date, end_date, timezone, free_capacity, difficulty, participation_rules, equipment, days]
       properties:
+        organization_id: {$ref: '#/components/schemas/Uuid'}
         cover_id: {$ref: '#/components/schemas/NullableUuid'}
         published_manifest:
           description: Состав активной публикации для сравнения черновика владельца. trip_revision_id соответствует моменту переключения на этот снимок.

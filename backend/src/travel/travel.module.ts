@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { AccountTrips } from './account-trips.js';
 import { EquipmentLibraryController } from './equipment/equipment-library.controller.js';
 import { EquipmentLibrary } from './equipment/equipment-library.service.js';
+import { OrganizationTravelController } from './organization-travel.controller.js';
+import { OrganizationTravel } from './organization-travel.js';
 import { ProfileTrips } from './profile-trips.js';
 import { PublicCatalog } from './public-catalog.js';
 import { PublicationService } from './publication.service.js';
@@ -30,12 +32,12 @@ import { TripMeetingReminders } from './trip-meeting-reminders.js';
 
 @Module({})
 export class TravelModule {
-  static configure(options: TravelOptions, identity: DynamicModule): DynamicModule {
+  static configure(options: TravelOptions, identity: DynamicModule, commerce: DynamicModule): DynamicModule {
     const databaseUrl = travelDatabaseUrl(options);
     return {
       module: TravelModule,
-      imports: [identity],
-      controllers: [TravelController, EquipmentLibraryController],
+      imports: [identity, commerce],
+      controllers: [TravelController, EquipmentLibraryController, OrganizationTravelController],
       providers: [
         { provide: TRAVEL_DATABASE_URL, useValue: databaseUrl },
         { provide: COMPLETION_REVOCATION_ENABLED, useValue: completionRevocationEnabled(options) },
@@ -43,6 +45,7 @@ export class TravelModule {
         TravelDatabase,
         AccountTrips,
         EquipmentLibrary,
+        OrganizationTravel,
         TravelService,
         PublicationService,
         ProfileTrips,
@@ -56,7 +59,7 @@ export class TravelModule {
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, OrganizationTravel, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

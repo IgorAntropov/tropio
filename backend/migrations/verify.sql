@@ -23,7 +23,7 @@ BEGIN
         RAISE EXCEPTION 'Unexpected Travel completion outbox grants';
     END IF;
 
-    FOREACH service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
+    FOREACH service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'commerce'] LOOP
         runtime := format('tropio_%s_runtime', service);
         domain_table := CASE service
             WHEN 'identity' THEN 'users'
@@ -31,6 +31,7 @@ BEGIN
             WHEN 'geo' THEN 'route_geometries'
             WHEN 'social' THEN 'organizer_ratings'
             WHEN 'notification' THEN 'notifications'
+            WHEN 'commerce' THEN 'organizations'
             ELSE 'inbox'
         END;
 
@@ -43,7 +44,7 @@ BEGIN
             RAISE EXCEPTION 'Unexpected domain or migration grants for %', runtime;
         END IF;
 
-        FOREACH other_service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification'] LOOP
+        FOREACH other_service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'messaging', 'commerce'] LOOP
             IF service <> other_service AND (
                 has_schema_privilege(runtime, other_service, 'USAGE')
                 OR has_schema_privilege(format('tropio_%s_owner', service), other_service, 'USAGE')
@@ -69,10 +70,20 @@ BEGIN
         JOIN pg_namespace AS child_schema ON child_schema.oid = child.relnamespace
         JOIN pg_class AS parent ON parent.oid = constraint_row.confrelid
         WHERE constraint_row.contype = 'f'
-            AND child_schema.nspname IN ('identity', 'travel', 'geo', 'social', 'analytics', 'notification')
+            AND child_schema.nspname IN ('identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'commerce')
             AND child.relnamespace <> parent.relnamespace
     ) THEN
         RAISE EXCEPTION 'A domain foreign key crosses service schemas';
+    END IF;
+
+    IF NOT has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'enabled', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'role', 'UPDATE')
+        OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'DELETE,TRUNCATE')
+        OR NOT has_table_privilege('tropio_commerce_runtime', 'commerce.organization_audit_events', 'INSERT')
+        OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_audit_events', 'UPDATE,DELETE,TRUNCATE')
+        OR has_schema_privilege('tropio_messaging_runtime', 'commerce', 'USAGE')
+    THEN
+        RAISE EXCEPTION 'Unexpected Commerce organization privileges';
     END IF;
 
     IF NOT EXISTS (

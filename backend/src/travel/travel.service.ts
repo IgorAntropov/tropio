@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { Organizations } from '../commerce/organizations.js';
 import { BffProblem } from '../http/bff-problem.js';
 import {
   manifestColumns,
@@ -33,6 +34,7 @@ export interface TravelEditor {
 type Action = 'trip.create' | 'trip.update' | 'day.create' | 'day.update' | 'route.bind';
 type EditAction = Exclude<Action, 'trip.create'>;
 type Target = { kind: 'day' | 'trip'; id: string };
+type AccessTarget = Target | { kind: 'route'; id: string };
 type DraftEdit<Fields> = { trip_revision_id: string; patch: Partial<Fields> };
 type Dates = Pick<TripFields, 'start_date' | 'end_date'>;
 type TripWriteFields = Omit<TripFields, 'equipment' | 'cover'>;
@@ -49,6 +51,17 @@ interface TripSummary extends Dates {
 
 interface TripRow extends TripSummary, TripWriteFields { lifecycle: TripLifecycle }
 
+interface LockedTrip extends TripRow {
+  organization_id: string | null;
+  sales_end_date: string | null;
+}
+
+interface TripScope {
+  trip_id: string;
+  owner_user_id: string | null;
+  organization_id: string | null;
+}
+
 interface DraftDay extends DayFields {
   day_id: string;
   position: number;
@@ -62,6 +75,7 @@ interface PublishedManifest {
 }
 
 interface TripDraft extends TripRow {
+  organization_id?: string;
   published_manifest?: PublishedManifest;
   equipment: EquipmentItem[];
   days: DraftDay[];
@@ -93,6 +107,21 @@ const draftColumns = `
 const dayColumns = `
   d.id AS day_id, d.position, to_char(d.local_date, 'YYYY-MM-DD') AS local_date, d.description, d.notes
 `;
+
+const tripAccess = `(($3::uuid IS NULL AND t.owner_user_id = $2) OR ($3::uuid IS NOT NULL AND t.organization_id = $3))`;
+
+const draftTargets = {
+  trip: { join: '', id: 't.id' },
+  day: {
+    join: 'JOIN travel.trip_days d ON d.trip_id = t.id AND d.archived_at IS NULL',
+    id: 'd.id',
+  },
+  route: {
+    join: `JOIN travel.trip_days d ON d.trip_id = t.id AND d.archived_at IS NULL
+      JOIN travel.routes r ON (r.trip_id, r.trip_day_id) = (d.trip_id, d.id) AND r.archived_at IS NULL`,
+    id: 'r.id',
+  },
+};
 
 function makeCommand(actorId: string, action: Action, targetId: string, key: string, input: object): Command {
   return {
@@ -129,7 +158,7 @@ async function storeReceipt(client: PoolClient, command: Command, draft: TripDra
   );
 }
 
-export async function getDraft(client: PoolClient, ownerId: string, id: string): Promise<TripDraft> {
+export async function getDraft(client: PoolClient, ownerId: string, id: string, organizationId: string | null = null): Promise<TripDraft> {
   const { rows: [row] } = await client.query<Omit<TripDraft, 'published_manifest'> & { published_manifest: PublishedManifest | null }>(
     `SELECT ${draftColumns},
       (SELECT jsonb_build_object('trip_revision_id', o.result_trip_revision_id, 'routes', m.routes, 'poi_count', cardinality(m."poiIds"))
@@ -151,25 +180,29 @@ export async function getDraft(client: PoolClient, ownerId: string, id: string):
         ) AS day
       ), '[]'::jsonb) AS days
      FROM travel.trips t
-     WHERE t.id = $1 AND t.owner_user_id = $2 AND t.archived_at IS NULL`,
-    [id, ownerId],
+     WHERE t.id = $1 AND ${tripAccess} AND t.archived_at IS NULL`,
+    [id, ownerId, organizationId],
   );
   if (!row) {
     throw new BffProblem('NOT_FOUND');
   }
   const { published_manifest, ...draft } = row;
-  return published_manifest ? { ...draft, published_manifest } : draft;
+  return {
+    ...draft,
+    ...(published_manifest ? { published_manifest } : {}),
+    ...(organizationId ? { organization_id: organizationId } : {}),
+  };
 }
 
-async function lockTrip(client: PoolClient, ownerId: string, target: Target): Promise<TripRow> {
-  const { rows: [trip] } = await client.query<TripRow>(
-    `SELECT ${draftColumns}
+async function lockTrip(client: PoolClient, ownerId: string, target: Target, organizationId: string | null = null): Promise<LockedTrip> {
+  const { join, id } = draftTargets[target.kind];
+  const { rows: [trip] } = await client.query<LockedTrip>(
+    `SELECT ${draftColumns}, t.organization_id, to_char(t.sales_end_date, 'YYYY-MM-DD') AS sales_end_date
      FROM travel.trips t
-     ${target.kind === 'day' ? 'JOIN travel.trip_days d ON d.trip_id = t.id AND d.archived_at IS NULL' : ''}
-     WHERE ${target.kind === 'day' ? 'd.id' : 't.id'} = $1
-       AND t.owner_user_id = $2 AND t.archived_at IS NULL
+     ${join}
+     WHERE ${id} = $1 AND ${tripAccess} AND t.archived_at IS NULL
      FOR UPDATE OF t`,
-    [target.id, ownerId],
+    [target.id, ownerId, organizationId],
   );
   if (!trip) {
     throw new BffProblem('NOT_FOUND');
@@ -247,37 +280,50 @@ async function audit(client: PoolClient, tripId: string, command: Command, objec
 
 @Injectable()
 export class TravelService {
-  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+  constructor(
+    @Inject(TravelDatabase) private readonly database: TravelDatabase,
+    @Inject(Organizations) private readonly organizations: Organizations,
+  ) {}
+
+  private async withDraftAccess<T>(
+    actorId: string, target: AccessTarget, run: (scope: TripScope) => Promise<T>, includeArchived = false,
+  ): Promise<T> {
+    const { join, id } = draftTargets[target.kind];
+    const scope = await this.database.transaction(async (client) => {
+      const { rows: [found] } = await client.query<TripScope>(
+        `SELECT t.id AS trip_id, t.owner_user_id, t.organization_id
+         FROM travel.trips t ${join} WHERE ${id} = $1 AND ($2::boolean OR t.archived_at IS NULL)`,
+        [target.id, includeArchived],
+      );
+      return found;
+    });
+    if (scope?.organization_id) {
+      return this.organizations.withDepartureAccess(scope.organization_id, actorId, () => run(scope));
+    }
+    if (scope?.owner_user_id !== actorId) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return run(scope);
+  }
 
   async canEditTrip(ownerId: string, tripId: string): Promise<boolean> {
-    return this.database.transaction(async (client) => {
-      const { rowCount } = await client.query(
-        'SELECT 1 FROM travel.trips WHERE id = $1 AND owner_user_id = $2 AND archived_at IS NULL',
-        [tripId, ownerId],
-      );
-      return rowCount === 1;
-    });
+    try {
+      return await this.withDraftAccess(ownerId, { kind: 'trip', id: tripId }, async () => true);
+    }
+    catch (error) {
+      if (error instanceof BffProblem && error.code === 'NOT_FOUND') {
+        return false;
+      }
+      throw error;
+    }
   }
 
   async routeTrip(ownerId: string, routeId: string): Promise<string> {
-    return this.database.transaction(async (client) => {
-      const { rows: [route] } = await client.query<{ trip_id: string }>(
-        `SELECT r.trip_id FROM travel.routes r
-         JOIN travel.trip_days d ON d.trip_id = r.trip_id AND d.id = r.trip_day_id
-         JOIN travel.trips t ON t.id = d.trip_id
-         WHERE r.id = $1 AND t.owner_user_id = $2
-           AND r.archived_at IS NULL AND d.archived_at IS NULL AND t.archived_at IS NULL`,
-        [routeId, ownerId],
-      );
-      if (!route) {
-        throw new BffProblem('NOT_FOUND');
-      }
-      return route.trip_id;
-    });
+    return this.withDraftAccess(ownerId, { kind: 'route', id: routeId }, async scope => scope.trip_id);
   }
 
   async tripRouteIds(ownerId: string, tripId: string): Promise<string[]> {
-    return this.database.transaction(async (client) => {
+    return this.withDraftAccess(ownerId, { kind: 'trip', id: tripId }, ({ organization_id }) => this.database.transaction(async (client) => {
       const { rows: [trip] } = await client.query<{ route_ids: string[] }>(
         `SELECT ARRAY(
            SELECT r.id FROM travel.routes r
@@ -285,14 +331,14 @@ export class TravelService {
            WHERE r.trip_id = t.id AND r.archived_at IS NULL AND d.archived_at IS NULL
            ORDER BY d.position
          ) AS route_ids
-         FROM travel.trips t WHERE t.id = $1 AND t.owner_user_id = $2 AND t.archived_at IS NULL`,
-        [tripId, ownerId],
+         FROM travel.trips t WHERE t.id = $1 AND ${tripAccess} AND t.archived_at IS NULL`,
+        [tripId, ownerId, organization_id],
       );
       if (!trip) {
         throw new BffProblem('NOT_FOUND');
       }
       return trip.route_ids;
-    });
+    }));
   }
 
   async listTrips(ownerId: string, input: { limit: number; cursor: string | null }) {
@@ -317,22 +363,23 @@ export class TravelService {
   }
 
   async draftCover(ownerId: string, tripId: string, coverId: string) {
-    return this.database.transaction(async (client) => {
+    return this.withDraftAccess(ownerId, { kind: 'trip', id: tripId }, ({ organization_id }) => this.database.transaction(async (client) => {
       const { rows: [image] } = await client.query<TripCoverFile>(
         `SELECT c.bytes, c.content_type FROM travel.trip_covers c
          JOIN travel.trips t ON (t.id, t.cover_id) = (c.trip_id, c.id)
-         WHERE t.id = $1 AND t.owner_user_id = $2 AND c.id = $3`,
-        [tripId, ownerId, coverId],
+         WHERE t.id = $1 AND ${tripAccess} AND c.id = $4`,
+        [tripId, ownerId, organization_id, coverId],
       );
       if (!image) {
         throw new BffProblem('NOT_FOUND');
       }
       return image;
-    });
+    }), true);
   }
 
   async readDraft(ownerId: string, tripId: string): Promise<TripDraft> {
-    return this.database.transaction(client => getDraft(client, ownerId, tripId));
+    return this.withDraftAccess(ownerId, { kind: 'trip', id: tripId }, ({ organization_id }) =>
+      this.database.transaction(client => getDraft(client, ownerId, tripId, organization_id)));
   }
 
   async createTrip(
@@ -404,12 +451,12 @@ export class TravelService {
     action: EditAction,
     key: string,
     input: { trip_revision_id: string },
-    change: (client: PoolClient, trip: TripRow) => Promise<string | null>,
+    change: (client: PoolClient, trip: LockedTrip) => Promise<string | null>,
   ): Promise<TripDraft> {
     const command = makeCommand(editor.userId, action, target.id, key, input);
 
-    return this.database.transaction(async (client) => {
-      const trip = await lockTrip(client, editor.userId, target);
+    return this.withDraftAccess(editor.userId, target, ({ organization_id }) => this.database.transaction(async (client) => {
+      const trip = await lockTrip(client, editor.userId, target, organization_id);
       await editor.confirmSession();
       if (target.kind === 'day') {
         await getDay(client, trip.trip_id, target.id);
@@ -436,10 +483,10 @@ export class TravelService {
         );
         await audit(client, trip.trip_id, command, changedId);
       }
-      const draft = await getDraft(client, editor.userId, trip.trip_id);
+      const draft = await getDraft(client, editor.userId, trip.trip_id, organization_id);
       await storeReceipt(client, command, draft);
       return draft;
-    });
+    }));
   }
 
   async updateTrip(editor: TravelEditor, tripId: string, key: string, input: ReturnType<typeof updateTripInput>): Promise<TripDraft> {
@@ -451,6 +498,14 @@ export class TravelService {
     return this.editDraft(editor, { kind: 'trip', id: tripId }, 'trip.update', key, command, async (client, trip) => {
       const updated = { ...trip, ...patch };
       assertTripDates(updated);
+      if (trip.organization_id) {
+        if (!updated.start_date || !updated.end_date || (trip.sales_end_date && updated.start_date < trip.sales_end_date)) {
+          throw new BffProblem('INVALID_TRIP_DATES');
+        }
+        if (!updated.free_capacity || updated.visibility !== 'private') {
+          throw new BffProblem('INVALID_REQUEST');
+        }
+      }
       if (input.shift_day_dates && (!trip.start_date || trip.start_date === updated.start_date)) {
         throw new BffProblem('INVALID_TRIP_DATES');
       }
@@ -461,12 +516,20 @@ export class TravelService {
         await revokePublication(client, trip, editor.userId, key, 'private');
         this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
       }
-      await client.query(
-        `UPDATE travel.trips SET title = $2, description = $3, start_date = $4, end_date = $5, timezone = $6,
-           free_capacity = $7, difficulty = $8, participation_rules = $9, visibility = $10, admission_mode = $11 WHERE id = $1`,
-        [tripId, updated.title, updated.description, updated.start_date, updated.end_date, updated.timezone,
-          updated.free_capacity, updated.difficulty, updated.participation_rules, updated.visibility, updated.admission_mode],
-      );
+      try {
+        await client.query(
+          `UPDATE travel.trips SET title = $2, description = $3, start_date = $4, end_date = $5, timezone = $6,
+             free_capacity = $7, difficulty = $8, participation_rules = $9, visibility = $10, admission_mode = $11 WHERE id = $1`,
+          [tripId, updated.title, updated.description, updated.start_date, updated.end_date, updated.timezone,
+            updated.free_capacity, updated.difficulty, updated.participation_rules, updated.visibility, updated.admission_mode],
+        );
+      }
+      catch (error) {
+        if (error instanceof Error && 'constraint' in error && error.constraint === 'trips_departure_dates_idx') {
+          throw new BffProblem('TRIP_DEPARTURE_DATES_CONFLICT');
+        }
+        throw error;
+      }
       if (cover !== undefined) {
         const coverId = cover ? await storeCover(client, tripId, cover) : null;
         await client.query('UPDATE travel.trips SET cover_id = $2 WHERE id = $1', [tripId, coverId]);

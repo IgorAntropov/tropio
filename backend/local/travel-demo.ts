@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module.js';
+import { Organizations } from '../src/commerce/organizations.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import type { PointInput } from '../src/geo/routes/route-input.js';
@@ -23,6 +24,11 @@ import { TripReviews } from '../src/social/trip-reviews.js';
 import { parsePersonalEquipment } from '../src/travel/equipment/equipment-input.js';
 import { EquipmentLibrary } from '../src/travel/equipment/equipment-library.service.js';
 import { ProfileTrips } from '../src/travel/profile-trips.js';
+import {
+  createOrganizationDepartureInput,
+  createOrganizationTemplateInput,
+} from '../src/travel/organization-template-input.js';
+import { OrganizationTravel } from '../src/travel/organization-travel.js';
 import { PublicCatalog } from '../src/travel/public-catalog.js';
 import { PublicationService } from '../src/travel/publication.service.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
@@ -201,8 +207,33 @@ export interface ChatVersion extends JourneysVersion {
   };
 }
 
+export interface OrganizationVersion {
+  version: number;
+  organizations: {
+    id: string;
+    name: string;
+    ownerId: string;
+    editorId: string;
+    template: {
+      title: string;
+      description?: string;
+      days: { description?: string }[];
+    };
+    departure: {
+      start_date: string;
+      end_date?: string;
+      capacity: number;
+      price_minor: number;
+      currency: string;
+      sales_start_date?: string;
+      sales_end_date?: string;
+    };
+  }[];
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
-  | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion;
+  | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
+  | OrganizationVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -210,6 +241,7 @@ interface DemoContext {
   geoUrl: string;
   socialUrl: string;
   messagingUrl?: string;
+  commerceUrl?: string;
   travelerId: string;
   startedAt: Date;
   assetsDirectory?: string;
@@ -696,11 +728,31 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     { worker: false },
     context.messagingUrl,
     false,
+    context.commerceUrl,
   ), { logger: false, abortOnError: false });
   const moderatorId = 'journeys' in version ? version.poiModerator?.id : undefined;
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('organizations' in version) {
+      const organizations = application.get(Organizations);
+      const travel = application.get(OrganizationTravel);
+      for (const item of version.organizations) {
+        const editor = { userId: item.ownerId, confirmSession: async () => {} };
+        const key = (action: string) => commandKey(item.id, version.version, action);
+        const org = await organizations.create(editor, key('organization'), { name: item.name, owner_user_id: item.ownerId }, item.id);
+        const membership = await organizations.listMembers(editor, org.id);
+        if (!membership.items.some(member => member.user_id === item.editorId)) {
+          await organizations.setMember(editor, org.id, item.editorId, true);
+        }
+        const template = await travel.createTemplate(editor, org.id, key('template'), createOrganizationTemplateInput(item.template));
+        await travel.createDeparture(editor, org.id, template.id, key('departure'), createOrganizationDepartureInput({
+          ...item.departure,
+          template_revision_id: template.template_revision_id,
+        }));
+      }
+      return;
+    }
     if ('avatars' in version) {
       await identity.replaceInitialAvatars(version.initialAvatarId, version.avatars);
       return;

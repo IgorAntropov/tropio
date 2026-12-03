@@ -44,6 +44,7 @@ import {
   collections,
   statuses,
 } from '../model/collection';
+import AccountOrganizationsLink from './AccountOrganizationsLink.vue';
 import AccountTripCard from './AccountTripCard.vue';
 import '@fsd/shared/ui/kit/kit.css';
 
@@ -304,6 +305,7 @@ onBeforeUnmount(() => {
             :options="filterOptions"
           />
         </div>
+        <AccountOrganizationsLink />
       </header>
       <div class="account-trips-results">
         <span class="tk-sr-only" role="status">{{ announcement }}</span>

@@ -20,7 +20,10 @@ import {
   editorApi,
   readFailureStatus,
 } from '@fsd/shared/api';
-import { accountTripsReturnPath } from '@fsd/shared/session';
+import {
+  accountTripsReturnPath,
+  organizationReturnPath,
+} from '@fsd/shared/session';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
@@ -40,8 +43,13 @@ import '@fsd/shared/ui/kit/kit.css';
 const props = defineProps<{ tripId: string }>();
 const { t } = useI18n();
 const route = useRoute();
-const returnPath = computed(() => accountTripsReturnPath(route.query.returnTo) ?? '/trips');
 const draft = shallowRef<TravelDraft | null>(null);
+const returnToOrganization = computed(() => organizationReturnPath(route.query.returnTo));
+const returnPath = computed(() => returnToOrganization.value ?? accountTripsReturnPath(route.query.returnTo)
+  ?? (draft.value?.organization_id ? '/trips/organizations' : '/trips'));
+const returnLabel = computed(() => t(returnToOrganization.value
+  ? 'organizations.departures'
+  : draft.value?.organization_id ? 'organizations.title' : 'workspace.trips'));
 const draftSession = ref<number>();
 const ownerId = computed(() => {
   const viewerId = browserSession?.profile.value?.id;
@@ -103,6 +111,9 @@ async function load() {
     draftSession.value = revision;
   }
   catch (error) {
+    if (draft.value?.organization_id) {
+      draft.value = null;
+    }
     failure(error);
   }
   finally {
@@ -130,11 +141,11 @@ onBeforeUnmount(() => request.abort());
         type="button"
         @click="load()"
       >{{ t('catalog.retry') }}</button>
-      <UiBackLink class="tk-button" :to="returnPath">{{ t('workspace.trips') }}</UiBackLink>
+      <UiBackLink class="tk-button" :to="returnPath">{{ returnLabel }}</UiBackLink>
     </SystemErrorState>
     <div v-else class="workspace-page-body trip-workspace__content">
       <UiBackLink class="trip-workspace__back" :to="returnPath">
-        ← {{ t('workspace.trips') }}
+        ← {{ returnLabel }}
       </UiBackLink>
       <header v-if="loading && !draft" aria-hidden="true" class="trip-workspace__header">
         <UiSkeleton class="workspace-page-title trip-workspace__skeleton-title" />
@@ -186,7 +197,7 @@ onBeforeUnmount(() => request.abort());
           </div>
         </div>
       </template>
-      <div v-else-if="draft" class="trip-workspace__layout">
+      <div v-else-if="draft" class="trip-workspace__layout" :data-organization-draft="draft.organization_id || undefined">
         <div class="trip-workspace__column">
           <OfflineTripDownload v-if="offlineTrip" :key="offlineTrip.publicationId" v-bind="offlineTrip" />
           <section aria-label="Программа по дням">
@@ -216,7 +227,7 @@ onBeforeUnmount(() => request.abort());
             :trip-id="draft.trip_id"
           />
         </div>
-        <div class="trip-workspace__column">
+        <div v-if="!draft.organization_id" class="trip-workspace__column">
           <TripRoster
             :published="draft.publication_id !== null && draft.visibility === 'public'"
             :revision="draft.trip_revision_id"
@@ -261,5 +272,6 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__message { color: var(--tk-danger); }
 @container (min-width: 60rem) {
   .trip-workspace__header, .trip-workspace__layout { grid-template-columns: minmax(0, 1fr) minmax(23rem, 26rem); gap: var(--tk-space-5); }
+  .trip-workspace__layout[data-organization-draft] { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

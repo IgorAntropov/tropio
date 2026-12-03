@@ -67,6 +67,7 @@ test('grants only domain runtime privileges and limits the secrets present in ea
     ['tropio_analytics_runtime', 'trulala_analytics'],
     ['tropio_notification_runtime', 'trulala_notification'],
     ['tropio_messaging_runtime', 'trulala_messaging'],
+    ['tropio_commerce_runtime', 'trulala_commerce'],
   ]);
   assert.deepEqual(clickhouseQueries.map(([database, query]) => [database, query.replace(/[0-9a-f]{64}/g, 'hash')]), [
     ['tropio', 'CREATE USER IF NOT EXISTS trulala_analytics_writer IDENTIFIED WITH sha256_hash BY \'hash\''],
@@ -103,6 +104,8 @@ test('grants only domain runtime privileges and limits the secrets present in ea
   assert.equal(events.TROPIO_NOTIFICATION_DATABASE_URL, undefined);
   assert.match(backend.TROPIO_MESSAGING_DATABASE_URL, /^postgresql:\/\/trulala_messaging:[\da-f]{64}@127\.0\.0\.1:15432\/tropio$/);
   assert.equal(events.TROPIO_MESSAGING_DATABASE_URL, undefined);
+  assert.match(backend.TROPIO_COMMERCE_DATABASE_URL, /^postgresql:\/\/trulala_commerce:[\da-f]{64}@127\.0\.0\.1:15432\/tropio$/);
+  assert.equal(events.TROPIO_COMMERCE_DATABASE_URL, undefined);
   assert.deepEqual(nuxt, {
     NUXT_BFF_PROXY_SECRET: 'test-proxy-secret',
     NUXT_PUBLIC_OAUTH_PROVIDERS: 'yandex,mail,vk',
@@ -140,9 +143,10 @@ test('upgrades a private runtime from before Notifications', async (t) => {
     },
   }), { message: 'Could not provision PostgreSQL domain logins' });
   assert.equal(await readFile(join(directory, 'backend.env'), 'utf8'), oldBackend);
-  const { messaging, notification, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
+  const { messaging, notification, commerce, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
   assert.match(messaging, /^[0-9a-f]{64}$/u);
   assert.match(notification, /^[0-9a-f]{64}$/u);
+  assert.match(commerce, /^[0-9a-f]{64}$/u);
   assert.deepEqual(preserved, legacy);
   assert.equal((await stat(credentialsPath)).mode & 0o777, 0o600);
 
@@ -152,14 +156,19 @@ test('upgrades a private runtime from before Notifications', async (t) => {
   assert.equal(backend.TROPIO_TRAVEL_DATABASE_URL, parseEnv(oldBackend).TROPIO_TRAVEL_DATABASE_URL);
   assert.equal(backend.TROPIO_NOTIFICATION_DATABASE_URL, 'postgresql://trulala_notification:' + notification + '@127.0.0.1:15432/tropio');
   assert.equal(backend.TROPIO_MESSAGING_DATABASE_URL, 'postgresql://trulala_messaging:' + messaging + '@127.0.0.1:15432/tropio');
-  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), { ...legacy, messaging, notification });
+  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), {
+    ...legacy,
+    messaging,
+    notification,
+    commerce,
+  });
   assert.equal(new Set(postgresQueries).size, 1);
 });
 
-test('adds only the Messaging password to an existing Notifications runtime', async (t) => {
+test('adds only the Commerce password to an existing Messaging runtime', async (t) => {
   const directory = await workspace(t);
   const existing = Object.fromEntries(
-    ['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'clickhouse'].map((owner, index) => [owner, String(index).repeat(64)]),
+    ['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'messaging', 'clickhouse'].map((owner, index) => [owner, String(index).repeat(64)]),
   );
   const credentialsPath = join(directory, 'database-credentials.json');
   await writeFile(credentialsPath, JSON.stringify(existing), { mode: 0o600 });
@@ -172,14 +181,14 @@ test('adds only the Messaging password to an existing Notifications runtime', as
   };
 
   await prepareRuntime(config);
-  const { messaging, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
-  assert.match(messaging, /^[0-9a-f]{64}$/u);
+  const { commerce, ...preserved } = JSON.parse(await readFile(credentialsPath, 'utf8'));
+  assert.match(commerce, /^[0-9a-f]{64}$/u);
   assert.deepEqual(preserved, existing);
 
   await prepareRuntime(config);
-  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), { ...existing, messaging });
+  assert.deepEqual(JSON.parse(await readFile(credentialsPath, 'utf8')), { ...existing, commerce });
   const backend = await readEnv(directory, 'backend.env');
-  assert.equal(backend.TROPIO_MESSAGING_DATABASE_URL, 'postgresql://trulala_messaging:' + messaging + '@127.0.0.1:15432/tropio');
+  assert.equal(backend.TROPIO_COMMERCE_DATABASE_URL, 'postgresql://trulala_commerce:' + commerce + '@127.0.0.1:15432/tropio');
 });
 
 test('reuses credentials after a partial database failure and across repeated applies', async (t) => {

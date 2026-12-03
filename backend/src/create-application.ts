@@ -16,7 +16,7 @@ import type { TravelOptions } from './travel/travel.config.js';
 const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 
-function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large' | 'route-text' | 'chat-text' | 'default' | undefined {
+function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'route-text' | 'chat-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -24,6 +24,10 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'large
   }
 
   const method = request.method;
+  if ((method === 'POST' && /^\/api\/v1\/organizations\/[^/]+\/templates$/u.test(path))
+    || (method === 'PATCH' && /^\/api\/v1\/organizations\/[^/]+\/templates\/[^/]+$/u.test(path))) {
+    return 'organization-template';
+  }
   if (method === 'POST' && path === '/api/v1/feed/media') {
     return 'feed-image';
   }
@@ -88,6 +92,11 @@ export async function createApplication(
     limit: '3mb',
     inflate: false,
     type: request => jsonBodyKind(request) === 'image',
+  });
+  app.useBodyParser('json', {
+    limit: '1mb',
+    inflate: false,
+    type: request => jsonBodyKind(request) === 'organization-template',
   });
   app.useBodyParser('json', {
     limit: '256kb',

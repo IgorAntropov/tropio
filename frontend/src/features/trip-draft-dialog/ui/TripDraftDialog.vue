@@ -71,9 +71,14 @@ let request = new AbortController();
 let commandKey = '';
 
 const locked = computed(() => busy.value || uncertain.value || !!created.value || conflict.value);
+const organizational = computed(() => Boolean(base.value?.organization_id));
 const schedule = computed(() => tripDaySchedule(base.value, fields.start_date, fields.end_date));
+const settings = computed(() => {
+  const body = tripSettingsBody(fields);
+  return organizational.value && body.start_date && !body.end_date ? { ...body, end_date: body.start_date } : body;
+});
 const modified = computed(() => !base.value
-  || Object.keys(tripSettingsPatch(base.value, tripSettingsBody(fields))).length > 1);
+  || Object.keys(tripSettingsPatch(base.value, settings.value)).length > 1);
 const { errors, valid, touch, reset } = useFormValidation({
   title: () => {
     const value = fields.title.trim();
@@ -95,10 +100,13 @@ const { errors, valid, touch, reset } = useFormValidation({
       return t('tripDrafts.descriptionTooLong');
     }
   },
-  dates: () => schedule.value.valid ? undefined : t('tripDrafts.dayDates'),
+  dates: () => organizational.value && !fields.start_date
+    ? t('organizations.datesRequired')
+    : schedule.value.valid ? undefined : t('tripDrafts.dayDates'),
   free_capacity: () => {
     const capacity = fields.free_capacity.trim();
-    if (capacityBadInput.value || (capacity && (!/^\d+$/.test(capacity) || Number(capacity) < 1 || Number(capacity) > maxCapacity))) {
+    if (capacityBadInput.value || (!capacity && organizational.value)
+      || (capacity && (!/^\d+$/.test(capacity) || Number(capacity) < 1 || Number(capacity) > maxCapacity))) {
       return t('tripDrafts.invalidCapacity');
     }
   },
@@ -291,7 +299,7 @@ async function save() {
     }
     commandKey ||= crypto.randomUUID();
     const command = { key: commandKey, csrf, signal };
-    const body = tripSettingsBody(fields);
+    const body = settings.value;
     submitted = true;
     const saved = base.value
       ? await editorApi.updateTrip(base.value.trip_id, tripSettingsPatch(base.value, body), command)
@@ -380,13 +388,15 @@ onBeforeUnmount(() => {
               :disabled="locked"
               :error="errors.dates"
               :hint="schedule.shift ? t('tripDrafts.dayShift') : undefined"
-              :label="t('tripDrafts.dates')"
+              :label="organizational ? t('organizations.requiredField', { field: t('tripDrafts.dates') }) : t('tripDrafts.dates')"
               :placeholder="t('tripDrafts.noDates')"
               :start-only-label="t('tripDrafts.useStart')"
               @blur="touch('dates')"
             />
             <div class="tk-field">
-              <label class="tk-label" :for="id + 'capacity'">{{ t('tripDrafts.capacity') }}</label>
+              <label class="tk-label" :for="id + 'capacity'">
+                {{ t('tripDrafts.capacity') }} <span v-if="organizational" aria-hidden="true" class="tk-required">*</span>
+              </label>
               <div class="trip-capacity">
                 <button
                   :aria-label="t('tripDrafts.fewerPlaces')"
@@ -407,6 +417,7 @@ onBeforeUnmount(() => {
                   min="1"
                   name="free_capacity"
                   :placeholder="t('tripDrafts.capacityUnset')"
+                  :required="organizational"
                   step="1"
                   type="number"
                   :value="fields.free_capacity"

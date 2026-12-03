@@ -70,7 +70,7 @@ export class ProfileTrips {
       );
       const { rows: routes } = await client.query<{ trip_id: string; route_id: string }>(
         `SELECT t.id AS trip_id, r.id AS route_id FROM travel.trips t JOIN travel.routes r ON r.trip_id = t.id
-         WHERE t.created_by_user_id = $1`, [userId],
+         WHERE t.created_by_user_id = $1 AND t.organization_id IS NULL`, [userId],
       );
       const { rows: [completions] } = await client.query<{ travel: number; organizing: number }>(
         `SELECT (SELECT count(*)::int FROM travel.active_trip_completions WHERE participant_id = $1) AS travel,
@@ -86,7 +86,7 @@ export class ProfileTrips {
       const { rows } = await client.query<AuthoredRoute>(
         `SELECT r.id AS route_id, t.id AS trip_id, t.created_by_user_id AS participant_id
          FROM travel.trips t JOIN travel.routes r ON r.trip_id = t.id
-         WHERE ($1::uuid[] IS NULL OR t.created_by_user_id = ANY($1))
+         WHERE t.organization_id IS NULL AND ($1::uuid[] IS NULL OR t.created_by_user_id = ANY($1))
            AND (t.created_by_user_id = $2 OR EXISTS (
              SELECT FROM travel.trips public_trip WHERE public_trip.created_by_user_id = t.created_by_user_id
                AND public_trip.visibility = 'public' AND public_trip.publication_id IS NOT NULL AND public_trip.archived_at IS NULL

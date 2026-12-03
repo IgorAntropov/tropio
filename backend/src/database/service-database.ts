@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 
 type RuntimeRole = 'tropio_identity_runtime' | 'tropio_travel_runtime' | 'tropio_geo_runtime' | 'tropio_social_runtime' | 'tropio_notification_runtime'
-  | 'tropio_messaging_runtime';
+  | 'tropio_messaging_runtime' | 'tropio_commerce_runtime';
 
 export class ServiceDatabase implements OnModuleDestroy {
   private readonly pool?: pg.Pool;

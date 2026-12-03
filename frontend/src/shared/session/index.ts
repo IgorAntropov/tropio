@@ -14,8 +14,9 @@ export {
 } from './meeting-push-device';
 
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const organizationWorkspace = `/trips/organizations(?:/${uuid}/templates/${uuid})?`;
 const workspacePaths = new RegExp(
-  `^/(?:feed(?:/people)?|chats(?:/${uuid})?|map|notifications|profile(?:/friends)?|trips(?:/${uuid}(?:/days/${uuid}/route)?)?)/?$`,
+  `^(?:/(?:feed(?:/people)?|chats(?:/${uuid})?|map|notifications|profile(?:/friends)?|trips(?:/${uuid}(?:/days/${uuid}/route)?)?)|${organizationWorkspace})/?$`,
   'i',
 );
 const localOrigin = 'https://tropio.invalid';
@@ -79,6 +80,13 @@ export function organizerReturnPath(value: unknown): string | undefined {
 export function accountTripsReturnPath(value: unknown): string | undefined {
   const path = workspaceReturnPath(value);
   if (path && new URL(path, localOrigin).pathname === '/trips') {
+    return path;
+  }
+}
+
+export function organizationReturnPath(value: unknown): string | undefined {
+  const path = workspaceReturnPath(value);
+  if (path && new RegExp(`^${organizationWorkspace}/?$`, 'i').test(new URL(path, localOrigin).pathname)) {
     return path;
   }
 }

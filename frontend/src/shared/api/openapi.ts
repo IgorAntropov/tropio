@@ -1,5 +1,86 @@
 export interface components {
     schemas: {
+        OrganizationRole: "owner" | "departure_editor";
+        MyOrganizationList: {
+            items: {
+                id: components["schemas"]["Uuid"];
+                name: string;
+                role: components["schemas"]["OrganizationRole"];
+            }[];
+        };
+        CreateOrganizationRequest: {
+            name: string;
+            owner_user_id: components["schemas"]["Uuid"];
+        };
+        CreatedOrganization: {
+            id: components["schemas"]["Uuid"];
+            name: string;
+            owner_user_id: components["schemas"]["Uuid"];
+        };
+        OrganizationMember: {
+            user_id: components["schemas"]["Uuid"];
+            role: components["schemas"]["OrganizationRole"];
+            enabled: boolean;
+        };
+        OrganizationMemberList: {
+            items: components["schemas"]["OrganizationMember"][];
+        };
+        OrganizationTemplateDayInput: {
+            description?: components["schemas"]["TripText"];
+        };
+        CreateOrganizationTemplateRequest: {
+            title: components["schemas"]["TripTitle"];
+            description?: components["schemas"]["TripText"];
+            days: components["schemas"]["OrganizationTemplateDayInput"][];
+        };
+        UpdateOrganizationTemplateRequest: {
+            template_revision_id: components["schemas"]["Uuid"];
+            title: components["schemas"]["TripTitle"];
+            description?: components["schemas"]["TripText"];
+            days: components["schemas"]["OrganizationTemplateDayInput"][];
+        };
+        OrganizationTemplate: {
+            id: components["schemas"]["Uuid"];
+            organization_id: components["schemas"]["Uuid"];
+            template_revision_id: components["schemas"]["Uuid"];
+            title: components["schemas"]["TripTitle"];
+            description: components["schemas"]["TripText"];
+            days: {
+                position: number;
+                description: components["schemas"]["TripText"];
+            }[];
+        };
+        OrganizationTemplateList: {
+            items: components["schemas"]["OrganizationTemplate"][];
+        };
+        OrganizationDepartureCurrency: "RUB" | "EUR" | "USD";
+        CreateOrganizationDepartureRequest: {
+            template_revision_id: components["schemas"]["Uuid"];
+            start_date: string;
+            end_date?: string;
+            capacity: number;
+            price_minor: number;
+            currency: components["schemas"]["OrganizationDepartureCurrency"];
+            sales_start_date?: components["schemas"]["TripCalendarDate"];
+            sales_end_date?: components["schemas"]["TripCalendarDate"];
+        };
+        OrganizationDeparture: {
+            id: components["schemas"]["Uuid"];
+            organization_id: components["schemas"]["Uuid"];
+            template_id: components["schemas"]["Uuid"];
+            template_revision_id: components["schemas"]["Uuid"];
+            trip_revision_id: components["schemas"]["Uuid"];
+            start_date: string;
+            end_date: string;
+            capacity: number;
+            price_minor: number;
+            currency: components["schemas"]["OrganizationDepartureCurrency"];
+            sales_start_date: components["schemas"]["TripCalendarDate"];
+            sales_end_date: components["schemas"]["TripCalendarDate"];
+        };
+        OrganizationDepartureList: {
+            items: components["schemas"]["OrganizationDeparture"][];
+        };
         OpenDirectConversationRequest: {
             peer_id: components["schemas"]["Uuid"];
         };
@@ -395,6 +476,7 @@ export interface components {
             next_cursor: components["schemas"]["NullableUuid"];
         };
         TripDraft: {
+            organization_id?: components["schemas"]["Uuid"];
             cover_id?: components["schemas"]["NullableUuid"];
             published_manifest?: {
                 trip_revision_id: components["schemas"]["Uuid"];
@@ -2138,6 +2220,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        OrganizationDepartureConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "TRIP_REVISION_CONFLICT" | "TRIP_DEPARTURE_DATES_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -2177,6 +2270,8 @@ export interface components {
         MyTripsLimit: number;
         TripCoverId: components["schemas"]["Uuid"];
         TripInvitationId: components["schemas"]["Uuid"];
+        OrganizationId: components["schemas"]["Uuid"];
+        OrganizationTemplateId: components["schemas"]["Uuid"];
         TripId: components["schemas"]["Uuid"];
         RouteId: components["schemas"]["Uuid"];
         RouteDraftReadRevision: components["schemas"]["Uuid"];
@@ -2304,6 +2399,302 @@ export interface operations {
             };
             400: components["responses"]["TravelInvalidRequest"];
             401: components["responses"]["TravelSessionRequired"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    listMyOrganizations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyOrganizationList"];
+                };
+            };
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createOrganization: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrganizationRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedOrganization"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listOrganizationMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationMemberList"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateOrganizationDepartureEditor: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                userId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationMember"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listOrganizationTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationTemplateList"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    createOrganizationTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrganizationTemplateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationTemplate"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TravelKeyReused"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    readOrganizationTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationTemplate"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    updateOrganizationTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrganizationTemplateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationTemplate"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrganizationDepartureConflict"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    listOrganizationDepartures: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDepartureList"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    createOrganizationDeparture: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrganizationDepartureRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDeparture"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrganizationDepartureConflict"];
+            422: components["responses"]["TravelInvalidDates"];
             503: components["responses"]["TravelUnavailable"];
         };
     };

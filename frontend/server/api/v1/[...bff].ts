@@ -52,6 +52,8 @@ const editorRoutes = new Set([
   'GET catalog/participation',
   'GET trips',
   'POST trips',
+  'GET organizations',
+  'POST admin/organizations',
   'POST conversations/direct',
   'POST conversations/trip',
   'POST routing/calculate',
@@ -61,6 +63,7 @@ const editorRoutes = new Set([
 ]);
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
+const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [
   /^GET trips\/[^/]+\/friend-invitation-candidates$/,
@@ -78,6 +81,10 @@ const conversationAttachmentUploadPath = /^PUT conversations\/[^/]+\/attachments
 const conversationAttachmentReadPath = /^GET conversations\/[^/]+\/messages\/[^/]+\/attachments\/[^/]+$/u;
 const editorPaths = [
   ...friendInvitationPaths,
+  organizationTemplateCommandPath,
+  /^GET organizations\/[^/]+\/(?:members|templates(?:\/[^/]+(?:\/departures)?)?)$/u,
+  /^PUT organizations\/[^/]+\/members\/[^/]+$/u,
+  /^POST organizations\/[^/]+\/templates\/[^/]+\/departures$/u,
   /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,
   /^GET conversations\/direct\/[^/]+\/access$/u,
   conversationCoverPath,
@@ -164,6 +171,9 @@ const localProxyAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 function bodyLimit(methodPath: string) {
   if (methodPath === 'POST feed/media') {
     return 11 * 1024 * 1024;
+  }
+  if (organizationTemplateCommandPath.test(methodPath)) {
+    return 1024 * 1024;
   }
   if (/^POST routes\/[^/]+\/media$/.test(methodPath) || methodPath === 'POST trips' || methodPath === 'PATCH me' || /^PATCH trips\/[^/]+$/.test(methodPath)) {
     return 3 * 1024 * 1024;

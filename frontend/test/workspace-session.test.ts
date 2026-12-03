@@ -17,6 +17,7 @@ import {
 import {
   getWorkspaceSessionStatus,
   mayCheckWorkspaceSession,
+  organizationReturnPath,
   participationReturnPath,
   workspaceReturnPath,
 } from '../src/shared/session';
@@ -148,5 +149,19 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath('//other.test/feed')).toBeUndefined();
     expect(workspaceReturnPath('/\\other.test/feed')).toBeUndefined();
     expect(workspaceReturnPath(['/map'])).toBeUndefined();
+  });
+
+  it('retains the organization context when returning to a departure and rejects unrelated destinations', () => {
+    const organization = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
+    const template = '549502be-2927-4a52-a1f8-272836a0413a';
+    const directory = `/trips/organizations?organization=${organization}`;
+    const departure = `/trips/organizations/${organization}/templates/${template}?departure=${template}`;
+
+    expect(workspaceReturnPath(directory)).toBe(directory);
+    expect(workspaceReturnPath(departure)).toBe(departure);
+    expect(organizationReturnPath(departure)).toBe(departure);
+    expect(workspaceReturnPath(`/trips/organizations/${organization}/templates/not-a-uuid`)).toBeUndefined();
+    expect(organizationReturnPath('https://other.test' + departure)).toBeUndefined();
+    expect(organizationReturnPath('/trips')).toBeUndefined();
   });
 });

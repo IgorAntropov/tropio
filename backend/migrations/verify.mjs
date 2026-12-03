@@ -59,7 +59,9 @@ const tripReviewReportsMigration = '0015_trip_review_reports.sql';
 const tripReviewDiscussionsMigration = '0016_trip_review_discussions.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
+const organizationDeparturesMigration = '0031_organization_departures.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
+const commercePlatformMigration = '0006_commerce.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
 const chatNotificationFactsMigration = '0003_chat_notification_facts.sql';
 const messageInteractionsMigration = '0004_message_interactions.sql';
@@ -83,6 +85,7 @@ const decisionMigrations = [
   tripReviewDiscussionsMigration,
   chatRosterMigration,
   chatPublicationMigration,
+  organizationDeparturesMigration,
   chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
@@ -728,12 +731,13 @@ $fixture$;
 
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-messaging-upgrade-'));
-  const owners = migrationOwners.filter(owner => owner !== 'messaging');
+  const messagingOwners = migrationOwners.filter(owner => owner !== 'commerce');
+  const owners = messagingOwners.filter(owner => owner !== 'messaging');
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
       filter: entry => ![
-        messagingPlatformMigration, messagingActivityMigration, chatNotificationFactsMigration,
+        messagingPlatformMigration, commercePlatformMigration, messagingActivityMigration, chatNotificationFactsMigration,
         messageInteractionsMigration, messageMediaMigration, messageAttachmentsMigration, messageReceiptsMigration,
       ].includes(basename(entry)),
     });
@@ -749,7 +753,7 @@ VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-0000000
 `);
     checkHistory(sql, countMigrations(prior, owners));
     cpSync(join(migrationDirectory, 'platform', messagingPlatformMigration), join(prior, 'platform', messagingPlatformMigration));
-    applyMigrations({ database, directory: prior });
+    applyMigrations({ database, directory: prior, owners: messagingOwners });
     checkMessaging(sql);
     sql(`
 SET LOCAL ROLE tropio_messaging_runtime;
@@ -760,12 +764,12 @@ INSERT INTO messaging.messages (conversation_id, position, sender_id, client_mes
 SELECT id, 2, gen_random_uuid(), gen_random_uuid(), 'Latest message by position', '2000-01-01 11:00:00.123456 UTC'
 FROM advanced;
 `);
-    checkHistory(sql, countMigrations(prior, migrationOwners));
+    checkHistory(sql, countMigrations(prior, messagingOwners));
     for (const migration of [messagingActivityMigration, chatNotificationFactsMigration]) {
       cpSync(join(migrationDirectory, 'messaging', migration), join(prior, 'messaging', migration));
     }
-    applyMigrations({ database, directory: prior });
-    checkHistory(sql, countMigrations(prior, migrationOwners));
+    applyMigrations({ database, directory: prior, owners: messagingOwners });
+    checkHistory(sql, countMigrations(prior, messagingOwners));
     applyMigrations({ database });
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
@@ -907,7 +911,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => basename(entry) !== chatPublicationMigration,
+      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -960,7 +964,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - 1);
+    checkHistory(sql, countMigrations(prior));
     applyMigrations({ database });
     sql(`
 SET LOCAL ROLE tropio_travel_runtime;
@@ -1663,7 +1667,7 @@ $fixture$;
 
 inTestDatabase((database, sql) => {
   sql('CREATE EXTENSION postgis WITH SCHEMA public;');
-  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification', 'messaging'].includes(owner));
+  const previousOwners = migrationOwners.filter(owner => !['social', 'analytics', 'notification', 'messaging', 'commerce'].includes(owner));
   const beforeCovers = mkdtempSync(join(tmpdir(), 'tropio-travel-upgrade-'));
   try {
     for (const owner of previousOwners) {
@@ -1739,7 +1743,7 @@ SET LOCAL ROLE tropio_social_runtime;
 INSERT INTO social.friend_requests (id, sender_id, recipient_id)
 VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003');
 `);
-    const ownersBeforeNotifications = migrationOwners.filter(owner => !['notification', 'messaging'].includes(owner));
+    const ownersBeforeNotifications = migrationOwners.filter(owner => !['notification', 'messaging', 'commerce'].includes(owner));
     for (const owner of ownersBeforeNotifications) {
       cpSync(join(migrationDirectory, owner), join(beforeCovers, owner), {
         recursive: true,

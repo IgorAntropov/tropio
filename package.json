@@ -16,6 +16,7 @@
     "db:test:migrations": "node backend/migrations/verify.mjs",
     "db:test:identity": "node backend/migrations/run-identity.mjs test",
     "db:test:travel": "node backend/migrations/run-identity.mjs test-travel",
+    "db:test:commerce": "node backend/migrations/run-identity.mjs test-commerce",
     "db:test:trip-lifecycle": "node backend/migrations/run-identity.mjs test-trip-lifecycle",
     "db:test:notifications": "node backend/migrations/run-identity.mjs test-notifications",
     "db:test:messaging": "node backend/migrations/run-identity.mjs test-messaging",
@@ -29,7 +30,7 @@
     "lint:tools": "eslint --config eslint.config.mjs . --max-warnings 0",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "check": "pnpm --filter @tropio/frontend api:types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:test:identity && pnpm db:test:travel && pnpm db:test:trip-lifecycle && pnpm db:test:notifications && pnpm db:test:messaging && pnpm db:test:geo && pnpm db:test:publication && pnpm db:test:demo && pnpm db:test:friendships && pnpm db:test:relay && pnpm db:test:events && pnpm build",
+    "check": "pnpm --filter @tropio/frontend api:types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:test:identity && pnpm db:test:travel && pnpm db:test:commerce && pnpm db:test:trip-lifecycle && pnpm db:test:notifications && pnpm db:test:messaging && pnpm db:test:geo && pnpm db:test:publication && pnpm db:test:demo && pnpm db:test:friendships && pnpm db:test:relay && pnpm db:test:events && pnpm build",
     "events:start": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 kafka postgres clickhouse && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs events",
     "db:test:events": "node --env-file-if-exists=.env backend/test/at19.mjs",
     "db:test:relay": "node backend/migrations/run-identity.mjs test-relay"

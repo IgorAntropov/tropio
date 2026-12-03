@@ -1,0 +1,26 @@
+import process from 'node:process';
+import type { DynamicModule } from '@nestjs/common';
+import { Module } from '@nestjs/common';
+import {
+  COMMERCE_DATABASE_URL,
+  CommerceDatabase,
+} from './commerce-database.js';
+import { OrganizationsController } from './organizations.controller.js';
+import { Organizations } from './organizations.js';
+
+@Module({})
+export class CommerceModule {
+  static configure(identity: DynamicModule, databaseUrl = process.env.TROPIO_COMMERCE_DATABASE_URL): DynamicModule {
+    return {
+      module: CommerceModule,
+      imports: [identity],
+      controllers: [OrganizationsController],
+      providers: [
+        { provide: COMMERCE_DATABASE_URL, useValue: databaseUrl },
+        CommerceDatabase,
+        Organizations,
+      ],
+      exports: [Organizations],
+    };
+  }
+}

@@ -187,3 +187,14 @@ export {
 } from './trip-list-batch';
 export { routeMediaApi } from './route-media';
 export type { RouteMediaItem } from './route-media';
+export { organizationsApi } from './organizations';
+export type {
+  CreateOrganizationDeparture,
+  CreateOrganizationTemplate,
+  OrganizationDeparture,
+  OrganizationDepartureList,
+  OrganizationMembershipList,
+  OrganizationTemplate,
+  OrganizationTemplateList,
+  UpdateOrganizationTemplate,
+} from './organizations';

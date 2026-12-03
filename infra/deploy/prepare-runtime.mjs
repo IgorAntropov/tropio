@@ -23,7 +23,7 @@ const database = 'tropio';
 const writer = 'trulala_analytics_writer';
 const shared = '/srv/trulala/shared';
 const existingOwners = ['identity', 'travel', 'geo', 'social', 'analytics'];
-const addedOwners = ['notification', 'messaging'];
+const addedOwners = ['notification', 'messaging', 'commerce'];
 const owners = [...existingOwners, ...addedOwners];
 const credentialsName = 'database-credentials.json';
 const environmentNames = ['backend.env', 'events.env', 'nuxt.env'];
@@ -211,7 +211,7 @@ export async function prepareRuntime({
   await configureKafka(config.kafkaDirectory);
   const connection = owner => databaseEnvironment(owner, credentials, config);
   const backend = {
-    ...Object.fromEntries(['identity', 'travel', 'geo', 'social', 'notification', 'messaging'].map(connection)),
+    ...Object.fromEntries(owners.filter(owner => owner !== 'analytics').map(connection)),
     ...config.appEnvironment,
     TROPIO_BFF_PROXY_SECRET: config.proxySecret,
   };

@@ -22,7 +22,7 @@ import {
 import { applyMigrations } from './migrate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const services = ['identity', 'travel', 'geo', 'social', 'notification', 'messaging'];
+const services = ['identity', 'travel', 'geo', 'social', 'notification', 'messaging', 'commerce'];
 
 function startLocalContainers() {
   const mailpit = process.env.TROPIO_AUTH_OUTBOX_DIR ? [] : ['--profile', 'mailpit'];
@@ -81,6 +81,7 @@ async function testService(service) {
       if (service === 'notifications') {
         env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
       }
+      env.TROPIO_COMMERCE_DATABASE_URL = env.TROPIO_COMMERCE_TEST_DATABASE_URL ?? '';
       const code = await runPnpm(args, env);
       return code === 0 && service === 'publication'
         ? runPnpm([...vitest, 'test/completion-progress-shadow-http.test.ts'], env)
@@ -136,6 +137,7 @@ async function runLocal(command) {
       geoUrl: env.TROPIO_GEO_DATABASE_URL,
       socialUrl: env.TROPIO_SOCIAL_DATABASE_URL,
       messagingUrl: env.TROPIO_MESSAGING_DATABASE_URL,
+      commerceUrl: env.TROPIO_COMMERCE_DATABASE_URL,
     });
     if (!seeded) {
       warn(skipped);
@@ -178,6 +180,7 @@ const testCommands = {
   'test-trip-lifecycle': 'trip-lifecycle',
   'test-notifications': 'notifications',
   'test-messaging': 'messaging',
+  'test-commerce': 'commerce',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',
