@@ -3,8 +3,10 @@ import {
   Controller,
   Get,
   Header,
+  HttpCode,
   Inject,
   Param,
+  Post,
   Put,
   Query,
   Req,
@@ -21,7 +23,11 @@ import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
 import { CatalogService } from '../publication/catalog.service.js';
-import { feedFingerprint } from '../social/feed-content-input.js';
+import {
+  feedFingerprint,
+  feedText,
+} from '../social/feed-content-input.js';
+import { TripReviewReports } from '../social/trip-review-reports.js';
 import { TripReviews } from '../social/trip-reviews.js';
 import type {
   TripReviewPosition,
@@ -66,10 +72,19 @@ function reviewWithAuthor(review: TripReviewRow, { id, display_name, avatar }: P
     id: review.id,
     stars: review.stars,
     text: review.text,
+    text_hidden: review.text_hidden,
     created_at: review.created_at,
     updated_at: review.updated_at,
     author: { id, display_name, ...(avatar ? { avatar } : {}) },
   };
+}
+
+function currentReviewText(review: ReturnType<typeof reviewWithAuthor>, visibility: ReadonlyMap<string, boolean>) {
+  const hidden = visibility.get(review.id);
+  if (hidden === undefined) {
+    return null;
+  }
+  return hidden ? { ...review, text: '', text_hidden: true } : review;
 }
 
 @Controller()
@@ -79,6 +94,7 @@ export class TripReviewsController {
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(IDENTITY_SETTINGS) private readonly settings: IdentitySettings,
     @Inject(TripReviews) private readonly reviews: TripReviews,
+    @Inject(TripReviewReports) private readonly reports: TripReviewReports,
   ) {}
 
   @Get('catalog/trips/:id/reviews')
@@ -111,7 +127,21 @@ export class TripReviewsController {
     if (viewer_id && await this.identity.optionalViewer(token) !== viewer_id) {
       throw new BffProblem('SESSION_REQUIRED');
     }
-    return { ...data, viewer_id, can_review: canReview };
+    const reviewIds = new Set(data.items.map(review => review.id));
+    if (data.own) {
+      reviewIds.add(data.own.id);
+    }
+    const visibility = await this.reviews.textVisibility(tripId, [...reviewIds]);
+    return {
+      ...data,
+      viewer_id,
+      can_review: canReview,
+      own: data.own && currentReviewText(data.own, visibility),
+      items: data.items.flatMap((review) => {
+        const current = currentReviewText(review, visibility);
+        return current ? [current] : [];
+      }),
+    };
   }
 
   @Put('trips/:id/review')
@@ -134,6 +164,31 @@ export class TripReviewsController {
     if (!author) {
       throw new BffProblem('NOT_FOUND');
     }
-    return { review: reviewWithAuthor(review, author), rating };
+    const visibility = await this.reviews.textVisibility(tripId, [review.id]);
+    const current = currentReviewText(reviewWithAuthor(review, author), visibility);
+    if (!current) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return { review: current, rating };
+  }
+
+  @Post('trips/:id/reviews/:reviewId/reports')
+  @HttpCode(204)
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async report(@Param('id') rawId: string, @Param('reviewId') rawReviewId: string, @Body() body: unknown, @Req() request: NodeRequest) {
+    const reporter = await travelActor(request, this.identity, this.settings.browserOrigin);
+    const tripId = travelUuid(rawId);
+    const reviewId = travelUuid(rawReviewId);
+    requireJson(request);
+    const { reason } = fields(body, ['reason']);
+    await this.catalog.withTripReviewContext(tripId, async (tripVisible) => {
+      await this.reports.report(reporter.userId, tripId, reviewId, feedText(reason, 500, false), async (authorId) => {
+        if (!await tripVisible() || !(await this.identity.publicOrganizers([authorId])).has(authorId)) {
+          throw new BffProblem('NOT_FOUND');
+        }
+        await reporter.confirmSession();
+      });
+    });
   }
 }

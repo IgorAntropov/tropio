@@ -32,13 +32,13 @@ export function feedReportDecisionInput(body: unknown) {
   return { action, basis: feedText(basis, 500, false) } as const;
 }
 
-export function feedReportListInput(query: unknown, ownerId: string, kind: 'entry' | 'comment') {
+export function feedReportListInput(query: unknown, ownerId: string, kind: 'entry' | 'comment' | 'review') {
   const { status = 'pending', q = '', limit = '25', cursor } = fields(query, ['status', 'q', 'limit', 'cursor']);
   if ((status !== 'pending' && status !== 'resolved') || typeof limit !== 'string' || !/^(?:[1-9]|[1-4]\d|50)$/.test(limit)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const search = feedText(q, 120, true).toLocaleLowerCase('ru');
-  const scope = feedFingerprint([`feed-${kind}-reports`, ownerId, status, search]);
+  const scope = feedFingerprint([kind === 'review' ? 'trip-review-reports' : `feed-${kind}-reports`, ownerId, status, search]);
   const encode = ({ id, reported_at }: ReportPosition) =>
     Buffer.from([scope, id, reported_at].join('|')).toString('base64url');
   let after: ReportPosition | null = null;

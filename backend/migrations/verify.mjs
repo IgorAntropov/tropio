@@ -55,6 +55,7 @@ const completionProjectionMigration = '0011_trip_completion_projection.sql';
 const feedCommentReportsMigration = '0012_feed_comment_reports.sql';
 const feedEntryReportsMigration = '0013_feed_entry_reports.sql';
 const tripReviewsMigration = '0014_trip_reviews.sql';
+const tripReviewReportsMigration = '0015_trip_review_reports.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
@@ -77,6 +78,7 @@ const decisionMigrations = [
   feedCommentReportsMigration,
   feedEntryReportsMigration,
   tripReviewsMigration,
+  tripReviewReportsMigration,
   chatRosterMigration,
   chatPublicationMigration,
   chatNotificationsMigration,
@@ -522,7 +524,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![feedCommentReportsMigration, feedEntryReportsMigration, tripReviewsMigration].includes(basename(entry)),
+      filter: entry => ![feedCommentReportsMigration, feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -571,7 +573,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![feedEntryReportsMigration, tripReviewsMigration].includes(basename(entry)),
+      filter: entry => ![feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -605,7 +607,10 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-reviews-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripReviewsMigration });
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => ![tripReviewsMigration, tripReviewReportsMigration].includes(basename(entry)),
+    });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -629,6 +634,40 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Обновление Social 0013 → 0014 сохраняет оценки организаторов и создаёт отдельные отзывы о поездках.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-review-reports-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripReviewReportsMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.trip_reviews (trip_id, author_id, stars, review_text)
+VALUES (gen_random_uuid(), gen_random_uuid(), 5, 'Original trip review');
+`);
+    applyMigrations({ database });
+    sql(contract);
+    sql(`
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+BEGIN
+    IF (SELECT count(*) FROM social.trip_reviews WHERE review_text = 'Original trip review'
+        AND stars = 5 AND text_hidden_at IS NULL) <> 1
+      OR EXISTS (SELECT FROM social.trip_review_reports)
+      OR EXISTS (SELECT FROM social.trip_review_report_decisions) THEN
+        RAISE EXCEPTION 'Trip review moderation upgrade changed existing reviews or inferred reports';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Обновление Social 0014 → 0015 сохраняет текст и звёзды существующего отзыва.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

@@ -128,6 +128,7 @@ export type {
 } from './conversations';
 export { meetingPushApi } from './meeting-push';
 export {
+  reportTripReview,
   saveTripReview,
   tripReviews,
 } from './trip-reviews';

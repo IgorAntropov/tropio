@@ -64,6 +64,13 @@ function matchesDemoFile(filename: string, data: DemoVersion) {
     return filename.endsWith('-trip-reviews.json') && Array.isArray(data.journeys) && Array.isArray(data.reviews)
       && Object.keys(data).every(key => ['version', 'journeys', 'reviews'].includes(key));
   }
+  if ('reviewReports' in data) {
+    return filename.endsWith('-trip-review-reports.json') && Array.isArray(data.journeys) && Array.isArray(data.reviewReports)
+      && data.reviewReports.every(report => uuidPattern.test(report.tripId) && uuidPattern.test(report.authorId)
+        && uuidPattern.test(report.reporterId) && report.authorId !== report.reporterId && typeof report.reason === 'string'
+        && report.reason.trim().length > 0 && report.reason.length <= 500)
+      && Object.keys(data).every(key => ['version', 'journeys', 'reviewReports'].includes(key));
+  }
   if ('friendRequests' in data) {
     return filename.endsWith('-personal-friends.json') && Array.isArray(data.friendRequests);
   }

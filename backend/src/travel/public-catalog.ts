@@ -124,6 +124,17 @@ export class PublicCatalog {
     });
   }
 
+  withTripReviewContext<T>(tripId: string, operate: (candidate: Candidate | undefined) => Promise<T>) {
+    return this.database.transaction(async (client) => {
+      await client.query('SELECT id FROM travel.trips WHERE id = $1 FOR SHARE', [tripId]);
+      const { rows: [candidate] } = await client.query<Candidate>(
+        `${candidateQuery()} AND t.id = $1 AND t.lifecycle = 'completed'`,
+        [tripId],
+      );
+      return operate(candidate);
+    });
+  }
+
   withReviewAccess<T>(candidate: Candidate, reviewerId: string, write: () => Promise<T>) {
     return this.database.transaction(async (client) => {
       const { rowCount: eligible } = await client.query(

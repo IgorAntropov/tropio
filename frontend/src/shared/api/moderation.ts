@@ -18,8 +18,13 @@ export type AdminFeedEntryReportSummary = Schemas['AdminFeedEntryReportSummary']
 export type AdminFeedEntryReportDetail = Schemas['AdminFeedEntryReportDetail'];
 export type AdminFeedReportSummary = AdminFeedCommentReportSummary | AdminFeedEntryReportSummary;
 export type AdminFeedReportDetail = AdminFeedCommentReportDetail | AdminFeedEntryReportDetail;
+export type AdminTripReviewReportSummary = Schemas['AdminTripReviewReportSummary'];
+export type AdminTripReviewReportDetail = Schemas['AdminTripReviewReportDetail'];
+export type AdminTripReviewReportDecisionInput = Schemas['AdminTripReviewReportDecisionInput'];
+export type AdminModerationReportSummary = AdminFeedReportSummary | AdminTripReviewReportSummary;
+export type AdminModerationReportDetail = AdminFeedReportDetail | AdminTripReviewReportDetail;
 
-function reportApi<Page, Detail>(queue: string) {
+function reportApi<Page, Detail, Decision extends AdminFeedCommentReportDecisionInput = AdminFeedCommentReportDecisionInput>(queue: string) {
   const detail = (id: string) => `${queue}/${encodeURIComponent(id)}`;
 
   return {
@@ -37,7 +42,7 @@ function reportApi<Page, Detail>(queue: string) {
       return identityRequest<Page>(`${queue}?${params}`, { signal });
     },
     detail: (id: string, signal: AbortSignal) => identityRequest<Detail>(detail(id), { signal }),
-    async decide(id: string, body: AdminFeedCommentReportDecisionInput, parentSignal: AbortSignal) {
+    async decide(id: string, body: Decision, parentSignal: AbortSignal) {
       const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(30000)]);
       const revision = browserSession?.revision();
       const { csrf_token: csrf } = await identityApi.me(signal);
@@ -57,3 +62,4 @@ function reportApi<Page, Detail>(queue: string) {
 
 export const moderationApi = reportApi<Schemas['AdminFeedCommentReportPage'], AdminFeedCommentReportDetail>('/admin/feed-comment-reports');
 export const entryModerationApi = reportApi<Schemas['AdminFeedEntryReportPage'], AdminFeedEntryReportDetail>('/admin/feed-entry-reports');
+export const reviewModerationApi = reportApi<Schemas['AdminTripReviewReportPage'], AdminTripReviewReportDetail, AdminTripReviewReportDecisionInput>('/admin/trip-review-reports');

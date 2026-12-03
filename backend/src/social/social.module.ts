@@ -9,6 +9,7 @@ import {
   SOCIAL_DATABASE_URL,
   SocialDatabase,
 } from './profile-social.js';
+import { TripReviewReports } from './trip-review-reports.js';
 import { TripReviews } from './trip-reviews.js';
 
 @Module({})
@@ -16,8 +17,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, TripReviews],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, TripReviews],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, TripReviews, TripReviewReports],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, TripReviews, TripReviewReports],
     };
   }
 }

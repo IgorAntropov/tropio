@@ -34,12 +34,13 @@ export function useTripReviews(target: () => ReviewTarget) {
   const saveIssue = ref<'save' | 'unavailable'>();
   const sessionProfile = computed(() => browserSession?.profile.value);
   const viewer = computed(() => sessionProfile.value?.id ?? null);
+  const viewerId = computed(() => page.value?.viewer_id === viewer.value ? viewer.value : null);
   const guest = computed(() => page.value?.viewer_id === null);
-  const own = computed(() => viewer.value && page.value?.viewer_id === viewer.value ? page.value.own : null);
+  const own = computed(() => viewerId.value ? page.value?.own ?? null : null);
   const rating = computed(() => page.value?.rating ?? { average: null, count: 0 });
   const cursor = computed(() => page.value?.next_cursor ?? null);
   const canReview = computed(() => Boolean(target().completed && page.value?.can_review
-    && viewer.value && page.value.viewer_id === viewer.value && sessionProfile.value?.csrf_token));
+    && viewerId.value && sessionProfile.value?.csrf_token));
   const items = computed(() => {
     const rows = page.value?.items ?? [];
     const current = own.value;
@@ -132,8 +133,9 @@ export function useTripReviews(target: () => ReviewTarget) {
 
   async function save(input: TripReviewInput) {
     const profile = sessionProfile.value;
+    const text = own.value?.text_hidden ? '' : input.text.trim();
     if (!canReview.value || !profile || writing || !Number.isInteger(input.stars)
-      || input.stars < 1 || input.stars > 5 || Array.from(input.text.trim()).length > tripReviewTextLimit) {
+      || input.stars < 1 || input.stars > 5 || Array.from(text).length > tripReviewTextLimit) {
       return false;
     }
     reading?.abort();
@@ -146,7 +148,7 @@ export function useTripReviews(target: () => ReviewTarget) {
     saveIssue.value = undefined;
     let refresh = false;
     try {
-      const result = await saveTripReview(target().id, { ...input, text: input.text.trim() }, profile.csrf_token, controller.signal);
+      const result = await saveTripReview(target().id, { ...input, text }, profile.csrf_token, controller.signal);
       if (controller.signal.aborted || browserSession?.revision() !== revision || !page.value) {
         return false;
       }
@@ -192,6 +194,7 @@ export function useTripReviews(target: () => ReviewTarget) {
 
   return {
     items,
+    viewerId,
     guest,
     rating,
     own,

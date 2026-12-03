@@ -5,13 +5,14 @@ import {
   sessionEvents,
 } from '@fsd/shared/api';
 import type {
-  AdminFeedReportDetail,
   AdminFeedReportStatus,
-  AdminFeedReportSummary,
+  AdminModerationReportDetail,
+  AdminModerationReportSummary,
 } from '@fsd/shared/api/moderation';
 import {
   entryModerationApi,
   moderationApi,
+  reviewModerationApi,
 } from '@fsd/shared/api/moderation';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
@@ -37,6 +38,7 @@ function tabLabel(label: string, value: AdminFeedReportStatus) {
 const kinds = computed(() => [
   { value: 'entry', label: t('admin.moderation.entries') },
   { value: 'comment', label: t('admin.moderation.comments') },
+  { value: 'review', label: t('admin.moderation.reviews') },
 ]);
 const options = computed(() => [
   { value: 'pending', label: tabLabel('admin.moderation.new', 'pending') },
@@ -45,12 +47,12 @@ const options = computed(() => [
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }));
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { timeStyle: 'short' }));
 const enabled = ref(false);
-const items = shallowRef<AdminFeedReportSummary[]>([]);
+const items = shallowRef<AdminModerationReportSummary[]>([]);
 const cursor = ref<string | null>(null);
 const loading = ref(true);
 const failed = ref(false);
 const moreFailed = ref(false);
-const selected = shallowRef<AdminFeedReportSummary>();
+const selected = shallowRef<AdminModerationReportSummary>();
 const dialogOpen = ref(false);
 const notice = ref('');
 const queue = useTemplateRef<HTMLElement>('queue');
@@ -64,23 +66,32 @@ const emptyTitle = computed(() => t(query.value
   ? 'admin.moderation.searchEmpty'
   : status.value === 'pending' ? 'admin.moderation.emptyNew' : 'admin.moderation.emptyResolved'));
 
-function entryTitle(report: AdminFeedReportSummary) {
+function reportTitle(report: AdminModerationReportSummary) {
+  if ('review_state' in report) {
+    return report.trip_title ?? t('admin.moderation.tripUnavailable');
+  }
   return report.entry_title ?? t('admin.moderation.entryUnavailable');
 }
 
-function authorLabel(report: AdminFeedReportSummary) {
+function authorLabel(report: AdminModerationReportSummary) {
   const name = report.author_name ?? t('admin.moderation.authorUnavailable');
+  if ('review_state' in report) {
+    return t('admin.moderation.reviewAuthor', { name });
+  }
   return 'entry_state' in report
     ? t('admin.moderation.entryAuthor', { kind: t(`admin.moderation.entryKind.${report.entry_kind}`), name })
     : t('admin.moderation.author', { name });
 }
 
-function resultLabel(report: AdminFeedReportSummary) {
+function resultLabel(report: AdminModerationReportSummary) {
   if (!report.decision) {
     return t('admin.moderation.pending');
   }
   if ('entry_state' in report && report.decision.action === 'hide') {
     return t('admin.moderation.entryActions.hide.result');
+  }
+  if ('review_state' in report && report.decision.action === 'hide') {
+    return t('admin.moderation.reviewActions.hide.result');
   }
   return t(`admin.moderation.actions.${report.decision.action}.result`);
 }
@@ -119,7 +130,7 @@ async function load(next?: string) {
   failed.value = false;
   moreFailed.value = false;
   try {
-    const api = kind.value === 'entry' ? entryModerationApi : moderationApi;
+    const api = kind.value === 'review' ? reviewModerationApi : kind.value === 'entry' ? entryModerationApi : moderationApi;
     const response = await api.list({ status: status.value, q: query.value, cursor: next }, request.signal);
     if (!request.signal.aborted && browserSession?.revision() === revision) {
       const reports = new Map((next ? items.value : []).map(report => [report.id, report]));
@@ -173,7 +184,7 @@ watch([enabled, kind, status, query], ([ready, currentKind, _status, q], [, prev
   }
 });
 
-function openReport(report: AdminFeedReportSummary, event: MouseEvent) {
+function openReport(report: AdminModerationReportSummary, event: MouseEvent) {
   opener = event.currentTarget as HTMLElement;
   selected.value = report;
   dialogOpen.value = true;
@@ -197,7 +208,7 @@ async function dialogClosed() {
   opener = undefined;
 }
 
-function decisionSaved(report: AdminFeedReportDetail) {
+function decisionSaved(report: AdminModerationReportDetail) {
   if (!report.decision) {
     return;
   }
@@ -243,7 +254,7 @@ onUnmounted(() => {
       <UiSearchField
         ref="searchField"
         v-model="search"
-        :label="t('admin.moderation.search')"
+        :label="t(kind === 'review' ? 'admin.moderation.reviewSearch' : 'admin.moderation.search')"
         :maxlength="120"
         name="report-search"
       />
@@ -268,7 +279,7 @@ onUnmounted(() => {
       <UiEmptyState
         v-else-if="!items.length"
         class="panel"
-        :description="query ? t('admin.moderation.searchHelp') : undefined"
+        :description="query ? t(kind === 'review' ? 'admin.moderation.reviewSearchHelp' : 'admin.moderation.searchHelp') : undefined"
         heading="h2"
         :illustration="query ? 'search' : 'records'"
         size="compact"
@@ -276,14 +287,14 @@ onUnmounted(() => {
       />
       <div v-else class="panel report-panel">
         <div aria-hidden="true" class="report-columns">
-          <span>{{ t(kind === 'entry' ? 'admin.moderation.entryColumn' : 'admin.moderation.entry') }}</span><span>{{ t('admin.moderation.received') }}</span><span>{{ t('admin.moderation.status') }}</span>
+          <span>{{ t(kind === 'review' ? 'admin.moderation.reviewColumn' : kind === 'entry' ? 'admin.moderation.entryColumn' : 'admin.moderation.entry') }}</span><span>{{ t('admin.moderation.received') }}</span><span>{{ t('admin.moderation.status') }}</span>
         </div>
         <ul :aria-label="t('admin.moderation.title')" class="queue-rows">
           <li v-for="report in items" :key="report.id" class="report-row">
             <div class="item-lead">
               <span class="item-icon"><UiIcon name="chat" /></span>
               <div>
-                <strong class="record-main">{{ entryTitle(report) }}</strong>
+                <strong class="record-main">{{ reportTitle(report) }}</strong>
                 <span class="meta">{{ authorLabel(report) }}</span>
               </div>
             </div>
@@ -293,7 +304,7 @@ onUnmounted(() => {
             <UiStatus class="report-status" :tone="report.decision ? (report.decision.action === 'hide' ? 'success' : 'muted') : 'warning'">
               {{ resultLabel(report) }}
             </UiStatus>
-            <UiButton :aria-label="t('admin.moderation.openLabel', { entry: entryTitle(report) })" class="open-report" @click="openReport(report, $event)">
+            <UiButton :aria-label="t('admin.moderation.openLabel', { entry: reportTitle(report) })" class="open-report" @click="openReport(report, $event)">
               {{ t('admin.moderation.open') }}
             </UiButton>
           </li>
@@ -338,6 +349,8 @@ onUnmounted(() => {
 .queue-footer > * { margin: 0; }
 @media (max-width: 639px) {
   .queue-tools > :last-child { flex-basis: 100%; }
+  .queue-filters :deep(.tk-segmented) { max-inline-size: 100%; }
+  .queue-filters :deep(.tk-segment > span) { padding-inline: var(--tk-space-2); overflow-wrap: anywhere; }
   .report-columns { display: none; }
   .report-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--tk-space-2); padding-inline: var(--tk-space-3); }
   .report-row:first-child { border-block-start: 0; }

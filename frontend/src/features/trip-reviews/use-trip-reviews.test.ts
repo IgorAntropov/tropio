@@ -44,6 +44,7 @@ function review(id: string, stars: number, author = id) {
     stars,
     author: { id: author, display_name: author },
     text: '',
+    text_hidden: false,
     created_at: '2026-12-01T10:00:00Z',
     updated_at: '2026-12-01T10:00:00Z',
   };
@@ -63,6 +64,26 @@ function page(viewer: string, own: ReturnType<typeof review> | null = null) {
 beforeEach(() => {
   vi.resetAllMocks();
   api.session = sessionStore('traveler');
+});
+
+it('sends an empty text when changing the score of a hidden review', async () => {
+  const hidden = { ...review('own', 4, 'traveler'), text_hidden: true };
+  api.read.mockResolvedValueOnce(page('traveler', hidden));
+  api.save.mockResolvedValueOnce({
+    review: { ...hidden, stars: 5 },
+    rating: { average: 4.5, count: 2 },
+  });
+  const scope = effectScope();
+  try {
+    const model = scope.run(() => useTripReviews(() => ({ id: 'trip', completed: true, mounted: true })))!;
+    await vi.waitFor(() => expect(model.own.value?.text_hidden).toBe(true));
+    expect(await model.save({ stars: 5, text: 'Устаревший черновик' })).toBe(true);
+    expect(api.save).toHaveBeenLastCalledWith('trip', { stars: 5, text: '' }, 'csrf', expect.any(AbortSignal));
+    expect(model.own.value).toMatchObject({ stars: 5, text: '', text_hidden: true });
+  }
+  finally {
+    scope.stop();
+  }
 });
 
 it('applies the confirmed score without repeating a review on subsequent pages', async () => {

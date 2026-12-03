@@ -365,6 +365,26 @@ export class CatalogService {
     return Boolean(geo[0] && people.has(candidate.ownerId));
   }
 
+  withTripReviewContext<T>(tripId: string, operate: (visible: () => Promise<boolean>) => Promise<T>) {
+    return this.travel.withTripReviewContext(tripId, candidate =>
+      operate(async () => Boolean(candidate && await this.tripReviewsVisible(candidate))));
+  }
+
+  async tripReviewTitle(tripId: string) {
+    try {
+      return await this.readCurrent(tripId, async candidate =>
+        candidate.current_lifecycle === 'completed' && await this.tripReviewsVisible(candidate)
+          ? { title: candidate.snapshot.title }
+          : null);
+    }
+    catch (error) {
+      if (error instanceof BffProblem && error.code === 'NOT_FOUND') {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   readTripReviews<T extends object>(tripId: string, reviewerId: string | null, read: () => Promise<T>) {
     return this.readCurrent(tripId, async (candidate) => {
       const data = await read();

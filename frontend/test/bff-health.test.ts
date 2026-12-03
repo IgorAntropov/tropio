@@ -145,12 +145,14 @@ const upstream = createServer(async (request, response) => {
   }
   if (request.url?.startsWith('/api/v1/admin/feed-comment-reports')
     || request.url?.startsWith('/api/v1/admin/feed-entry-reports')
+    || request.url?.startsWith('/api/v1/admin/trip-review-reports')
     || request.url === `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`
-    || request.url === `/api/v1/feed/entries/post/${routeId}/reports`) {
+    || request.url === `/api/v1/feed/entries/post/${routeId}/reports`
+    || request.url === `/api/v1/trips/${routeId}/reviews/${dayId}/reports`) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
-    if (request.url.startsWith('/api/v1/feed/')) {
+    if (!request.url.startsWith('/api/v1/admin/')) {
       response.writeHead(204).end();
     }
     else {
@@ -666,8 +668,12 @@ it('returns the BFF health response through the Nuxt origin', async () => {
   expect(await response.json()).toEqual({ status: 'ok' });
 });
 
-it.each(['comment', 'entry'])('forwards %s reports and moderation through private scoped routes', async (kind) => {
-  const queue = `/api/v1/admin/feed-${kind}-reports`;
+it.each([
+  ['feed-comment', `/api/v1/feed/entries/post/${routeId}/comments/${dayId}/reports`, { action: 'hide', basis: 'Проверено' }],
+  ['feed-entry', `/api/v1/feed/entries/post/${routeId}/reports`, { action: 'hide', basis: 'Проверено' }],
+  ['trip-review', `/api/v1/trips/${routeId}/reviews/${dayId}/reports`, { action: 'hide', basis: 'Проверено', review_version: 'a'.repeat(64) }],
+] as const)('forwards %s reports and moderation through private scoped routes', async (kind, report, decision) => {
+  const queue = `/api/v1/admin/${kind}-reports`;
   const url = `${queue}?q=%D1%82%D1%80%D0%BE%D0%BF%D0%B0&status=pending&limit=2`;
   const headers = { cookie: `tropio_session=${ownerProof}; tropio_owner=irrelevant; unrelated=test` };
   const response = await fetch(url, { headers });
@@ -680,7 +686,6 @@ it.each(['comment', 'entry'])('forwards %s reports and moderation through privat
 
   expect((await fetch(`${queue}/${dayId}`, { headers })).status).toBe(200);
   const mutation = { ...headers, 'content-type': 'application/json', 'x-csrf-token': ownerProof };
-  const decision = { action: 'hide', basis: 'Проверено' };
   expect((await fetch(`${queue}/${dayId}/decision`, {
     method: 'POST',
     headers: mutation,
@@ -689,13 +694,13 @@ it.each(['comment', 'entry'])('forwards %s reports and moderation through privat
   expect(forwarded['x-csrf-token']).toBe(ownerProof);
   expect(JSON.parse(forwardedBody)).toEqual(decision);
 
-  const subject = kind === 'comment' ? `/comments/${dayId}` : '';
-  const report = `/api/v1/feed/entries/post/${routeId}${subject}/reports`;
-  expect((await fetch(report, {
+  const submitted = await fetch(report, {
     method: 'POST',
     headers: mutation,
     body: JSON.stringify({ reason: 'На проверку' }),
-  })).status).toBe(204);
+  });
+  expect(submitted.status).toBe(204);
+  expect(submitted.headers.get('cache-control')).toBe('private, no-store');
   expect(forwardedRouteView).toBe(report);
   expect(JSON.parse(forwardedBody)).toEqual({ reason: 'На проверку' });
   expect((await fetch(`${queue}/${dayId}/decision`, { method: 'GET', headers })).status).toBe(404);

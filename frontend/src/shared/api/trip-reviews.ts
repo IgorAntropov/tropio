@@ -20,3 +20,13 @@ export function saveTripReview(id: string, body: TripReviewInput, csrf: string, 
     signal,
   });
 }
+
+export function reportTripReview(id: string, reviewId: string, body: Schemas['TripReviewReportInput'], csrf: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(30_000);
+  return identityRequest<undefined>(`/trips/${encodeURIComponent(id)}/reviews/${encodeURIComponent(reviewId)}/reports`, {
+    method: 'POST',
+    body,
+    csrf,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+}

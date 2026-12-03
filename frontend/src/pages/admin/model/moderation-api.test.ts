@@ -8,6 +8,7 @@ import { feedApi } from '../../../shared/api/feed';
 import {
   entryModerationApi,
   moderationApi,
+  reviewModerationApi,
 } from '../../../shared/api/moderation';
 
 const reportId = '227c3468-c503-4eb8-93d2-136a9576f95a';
@@ -85,6 +86,36 @@ it('submits a report on a concrete comment with the normal feed session', async 
   expect(request).toHaveBeenLastCalledWith(`/api/v1/feed/entries/trip/${entryId}/comments/${commentId}/reports`, expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({ reason: 'Личные оскорбления' }),
+  }));
+  expect(request.mock.lastCall?.[1].headers.get('x-csrf-token')).toBe(csrf);
+});
+
+it('preserves the reported review snapshot and submits the reviewed version with CSRF', async () => {
+  const page = { items: [], next_cursor: null, counts: { pending: 1, resolved: 0 } };
+  const detail = {
+    id: reportId,
+    snapshot_text: 'Текст на момент жалобы',
+    current_text: 'Текст после правки',
+    review_version: 'version-of-reviewed-text',
+  };
+  const conflict = { code: 'TRIP_REVIEW_STATE_CHANGED' };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(page))
+    .mockResolvedValueOnce(Response.json(detail))
+    .mockResolvedValueOnce(Response.json({ csrf_token: csrf }))
+    .mockResolvedValueOnce(Response.json(conflict, { status: 409 }));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  const decision = { action: 'hide', basis: 'Причина скрытия', review_version: detail.review_version } as const;
+
+  await expect(reviewModerationApi.list({ status: 'pending', q: 'a & b', cursor: 'opaque+=' }, signal)).resolves.toEqual(page);
+  expect(request).toHaveBeenLastCalledWith('/api/v1/admin/trip-review-reports?status=pending&q=a+%26+b&cursor=opaque%2B%3D', expect.objectContaining({ method: 'GET', signal }));
+  await expect(reviewModerationApi.detail(reportId, signal)).resolves.toEqual(detail);
+  expect(request).toHaveBeenLastCalledWith(`/api/v1/admin/trip-review-reports/${reportId}`, expect.objectContaining({ method: 'GET', signal }));
+  await expect(reviewModerationApi.decide(reportId, decision, signal)).rejects.toMatchObject({ status: 409, ...conflict });
+  expect(request).toHaveBeenLastCalledWith(`/api/v1/admin/trip-review-reports/${reportId}/decision`, expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify(decision),
   }));
   expect(request.mock.lastCall?.[1].headers.get('x-csrf-token')).toBe(csrf);
 });

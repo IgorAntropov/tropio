@@ -949,6 +949,7 @@ export interface components {
             };
             stars: number;
             text: string;
+            text_hidden: boolean;
             created_at: string;
             updated_at: string;
         };
@@ -1188,6 +1189,38 @@ export interface components {
         };
         AdminFeedEntryReportPage: {
             items: components["schemas"]["AdminFeedEntryReportSummary"][];
+            next_cursor: string | null;
+            counts: {
+                pending: number;
+                resolved: number;
+            };
+        };
+        TripReviewReportInput: {
+            reason: string;
+        };
+        AdminTripReviewReportDecisionInput: {
+            action: components["schemas"]["AdminFeedCommentReportAction"];
+            basis: string;
+            review_version?: string;
+        };
+        AdminTripReviewReportSummary: {
+            id: components["schemas"]["Uuid"];
+            trip_id: components["schemas"]["Uuid"];
+            review_id: components["schemas"]["Uuid"];
+            author_name: string | null;
+            trip_title: string | null;
+            reported_at: string;
+            review_state: "visible" | "edited" | "unavailable" | "hidden";
+            decision: components["schemas"]["AdminFeedCommentReportDecision"] | null;
+        };
+        AdminTripReviewReportDetail: components["schemas"]["AdminTripReviewReportSummary"] & {
+            reason: string;
+            snapshot_text: string;
+            current_text: string | null;
+            review_version: string | null;
+        };
+        AdminTripReviewReportPage: {
+            items: components["schemas"]["AdminTripReviewReportSummary"][];
             next_cursor: string | null;
             counts: {
                 pending: number;
@@ -2485,6 +2518,37 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    reportTripReview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+                reviewId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripReviewReportInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     getAdminTripCompletion: {
         parameters: {
             query?: never;
@@ -3400,6 +3464,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminFeedEntryReportDetail"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["ForbiddenRequest"];
+            404: components["responses"]["NotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listAdminTripReviewReports: {
+        parameters: {
+            query?: {
+                status?: "pending" | "resolved";
+                q?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTripReviewReportPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getAdminTripReviewReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTripReviewReportDetail"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    decideAdminTripReviewReport: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminTripReviewReportDecisionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTripReviewReportDetail"];
                 };
             };
             400: components["responses"]["IdentityInvalidRequest"];

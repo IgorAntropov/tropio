@@ -13,13 +13,16 @@ export type TripReviewRow = TripReviewPosition & {
   author_id: string;
   stars: number;
   text: string;
+  text_hidden: boolean;
   updated_at: string;
 };
 type Rating = { average: number | null; count: number };
 type ReviewInput = { stars: number; text: string };
 type ReviewSaveOptions = { initialOnly?: boolean; confirmWrite: () => Promise<void> };
 
-const reviewFields = `id, author_id, stars, review_text AS text,
+const reviewFields = `id, author_id, stars,
+  CASE WHEN text_hidden_at IS NULL THEN review_text ELSE '' END AS text,
+  text_hidden_at IS NOT NULL AS text_hidden,
   ${timestamp('created_at')} AS created_at, ${timestamp('updated_at')} AS updated_at`;
 
 async function rating(client: PoolClient, tripId: string): Promise<Rating> {
@@ -40,6 +43,20 @@ async function findOwn(client: PoolClient, tripId: string, authorId: string | nu
 @Injectable()
 export class TripReviews {
   constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
+
+  async textVisibility(tripId: string, reviewIds: string[]) {
+    if (reviewIds.length === 0) {
+      return new Map<string, boolean>();
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string; hidden: boolean }>(
+        `SELECT id, text_hidden_at IS NOT NULL AS hidden FROM social.trip_reviews
+         WHERE trip_id = $1 AND id = ANY($2::uuid[])`,
+        [tripId, reviewIds],
+      );
+      return new Map(rows.map(({ id, hidden }) => [id, hidden]));
+    });
+  }
 
   list(tripId: string, viewerId: string | null, after: TripReviewPosition | null, limit: number) {
     return this.database.transaction(async (client) => {
@@ -67,12 +84,13 @@ export class TripReviews {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`trip-review:${tripId}:${authorId}`]);
       const previous = await findOwn(client, tripId, authorId, true);
       await options.confirmWrite();
-      if (previous && (options.initialOnly || (previous.stars === input.stars && previous.text === text))) {
+      if (previous && (options.initialOnly || (previous.stars === input.stars && (previous.text_hidden || previous.text === text)))) {
         return { review: previous, rating: await rating(client, tripId) };
       }
       const { rows: [review] } = previous
         ? await client.query<TripReviewRow>(
-            `UPDATE social.trip_reviews SET stars = $2, review_text = $3,
+            `UPDATE social.trip_reviews SET stars = $2,
+               review_text = CASE WHEN text_hidden_at IS NULL THEN $3 ELSE review_text END,
                updated_at = greatest(updated_at + interval '1 microsecond', clock_timestamp())
              WHERE id = $1 RETURNING ${reviewFields}`, [previous.id, input.stars, text],
           )

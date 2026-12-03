@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.14.0
+  version: 0.15.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -565,6 +565,86 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/trip-review-reports:
+    get:
+      operationId: listAdminTripReviewReports
+      tags: [Trip reviews]
+      summary: Получить очередь жалоб на отзывы о путешествиях
+      description: Доступно владельцу платформы. Поиск учитывает доступные название поездки и имя автора. Сортировка по времени подачи и UUID по убыванию.
+      parameters:
+        - {in: query, name: status, schema: {type: string, enum: [pending, resolved], default: pending}}
+        - {in: query, name: q, schema: {type: string, maxLength: 120}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        '200':
+          description: Страница защищённой очереди жалоб.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminTripReviewReportPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/trip-review-reports/{reportId}:
+    get:
+      operationId: getAdminTripReviewReport
+      tags: [Trip reviews]
+      summary: Прочитать исходный текст жалобы и доступный текущий отзыв
+      parameters:
+        - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Копия текста на момент жалобы и текущий текст по актуальным правам.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminTripReviewReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/trip-review-reports/{reportId}/decision:
+    post:
+      operationId: decideAdminTripReviewReport
+      tags: [Trip reviews]
+      summary: Сохранить первое решение по жалобе на отзыв
+      description: Владелец платформы скрывает текущую версию видимого текста, отклоняет жалобу или закрывает её для скрытого или недоступного текста. Скрытие сохраняет звёзды в списке и агрегате.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminTripReviewReportDecisionInput'}
+      responses:
+        '200':
+          description: Жалоба с сохранённым решением.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminTripReviewReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: TRIP_REVIEW_STATE_CHANGED, действие или версия расходятся с текущим состоянием текста.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /admin/trips/{tripId}/participants/{participantId}/completion:
     get:
       operationId: getAdminTripCompletion
@@ -952,6 +1032,32 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/TripReviewSaved'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/ForbiddenRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /trips/{tripId}/reviews/{reviewId}/reports:
+    post:
+      operationId: reportTripReview
+      tags: [Trip reviews]
+      summary: Пожаловаться на чужой видимый текст отзыва
+      description: Social сохраняет одну жалобу от пользователя на отзыв и копию текста на момент подачи. Повтор возвращает успех без изменения материалов.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/TripId'
+        - {in: path, name: reviewId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TripReviewReportInput'}
+      responses:
+        '204':
+          description: Жалоба принята.
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthenticated'}
         '403': {$ref: '#/components/responses/ForbiddenRequest'}
@@ -7405,7 +7511,7 @@ components:
     TripReview:
       type: object
       additionalProperties: false
-      required: [id, author, stars, text, created_at, updated_at]
+      required: [id, author, stars, text, text_hidden, created_at, updated_at]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         author:
@@ -7417,7 +7523,8 @@ components:
             display_name: {type: string}
             avatar: {$ref: '#/components/schemas/ProfileAvatar'}
         stars: {type: integer, minimum: 1, maximum: 5}
-        text: {type: string, maxLength: 2000}
+        text: {type: string, maxLength: 2000, description: Пустая строка для скрытого текста.}
+        text_hidden: {type: boolean, description: Статус скрытия текста модератором.}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     TripReviewRating:
@@ -7819,6 +7926,63 @@ components:
       required: [items, next_cursor, counts]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/AdminFeedEntryReportSummary'}}
+        next_cursor: {type: [string, 'null']}
+        counts:
+          type: object
+          description: Число жалоб по вкладкам до применения поиска.
+          required: [pending, resolved]
+          properties:
+            pending: {type: integer, minimum: 0}
+            resolved: {type: integer, minimum: 0}
+    TripReviewReportInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500}
+    AdminTripReviewReportDecisionInput:
+      type: object
+      additionalProperties: false
+      required: [action, basis]
+      properties:
+        action: {$ref: '#/components/schemas/AdminFeedCommentReportAction'}
+        basis: {type: string, minLength: 1, maxLength: 500}
+        review_version: {type: string, pattern: '^[a-f0-9]{64}$', description: Версия текущего текста. Обязательна для скрытия.}
+      if:
+        properties:
+          action: {const: hide}
+      then:
+        required: [review_version]
+    AdminTripReviewReportSummary:
+      type: object
+      required: [id, trip_id, review_id, author_name, trip_title, reported_at, review_state, decision]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        review_id: {$ref: '#/components/schemas/Uuid'}
+        author_name: {type: [string, 'null']}
+        trip_title: {type: [string, 'null']}
+        reported_at: {type: string, format: date-time}
+        review_state: {type: string, enum: [visible, edited, unavailable, hidden]}
+        decision:
+          oneOf:
+            - $ref: '#/components/schemas/AdminFeedCommentReportDecision'
+            - {type: 'null'}
+    AdminTripReviewReportDetail:
+      allOf:
+        - $ref: '#/components/schemas/AdminTripReviewReportSummary'
+        - type: object
+          required: [reason, snapshot_text, current_text, review_version]
+          properties:
+            reason: {type: string}
+            snapshot_text: {type: string, description: Текст на момент подачи жалобы.}
+            current_text: {type: [string, 'null']}
+            review_version: {type: [string, 'null'], pattern: '^[a-f0-9]{64}$'}
+    AdminTripReviewReportPage:
+      type: object
+      required: [items, next_cursor, counts]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminTripReviewReportSummary'}}
         next_cursor: {type: [string, 'null']}
         counts:
           type: object

@@ -10,6 +10,8 @@ import {
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import TripReviewReportMenu from './TripReviewReportMenu.vue';
+import { mayReportTripReview } from './use-trip-review-report';
 import {
   tripReviewTextLimit,
   useTripReviews,
@@ -39,13 +41,14 @@ const draftStars = ref(0);
 const draftText = ref('');
 const starsTouched = ref(false);
 const textTouched = ref(false);
-const announcement = ref<'published' | 'updated'>();
+const announcement = ref<'published' | 'updated' | 'report.sent'>();
 const panel = useTemplateRef<HTMLElement>('panel');
 const scrollRoot = shallowRef<HTMLElement | null>(null);
 const starsField = useTemplateRef<HTMLElement>('starsField');
 const formTitle = useTemplateRef<HTMLHeadingElement>('formTitle');
 const {
   items,
+  viewerId,
   guest,
   rating,
   own,
@@ -92,7 +95,7 @@ async function startEditing() {
     return;
   }
   draftStars.value = own.value?.stars ?? 0;
-  draftText.value = own.value?.text ?? '';
+  draftText.value = own.value?.text_hidden ? '' : own.value?.text ?? '';
   starsTouched.value = false;
   textTouched.value = false;
   announcement.value = undefined;
@@ -209,7 +212,9 @@ async function publish() {
               role="alert"
             >{{ t('tripReviews.starsRequired') }}</p>
           </fieldset>
+          <p v-if="own?.text_hidden" class="tk-muted">{{ t('tripReviews.textHidden') }}</p>
           <UiTextField
+            v-else
             v-model="draftText"
             :disabled="saving"
             :error="textTouched && tooLong ? t('tripReviews.textLimit', { max: tripReviewTextLimit }) : undefined"
@@ -277,10 +282,22 @@ async function publish() {
               <div class="trip-review-body">
                 <div class="trip-review-author">
                   <strong>{{ review.id === own?.id ? t('tripReviews.you') : review.author.display_name }}</strong>
-                  <span class="trip-review-score"><span aria-hidden="true">★</span> {{ t('tripReviews.result', { score: review.stars }) }}</span>
+                  <div class="trip-review-actions">
+                    <span class="trip-review-score"><span aria-hidden="true">★</span> {{ t('tripReviews.result', { score: review.stars }) }}</span>
+                    <TripReviewReportMenu
+                      v-if="mayReportTripReview(review, viewerId)"
+                      :review="review"
+                      :trip-id="tripId"
+                      :trip-title="title"
+                      :viewer-id="viewerId"
+                      @refresh="retry"
+                      @reported="announcement = 'report.sent'"
+                    />
+                  </div>
                 </div>
                 <time class="tk-muted" :datetime="review.created_at">{{ dateFormat.format(new Date(review.created_at)) }}</time>
-                <p v-if="review.text">{{ review.text }}</p>
+                <p v-if="review.text_hidden && review.id === own?.id" class="tk-muted">{{ t('tripReviews.textHidden') }}</p>
+                <p v-else-if="!review.text_hidden && review.text">{{ review.text }}</p>
               </div>
             </li>
           </ul>
@@ -381,6 +398,7 @@ async function publish() {
   overflow-wrap: anywhere;
 }
 .trip-review-score { font-size: var(--tk-text-sm); font-weight: 650; white-space: nowrap; }
+.trip-review-actions { display: flex; align-items: center; gap: var(--tk-space-1); }
 .trip-review-body time { font-size: var(--tk-text-sm); }
 .trip-review-body p { margin: var(--tk-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trip-reviews-announcement { margin: var(--tk-space-3) 0 0; color: var(--tk-success); }

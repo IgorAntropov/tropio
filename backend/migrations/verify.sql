@@ -101,7 +101,7 @@ BEGIN
 
     FOREACH domain_table IN ARRAY ARRAY[
         'feed_comment_reports', 'feed_comment_report_decisions', 'feed_entry_report_decisions', 'hidden_feed_entries',
-        'trip_review_rating_changes'
+        'trip_review_rating_changes', 'trip_review_reports', 'trip_review_report_decisions'
     ] LOOP
         IF NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'SELECT')
             OR NOT has_table_privilege('tropio_social_runtime', format('social.%I', domain_table), 'INSERT')
@@ -120,6 +120,7 @@ BEGIN
         OR has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'author_id', 'UPDATE')
         OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'stars', 'UPDATE')
         OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'review_text', 'UPDATE')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.trip_reviews', 'text_hidden_at', 'UPDATE')
         OR has_table_privilege('tropio_travel_runtime', 'social.trip_reviews', 'SELECT')
         OR has_table_privilege('tropio_identity_runtime', 'social.trip_reviews', 'SELECT')
     THEN

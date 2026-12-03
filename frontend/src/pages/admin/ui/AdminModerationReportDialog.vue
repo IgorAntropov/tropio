@@ -5,12 +5,13 @@ import {
 } from '@fsd/shared/api';
 import type {
   AdminFeedCommentReportDecisionInput,
-  AdminFeedReportDetail,
-  AdminFeedReportSummary,
+  AdminModerationReportDetail,
+  AdminModerationReportSummary,
 } from '@fsd/shared/api/moderation';
 import {
   entryModerationApi,
   moderationApi,
+  reviewModerationApi,
 } from '@fsd/shared/api/moderation';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
@@ -24,18 +25,26 @@ import {
 } from '@fsd/shared/ui/kit';
 
 const open = defineModel<boolean>({ required: true });
-const props = defineProps<{ report: AdminFeedReportSummary }>();
-const emit = defineEmits<{ closed: []; decided: [report: AdminFeedReportDetail]; accessLost: [] }>();
+const props = defineProps<{ report: AdminModerationReportSummary }>();
+const emit = defineEmits<{ closed: []; decided: [report: AdminModerationReportDetail]; accessLost: [] }>();
 const { t, locale } = useI18n();
 const isEntry = computed(() => 'entry_state' in props.report);
-const api = computed(() => isEntry.value ? entryModerationApi : moderationApi);
+const isReview = computed(() => 'review_state' in props.report);
+const api = computed(() => isReview.value ? reviewModerationApi : isEntry.value ? entryModerationApi : moderationApi);
+const detailTitle = computed(() => t(isReview.value
+  ? 'admin.moderation.reviewDetailTitle'
+  : isEntry.value ? 'admin.moderation.entryDetailTitle' : 'admin.moderation.detailTitle'));
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const date = computed(() => dateFormat.value.format(new Date(props.report.reported_at)));
-const detail = shallowRef<AdminFeedReportDetail>();
+const detail = shallowRef<AdminModerationReportDetail>();
 const entryDetail = computed(() => detail.value && 'entry_state' in detail.value ? detail.value : undefined);
 const commentDetail = computed(() => detail.value && 'comment_state' in detail.value ? detail.value : undefined);
+const reviewDetail = computed(() => detail.value && 'review_state' in detail.value ? detail.value : undefined);
 const state = computed(() => {
   const report = detail.value ?? props.report;
+  if ('review_state' in report) {
+    return report.review_state;
+  }
   return 'entry_state' in report ? report.entry_state : report.comment_state;
 });
 const unavailable = computed(() => state.value === 'unavailable' || state.value === 'hidden');
@@ -61,8 +70,9 @@ const stateTone = {
 } as const;
 
 function actionText(action: AdminFeedCommentReportDecisionInput['action'], field: 'label' | 'hint' | 'result' | 'confirm') {
-  const useEntryText = isEntry.value && (field === 'hint' || (action === 'hide' && field !== 'confirm'));
-  return t(`admin.moderation.${useEntryText ? 'entryActions' : 'actions'}.${action}.${field}`);
+  const contextual = field === 'hint' || (action === 'hide' && field !== 'confirm');
+  const group = contextual && isReview.value ? 'reviewActions' : contextual && isEntry.value ? 'entryActions' : 'actions';
+  return t(`admin.moderation.${group}.${action}.${field}`);
 }
 
 async function load() {
@@ -118,7 +128,13 @@ async function back() {
 async function submit() {
   const next = action.value;
   const reason = basis.value.trim();
-  if (!next || !reason || saving.value || !detail.value || detail.value.decision) {
+  const report = detail.value;
+  if (!next || !reason || saving.value || !report || report.decision) {
+    return;
+  }
+  const version = next === 'hide' ? reviewDetail.value?.review_version : undefined;
+  if (isReview.value && next === 'hide' && !version) {
+    serverNotice.value = t('admin.moderation.reviewChanged');
     return;
   }
   const request = new AbortController();
@@ -127,7 +143,8 @@ async function submit() {
   saving.value = true;
   serverNotice.value = '';
   try {
-    const saved = await api.value.decide(detail.value.id, { action: next, basis: reason }, request.signal);
+    const body = { action: next, basis: reason, ...(version ? { review_version: version } : {}) };
+    const saved = await api.value.decide(report.id, body, request.signal);
     if (request.signal.aborted || browserSession?.revision() !== revision) {
       return;
     }
@@ -155,8 +172,13 @@ async function submit() {
     }
     if (error instanceof IdentityResponseError && (error.status === 409 || error.status === 404)) {
       action.value = undefined;
-      serverNotice.value = t(isEntry.value ? 'admin.moderation.entryChanged' : 'admin.moderation.changed');
+      serverNotice.value = t(isReview.value
+        ? 'admin.moderation.reviewChanged'
+        : isEntry.value ? 'admin.moderation.entryChanged' : 'admin.moderation.changed');
       await load();
+      if (isReview.value && detail.value?.decision) {
+        emit('decided', detail.value);
+      }
       await nextTick();
       dialogActions.value?.querySelector('button')?.focus();
     }
@@ -182,11 +204,11 @@ onBeforeUnmount(() => {
     <UiDialog
       v-model="open"
       class="moderation-report-dialog"
-      :class="isEntry ? 'entry-report-dialog' : 'comment-report-dialog'"
+      :class="isReview ? 'review-report-dialog' : isEntry ? 'entry-report-dialog' : 'comment-report-dialog'"
       :persistent="saving"
       size="medium"
       :subtitle="t('admin.moderation.detailDate', { date })"
-      :title="t(isEntry ? 'admin.moderation.entryDetailTitle' : 'admin.moderation.detailTitle')"
+      :title="detailTitle"
       @closed="emit('closed')"
     >
       <UiScrollArea
@@ -257,6 +279,28 @@ onBeforeUnmount(() => {
                   <template #error><span class="report-photo-error tk-muted">{{ t('admin.moderation.photoUnavailable') }}</span></template>
                 </UiImage>
               </div>
+            </section>
+          </template>
+          <template v-else-if="reviewDetail">
+            <section aria-labelledby="report-context-title" class="report-detail">
+              <div class="report-detail-heading">
+                <h3 id="report-context-title">{{ reviewDetail.trip_title ?? t('admin.moderation.tripUnavailable') }}</h3>
+                <UiStatus :tone="stateTone[state]">{{ t(`admin.moderation.reviewState.${state}`) }}</UiStatus>
+              </div>
+              <p class="tk-muted">{{ t('admin.moderation.reviewAuthor', { name: reviewDetail.author_name ?? t('admin.moderation.authorUnavailable') }) }}</p>
+            </section>
+            <section aria-labelledby="report-evidence-title" class="report-detail">
+              <h3 id="report-evidence-title">{{ t('admin.moderation.entrySnapshot') }}</h3>
+              <blockquote><p>{{ reviewDetail.snapshot_text }}</p></blockquote>
+            </section>
+            <section v-if="state !== 'visible'" aria-labelledby="report-current-title" class="report-detail">
+              <h3 id="report-current-title">{{ t('admin.moderation.currentReview') }}</h3>
+              <blockquote v-if="reviewDetail.current_text && !unavailable"><p>{{ reviewDetail.current_text }}</p></blockquote>
+              <p v-else class="tk-muted">
+                {{ t(state === 'hidden'
+                  ? 'admin.moderation.reviewHiddenNote'
+                  : reviewDetail.trip_title ? 'admin.moderation.reviewUnavailableNote' : 'admin.moderation.tripUnavailableNote') }}
+              </p>
             </section>
           </template>
           <template v-else-if="commentDetail">
@@ -338,6 +382,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .moderation-report-dialog :deep(.tk-dialog-inner) { box-sizing: border-box; grid-template-rows: auto minmax(0, 1fr) auto; block-size: min(33rem, var(--tk-dialog-max-height)); }
+.review-report-dialog :deep(.tk-dialog-inner) { block-size: min(38rem, var(--tk-dialog-max-height)); }
 .report-body, .report-loading { display: grid; align-content: start; gap: var(--tk-space-4); }
 .report-detail { min-inline-size: 0; }
 .report-detail + .report-detail { padding-block-start: var(--tk-space-4); border-block-start: 1px solid var(--tk-line); }
