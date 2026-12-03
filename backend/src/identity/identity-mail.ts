@@ -1,6 +1,5 @@
 import {
   brandLogoContentId,
-  brandLogoFile,
   renderBrandMail,
 } from '../mail/brand-mail.js';
 import {
@@ -11,7 +10,6 @@ import {
 import type { IdentityMail } from './identity.config.js';
 
 export const identityLogoContentId = brandLogoContentId;
-export const identityLogoFile = brandLogoFile;
 
 const copy = {
   'verify-email': {

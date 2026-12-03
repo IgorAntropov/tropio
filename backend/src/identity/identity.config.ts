@@ -7,7 +7,7 @@ import {
 import { join } from 'node:path';
 import process from 'node:process';
 import { BffProblem } from '../http/bff-problem.js';
-import { emailInput } from './identity-input.js';
+import { configuredMailoPostTransport } from '../mail/mailopost.js';
 import { identityActionUrl } from './identity-link.js';
 import {
   oauthLaunch,
@@ -76,15 +76,8 @@ function localMailer(browserOrigin: string) {
 }
 
 function productionMailer(origin: URL): IdentityMailer | undefined {
-  const apiToken = process.env.TROPIO_MAILOPOST_API_TOKEN?.trim();
-  const fromEmail = process.env.TROPIO_MAILOPOST_FROM_EMAIL?.trim();
-  if (!apiToken && !fromEmail) {
-    return undefined;
-  }
-  if (!apiToken || !fromEmail || origin.protocol !== 'https:') {
-    throw new Error('Mailo Post requires an API token, sender and HTTPS browser origin');
-  }
-  return mailopostMailer(apiToken, emailInput({ email: fromEmail }), origin.origin);
+  const deliver = configuredMailoPostTransport(origin);
+  return deliver && mailopostMailer(deliver, origin.origin);
 }
 
 export function identitySettings(options: IdentityOptions) {

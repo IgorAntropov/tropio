@@ -15,6 +15,7 @@ import {
 import webPush from 'web-push';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { configuredApplicationEmailSender } from '../src/mail/application-request-mail.js';
 import type { ApplicationEmailSender } from '../src/mail/application-request-mail.js';
 import type { ChatEmailSender } from '../src/mail/chat-digest-mail.js';
 import { ChatNotificationFacts } from '../src/messaging/chat-notification-facts.js';
@@ -1001,6 +1002,79 @@ describe('Trip application email delivery', () => {
     emailSender.mockReset().mockResolvedValue('accepted');
     await emailPreference(false);
   });
+
+  it('submits one opted-in application email to Mailo Post despite command replay', async () => {
+    const origin = 'https://tropio.example.test';
+    const apiToken = 'test-mailopost-token';
+    const from = 'no-reply@tropio.example.test';
+    const endpoint = 'https://api.mailopost.ru/v1/email/messages';
+    const submit = vi.fn<typeof fetch>(async () => Response.json({ id: 17, status: 'queued' }));
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url === endpoint ? submit(input, init) : originalFetch(input, init);
+    });
+    try {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('TROPIO_MAILOPOST_API_TOKEN', apiToken);
+      vi.stubEnv('TROPIO_MAILOPOST_FROM_EMAIL', from);
+      let sender: ApplicationEmailSender | undefined;
+      try {
+        sender = configuredApplicationEmailSender(origin);
+      }
+      finally {
+        vi.unstubAllEnvs();
+      }
+      expect(sender).toBeDefined();
+      emailSender.mockImplementation(sender!);
+
+      const title = 'Заявка на поход по Можжевеловой тропе';
+      const request = await prepare(meetingIn(72), title, 'request');
+      await join(request.path, visitor, 'pending');
+      await emailPreference(true);
+      const applicant = await actor();
+      await join(request.path, applicant, 'pending');
+      await join(request.path, applicant, 'pending');
+      await Promise.all([deliver(), deliver()]);
+      await deliver();
+
+      expect(submit).toHaveBeenCalledExactlyOnceWith(endpoint, expect.objectContaining({
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiToken}` },
+        redirect: 'error',
+      }));
+      const { rows: [organizer] } = await identityPool.query<{ email_normalized: string }>(
+        'SELECT email_normalized FROM identity.users WHERE id = $1', [owner.id],
+      );
+      const form = submit.mock.calls[0]?.[1]?.body as FormData;
+      expect(form).toBeInstanceOf(FormData);
+      expect(form.get('from_email')).toBe(from);
+      expect(form.get('to')).toBe(organizer!.email_normalized);
+      expect(form.get('subject')).toBe('Новая заявка на участие');
+      expect(form.get('payment')).toBe('subscriber');
+      const applications = new URL('/login', origin);
+      applications.searchParams.set('returnTo', `${request.path}#requests`);
+      const preferences = new URL('/login', origin);
+      preferences.searchParams.set('returnTo', '/notifications#email');
+      for (const body of [form.get('html'), form.get('text')]) {
+        expect(body).toContain(applications.href);
+        expect(body).toContain(preferences.href);
+        expect(body).not.toContain(title);
+        expect(body).not.toContain(applicant.id);
+      }
+      expect(form.get('html')).toContain('src="cid:trulala.png"');
+      expect(form.get('inline_attachments[]')).toMatchObject({ name: 'trulala.png', type: 'image/png' });
+      const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query(
+        `SELECT status, attempts FROM notification.application_email_deliveries
+         WHERE trip_id = $1`, [request.draft.trip_id],
+      ));
+      expect(rows).toEqual([{ status: 'sent', attempts: 1 }]);
+    }
+    finally {
+      fetchSpy.mockRestore();
+      await emailPreference(false);
+    }
+  }, 20_000);
 
   it('sends one email for a new application through parallel workers and command replay', async () => {
     const request = await prepare(meetingIn(72), 'Заявка на пеший поход', 'request');
