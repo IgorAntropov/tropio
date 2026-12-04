@@ -487,7 +487,7 @@ it('applies the newer Travel fact when the same confirmation envelope is deliver
   );
   expect(client.query).toHaveBeenCalledWith(
     expect.stringContaining('INSERT INTO social.organization_achievement_outbox_events'),
-    [organizationId],
+    [organizationId, [1, 10, 50, 100], [10, 50, 200, 1000]],
   );
   expect(client.query).toHaveBeenLastCalledWith('COMMIT');
 });

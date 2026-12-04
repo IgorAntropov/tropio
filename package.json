@@ -22,6 +22,7 @@
     "db:test:commerce-publication": "node backend/migrations/run-identity.mjs test-commerce-publication",
     "db:test:commerce-checkout": "node backend/migrations/run-identity.mjs test-commerce-checkout",
     "db:test:organization-achievements": "node backend/migrations/run-identity.mjs test-organization-achievements",
+    "db:test:organization-profile": "node backend/migrations/run-identity.mjs test-organization-profile",
     "db:test:trip-lifecycle": "node backend/migrations/run-identity.mjs test-trip-lifecycle",
     "db:test:notifications": "node backend/migrations/run-identity.mjs test-notifications",
     "db:test:messaging": "node backend/migrations/run-identity.mjs test-messaging",
@@ -35,7 +36,7 @@
     "lint:tools": "eslint --config eslint.config.mjs . --max-warnings 0",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "check": "pnpm --filter @tropio/frontend api:types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:test:identity && pnpm db:test:travel && pnpm db:test:commerce && pnpm db:test:commerce-payment && pnpm db:test:commerce-publication && pnpm db:test:commerce-checkout && pnpm db:test:organization-achievements && pnpm db:test:trip-lifecycle && pnpm db:test:notifications && pnpm db:test:messaging && pnpm db:test:geo && pnpm db:test:publication && pnpm db:test:demo && pnpm db:test:friendships && pnpm db:test:relay && pnpm db:test:events && pnpm build",
+    "check": "pnpm --filter @tropio/frontend api:types:check && pnpm lint && pnpm typecheck && pnpm test && pnpm db:test:identity && pnpm db:test:travel && pnpm db:test:commerce && pnpm db:test:commerce-payment && pnpm db:test:commerce-publication && pnpm db:test:commerce-checkout && pnpm db:test:organization-achievements && pnpm db:test:organization-profile && pnpm db:test:trip-lifecycle && pnpm db:test:notifications && pnpm db:test:messaging && pnpm db:test:geo && pnpm db:test:publication && pnpm db:test:demo && pnpm db:test:friendships && pnpm db:test:relay && pnpm db:test:events && pnpm build",
     "events:start": "node --env-file-if-exists=.env infra/kafka/prepare.mjs && docker compose up -d --wait --wait-timeout 180 kafka postgres clickhouse && pnpm db:migrate && node --env-file-if-exists=.env backend/migrations/run-identity.mjs events",
     "db:test:events": "node --env-file-if-exists=.env backend/test/at19.mjs",
     "db:test:relay": "node backend/migrations/run-identity.mjs test-relay"

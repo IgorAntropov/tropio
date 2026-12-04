@@ -77,13 +77,19 @@ function templateCreated(template: OrganizationTemplate) {
         <h1 class="workspace-page-title">{{ t('organizations.title') }}</h1>
       </header>
       <UiSkeleton v-if="memberships.loading.value" class="organization-index-filter" />
-      <UiSelect
-        v-else-if="options.length"
-        v-model="selected"
-        class="organization-index-filter"
-        :label="t('organizations.organization')"
-        :options="options"
-      />
+      <div v-else-if="options.length" class="organization-index-picker">
+        <UiSelect
+          v-model="selected"
+          class="organization-index-filter"
+          :label="t('organizations.organization')"
+          :options="options"
+        />
+        <NuxtLink
+          v-if="organization"
+          class="tk-button"
+          :to="{ path: '/organizations/' + organization.id, query: { returnTo: route.fullPath } }"
+        >{{ t('organizationProfile.link') }}</NuxtLink>
+      </div>
       <SystemErrorState v-if="status" compact :status-code="status">
         <UiButton v-if="canRetryRead(status)" @click="retry">{{ t('catalog.retry') }}</UiButton>
       </SystemErrorState>
@@ -133,6 +139,8 @@ function templateCreated(template: OrganizationTemplate) {
 .organization-index-header { display: grid; justify-items: start; gap: var(--tk-space-2); }
 .organization-index-back { display: inline-flex; align-items: center; gap: var(--tk-space-2); color: var(--tk-accent); font-weight: 650; text-decoration: none; }
 .organization-index-header h1, .organization-index-actions h2 { margin: 0; }
+.organization-index-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); }
+.organization-index-picker .organization-index-filter { flex: 1 1 16rem; }
 .organization-index-filter { max-inline-size: 28rem; min-block-size: var(--tk-target); }
 .organization-index-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tk-space-3); }
 .organization-index-actions .tk-ui-button { inline-size: auto; }

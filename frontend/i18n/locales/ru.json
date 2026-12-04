@@ -1082,6 +1082,7 @@
       "combined": "Комбинированное"
     },
     "filters": "Фильтры",
+    "organizationOnly": "Только выезды этой турфирмы",
     "view": "Вид каталога",
     "map": "Карта",
     "zoomCluster": "Приблизить группу путешествий ({count})",
@@ -1297,6 +1298,62 @@
       "guide_3": "Проводник III",
       "guide_4": "Проводник IV"
     }
+  },
+  "organizationProfile": {
+    "title": "Профиль турфирмы",
+    "link": "Профиль",
+    "back": "Назад",
+    "categories": "Категории достижений",
+    "groups": {
+      "departures": "Выезды",
+      "participants": "Участники"
+    },
+    "totals": {
+      "departures": "Завершённые выезды",
+      "participants": "Уникальные участники"
+    },
+    "awards": {
+      "first_departure": "Первый выезд",
+      "operator_1": "Организатор I",
+      "operator_2": "Организатор II",
+      "operator_3": "Организатор III",
+      "together_1": "Вместе в путь I",
+      "together_2": "Вместе в путь II",
+      "together_3": "Вместе в путь III",
+      "together_4": "Вместе в путь IV"
+    },
+    "remaining": {
+      "departures": {
+        "one": "{count} выезд",
+        "few": "{count} выезда",
+        "many": "{count} выездов",
+        "other": "{count} выезда"
+      },
+      "participants": {
+        "one": "{count} участник",
+        "few": "{count} участника",
+        "many": "{count} участников",
+        "other": "{count} участника"
+      }
+    },
+    "toNext": "Ещё {remaining} до достижения «{name}»",
+    "participantProgress": "{current} из {total} уникальных участников",
+    "participantCondition": "Подтверждённое завершение выездов {count} уникальными участниками.",
+    "firstDepartureCondition": "Провести выезд с подтверждённым завершением хотя бы одного участника.",
+    "departureCondition": "Провести {count} выездов с подтверждённым завершением участника.",
+    "award": "Достижение",
+    "received": "Получено",
+    "condition": "Условие получения",
+    "openCondition": "Условие достижения «{name}»",
+    "progress": "Прогресс",
+    "next": "Следующее достижение",
+    "progressLabel": "Прогресс до достижения «{name}»",
+    "allReceived": "Все достижения получены",
+    "noAwards": "Пока нет открытых достижений",
+    "loadingAwards": "Загрузка достижений",
+    "awardsError": "Не удалось загрузить достижения",
+    "progressError": "Не удалось загрузить прогресс",
+    "unavailableHint": "Откройте каталог, чтобы найти другие путешествия."
   },
   "organizations": {
     "title": "Организации",

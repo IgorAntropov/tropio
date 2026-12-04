@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.20.0
+  version: 0.21.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2221,6 +2221,42 @@ paths:
               schema: {$ref: '#/components/schemas/MyOrganizationList'}
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organizationId}/profile:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: getOrganizationPublicProfile
+      tags: [Commerce]
+      summary: Открыть публичный профиль турфирмы
+      description: Публичный профиль доступен активной фирме с открытым выездом. Порог каждой награды проверяется по открытым подтверждениям.
+      security: []
+      responses:
+        '200':
+          description: Название фирмы и доступные награды. Null означает временный сбой получения наград.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationPublicProfile'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /organizations/{organizationId}/achievement-progress:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+    get:
+      operationId: getOrganizationAchievementProgress
+      tags: [Commerce]
+      summary: Открыть полный зачёт своей турфирмы
+      description: Доступно владельцу фирмы с действующей сессией. Ответ включает общий зачёт и следующие грейды.
+      responses:
+        '200':
+          description: Данные для текущего владельца.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationAchievementProgress'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /organizations/{organizationId}/members:
     parameters:
       - $ref: '#/components/parameters/OrganizationId'
@@ -3399,7 +3435,7 @@ paths:
       operationId: listPublicTrips
       tags: [Travel publications]
       summary: Получить общий набор результатов для списка и карты
-      description: В выдачу входят опубликованные поездки со статусом «Запланировано».
+      description: Общая выдача показывает запланированные поездки. Фильтр organization_id включает доступные запланированные, текущие и завершённые выезды фирмы.
       security: []
       parameters:
         - name: near
@@ -3444,6 +3480,10 @@ paths:
           in: query
           description: Код региона старта первого дня. Для кода вне справочника выдача пуста.
           schema: {type: string, pattern: '^[A-Z]{2}-[A-Z0-9]{1,3}$', example: RU-TOM}
+        - name: organization_id
+          in: query
+          description: UUID фирмы, выезды которой нужно показать.
+          schema: {$ref: '#/components/schemas/Uuid'}
         - $ref: '#/components/parameters/Bbox'
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
@@ -9028,6 +9068,72 @@ components:
         participant_id: {$ref: '#/components/schemas/Uuid'}
         can_pay: {type: boolean}
         can_cancel: {type: boolean}
+    OrganizationCard:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string, minLength: 1, maxLength: 120}
+    OrganizationAchievementGrade:
+      type: object
+      additionalProperties: false
+      required: [code, group, threshold]
+      properties:
+        code: {type: string}
+        group: {enum: [departures, participants]}
+        threshold: {type: integer, minimum: 1}
+    OrganizationAchievementGrant:
+      type: object
+      additionalProperties: false
+      required: [id, code, group, threshold]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        code: {type: string}
+        group: {enum: [departures, participants]}
+        threshold: {type: integer, minimum: 1}
+    OrganizationPublicProfile:
+      type: object
+      additionalProperties: false
+      required: [id, name, achievements]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        achievements:
+          anyOf:
+            - type: array
+              items: {$ref: '#/components/schemas/OrganizationAchievementGrade'}
+            - type: 'null'
+    OrganizationAchievementProgress:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, organization, counts, achievements, next]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        organization: {$ref: '#/components/schemas/OrganizationCard'}
+        counts:
+          type: object
+          additionalProperties: false
+          required: [departures, participants]
+          properties:
+            departures: {type: integer, minimum: 0}
+            participants: {type: integer, minimum: 0}
+        achievements:
+          type: array
+          items: {$ref: '#/components/schemas/OrganizationAchievementGrant'}
+        next:
+          type: object
+          additionalProperties: false
+          required: [departures, participants]
+          properties:
+            departures:
+              anyOf:
+                - $ref: '#/components/schemas/OrganizationAchievementGrade'
+                - type: 'null'
+            participants:
+              anyOf:
+                - $ref: '#/components/schemas/OrganizationAchievementGrade'
+                - type: 'null'
     PublicTripSummary:
       type: object
       additionalProperties: false
@@ -9041,6 +9147,7 @@ components:
             - $ref: '#/components/schemas/PublicOrganizer'
             - type: 'null'
         distance_m: {type: integer, minimum: 0, description: Расстояние до публичного старта при запросе с near.}
+        organization: {$ref: '#/components/schemas/OrganizationCard'}
         trip_id: {$ref: '#/components/schemas/Uuid'}
         paid_offer: {$ref: '#/components/schemas/CheckoutOffer'}
         publication_id: {$ref: '#/components/schemas/Uuid'}
@@ -9067,6 +9174,7 @@ components:
         total_distance_m: {type: number, minimum: 0, description: Сумма длин маршрутов всех дней по закреплённым ревизиям Geo в метрах.}
         cover_id: {$ref: '#/components/schemas/NullableUuid'}
         equipment: {$ref: '#/components/schemas/TripEquipment'}
+        organization: {$ref: '#/components/schemas/OrganizationCard'}
         organizer:
           anyOf:
             - $ref: '#/components/schemas/PublicOrganizer'

@@ -3,6 +3,7 @@ import {
   Injectable,
   Optional,
 } from '@nestjs/common';
+import { Organizations } from '../commerce/organizations.js';
 import { PublishedDepartureOffers } from '../commerce/published-departure-offers.js';
 import type { PublicPaidOffer } from '../contracts/paid-departure-offer.js';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
@@ -50,8 +51,13 @@ function accountFields({ tripId, publication_id, cover_id, snapshot, confirmed_p
   };
 }
 
-function fields(candidate: Candidate, organizer: PublicOrganizer | null) {
-  return { ...accountFields(candidate, organizer), applications_open: candidate.applications_open, admission_mode: candidate.snapshot.admission_mode ?? 'request' };
+function fields(candidate: Candidate, organizer: PublicOrganizer | null, organization?: { id: string; name: string }) {
+  return {
+    ...accountFields(candidate, organizer),
+    ...(organization ? { organization } : {}),
+    applications_open: candidate.applications_open,
+    admission_mode: candidate.snapshot.admission_mode ?? 'request',
+  };
 }
 
 function feedCard(candidate: FeedCandidate, organizer: PublicOrganizer) {
@@ -127,6 +133,7 @@ export class CatalogService {
     @Inject(TripInvitations) private readonly invitations: TripInvitations,
     @Inject(AccountTrips) private readonly account: AccountTrips,
     @Inject(PublishedDepartureOffers) private readonly departureOffers: PublishedDepartureOffers,
+    @Inject(Organizations) private readonly organizations: Organizations,
     @Inject(LOCAL_CHECKOUT_ENABLED) private readonly checkoutEnabled: boolean,
     @Optional() @Inject(CheckoutTravelCatalog) private readonly checkoutTravel?: CheckoutTravelCatalog,
   ) {}
@@ -167,6 +174,12 @@ export class CatalogService {
       : []);
   }
 
+  private organizationCards(candidates: Candidate[], required = false) {
+    const ids = new Set(candidates.flatMap(candidate => candidate.organization_id ? [candidate.organization_id] : []));
+    const lookup = this.organizations.publicNames([...ids]);
+    return required ? lookup : lookup.catch(() => new Map<string, { id: string; name: string }>());
+  }
+
   private offerField(candidate: Candidate, offers: Map<string, PublicPaidOffer>) {
     const offer = offers.get(candidate.publication_id);
     return offer ? { paid_offer: candidate.current_lifecycle === 'planned' ? offer : { ...offer, sales_state: 'closed' as const } } : {};
@@ -174,6 +187,44 @@ export class CatalogService {
 
   filterOptions() {
     return this.travel.filterOptions();
+  }
+
+  async organizationHasPublicDeparture(organizationId: string) {
+    const size = 32;
+    let after: string | null = null;
+    do {
+      const { candidates, visible } = await this.visibleCandidates(
+        () => this.travel.organizationCandidates(organizationId, null, after, size),
+        { skipOrganizerProfiles: true },
+      );
+      if (visible.length) {
+        return true;
+      }
+      after = candidates.length === size ? candidates.at(-1)!.tripId : null;
+    } while (after);
+    return false;
+  }
+
+  async organizationVisibleTripIds(organizationId: string, refs: readonly { trip_id: string; publication_id: string }[]) {
+    const publications = new Map<string, Set<string>>();
+    for (const { trip_id, publication_id } of refs) {
+      const selected = publications.get(trip_id) ?? new Set<string>();
+      selected.add(publication_id);
+      publications.set(trip_id, selected);
+    }
+    const ids = [...publications.keys()];
+    const visibleIds = new Set<string>();
+    for (let offset = 0; offset < ids.length; offset += 32) {
+      const batch = ids.slice(offset, offset + 32);
+      const { visible } = await this.visibleCandidates(async () => {
+        const candidates = await this.travel.organizationCandidates(organizationId, batch, null, batch.length);
+        return candidates.filter(candidate => publications.get(candidate.tripId)?.has(candidate.publication_id));
+      }, { skipOrganizerProfiles: true });
+      for (const { candidate } of visible) {
+        visibleIds.add(candidate.tripId);
+      }
+    }
+    return visibleIds;
   }
 
   apply(tripId: string, applicant: TravelEditor, mode: AdmissionMode) {
@@ -389,9 +440,13 @@ export class CatalogService {
   }
 
   private async detailFields(candidate: Candidate, geo: Pick<TripGeoDetail, 'start' | 'route_count' | 'total_distance_m' | 'pois'>) {
-    const organizer = (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null;
+    const [organizers, organizations] = await Promise.all([
+      this.identity.publicOrganizers([candidate.ownerId]),
+      this.organizationCards([candidate]),
+    ]);
+    const organization = candidate.organization_id ? organizations.get(candidate.organization_id) : undefined;
     return {
-      ...fields(candidate, organizer),
+      ...fields(candidate, organizers.get(candidate.ownerId) ?? null, organization),
       ...this.offerField(candidate, await this.offersFor([candidate])),
       ...(candidate.organization_id ? { organization_id: candidate.organization_id } : {}),
       ...(candidate.meeting ? { meeting: candidate.meeting } : {}),
@@ -744,10 +799,17 @@ export class CatalogService {
     const size = Math.max(16, input.limit + 1);
     do {
       const { candidates, visible } = await this.visibleCandidates(() => this.travel.candidates(input.filters, after, size));
-      const offers = await this.offersFor(visible.map(item => item.candidate));
+      const [offers, organizations] = await Promise.all([
+        this.offersFor(visible.map(item => item.candidate)),
+        this.organizationCards(visible.map(item => item.candidate), Boolean(input.filters.organizationId)),
+      ]);
       for (const { candidate, summary, organizer } of visible) {
+        const organization = candidate.organization_id ? organizations.get(candidate.organization_id) : undefined;
+        if (input.filters.organizationId && !organization) {
+          continue;
+        }
         const item = {
-          ...fields(candidate, organizer),
+          ...fields(candidate, organizer, organization),
           ...summary,
           ...this.offerField(candidate, offers),
           ...(input.filters.near ? { distance_m: candidate.distance_m } : {}),

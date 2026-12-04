@@ -5,6 +5,7 @@ import { FeedCommentReports } from './feed-comment-reports.js';
 import { FeedEntryReports } from './feed-entry-reports.js';
 import { FeedMediaRetention } from './feed-media-retention.js';
 import { SocialFriendships } from './friendships.js';
+import { OrganizationAchievements } from './organization-achievements.js';
 import {
   SOCIAL_DATABASE_URL,
   SocialDatabase,
@@ -18,8 +19,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, TripReviews, TripReviewReports, TripReviewDiscussions],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, TripReviews, TripReviewReports, TripReviewDiscussions],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions],
     };
   }
 }

@@ -16,6 +16,7 @@ defineProps<{ trip: PublicTripSummary | PublicTrip; active?: boolean; expanded?:
 defineEmits<{ locate: [tripId: string]; close: [] }>();
 defineSlots<{ favorite?(): unknown; participation?(): unknown; timeline?(): unknown }>();
 const { t } = useI18n();
+const route = useRoute();
 </script>
 
 <template>
@@ -43,7 +44,13 @@ const { t } = useI18n();
       <template #routeMetrics><TripRouteMetrics :count="trip.route_count" :distance="trip.total_distance_m" /></template>
     </TripFacts>
     <div class="catalog-card-copy">
-      <OrganizerLink v-if="trip.organizer" compact :organizer="trip.organizer" />
+      <OrganizerLink
+        v-if="trip.organization || trip.organizer"
+        compact
+        :organization="trip.organization"
+        :organizer="trip.organizer"
+        :return-to="trip.organization ? route.fullPath : undefined"
+      />
       <p v-if="trip.description">{{ trip.description }}</p>
       <p v-if="'distance_m' in trip && trip.distance_m !== undefined" class="catalog-distance">{{ t('catalog.distance', { distance: new Intl.NumberFormat('ru', { style: 'unit', unit: 'kilometer', maximumFractionDigits: 1 }).format(trip.distance_m / 1000) }) }}</p>
       <TripMeeting v-if="expanded && 'meeting' in trip && trip.meeting" :meeting="trip.meeting" />

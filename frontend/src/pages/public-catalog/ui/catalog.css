@@ -202,6 +202,8 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
   padding: 1.5rem var(--drawer-gutter);
 }
 .catalog-filter-body > * { flex: none; }
+.catalog-organization-filter { display: flex; min-block-size: var(--tk-target); align-items: center; gap: var(--tk-space-2); }
+.catalog-organization-filter input { accent-color: var(--tk-accent); }
 .catalog-area { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; }
 .catalog-nearby { height: var(--tk-target); color: var(--tk-accent); }
 .catalog-nearby[aria-pressed="true"] { border-color: var(--tk-accent); background: var(--tk-selected); }

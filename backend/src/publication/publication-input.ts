@@ -129,7 +129,7 @@ function nearLocation(near: unknown, radius: unknown) {
 }
 
 export function catalogInput(value: unknown) {
-  const input = fields(value, ['q', 'start_date', 'end_date', 'difficulty', 'trip_type', 'region', 'bbox', 'cursor', 'limit', 'near', 'radius_km']);
+  const input = fields(value, ['q', 'start_date', 'end_date', 'difficulty', 'trip_type', 'region', 'bbox', 'cursor', 'limit', 'near', 'radius_km', 'organization_id']);
   const { limit = '30', cursor, trip_type, region } = input;
   if (region !== undefined && (typeof region !== 'string' || !/^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(region))) {
     throw new BffProblem('INVALID_REQUEST');
@@ -159,6 +159,7 @@ export function catalogInput(value: unknown) {
     end,
     bbox: bounds(input.bbox),
     region,
+    organizationId: input.organization_id === undefined ? undefined : travelUuid(input.organization_id),
   };
   const prefix = fingerprint(['public-trips', filters]);
   const encode = ({ id, distance }: CatalogPosition) => Buffer.from([prefix, id, distance].join(':')).toString('base64url');

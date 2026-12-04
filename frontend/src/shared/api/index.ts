@@ -61,6 +61,12 @@ export type {
   TripListQuery,
 } from './editor';
 export { friendshipApi } from './friendship';
+export type {
+  OrganizationAchievementGrade,
+  OrganizationAchievementProgress,
+  OrganizationCard,
+  OrganizationPublicProfile,
+} from './organization-profile';
 export { friendInvitationsApi } from './friend-invitations';
 export type {
   TripFriendInvitation,

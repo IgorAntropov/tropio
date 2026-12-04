@@ -1,3 +1,5 @@
+import grades from './organization-achievement-grades.json' with { type: 'json' };
+
 export async function recalculateOrganizationAchievements(client, organizationId) {
   await client.query(`
     WITH progress AS (
@@ -12,10 +14,10 @@ export async function recalculateOrganizationAchievements(client, organizationId
     ),
     grades AS (
       SELECT 'organization_departures_' || threshold AS code, trip_count >= threshold AS active
-      FROM progress, unnest(ARRAY[1, 10, 50, 100]) AS departure(threshold)
+      FROM progress, unnest($2::int[]) AS departure(threshold)
       UNION ALL
       SELECT 'organization_participants_' || threshold, participant_count >= threshold
-      FROM progress, unnest(ARRAY[10, 50, 200, 1000]) AS participant(threshold)
+      FROM progress, unnest($3::int[]) AS participant(threshold)
     ),
     changed AS (
       INSERT INTO social.organization_achievement_grants AS grant_state
@@ -50,5 +52,5 @@ export async function recalculateOrganizationAchievements(client, organizationId
       'payload', jsonb_build_object('organization_id', organization_id, 'code', code, 'active', active)
     )::text, 'UTF8')
     FROM events
-  `, [organizationId]);
+  `, [organizationId, grades.departures, grades.participants]);
 }

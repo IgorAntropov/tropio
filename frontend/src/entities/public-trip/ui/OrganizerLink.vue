@@ -1,24 +1,39 @@
 <script setup lang="ts">
-import type { PublicIdentityProfile } from '@fsd/shared/api';
+import type {
+  OrganizationCard,
+  PublicIdentityProfile,
+} from '@fsd/shared/api';
 import {
   workspaceConfirmedKey,
   workspaceMemberKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
 import { UiAvatar } from '@fsd/shared/ui/kit';
-const props = defineProps<{ organizer: Pick<PublicIdentityProfile, 'id' | 'display_name' | 'avatar'>; compact?: boolean; self?: boolean; returnTo?: string }>();
+const props = defineProps<{
+  organizer?: Pick<PublicIdentityProfile, 'id' | 'display_name' | 'avatar'> | null;
+  organization?: OrganizationCard;
+  compact?: boolean;
+  self?: boolean;
+  returnTo?: string;
+}>();
 const { t } = useI18n();
 const link = resolveComponent('NuxtLink');
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const confirmed = useState<boolean | null>(workspaceConfirmedKey, () => null);
 const checkingSession = computed(() => confirmed.value !== false && !member.value);
+const name = computed(() => props.organization?.name ?? props.organizer?.display_name);
+const avatar = computed(() => props.organization ? undefined : props.organizer?.avatar?.url);
 const profileLink = computed(() => {
-  if (props.self || props.organizer.id === member.value?.id) {
+  const query = props.returnTo ? { returnTo: props.returnTo } : undefined;
+  if (props.organization) {
+    return { path: '/organizations/' + props.organization.id, query };
+  }
+  if (!props.organizer || props.self || props.organizer.id === member.value?.id) {
     return;
   }
-  return { path: '/organizers/' + props.organizer.id, query: props.returnTo ? { returnTo: props.returnTo } : undefined };
+  return { path: '/organizers/' + props.organizer.id, query };
 });
-const interactive = computed(() => !!profileLink.value && !checkingSession.value);
+const interactive = computed(() => !!profileLink.value && (Boolean(props.organization) || !checkingSession.value));
 function stopCardClick(event: MouseEvent) {
   event.stopPropagation();
 }
@@ -27,22 +42,23 @@ function stopCardClick(event: MouseEvent) {
 <template>
   <component
     :is="interactive ? link : 'span'"
-    :aria-label="interactive ? t('catalog.organizerProfile', { name: organizer.display_name }) : undefined"
+    v-if="name"
+    :aria-label="interactive ? t('catalog.organizerProfile', { name }) : undefined"
     class="catalog-organizer"
     :class="{ 'catalog-organizer-compact': compact }"
-    :data-checking-organizer="checkingSession || undefined"
-    :title="compact ? organizer.display_name : undefined"
+    :data-checking-organizer="!interactive && checkingSession || undefined"
+    :title="compact ? name : undefined"
     v-bind="interactive ? { prefetch: false, to: profileLink } : { onClick: stopCardClick }"
   >
     <NuxtLink
-      v-if="checkingSession && profileLink"
-      :aria-label="t('catalog.organizerProfile', { name: organizer.display_name })"
+      v-if="!interactive && checkingSession && profileLink"
+      :aria-label="t('catalog.organizerProfile', { name })"
       class="organizer-static-link"
       :prefetch="false"
       :to="profileLink"
-    ><span class="tk-sr-only">{{ organizer.display_name }}</span></NuxtLink>
-    <UiAvatar :name="organizer.display_name" :src="organizer.avatar?.url" />
-    <span><small v-if="!compact">{{ t('catalog.organizer') }}</small><strong>{{ organizer.display_name }}</strong></span>
+    ><span class="tk-sr-only">{{ name }}</span></NuxtLink>
+    <UiAvatar :name="name" :src="avatar" />
+    <span><small v-if="!compact">{{ t('catalog.organizer') }}</small><strong>{{ name }}</strong></span>
   </component>
 </template>
 

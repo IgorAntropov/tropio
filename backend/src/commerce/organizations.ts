@@ -21,9 +21,12 @@ interface Membership {
   enabled: boolean;
 }
 
-interface OrganizationSummary {
+interface OrganizationName {
   id: string;
   name: string;
+}
+
+interface OrganizationSummary extends OrganizationName {
   role: OrganizationRole;
 }
 
@@ -87,6 +90,34 @@ export class Organizations {
         [actorId],
       );
       return { items };
+    });
+  }
+
+  async publicNames(ids: string[]): Promise<Map<string, OrganizationName>> {
+    if (!ids.length || !this.database.configured) {
+      return new Map();
+    }
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<OrganizationName>(
+        `SELECT id, name FROM commerce.organizations WHERE id = ANY($1::uuid[]) AND status = 'active'`,
+        [ids],
+      );
+      return new Map(rows.map(organization => [organization.id, organization]));
+    });
+  }
+
+  ownerProfile(organizationId: string, userId: string): Promise<OrganizationName> {
+    return this.database.transaction(async (client) => {
+      const { rows: [organization] } = await client.query<OrganizationName>(
+        `SELECT o.id, o.name FROM commerce.organization_members m
+         JOIN commerce.organizations o ON o.id = m.organization_id
+         WHERE o.id = $1 AND o.status = 'active' AND m.user_id = $2 AND m.enabled AND m.role = 'owner'`,
+        [organizationId, userId],
+      );
+      if (!organization) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return organization;
     });
   }
 

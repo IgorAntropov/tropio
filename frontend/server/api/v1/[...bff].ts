@@ -85,9 +85,11 @@ const checkoutPaths = [
   /^GET orders\/[^/]+$/u,
   /^POST orders\/[^/]+\/(?:test-payment|cancel)$/u,
 ];
+const organizationProgressPath = /^GET organizations\/[^/]+\/achievement-progress$/u;
 const editorPaths = [
   ...checkoutPaths,
   ...friendInvitationPaths,
+  organizationProgressPath,
   organizationTemplateCommandPath,
   /^GET organizations\/[^/]+\/(?:members|templates(?:\/[^/]+(?:\/departures)?)?)$/u,
   /^PUT organizations\/[^/]+\/members\/[^/]+$/u,
@@ -321,20 +323,22 @@ export default defineEventHandler(async (event) => {
   const conversations = path === 'conversations' || path.startsWith('conversations/');
   const organizationDepartures = /^organizations\/[^/]+\/templates\/[^/]+\/departures(?:\/|$)/u.test(path);
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
-  const account = checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
+  const organizationProgress = organizationProgressPath.test(methodPath);
+  const account = checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
   if (account || draftRouteRead || adminUsers || moderation) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
   if (participation || account || draftRouteRead || adminUsers || moderation) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures) {
+  if (checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
   const publicProfile = /^GET users\/[^/]+(?:\/overview)?$/.test(methodPath);
+  const publicOrganization = /^GET organizations\/[^/]+\/profile$/u.test(methodPath);
   const identity = identityRoutes.has(methodPath) || !!oauthRedirect || avatarImage || publicProfile;
-  const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath);
+  const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath) || publicOrganization;
   const publicRead = catalog || avatarImage || publicProfile || methodPath === 'GET auth/registration-documents';
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
     return problem(event, requestId, 404, 'NOT_FOUND', 'Not found');

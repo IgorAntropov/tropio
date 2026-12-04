@@ -1469,12 +1469,46 @@ export interface components {
             can_pay: boolean;
             can_cancel: boolean;
         };
+        OrganizationCard: {
+            id: components["schemas"]["Uuid"];
+            name: string;
+        };
+        OrganizationAchievementGrade: {
+            code: string;
+            group: "departures" | "participants";
+            threshold: number;
+        };
+        OrganizationAchievementGrant: {
+            id: components["schemas"]["Uuid"];
+            code: string;
+            group: "departures" | "participants";
+            threshold: number;
+        };
+        OrganizationPublicProfile: {
+            id: components["schemas"]["Uuid"];
+            name: string;
+            achievements: components["schemas"]["OrganizationAchievementGrade"][] | null;
+        };
+        OrganizationAchievementProgress: {
+            viewer_id: components["schemas"]["Uuid"];
+            organization: components["schemas"]["OrganizationCard"];
+            counts: {
+                departures: number;
+                participants: number;
+            };
+            achievements: components["schemas"]["OrganizationAchievementGrant"][];
+            next: {
+                departures: components["schemas"]["OrganizationAchievementGrade"] | null;
+                participants: components["schemas"]["OrganizationAchievementGrade"] | null;
+            };
+        };
         PublicTripSummary: {
             route_count: number;
             total_distance_m: number;
             cover_id?: components["schemas"]["NullableUuid"];
             organizer: components["schemas"]["PublicOrganizer"] | null;
             distance_m?: number;
+            organization?: components["schemas"]["OrganizationCard"];
             trip_id: components["schemas"]["Uuid"];
             paid_offer?: components["schemas"]["CheckoutOffer"];
             publication_id: components["schemas"]["Uuid"];
@@ -1497,6 +1531,7 @@ export interface components {
             total_distance_m: number;
             cover_id?: components["schemas"]["NullableUuid"];
             equipment?: components["schemas"]["TripEquipment"];
+            organization?: components["schemas"]["OrganizationCard"];
             organizer: components["schemas"]["PublicOrganizer"] | null;
             trip_id: components["schemas"]["Uuid"];
             paid_offer?: components["schemas"]["CheckoutOffer"];
@@ -2518,6 +2553,55 @@ export interface operations {
                 };
             };
             401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getOrganizationPublicProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationPublicProfile"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getOrganizationAchievementProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationAchievementProgress"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -6460,6 +6544,7 @@ export interface operations {
                 end_date?: string;
                 difficulty?: string;
                 region?: string;
+                organization_id?: components["schemas"]["Uuid"];
                 bbox?: components["parameters"]["Bbox"];
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];

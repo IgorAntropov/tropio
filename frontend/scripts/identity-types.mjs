@@ -29,6 +29,8 @@ const editorOperations = [
   'createPersonalEquipment',
   'listMyTripDrafts',
   'listMyOrganizations',
+  'getOrganizationPublicProfile',
+  'getOrganizationAchievementProgress',
   'createOrganization',
   'listOrganizationMembers',
   'updateOrganizationDepartureEditor',

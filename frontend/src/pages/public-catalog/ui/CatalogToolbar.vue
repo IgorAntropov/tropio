@@ -23,7 +23,8 @@ const filterButton = ref<HTMLButtonElement>();
 const { regions, difficulties, pending: dictionariesPending, error: dictionariesError, load: loadDictionaries, refresh: refreshDictionaries } = useCatalogDictionaries();
 const { located, locating, issue: locationIssue, locate, cancel: cancelLocation } = useCatalogLocation(
   near,
-  () => props.catalogActive && !route.query.bbox && !route.query.region && route.query.area !== 'all' && !filterOpen.value,
+  () => props.catalogActive && !route.query.bbox && !route.query.region && !route.query.organization_id
+    && route.query.area !== 'all' && !filterOpen.value,
 );
 const nearby = ref(false);
 const radius = ref<readonly string[]>([]);
@@ -32,6 +33,7 @@ const start = ref('');
 const end = ref('');
 const difficulty = ref<readonly string[]>([]);
 const region = ref<readonly string[]>([]);
+const organizationOnly = ref(false);
 const datesInvalid = computed(() => !!(start.value && end.value && start.value > end.value));
 const selectedTypes = ref<readonly string[]>([]);
 const typeOptions = Object.entries(tripTypeIcons).map(([value, icon]) => ({ value, icon, label: t('catalog.types.' + value) }));
@@ -66,6 +68,7 @@ function openFilters() {
   end.value = props.filters.end_date ?? '';
   difficulty.value = [props.filters.difficulty ?? ''];
   region.value = [props.filters.region ?? (props.filters.bbox ? legacyBounds : '')];
+  organizationOnly.value = Boolean(props.filters.organization_id);
   nearby.value = !!near.value;
   radius.value = [typeof route.query.radius_km === 'string' ? route.query.radius_km : ''];
   locationIssue.value = false;
@@ -98,6 +101,7 @@ async function applyFilters() {
     start_date: start.value,
     end_date: end.value,
     difficulty: selectedDifficulty.value[0] ?? '',
+    organization_id: organizationOnly.value ? props.filters.organization_id ?? '' : '',
     bbox: !nearby.value && region.value[0] === legacyBounds ? props.filters.bbox ?? '' : '',
     region: !nearby.value && region.value[0] !== legacyBounds ? region.value[0] ?? '' : '',
     area: nearby.value ? 'near' : region.value[0] ? '' : 'all',
@@ -114,6 +118,7 @@ function resetDraft() {
   nearby.value = false;
   radius.value = [];
   region.value = [''];
+  organizationOnly.value = false;
   locationIssue.value = false;
 }
 function filtersClosed() {
@@ -186,6 +191,10 @@ defineExpose({ resetInput });
       @submit.prevent="applyFilters"
     >
       <div class="catalog-filter-body">
+        <label v-if="filters.organization_id" class="catalog-organization-filter">
+          <input v-model="organizationOnly" type="checkbox">
+          {{ t('catalog.organizationOnly') }}
+        </label>
         <UiSelect
           v-model="selectedTypes"
           icon-summary

@@ -229,14 +229,24 @@ export class PublicCatalog {
     });
   }
 
+  organizationCandidates(organizationId: string, ids: string[] | null, after: string | null, limit: number) {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<Candidate>(`${candidateQuery()}
+         AND t.organization_id = $1 AND t.lifecycle <> 'cancelled'
+         AND ($2::uuid[] IS NULL OR t.id = ANY($2)) AND ($3::uuid IS NULL OR t.id > $3)
+         ORDER BY t.id LIMIT $4`, [organizationId, ids, after, limit]);
+      return rows;
+    });
+  }
+
   candidates(filters: ReturnType<typeof catalogInput>['filters'], after: CatalogPosition | null, limit: number) {
-    const { q, types, start, end, difficulty, bbox, near, radius, region } = filters;
+    const { q, types, start, end, difficulty, bbox, near, radius, region, organizationId } = filters;
     return this.database.transaction(async (client) => {
       const origin = 'public.ST_SetSRID(public.ST_MakePoint(($9::float8[])[1], ($9::float8[])[2]), 4326)::public.geography';
       const distance = `COALESCE(round(public.ST_Distance(c.start_geog, ${origin}))::int, 0)`;
       const { rows } = await client.query<Candidate & { distance_m: number }>(
         `SELECT * FROM (${candidateQuery(distance)}
-         AND t.lifecycle = 'planned'
+         AND (($13::uuid IS NULL AND t.lifecycle = 'planned') OR (t.organization_id = $13 AND t.lifecycle <> 'cancelled'))
          AND ($2::text IS NULL OR strpos(lower(c.search_text), lower($2)) > 0)
          AND (cardinality($3::text[]) = 0 OR c.trip_type = ANY($3))
          AND ($4::date IS NULL OR COALESCE((v.snapshot->>'end_date')::date, c.first_local_date) >= $4)
@@ -256,7 +266,7 @@ export class PublicCatalog {
          ) candidates
          WHERE ($1::uuid IS NULL OR (distance_m, "tripId") > ($11::int, $1::uuid))
          ORDER BY distance_m, "tripId" LIMIT $8`,
-        [after?.id, q, types, start, end, difficulty, bbox, limit, near, radius, after?.distance, region],
+        [after?.id, q, types, start, end, difficulty, bbox, limit, near, radius, after?.distance, region, organizationId],
       );
       return rows;
     });

@@ -8,6 +8,7 @@ import {
 } from './departure-series-worker.js';
 import { EquipmentLibraryController } from './equipment/equipment-library.controller.js';
 import { EquipmentLibrary } from './equipment/equipment-library.service.js';
+import { OrganizationCompletionEvidence } from './organization-completion-evidence.js';
 import { OrganizationTravelController } from './organization-travel.controller.js';
 import { OrganizationTravel } from './organization-travel.js';
 import { PaidParticipation } from './paid-participation.js';
@@ -58,6 +59,7 @@ export class TravelModule {
         DepartureSeries,
         DepartureSeriesWorker,
         EquipmentLibrary,
+        OrganizationCompletionEvidence,
         OrganizationTravel,
         PaidParticipation,
         TravelService,
@@ -73,7 +75,7 @@ export class TravelModule {
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }
