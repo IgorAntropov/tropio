@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import { paidPublicationVisibleSql } from './paid-departure-publication.js';
 import { tripOrganizerSql } from './publication-state.js';
 import type { TripCoverFile } from './trip-cover.js';
 import { TravelDatabase } from './travel-database.js';
@@ -18,7 +19,8 @@ export type GroupChatDetails = GroupChatMetadata & {
 };
 
 const liveTripSql = `t.lifecycle IN ('planned', 'in_progress')
-  AND t.visibility = 'public' AND t.publication_id IS NOT NULL AND t.archived_at IS NULL`;
+  AND t.visibility = 'public' AND t.publication_id IS NOT NULL AND t.archived_at IS NULL
+  AND ${paidPublicationVisibleSql('t.publication_id')}`;
 
 const historicalTripSql = `t.lifecycle IN ('completed', 'cancelled')`;
 const activeTripMembershipSql = `
@@ -160,7 +162,7 @@ export class TripChatAccess {
       const { rows: [details] } = await client.query<GroupChatDetails>(
         `SELECT version.cover_id, ${groupTitleSql},
            CASE WHEN decision.access = 'write' THEN 'current' ELSE 'final' END AS roster_kind,
-           (t.visibility = 'public' AND t.archived_at IS NULL AND EXISTS (
+           (t.visibility = 'public' AND t.archived_at IS NULL AND ${paidPublicationVisibleSql('t.publication_id')} AND EXISTS (
              SELECT FROM travel.trip_catalog_entries c WHERE (c.trip_id, c.publication_id) = (t.id, t.publication_id)
            )) AS catalog_available,
            (SELECT jsonb_agg(member ORDER BY member.role, member.user_id) FROM (

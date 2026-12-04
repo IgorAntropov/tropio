@@ -39,7 +39,7 @@ export class AppModule {
     const hasTravelDatabase = Boolean(travelDatabaseUrl(travel));
     const workerEnabled = hasTravelDatabase && travel.publicationWorker !== false;
     const intakeEnabled = hasTravelDatabase && Boolean(messagingDatabaseUrl) && tripConversationIntakeWorker;
-    const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, workerEnabled);
+    const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, commerceModule, workerEnabled);
     const messaging = MessagingModule.configure(identityModule, travelModule, socialModule, messagingDatabaseUrl, intakeEnabled);
     const notifications = NotificationModule.configure(identityModule, travelModule, publication, messaging, {
       databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,

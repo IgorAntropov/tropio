@@ -63,6 +63,7 @@ const organizationDeparturesMigration = '0031_organization_departures.sql';
 const departureSeriesMigrations = ['0032_departure_series.sql', '0033_organization_free_publication.sql'];
 const departureOrdersMigration = '0003_departure_orders.sql';
 const paidParticipationMigrations = ['0004_departure_payments.sql', '0034_paid_participation_receipts.sql'];
+const paidPublicationMigrations = ['0005_paid_departure_publications.sql', '0035_paid_departure_publications.sql'];
 const messagingPlatformMigration = '0005_messaging.sql';
 const commercePlatformMigration = '0006_commerce.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
@@ -91,6 +92,7 @@ const decisionMigrations = [
   organizationDeparturesMigration,
   ...departureSeriesMigrations,
   ...paidParticipationMigrations,
+  ...paidPublicationMigrations,
   chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
@@ -916,7 +918,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations].includes(basename(entry)),
+      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -1881,7 +1883,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations].includes(basename(entry)),
+      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
@@ -1940,7 +1942,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-orders-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2035,7 +2037,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-participation-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !paidParticipationMigrations.includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2104,6 +2106,66 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Commerce 0004 и Travel 0034 сохраняют резервы, суммы и участников при обновлении.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-publication-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !paidPublicationMigrations.includes(basename(entry)) });
+    applyMigrations({ database, directory: prior });
+    checkHistory(sql, countMigrations(prior));
+    sql(`
+SET LOCAL ROLE tropio_commerce_runtime;
+WITH org AS (
+    INSERT INTO commerce.organizations (name) VALUES ('Организация перед публикацией') RETURNING id
+)
+INSERT INTO commerce.departure_inventory
+    (id, organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until, active)
+SELECT '00000000-0000-4000-8000-000000000001', id, gen_random_uuid(), gen_random_uuid(), 1, 890000, 'RUB',
+    now(), now() + interval '1 day', true FROM org;
+
+SET LOCAL ROLE tropio_travel_runtime;
+WITH trip AS (
+    INSERT INTO travel.trips (owner_user_id, created_by_user_id, title, visibility)
+    SELECT organizer, organizer, 'Бесплатный выезд до платных публикаций', 'public'
+    FROM (SELECT gen_random_uuid() AS organizer) ids
+    RETURNING id, owner_user_id, trip_revision_id
+), operation AS (
+    INSERT INTO travel.route_operations (trip_id, initiator_user_id, kind, status, expected_trip_revision_id,
+        idempotency_key, request_fingerprint, created_at, manifest_sealed_at, finished_at, deadline_at, result_trip_revision_id)
+    SELECT id, owner_user_id, 'publish', 'succeeded', trip_revision_id, gen_random_uuid(), 'fixture',
+        now(), now(), now(), now() + interval '1 minute', trip_revision_id FROM trip
+    RETURNING id, trip_id
+)
+INSERT INTO travel.trip_versions (publication_id, trip_id, trip_version, operation_id, snapshot)
+SELECT '00000000-0000-4000-8000-000000000002', trip_id, 1, id, '{}' FROM operation;
+UPDATE travel.trips SET publication_id = '00000000-0000-4000-8000-000000000002'
+WHERE title = 'Бесплатный выезд до платных публикаций';
+`);
+    applyMigrations({ database });
+    checkHistory(sql, migrationCount);
+    sql(`
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM commerce.departure_inventory WHERE id = '00000000-0000-4000-8000-000000000001'
+            AND active AND price_minor = 890000 AND currency = 'RUB' AND publication_id IS NULL AND sales_closed_at IS NULL
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trips t JOIN travel.trip_versions v ON (t.id, t.publication_id) = (v.trip_id, v.publication_id)
+        WHERE t.publication_id = '00000000-0000-4000-8000-000000000002' AND t.visibility = 'public'
+    ) OR EXISTS (SELECT FROM travel.paid_departure_publications) THEN
+        RAISE EXCEPTION 'Paid publication upgrade changed existing inventories or free publications';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Commerce 0005 и Travel 0035 сохраняют прежние предложения и бесплатные публикации при обновлении.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

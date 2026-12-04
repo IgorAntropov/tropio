@@ -8,6 +8,7 @@ import type {
   catalogInput,
   CatalogPosition,
 } from '../publication/publication-input.js';
+import { paidPublicationVisibleSql } from './paid-departure-publication.js';
 import {
   manifestColumns,
   tripOrganizerSql,
@@ -91,7 +92,8 @@ export const candidateQuery = (distance = '0', additionalProjection = '', additi
   JOIN travel.trip_versions v ON (v.trip_id,v.publication_id) = (t.id,t.publication_id)
   ${participantCountSql}
   ${additionalJoins}
-  WHERE t.visibility = 'public' AND t.archived_at IS NULL`;
+  WHERE t.visibility = 'public' AND t.archived_at IS NULL
+    AND ${paidPublicationVisibleSql('v.publication_id')}`;
 
 const meetingProjection = `, CASE WHEN v.meeting_at IS NOT NULL THEN jsonb_build_object(
   'at', to_char(v.meeting_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -353,6 +355,7 @@ export class PublicCatalog {
       const { rows } = await client.query<{ id: string; ownerId: string; publication_id: string; access_generation: string; current_lifecycle: Candidate['current_lifecycle'] }>(
         `SELECT id, ${tripOrganizerSql} AS "ownerId", publication_id, access_generation, lifecycle AS current_lifecycle FROM travel.trips t
          WHERE id = ANY($1::uuid[]) AND visibility = 'public' AND archived_at IS NULL AND publication_id IS NOT NULL
+           AND ${paidPublicationVisibleSql('t.publication_id')}
            AND ($2::uuid IS NULL OR EXISTS (SELECT FROM travel.trip_participants p
              WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'
                AND ($3::uuid[] IS NULL OR p.id = ANY($3))))`,

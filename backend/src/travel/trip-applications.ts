@@ -55,6 +55,7 @@ export const activeCapacitySql = `CASE WHEN v.publication_id IS NULL THEN t.free
 export const automaticTripStartSql = `(SELECT starts_at FROM travel.automatic_trip_schedule WHERE publication_id = v.publication_id)`;
 
 export const enrollmentOpenSql = `(t.lifecycle = 'planned' AND v.snapshot->>'lifecycle' = 'planned'
+  AND NOT EXISTS (SELECT FROM travel.paid_departure_publications paid WHERE paid.publication_id = v.publication_id)
   AND COALESCE(${automaticTripStartSql} > statement_timestamp(),
     CASE WHEN v.meeting_at IS NOT NULL THEN v.meeting_at > statement_timestamp()
        ELSE v.snapshot->>'start_date' IS NULL OR (v.snapshot->>'start_date')::date >=

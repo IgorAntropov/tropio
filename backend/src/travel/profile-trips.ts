@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { BffProblem } from '../http/bff-problem.js';
+import { paidPublicationVisibleSql } from './paid-departure-publication.js';
 import type {
   FeedPosition,
   TravelFeedQuery,
@@ -90,6 +91,7 @@ export class ProfileTrips {
            AND (t.created_by_user_id = $2 OR EXISTS (
              SELECT FROM travel.trips public_trip WHERE public_trip.created_by_user_id = t.created_by_user_id
                AND public_trip.visibility = 'public' AND public_trip.publication_id IS NOT NULL AND public_trip.archived_at IS NULL
+               AND ${paidPublicationVisibleSql('public_trip.publication_id')}
            ))`,
         [owners, privateOwner],
       );

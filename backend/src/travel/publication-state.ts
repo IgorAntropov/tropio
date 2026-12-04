@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { Organizations } from '../commerce/organizations.js';
+import type { PublishedDepartureOffers } from '../commerce/published-departure-offers.js';
 import { BffProblem } from '../http/bff-problem.js';
+import { currentPaidDepartureOffer } from './paid-departure-publication.js';
 import type { TravelDatabase } from './travel-database.js';
 
 export interface PublicationTrip {
@@ -9,6 +11,7 @@ export interface PublicationTrip {
   owner_user_id: string | null;
   organization_id: string | null;
   organization_publication_available: boolean;
+  paid_publication_eligible: boolean;
   trip_revision_id: string;
   publication_id: string | null;
   visibility: 'private' | 'public';
@@ -24,7 +27,12 @@ export const tripManagementSql = '(($3::uuid IS NULL AND t.owner_user_id = $2) O
 
 export const tripOrganizerSql = 'COALESCE(t.owner_user_id, t.organization_representative_user_id)';
 
-export const organizationPublicationSql = 'COALESCE(t.departure_series_ready AND t.departure_price_minor = 0, false)';
+export const organizationPublicationSql = `COALESCE(t.departure_series_ready AND t.departure_price_minor = 0, false)
+  AND NOT EXISTS (SELECT FROM travel.paid_departure_publications paid WHERE paid.trip_id = t.id)`;
+
+export const organizationPaidPublicationSql = `COALESCE(t.departure_series_ready AND t.departure_price_minor > 0
+  AND t.lifecycle = 'planned' AND t.free_capacity > 0, false)
+  AND NOT EXISTS (SELECT FROM travel.trip_versions previous WHERE previous.trip_id = t.id)`;
 
 export async function withTripManagement<T>(
   database: TravelDatabase, organizations: Organizations, tripId: string, actorId: string,
@@ -48,7 +56,8 @@ export async function withTripManagement<T>(
 export async function publicationTrip(client: PoolClient, tripId: string, ownerId?: string, organizationId: string | null = null) {
   const { rows: [trip] } = await client.query<PublicationTrip>(
     `SELECT t.id AS trip_id, t.owner_user_id, t.organization_id, t.trip_revision_id, t.publication_id, t.visibility, t.archived_at,
-       ${organizationPublicationSql} AS organization_publication_available
+       ${organizationPublicationSql} AS organization_publication_available,
+       ${organizationPaidPublicationSql} AS paid_publication_eligible
      FROM travel.trips t WHERE t.id = $1 AND ($2::uuid IS NULL OR ${tripManagementSql}) FOR UPDATE`,
     [tripId, ownerId ?? null, organizationId],
   );
@@ -126,11 +135,20 @@ export async function closeActiveTripInvitations(client: PoolClient, tripId: str
 
 export async function revokePublication(
   client: PoolClient, trip: Pick<PublicationTrip, 'trip_id' | 'publication_id' | 'trip_revision_id'>,
-  actor: string, correlation: string, change: 'unpublish' | 'private' | 'archive',
+  actor: string, correlation: string, change: 'unpublish' | 'private' | 'archive', offers: PublishedDepartureOffers,
 ) {
   const cancelled = await failPending(client, trip.trip_id, 'PUBLICATION_CANCELLED');
   if (!cancelled && !trip.publication_id && change === 'unpublish') {
     return trip.trip_revision_id;
+  }
+  const paid = trip.publication_id ? await currentPaidDepartureOffer(client, trip.trip_id, trip.publication_id) : undefined;
+  if (paid) {
+    await offers.close(paid);
+    await client.query(
+      `UPDATE travel.paid_departure_publications SET withdrawn_at = clock_timestamp()
+       WHERE publication_id = $1 AND withdrawn_at IS NULL`,
+      [paid.publication_id],
+    );
   }
   const { rows: [updated] } = await client.query<{ trip_revision_id: string }>(
     `UPDATE travel.trips SET publication_id = NULL, access_generation = access_generation + 1,
@@ -141,7 +159,7 @@ export async function revokePublication(
   );
   await closeActiveTripInvitations(client, trip.trip_id);
   await client.query('DELETE FROM travel.trip_catalog_entries WHERE trip_id = $1', [trip.trip_id]);
-  if (trip.publication_id) {
+  if (trip.publication_id && (!paid || paid.activated_at)) {
     await publicationEvent(client, trip.trip_id, actor, correlation, 'trip.unpublished', trip.publication_id);
   }
   return updated!.trip_revision_id;

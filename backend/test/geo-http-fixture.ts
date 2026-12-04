@@ -75,6 +75,18 @@ let visitorTrip: Trip;
 let categoryId: string;
 let notificationOptions: NotificationOptions | undefined;
 
+let paidDeparturePublication = false;
+
+export function configurePaidDeparturePublicationFixture() {
+  const messagingUrl = process.env.TROPIO_MESSAGING_TEST_DATABASE_URL;
+  const notificationUrl = process.env.TROPIO_NOTIFICATION_TEST_DATABASE_URL;
+  if (!messagingUrl || process.env.TROPIO_MESSAGING_DATABASE_URL !== messagingUrl || !notificationUrl) {
+    throw new Error('Use pnpm db:test:commerce-publication to provision isolated PostgreSQL roles');
+  }
+  paidDeparturePublication = true;
+  configureNotificationFixture({ databaseUrl: notificationUrl, worker: false });
+}
+
 export function configureNotificationFixture(options: NotificationOptions) {
   notificationOptions = options;
 }
@@ -306,7 +318,9 @@ beforeAll(async () => {
   }
   identityPool = new pg.Pool({ connectionString: identityUrl });
   geoPool = new pg.Pool({ connectionString: geoUrl });
-  server = await start(geoUrl, identityUrl, travelUrl);
+  server = await start(geoUrl, identityUrl, travelUrl, 'mock', paidDeparturePublication
+    ? { paidDeparturePublication: true, publicationWorker: false }
+    : {});
   unavailable = await start('postgresql://127.0.0.1:1/unavailable', identityUrl, travelUrl, 'down');
   owner = await actor();
   visitor = await actor();

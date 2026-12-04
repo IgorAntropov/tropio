@@ -18,6 +18,7 @@
         <li><a href="#commands">Команды запуска</a></li>
         <li><a href="#demo-data">Данные демостенда и их обновление</a></li>
         <li><a href="#owners">Миграции и роли по владельцам</a></li>
+        <li><a href="#paid-publication-storage">Платная публикация и состояние продаж</a></li>
         <li><a href="#completion-feed-backfill">Заполнение индекса личного прогресса</a></li>
         <li><a href="#completion-projection">Проекция завершений Social</a></li>
         <li><a href="#trip-chat-roster-snapshots">Итоговый состав чата поездки</a></li>
@@ -112,6 +113,13 @@
       <h2 id="paid-participation-storage">Тестовая оплата и подтверждение участия</h2>
       <p>Commerce <code>0004</code> добавляет попытки платежа, проверенные подтверждения и очередь <code>seat.reservation.confirmed</code>. Commerce зачитывает оплату, закрепляет резерв и сохраняет событие в одной транзакции. Travel <code>0034</code> связывает результат с UUID резерва и участника. Локальная доставка подтверждается после коммита Travel. Notifications импортирует сохранённый факт участия. <a href="../../backend/migrations/commerce/0004_departure_payments.sql">Миграция Commerce</a> · <a href="../../backend/migrations/travel/0034_paid_participation_receipts.sql">Миграция Travel</a></p>
       <p>Команда <code>pnpm db:test:migrations</code> проверяет чистую установку и сохранение заказов, цен и участников при обновлении. Команда <code>pnpm db:test:commerce-payment</code> проводит тестовый платёж на временной PostgreSQL для приватного платного выезда. <a href="../../backend/migrations/verify.mjs">Проверки обновления</a> · <a href="../../backend/test/commerce-payment-http.test.ts">Серверные проверки</a></p>
+    </section>
+
+    <section aria-labelledby="paid-publication-storage">
+      <h2 id="paid-publication-storage">Платная публикация и состояние продаж</h2>
+      <p>Travel <code>0035</code> закрепляет цену, валюту, вместимость и окно продаж для конкретной ревизии публикации вместе с программой и ревизиями Geo. Travel сохраняет ожидающую активацию в PostgreSQL, чтобы повтор вызова использовал то же предложение. Commerce <code>0005</code> связывает остаток с UUID публикации и фиксирует момент закрытия продаж. <a href="../../backend/migrations/travel/0035_paid_departure_publications.sql">Миграция Travel 0035</a> · <a href="../../backend/migrations/commerce/0005_paid_departure_publications.sql">Миграция Commerce 0005</a></p>
+      <p>Публичная выдача и факт публикации становятся доступны после подтверждения активации в Commerce. При снятии публикации или переходе в приватную видимость Commerce закрывает новые резервы под той же блокировкой строки остатка, которую использует создание заказа. Ранее оформленные заказы сохраняются. <a href="../travel/template-departures.html#paid-publication">Сценарий платной публикации</a></p>
+      <p>Команда <code>pnpm db:test:commerce-publication</code> проверяет на временной PostgreSQL видимость до и после подтверждения, повтор активации после потери ответа и закрытие продаж при конкурентном резервировании. Проверка включает платную публикацию только на изолированном HTTP-стенде. <a href="../../backend/test/commerce-publication-http.test.ts">Сценарии Commerce и Travel</a></p>
     </section>
 
     <section aria-labelledby="completion-feed-backfill">

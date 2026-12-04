@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { Organizations } from '../commerce/organizations.js';
+import { PublishedDepartureOffers } from '../commerce/published-departure-offers.js';
 import { BffProblem } from '../http/bff-problem.js';
 import {
   lockOrganizationDepartureDates,
@@ -12,6 +13,7 @@ import {
 } from './organization-departure-schedule.js';
 import {
   manifestColumns,
+  organizationPaidPublicationSql,
   organizationPublicationSql,
   revokePublication,
   tripManagementSql,
@@ -22,6 +24,7 @@ import {
 } from './trip-cover.js';
 import type { TripCoverFile } from './trip-cover.js';
 import { TravelDatabase } from './travel-database.js';
+import { PAID_DEPARTURE_PUBLICATION_ENABLED } from './travel.config.js';
 import type {
   DayFields,
   EquipmentItem,
@@ -165,9 +168,13 @@ async function storeReceipt(client: PoolClient, command: Command, draft: TripDra
   );
 }
 
-export async function getDraft(client: PoolClient, ownerId: string, id: string, organizationId: string | null = null): Promise<TripDraft> {
+const organizationPublicationAvailableSql = `((${organizationPublicationSql}) OR ($4::boolean AND ${organizationPaidPublicationSql}))`;
+
+export async function getDraft(
+  client: PoolClient, ownerId: string, id: string, organizationId: string | null = null, paidDeparturePublication = false,
+): Promise<TripDraft> {
   const { rows: [row] } = await client.query<Omit<TripDraft, 'published_manifest'> & { published_manifest: PublishedManifest | null }>(
-    `SELECT ${draftColumns}, ${organizationPublicationSql} AS organization_publication_available,
+    `SELECT ${draftColumns}, ${organizationPublicationAvailableSql} AS organization_publication_available,
       (SELECT jsonb_build_object('trip_revision_id', o.result_trip_revision_id, 'routes', m.routes, 'poi_count', cardinality(m."poiIds"))
        FROM travel.trip_versions v JOIN travel.route_operations o ON o.id = v.operation_id
        CROSS JOIN LATERAL (SELECT ${manifestColumns('o.id')}) m
@@ -188,7 +195,7 @@ export async function getDraft(client: PoolClient, ownerId: string, id: string, 
       ), '[]'::jsonb) AS days
      FROM travel.trips t
      WHERE t.id = $1 AND ${tripManagementSql} AND t.archived_at IS NULL AND t.departure_series_ready`,
-    [id, ownerId, organizationId],
+    [id, ownerId, organizationId, paidDeparturePublication],
   );
   if (!row) {
     throw new BffProblem('NOT_FOUND');
@@ -201,16 +208,18 @@ export async function getDraft(client: PoolClient, ownerId: string, id: string, 
   };
 }
 
-async function lockTrip(client: PoolClient, ownerId: string, target: Target, organizationId: string | null = null): Promise<LockedTrip> {
+async function lockTrip(
+  client: PoolClient, ownerId: string, target: Target, organizationId: string | null = null, paidDeparturePublication = false,
+): Promise<LockedTrip> {
   const { join, id } = draftTargets[target.kind];
   const { rows: [trip] } = await client.query<LockedTrip>(
-    `SELECT ${draftColumns}, t.organization_id, ${organizationPublicationSql} AS organization_publication_available,
+    `SELECT ${draftColumns}, t.organization_id, ${organizationPublicationAvailableSql} AS organization_publication_available,
        to_char(t.sales_end_date, 'YYYY-MM-DD') AS sales_end_date
      FROM travel.trips t
      ${join}
      WHERE ${id} = $1 AND ${tripManagementSql} AND t.archived_at IS NULL AND t.departure_series_ready
      FOR UPDATE OF t`,
-    [target.id, ownerId, organizationId],
+    [target.id, ownerId, organizationId, paidDeparturePublication],
   );
   if (!trip) {
     throw new BffProblem('NOT_FOUND');
@@ -291,6 +300,8 @@ export class TravelService {
   constructor(
     @Inject(TravelDatabase) private readonly database: TravelDatabase,
     @Inject(Organizations) private readonly organizations: Organizations,
+    @Inject(PublishedDepartureOffers) private readonly offers: PublishedDepartureOffers,
+    @Inject(PAID_DEPARTURE_PUBLICATION_ENABLED) private readonly paidDeparturePublication: boolean,
   ) {}
 
   private async withDraftAccess<T>(
@@ -387,7 +398,7 @@ export class TravelService {
 
   async readDraft(ownerId: string, tripId: string): Promise<TripDraft> {
     return this.withDraftAccess(ownerId, { kind: 'trip', id: tripId }, ({ organization_id }) =>
-      this.database.transaction(client => getDraft(client, ownerId, tripId, organization_id)));
+      this.database.transaction(client => getDraft(client, ownerId, tripId, organization_id, this.paidDeparturePublication)));
   }
 
   async createTrip(
@@ -468,7 +479,7 @@ export class TravelService {
       if (changeDates && template_id) {
         await lockOrganizationDepartureDates(client, template_id);
       }
-      const trip = await lockTrip(client, editor.userId, target, organization_id);
+      const trip = await lockTrip(client, editor.userId, target, organization_id, this.paidDeparturePublication);
       await editor.confirmSession();
       if (target.kind === 'day') {
         await getDay(client, trip.trip_id, target.id);
@@ -495,7 +506,7 @@ export class TravelService {
         );
         await audit(client, trip.trip_id, command, changedId);
       }
-      const draft = await getDraft(client, editor.userId, trip.trip_id, organization_id);
+      const draft = await getDraft(client, editor.userId, trip.trip_id, organization_id, this.paidDeparturePublication);
       await storeReceipt(client, command, draft);
       return draft;
     }));
@@ -515,7 +526,8 @@ export class TravelService {
         if (!updated.start_date || !updated.end_date || (trip.sales_end_date && updated.start_date < trip.sales_end_date)) {
           throw new BffProblem('INVALID_TRIP_DATES');
         }
-        if (!updated.free_capacity || (updated.visibility === 'public' && !trip.organization_publication_available)) {
+        if (!updated.free_capacity
+          || (updated.visibility === 'public' && trip.visibility !== 'public' && !trip.organization_publication_available)) {
           throw new BffProblem('INVALID_REQUEST');
         }
         if (changeDates && templateId && await organizationDepartureDatesOccupied(
@@ -531,7 +543,7 @@ export class TravelService {
         await updateDayDates(client, tripId, updated, input.shift_day_dates ? trip.start_date : undefined);
       }
       if (updated.visibility === 'private' && trip.visibility === 'public') {
-        await revokePublication(client, trip, editor.userId, key, 'private');
+        await revokePublication(client, trip, editor.userId, key, 'private', this.offers);
         this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', tripId));
       }
       try {

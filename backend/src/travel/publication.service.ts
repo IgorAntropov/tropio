@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { Organizations } from '../commerce/organizations.js';
+import { PublishedDepartureOffers } from '../commerce/published-departure-offers.js';
+import type { PaidDepartureOffer } from '../contracts/paid-departure-offer.js';
 import type {
   GeoManifest,
   GeoPublicationService,
@@ -15,6 +17,11 @@ import type {
   publishInput,
   unpublishInput,
 } from '../publication/publication-input.js';
+import {
+  claimPaidDepartureOffer,
+  paidDepartureOffer,
+  storePaidDepartureOffer,
+} from './paid-departure-publication.js';
 import {
   checkRevision,
   closeActiveTripInvitations,
@@ -28,6 +35,7 @@ import {
 } from './publication-state.js';
 import type { PublicationTrip } from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
+import { PAID_DEPARTURE_PUBLICATION_ENABLED } from './travel.config.js';
 import {
   enrollmentOpenSql,
   participantCountSql,
@@ -46,16 +54,22 @@ interface Operation {
   expired: boolean;
   request_fingerprint: string;
   publication_id: string | null;
+  paid_activation: 'pending' | 'cancelled' | null;
 }
 
 const operationColumns = `o.id, o.status, o.initiator_user_id, o.expected_trip_revision_id, o.expected_publication_id,
   o.result_trip_revision_id, o.error_code, o.deadline_at <= clock_timestamp() AS expired, o.request_fingerprint,
-  (SELECT publication_id FROM travel.trip_versions WHERE operation_id = o.id) AS publication_id`;
+  (SELECT publication_id FROM travel.trip_versions WHERE operation_id = o.id) AS publication_id,
+  (SELECT CASE WHEN p.withdrawn_at IS NULL THEN 'pending' ELSE 'cancelled' END
+   FROM travel.paid_departure_publications p WHERE p.offer_revision_id = o.id AND p.activated_at IS NULL) AS paid_activation`;
 
 function result(op: Operation) {
   const operation_id = op.id;
-  if (op.status === 'pending') {
-    return { operation_id, status: op.status };
+  if (op.paid_activation === 'cancelled') {
+    return { operation_id, status: 'failed' as const, code: 'PUBLICATION_CANCELLED' };
+  }
+  if (op.status === 'pending' || op.paid_activation === 'pending') {
+    return { operation_id, status: 'pending' as const };
   }
   if (op.status === 'failed') {
     return { operation_id, status: op.status, code: op.error_code! };
@@ -124,7 +138,42 @@ export class PublicationService {
   constructor(
     @Inject(TravelDatabase) private readonly database: TravelDatabase,
     @Inject(Organizations) private readonly organizations: Organizations,
+    @Inject(PublishedDepartureOffers) private readonly offers: PublishedDepartureOffers,
+    @Inject(PAID_DEPARTURE_PUBLICATION_ENABLED) private readonly paidDeparturePublication: boolean,
   ) {}
+
+  private canPublishOrganizationTrip(trip: PublicationTrip) {
+    return trip.organization_publication_available || (this.paidDeparturePublication && trip.paid_publication_eligible);
+  }
+
+  async claimPaidOffer() {
+    if (this.paidDeparturePublication) {
+      return this.database.transaction(claimPaidDepartureOffer);
+    }
+  }
+
+  async acknowledgePaidOffer(offer: PaidDepartureOffer, outcome: 'active' | 'closed') {
+    await this.database.transaction(async (client) => {
+      const trip = await publicationTrip(client, offer.trip_id);
+      if (trip.publication_id !== offer.publication_id || trip.organization_id !== offer.organization_id) {
+        return;
+      }
+      const active = outcome === 'active' && await this.offers.isActive(offer);
+      const { rows: [op] } = await client.query<{ initiator_user_id: string }>(
+        `UPDATE travel.paid_departure_publications p SET activated_at = CASE WHEN $4::boolean THEN clock_timestamp() END,
+           withdrawn_at = CASE WHEN NOT $4 THEN clock_timestamp() END
+         FROM travel.route_operations o WHERE p.offer_revision_id = o.id AND (p.trip_id, p.publication_id, p.offer_revision_id) = ($1,$2,$3)
+           AND p.activated_at IS NULL AND p.withdrawn_at IS NULL
+         RETURNING o.initiator_user_id`,
+        [offer.trip_id, offer.publication_id, offer.offer_revision_id, active],
+      );
+      if (op && active) {
+        await client.query('UPDATE travel.trips SET version = version + 1 WHERE id = $1', [offer.trip_id]);
+        await publicationEvent(client, offer.trip_id, op.initiator_user_id, offer.offer_revision_id, 'trip.published', offer.publication_id);
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', offer.trip_id));
+      }
+    });
+  }
 
   private managed<T>(
     tripId: string, actorId: string, execute: (client: PoolClient, organizationId: string | null) => Promise<T>,
@@ -166,7 +215,7 @@ export class PublicationService {
         return result(prior);
       }
       checkRevision(trip, command.trip_revision_id);
-      if (trip.visibility !== 'public' || (organizationId && !trip.organization_publication_available)) {
+      if (trip.visibility !== 'public' || (organizationId && !this.canPublishOrganizationTrip(trip))) {
         throw new BffProblem('INVALID_PUBLICATION_MANIFEST');
       }
       const { rows: days } = await client.query<{ day_id: string; position: number; route_id: string | null }>(
@@ -227,7 +276,7 @@ export class PublicationService {
         throw new BffProblem('TRIP_REVISION_CONFLICT', { currentTripRevisionId: trip.trip_revision_id });
       }
       const id = randomUUID();
-      const revision = await revokePublication(client, trip, editor.userId, id, 'unpublish');
+      const revision = await revokePublication(client, trip, editor.userId, id, 'unpublish', this.offers);
       await client.query(
         `INSERT INTO travel.route_operations (id, trip_id, initiator_user_id, kind, status, expected_trip_revision_id,
          expected_publication_id, idempotency_key, request_fingerprint, result_trip_revision_id, finished_at)
@@ -261,7 +310,7 @@ export class PublicationService {
         throw new BffProblem('NOT_FOUND');
       }
       checkRevision(trip, command.trip_revision_id);
-      const revision = await revokePublication(client, trip, editor.userId, key, 'archive');
+      const revision = await revokePublication(client, trip, editor.userId, key, 'archive', this.offers);
       const response = { publication_id: null, trip_revision_id: revision };
       await client.query(
         `INSERT INTO travel.draft_commands (actor_user_id, action, target_id, idempotency_key, request_fingerprint, trip_id, response)
@@ -324,7 +373,7 @@ export class PublicationService {
         return null;
       }
       const canPublish = trip.organization_id
-        ? representative !== null && trip.organization_publication_available
+        ? representative !== null && this.canPublishOrganizationTrip(trip)
         : trip.owner_user_id === op.initiator_user_id;
       const failure = op.expired
         ? 'PUBLICATION_TIMED_OUT'
@@ -385,6 +434,13 @@ export class PublicationService {
         days: draft.days.map(({ position, local_date, description }) => ({ position, local_date, description })),
       };
       const publicationId = randomUUID();
+      const offer = trip.paid_publication_eligible
+        ? await paidDepartureOffer(client, trip.trip_id, publicationId, job.id, snapshot.timezone, meeting?.at ?? null)
+        : undefined;
+      if (trip.paid_publication_eligible && !offer) {
+        await failPending(client, trip.trip_id, 'PUBLICATION_PRECONDITION_FAILED', job.id);
+        return;
+      }
       const revision = randomUUID();
       const { rowCount } = await client.query(
         `WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS at)
@@ -400,6 +456,9 @@ export class PublicationService {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [publicationId, trip.trip_id, state!.version, job.id, snapshot, draft.cover_id, meeting?.at ?? null, meeting?.timezone ?? null],
       );
+      if (offer) {
+        await storePaidDepartureOffer(client, offer);
+      }
       const { rows: [enrollment] } = await client.query<{ remains_open: boolean }>(
         `SELECT count(*) = 2 AS remains_open FROM travel.trips t JOIN travel.trip_versions v
          ON v.trip_id = t.id AND v.publication_id IN (t.publication_id, $2)
@@ -421,8 +480,10 @@ export class PublicationService {
            trip_type = EXCLUDED.trip_type, difficulty = EXCLUDED.difficulty`,
         [trip.trip_id, publicationId, verified.start.lon, verified.start.lat, draft.title, draft.start_date, verified.tripType, draft.difficulty],
       );
-      await publicationEvent(client, trip.trip_id, op.initiator_user_id, job.id, 'trip.published', publicationId);
-      this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', trip.trip_id));
+      if (!offer) {
+        await publicationEvent(client, trip.trip_id, op.initiator_user_id, job.id, 'trip.published', publicationId);
+        this.database.afterCommit(client, () => this.database.chatAccessChanged.emit('changed', trip.trip_id));
+      }
     });
   }
 }

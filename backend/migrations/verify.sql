@@ -96,6 +96,23 @@ BEGIN
         RAISE EXCEPTION 'Unexpected paid participation privileges';
     END IF;
 
+    IF to_regclass('travel.paid_departure_publications') IS NULL OR NOT EXISTS (
+        SELECT FROM information_schema.columns WHERE table_schema = 'commerce' AND table_name = 'departure_inventory'
+          AND column_name = 'publication_id'
+    ) THEN
+        RAISE EXCEPTION 'Paid departure publication migrations are missing';
+    END IF;
+
+    IF NOT has_table_privilege('tropio_travel_runtime', 'travel.paid_departure_publications', 'INSERT')
+        OR has_column_privilege('tropio_travel_runtime', 'travel.paid_departure_publications', 'price_minor', 'UPDATE')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.paid_departure_publications', 'DELETE,TRUNCATE')
+        OR has_table_privilege('tropio_commerce_runtime', 'travel.paid_departure_publications', 'SELECT,INSERT,UPDATE')
+        OR has_table_privilege('tropio_travel_runtime', 'commerce.departure_inventory', 'SELECT,INSERT,UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_inventory', 'publication_id', 'UPDATE')
+    THEN
+        RAISE EXCEPTION 'Unexpected paid departure publication privileges';
+    END IF;
+
     IF NOT has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'enabled', 'UPDATE')
         OR has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'role', 'UPDATE')
         OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'DELETE,TRUNCATE')

@@ -19,6 +19,7 @@ import { TravelController } from './travel.controller.js';
 import {
   COMPLETION_REVOCATION_ENABLED,
   completionRevocationEnabled,
+  PAID_DEPARTURE_PUBLICATION_ENABLED,
   TRAVEL_DATABASE_URL,
   travelDatabaseUrl,
 } from './travel.config.js';
@@ -46,6 +47,7 @@ export class TravelModule {
       controllers: [TravelController, EquipmentLibraryController, OrganizationTravelController],
       providers: [
         { provide: TRAVEL_DATABASE_URL, useValue: databaseUrl },
+        { provide: PAID_DEPARTURE_PUBLICATION_ENABLED, useValue: options.paidDeparturePublication === true },
         { provide: COMPLETION_REVOCATION_ENABLED, useValue: completionRevocationEnabled(options) },
         { provide: DEPARTURE_SERIES_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.departureSeriesWorker !== false },
         { provide: TRIP_LIFECYCLE_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.tripLifecycleWorker !== false },

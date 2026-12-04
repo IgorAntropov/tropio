@@ -48,16 +48,17 @@ export async function databaseTime(client: PoolClient) {
 
 function orderInput(body: unknown) {
   if (!body || typeof body !== 'object' || Array.isArray(body)
-    || Object.keys(body).some(key => key !== 'offer_revision_id' && key !== 'quantity')) {
+    || Object.keys(body).some(key => key !== 'offer_revision_id' && key !== 'publication_id' && key !== 'quantity')) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  const { offer_revision_id, quantity } = body as Record<string, unknown>;
+  const { offer_revision_id, publication_id, quantity } = body as Record<string, unknown>;
   if (typeof quantity !== 'number' || !Number.isFinite(quantity)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return {
     offer_revision_id: organizationUuid(offer_revision_id),
     quantity,
+    ...(publication_id === undefined ? {} : { publication_id: organizationUuid(publication_id) }),
   };
 }
 
@@ -177,8 +178,8 @@ export class DepartureOrders {
     const inputFingerprint = fingerprint(input);
 
     return this.database.transaction(async (client) => {
-      const { rows: [inventory] } = await client.query<{ id: string; offer_revision_id: string }>(
-        'SELECT id, offer_revision_id FROM commerce.departure_inventory WHERE trip_id = $1 FOR UPDATE',
+      const { rows: [inventory] } = await client.query<{ id: string; offer_revision_id: string; publication_id: string | null }>(
+        'SELECT id, offer_revision_id, publication_id FROM commerce.departure_inventory WHERE trip_id = $1 FOR UPDATE',
         [tripId],
       );
       await buyer.confirmSession();
@@ -205,7 +206,7 @@ export class DepartureOrders {
       if (!offer?.available) {
         return { code: 'OFFER_UNAVAILABLE' };
       }
-      if (input.offer_revision_id !== inventory.offer_revision_id) {
+      if (input.offer_revision_id !== inventory.offer_revision_id || (input.publication_id ?? null) !== inventory.publication_id) {
         return { code: 'OFFER_VERSION_CHANGED' };
       }
 

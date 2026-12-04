@@ -17,6 +17,7 @@ import type {
   OrganizationDepartureInput,
   OrganizationTemplateInput,
 } from './organization-template-input.js';
+import { paidPublicationVisibleSql } from './paid-departure-publication.js';
 import { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
 
@@ -46,7 +47,8 @@ const departureColumns = `id, organization_id, template_id, template_revision_id
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date,
   free_capacity AS capacity, departure_price_minor::float8 AS price_minor, departure_currency AS currency,
   to_char(sales_start_date, 'YYYY-MM-DD') AS sales_start_date, to_char(sales_end_date, 'YYYY-MM-DD') AS sales_end_date,
-  CASE WHEN visibility = 'public' AND publication_id IS NOT NULL THEN 'published' ELSE 'draft' END AS status,
+  CASE WHEN visibility = 'public' AND publication_id IS NOT NULL
+    AND ${paidPublicationVisibleSql('t.publication_id')} THEN 'published' ELSE 'draft' END AS status,
   (visibility = 'private' AND lifecycle = 'planned') AS price_editable`;
 
 const occupiedSlots = `(SELECT count(*)::integer FROM travel.trip_participants p
@@ -99,7 +101,7 @@ export async function insertOrganizationDeparture(
     return null;
   }
   const { rows: [departure] } = await client.query<OrganizationDeparture>(
-    `INSERT INTO travel.trips (
+    `INSERT INTO travel.trips AS t (
        created_by_user_id, organization_id, template_id, template_revision_id, title, description,
        start_date, end_date, free_capacity, departure_price_minor, departure_currency, sales_start_date, sales_end_date,
        departure_series_ready, departure_series_creation_key, timezone)
@@ -186,7 +188,8 @@ export class OrganizationTravel {
         `SELECT ${departureColumns}, ${occupiedSlots},
            (SELECT jsonb_build_object('start_date', v.snapshot->'start_date', 'end_date', v.snapshot->'end_date',
               'capacity', v.snapshot->'free_capacity') FROM travel.trip_versions v
-            WHERE (v.trip_id, v.publication_id) = (t.id, t.publication_id) AND t.visibility = 'public') AS active_publication
+            WHERE (v.trip_id, v.publication_id) = (t.id, t.publication_id) AND t.visibility = 'public'
+              AND ${paidPublicationVisibleSql('v.publication_id')}) AS active_publication
          FROM travel.trips t
          WHERE (organization_id, template_id) = ($1, $2) AND archived_at IS NULL AND departure_series_ready
          ORDER BY start_date, end_date, id`,

@@ -7,6 +7,8 @@ import type {
   OnApplicationBootstrap,
   OnModuleDestroy,
 } from '@nestjs/common';
+import { PublishedDepartureOffers } from '../commerce/published-departure-offers.js';
+import type { PaidDepartureOffer } from '../contracts/paid-departure-offer.js';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { PublicationService } from '../travel/publication.service.js';
@@ -30,6 +32,7 @@ export class PublicationWorker implements OnApplicationBootstrap, OnModuleDestro
     @Inject(PublicationService) private readonly travel: PublicationService,
     @Inject(GeoPublicationService) private readonly geo: GeoPublicationService,
     @Inject(PUBLICATION_WORKER_ENABLED) private readonly enabled: boolean,
+    @Inject(PublishedDepartureOffers) private readonly offers: PublishedDepartureOffers,
   ) {}
 
   onApplicationBootstrap() {
@@ -82,6 +85,16 @@ export class PublicationWorker implements OnApplicationBootstrap, OnModuleDestro
     }
   }
 
+  private async activatePaidOffer(offer: PaidDepartureOffer) {
+    try {
+      const result = await this.offers.activate(offer);
+      await this.travel.acknowledgePaidOffer(offer, result);
+    }
+    catch {
+      this.logger.warn(`Publication ${offer.publication_id} awaits Commerce activation`);
+    }
+  }
+
   private async release(job: Job) {
     try {
       await this.geo.release(job.id, job.trip_id);
@@ -97,10 +110,14 @@ export class PublicationWorker implements OnApplicationBootstrap, OnModuleDestro
     if (prepare) {
       await this.prepare(prepare);
     }
+    const offer = await this.travel.claimPaidOffer();
+    if (offer) {
+      await this.activatePaidOffer(offer);
+    }
     const release = await this.travel.claim('release');
     if (release) {
       await this.release(release);
     }
-    return Boolean(prepare || release);
+    return Boolean(prepare || offer || release);
   }
 }
