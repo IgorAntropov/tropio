@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import { tripOrganizerSql } from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
 
 export type MeetingReminderLead = 24 | 5 | 1;
@@ -24,7 +25,7 @@ export class TripMeetingReminders {
          v.meeting_at, lead.hours AS lead_hours
        FROM travel.trip_versions v
        JOIN travel.trips t ON (t.id, t.publication_id) = (v.trip_id, v.publication_id)
-       JOIN travel.trip_participants p ON p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> t.owner_user_id
+       JOIN travel.trip_participants p ON p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> ${tripOrganizerSql}
        CROSS JOIN LATERAL (
          VALUES (24, interval '24 hours', interval '5 hours'),
                 (5, interval '5 hours', interval '1 hour'),

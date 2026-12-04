@@ -3,6 +3,7 @@ import process from 'node:process';
 export interface TravelOptions {
   databaseUrl?: string;
   publicationWorker?: boolean;
+  departureSeriesWorker?: boolean;
   tripLifecycleWorker?: boolean;
   completionRevocationEnabled?: boolean;
 }

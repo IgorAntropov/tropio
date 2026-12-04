@@ -19,6 +19,10 @@ import {
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import { useOrganizationMutation } from '../model/mutation';
+import {
+  organizationCurrencies,
+  organizationPriceMinor,
+} from '../model/price';
 
 const props = defineProps<{ template: OrganizationTemplate }>();
 const open = defineModel<boolean>({ required: true });
@@ -36,23 +40,10 @@ const source = ref(props.template);
 const { pending, problem, message, uncertain, save, clear } = useOrganizationMutation();
 const revisionChanged = computed(() => problem.value?.code === 'TRIP_REVISION_CONFLICT');
 const locked = computed(() => pending.value || uncertain.value || revisionChanged.value);
-const currencies: { value: CreateOrganizationDeparture['currency']; label: string }[] = [
-  { value: 'RUB', label: '₽ RUB' },
-  { value: 'EUR', label: '€ EUR' },
-  { value: 'USD', label: '$ USD' },
-];
-const selectedCurrency = computed(() => currencies.find(option => option.value === currency.value[0])?.value);
+const selectedCurrency = computed(() => organizationCurrencies.find(option => option.value === currency.value[0])?.value);
 const lastDate = computed(() => end.value || start.value);
 const dates = computed(() => [start.value, lastDate.value].join(':'));
-const priceMinor = computed(() => {
-  const value = price.value.trim();
-  if (!/^(?:\d{1,14}|\d{1,3}(?:[ \u00a0\u202f]\d{3}){1,4})(?:[.,]\d{1,2})?$/.test(value)) {
-    return;
-  }
-  const [whole, fraction = ''] = value.replace(/[ \u00a0\u202f]/g, '').split(/[.,]/);
-  const minor = Number(whole + fraction.padEnd(2, '0'));
-  return Number.isSafeInteger(minor) ? minor : undefined;
-});
+const priceMinor = computed(() => organizationPriceMinor(price.value));
 
 const { errors, valid, touch, reset } = useFormValidation({
   dates: () => {
@@ -186,7 +177,7 @@ async function submit() {
               :disabled="locked"
               :label="t('organizations.currency')"
               label-hidden
-              :options="currencies"
+              :options="organizationCurrencies"
             />
           </div>
           <UiDateRange

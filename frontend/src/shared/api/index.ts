@@ -191,10 +191,15 @@ export { organizationsApi } from './organizations';
 export type {
   CreateOrganizationDeparture,
   CreateOrganizationTemplate,
+  DepartureSeriesConfirmation,
+  DepartureSeriesPreview,
+  DepartureSeriesResult,
+  DepartureSeriesSelection,
   OrganizationDeparture,
   OrganizationDepartureList,
   OrganizationMembershipList,
   OrganizationTemplate,
   OrganizationTemplateList,
+  UpdateOrganizationDeparturePrice,
   UpdateOrganizationTemplate,
 } from './organizations';

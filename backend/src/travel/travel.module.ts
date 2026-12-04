@@ -1,6 +1,11 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { AccountTrips } from './account-trips.js';
+import { DepartureSeries } from './departure-series.js';
+import {
+  DEPARTURE_SERIES_WORKER_ENABLED,
+  DepartureSeriesWorker,
+} from './departure-series-worker.js';
 import { EquipmentLibraryController } from './equipment/equipment-library.controller.js';
 import { EquipmentLibrary } from './equipment/equipment-library.service.js';
 import { OrganizationTravelController } from './organization-travel.controller.js';
@@ -41,9 +46,12 @@ export class TravelModule {
       providers: [
         { provide: TRAVEL_DATABASE_URL, useValue: databaseUrl },
         { provide: COMPLETION_REVOCATION_ENABLED, useValue: completionRevocationEnabled(options) },
+        { provide: DEPARTURE_SERIES_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.departureSeriesWorker !== false },
         { provide: TRIP_LIFECYCLE_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.tripLifecycleWorker !== false },
         TravelDatabase,
         AccountTrips,
+        DepartureSeries,
+        DepartureSeriesWorker,
         EquipmentLibrary,
         OrganizationTravel,
         TravelService,

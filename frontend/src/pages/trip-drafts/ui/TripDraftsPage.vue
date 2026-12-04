@@ -44,6 +44,7 @@ const props = defineProps<{ tripId: string }>();
 const { t } = useI18n();
 const route = useRoute();
 const draft = shallowRef<TravelDraft | null>(null);
+const organizationRestricted = computed(() => Boolean(draft.value?.organization_id && !draft.value.organization_publication_available));
 const returnToOrganization = computed(() => organizationReturnPath(route.query.returnTo));
 const returnPath = computed(() => returnToOrganization.value ?? accountTripsReturnPath(route.query.returnTo)
   ?? (draft.value?.organization_id ? '/trips/organizations' : '/trips'));
@@ -197,7 +198,7 @@ onBeforeUnmount(() => request.abort());
           </div>
         </div>
       </template>
-      <div v-else-if="draft" class="trip-workspace__layout" :data-organization-draft="draft.organization_id || undefined">
+      <div v-else-if="draft" class="trip-workspace__layout" :data-organization-draft="organizationRestricted || undefined">
         <div class="trip-workspace__column">
           <OfflineTripDownload v-if="offlineTrip" :key="offlineTrip.publicationId" v-bind="offlineTrip" />
           <section aria-label="Программа по дням">
@@ -221,20 +222,21 @@ onBeforeUnmount(() => request.abort());
             />
           </section>
           <TripReviews
-            v-if="draft.lifecycle === 'completed' && draft.visibility === 'public' && draft.publication_id"
+            v-if="!draft.organization_id && draft.lifecycle === 'completed' && draft.visibility === 'public' && draft.publication_id"
             :key="draft.trip_id"
             :title="draft.title"
             :trip-id="draft.trip_id"
           />
         </div>
-        <div v-if="!draft.organization_id" class="trip-workspace__column">
+        <div v-if="!organizationRestricted" class="trip-workspace__column">
           <TripRoster
+            :invitations="!draft.organization_id"
             :published="draft.publication_id !== null && draft.visibility === 'public'"
             :revision="draft.trip_revision_id"
             :title="draft.title"
             :trip-id="draft.trip_id"
           />
-          <TripCompletionAction v-if="draft.lifecycle === 'completed'" :trip-id="draft.trip_id" />
+          <TripCompletionAction v-if="!draft.organization_id && draft.lifecycle === 'completed'" :trip-id="draft.trip_id" />
           <TripPublication
             :key="settingsRevision || draft.trip_id"
             ref="publication"

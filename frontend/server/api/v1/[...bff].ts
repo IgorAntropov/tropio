@@ -85,6 +85,9 @@ const editorPaths = [
   /^GET organizations\/[^/]+\/(?:members|templates(?:\/[^/]+(?:\/departures)?)?)$/u,
   /^PUT organizations\/[^/]+\/members\/[^/]+$/u,
   /^POST organizations\/[^/]+\/templates\/[^/]+\/departures$/u,
+  /^PATCH organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+$/u,
+  /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/series(?:\/preview)?$/u,
+  /^GET organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/series\/[^/]+$/u,
   /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,
   /^GET conversations\/direct\/[^/]+\/access$/u,
   conversationCoverPath,
@@ -309,14 +312,15 @@ export default defineEventHandler(async (event) => {
   const tripReviews = /^(?:catalog\/trips\/[^/]+\/reviews(?:\/[^/]+\/replies)?|trips\/[^/]+\/(?:review|reviews\/[^/]+\/(?:reports|useful|replies(?:\/[^/]+\/reports)?)))$/.test(path);
   const notifications = path === 'notifications' || path.startsWith('notifications/');
   const conversations = path === 'conversations' || path.startsWith('conversations/');
-  const account = feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
+  const organizationDepartures = /^organizations\/[^/]+\/templates\/[^/]+\/departures(?:\/|$)/u.test(path);
+  const account = feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
   if (account || draftRouteRead || adminUsers || moderation) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
   if (participation || account || draftRouteRead || adminUsers || moderation) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (invitation || oauth || adminUsers || moderation || notifications || conversations) {
+  if (invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);

@@ -60,6 +60,7 @@ const tripReviewDiscussionsMigration = '0016_trip_review_discussions.sql';
 const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const organizationDeparturesMigration = '0031_organization_departures.sql';
+const departureSeriesMigrations = ['0032_departure_series.sql', '0033_organization_free_publication.sql'];
 const messagingPlatformMigration = '0005_messaging.sql';
 const commercePlatformMigration = '0006_commerce.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
@@ -86,6 +87,7 @@ const decisionMigrations = [
   chatRosterMigration,
   chatPublicationMigration,
   organizationDeparturesMigration,
+  ...departureSeriesMigrations,
   chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
@@ -911,7 +913,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration].includes(basename(entry)),
+      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -1869,4 +1871,65 @@ $fixture$;
     rmSync(fixture, { recursive: true, force: true });
   }
   log('База с установленным PostGIS, откат ошибки, обновление с данными и контроль сумм проверены.');
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-series-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, {
+      recursive: true,
+      filter: entry => !['0002_departure_series.sql', ...departureSeriesMigrations].includes(basename(entry)),
+    });
+    applyMigrations({ database, directory: prior });
+    checkHistory(sql, migrationCount - 3);
+    sql(`
+WITH ids AS (
+    SELECT gen_random_uuid() AS org, gen_random_uuid() AS template, gen_random_uuid() AS revision,
+           gen_random_uuid() AS actor, gen_random_uuid() AS departure
+), template AS (
+    INSERT INTO travel.trip_templates (id, organization_id, current_revision_id)
+    SELECT template, org, revision FROM ids
+), revision AS (
+    INSERT INTO travel.trip_template_revisions (id, template_id, title, days, actor_user_id)
+    SELECT revision, template, 'Старый шаблон', '[{"position":1}]', actor FROM ids
+), draft AS (
+    INSERT INTO travel.trips (id, created_by_user_id, organization_id, template_id, template_revision_id, title,
+        start_date, end_date, free_capacity, departure_price_minor, departure_currency)
+    SELECT departure, actor, org, template, revision, 'Прежний выезд',
+        '2027-06-05', '2027-06-05', 8, 890000, 'RUB' FROM ids
+)
+INSERT INTO travel.organization_travel_commands (organization_id, actor_user_id, action, target_id,
+    idempotency_key, request_fingerprint, response)
+SELECT org, actor, 'departure.create', template, gen_random_uuid(), repeat('a', 64),
+    jsonb_build_object('id', departure) FROM ids;
+INSERT INTO travel.trips (owner_user_id, created_by_user_id, title)
+VALUES (gen_random_uuid(), gen_random_uuid(), 'Личное путешествие');
+`);
+    applyMigrations({ database });
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    sql(`
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM commerce.departure_series)
+        OR NOT EXISTS (
+            SELECT FROM travel.trips t
+            JOIN travel.organization_travel_commands c ON c.response->>'id' = t.id::text
+            WHERE t.title = 'Прежний выезд' AND t.departure_series_ready AND t.departure_price_minor = 890000
+                AND t.visibility = 'private' AND t.publication_id IS NULL AND t.organization_representative_user_id IS NULL
+                AND c.response @> '{"status":"draft","occupied_slots":0,"price_editable":true}'
+        )
+        OR NOT EXISTS (
+            SELECT FROM travel.trips WHERE title = 'Личное путешествие' AND owner_user_id IS NOT NULL AND departure_series_ready
+        ) THEN
+        RAISE EXCEPTION 'Departure series upgrade changed existing Travel drafts or lost command responses';
+    END IF;
+END;
+$fixture$;
+`);
+    log('Commerce 0002 и Travel 0032–0033 сохраняют старые выезды, ответы на повторы команд и личные черновики.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
 });

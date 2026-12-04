@@ -3,7 +3,13 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { Organizations } from '../commerce/organizations.js';
 import { BffProblem } from '../http/bff-problem.js';
+import {
+  tripManagementSql,
+  tripOrganizerSql,
+  withTripManagement,
+} from './publication-state.js';
 import type { Candidate } from './public-catalog.js';
 import { TravelDatabase } from './travel-database.js';
 import type { AdmissionMode } from './travel-input.js';
@@ -41,7 +47,7 @@ const manageableRosterSql = `t.archived_at IS NULL AND t.lifecycle = 'planned'`;
 
 export const participantCountSql = `CROSS JOIN LATERAL (
   SELECT count(*)::int AS confirmed_participants FROM travel.trip_participants p
-  WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> t.owner_user_id
+  WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id IS DISTINCT FROM ${tripOrganizerSql}
 ) seats`;
 
 export const activeCapacitySql = `CASE WHEN v.publication_id IS NULL THEN t.free_capacity ELSE (v.snapshot->>'free_capacity')::int END`;
@@ -71,7 +77,7 @@ export async function requestParticipation(client: PoolClient, tripId: string, u
        SELECT $1, $2, 'trip.application.submit', id FROM submitted
      ), fact AS (
        INSERT INTO travel.trip_application_email_facts (application_id, recipient_user_id)
-       SELECT a.id, t.owner_user_id FROM submitted a JOIN travel.trips t ON t.id = a.trip_id
+       SELECT a.id, ${tripOrganizerSql} FROM submitted a JOIN travel.trips t ON t.id = a.trip_id
      ) SELECT id FROM submitted`,
     [tripId, userId],
   );
@@ -99,9 +105,10 @@ export async function joinTrip(client: PoolClient, tripId: string, userId: strin
   return participant?.id ?? null;
 }
 
-async function ownedRosterState(client: PoolClient, tripId: string, owner: string, write = false) {
+async function ownedRosterState(client: PoolClient, tripId: string, owner: string, organizationId: string | null, write = false) {
   const lock = await client.query(
-    `SELECT FROM travel.trips WHERE id = $1 AND owner_user_id = $2 FOR ${write ? 'UPDATE' : 'SHARE'}`, [tripId, owner],
+    `SELECT FROM travel.trips t WHERE t.id = $1 AND ${tripManagementSql} FOR ${write ? 'UPDATE' : 'SHARE'}`,
+    [tripId, owner, organizationId],
   );
   if (!lock.rowCount) {
     throw new BffProblem('NOT_FOUND');
@@ -119,7 +126,17 @@ async function ownedRosterState(client: PoolClient, tripId: string, owner: strin
 
 @Injectable()
 export class TripApplications {
-  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+  constructor(
+    @Inject(TravelDatabase) private readonly database: TravelDatabase,
+    @Inject(Organizations) private readonly organizations: Organizations,
+  ) {}
+
+  private managed<T>(
+    tripId: string, actorId: string, execute: (client: PoolClient, organizationId: string | null) => Promise<T>,
+  ) {
+    return withTripManagement(this.database, this.organizations, tripId, actorId, organizationId =>
+      this.database.transaction(client => execute(client, organizationId)));
+  }
 
   applicationFacts() {
     return this.database.transaction(async client => (await client.query<ApplicationFact>(
@@ -185,7 +202,7 @@ export class TripApplications {
     return this.database.transaction(async client => (await client.query<ApplicationNotificationTarget>(
       `SELECT a.id AS application_id, a.applicant_user_id, t.id AS trip_id, t.title AS trip_title
        FROM travel.trip_applications a JOIN travel.trips t ON t.id = a.trip_id
-       WHERE a.id = ANY ($2::uuid[]) AND a.status = 'pending' AND t.owner_user_id = $1 AND ${manageableRosterSql}
+       WHERE a.id = ANY ($2::uuid[]) AND a.status = 'pending' AND ${tripOrganizerSql} = $1 AND ${manageableRosterSql}
        ORDER BY a.id`, [organizer, ids],
     )).rows);
   }
@@ -196,7 +213,7 @@ export class TripApplications {
         `SELECT 1 FROM travel.trip_applications a
          JOIN travel.trips t ON t.id = a.trip_id
          JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
-         WHERE a.id = $1 AND t.id = $2 AND t.owner_user_id = $3 AND a.status = 'pending'
+         WHERE a.id = $1 AND t.id = $2 AND ${tripOrganizerSql} = $3 AND a.status = 'pending'
            AND t.visibility = 'public' AND t.archived_at IS NULL AND ${enrollmentOpenSql}`,
         [applicationId, tripId, recipientId],
       );
@@ -205,15 +222,16 @@ export class TripApplications {
   }
 
   roster(userId: string, tripId: string) {
-    return this.database.transaction(async (client) => {
-      const state = await ownedRosterState(client, tripId, userId);
+    return this.managed(tripId, userId, async (client, organizationId) => {
+      const state = await ownedRosterState(client, tripId, userId, organizationId);
       const { rows: items } = await client.query<RosterEntry>(
         `SELECT id, user_id, status FROM (
            SELECT id, applicant_user_id AS user_id, 'pending' AS status, created_at AS since
            FROM travel.trip_applications WHERE trip_id = $1 AND status = 'pending'
-           UNION ALL SELECT id, user_id, 'joined', joined_at
-           FROM travel.trip_participants WHERE trip_id = $1 AND status = 'confirmed' AND user_id <> $2
-         ) roster ORDER BY since, id`, [tripId, userId],
+           UNION ALL SELECT p.id, p.user_id, 'joined', p.joined_at
+           FROM travel.trip_participants p JOIN travel.trips t ON t.id = p.trip_id
+           WHERE p.trip_id = $1 AND p.status = 'confirmed' AND p.user_id IS DISTINCT FROM ${tripOrganizerSql}
+         ) roster ORDER BY since, id`, [tripId],
       );
       return {
         occupied_slots: state.occupied_slots,
@@ -226,8 +244,8 @@ export class TripApplications {
   }
 
   decide(editor: TravelEditor, tripId: string, entryId: string, action: RosterAction, confirmPublicRoute: (publicationId: string | null, generation: string) => Promise<void>) {
-    return this.database.transaction(async (client) => {
-      const state = await ownedRosterState(client, tripId, editor.userId, true);
+    return this.managed(tripId, editor.userId, async (client, organizationId) => {
+      const state = await ownedRosterState(client, tripId, editor.userId, organizationId, true);
       await editor.confirmSession();
       if (action === 'remove') {
         const { rows: [participant] } = await client.query<{ status: string }>(
@@ -294,7 +312,7 @@ export class TripApplications {
   submit(candidate: Candidate, applicant: TravelEditor, mode: AdmissionMode, confirmPublicRoute: () => Promise<void>, invitationId?: string) {
     return this.database.transaction(async (client) => {
       const current = await client.query(
-        `SELECT FROM travel.trips WHERE id = $1 AND publication_id = $2 AND access_generation = $3 AND owner_user_id = $4
+        `SELECT FROM travel.trips t WHERE id = $1 AND publication_id = $2 AND access_generation = $3 AND ${tripOrganizerSql} = $4
            AND visibility = 'public' AND archived_at IS NULL FOR UPDATE`,
         [candidate.tripId, candidate.publication_id, candidate.access_generation, candidate.ownerId],
       );

@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.18.0
+  version: 0.19.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2372,7 +2372,7 @@ paths:
       summary: Открыть даты выездов по шаблону
       responses:
         '200':
-          description: Доступные черновики шаблона.
+          description: Доступные выезды шаблона со статусом публикации и числом занятых мест.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OrganizationDepartureList'}
@@ -2408,6 +2408,125 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/OrganizationDepartureConflict'}
         '422': {$ref: '#/components/responses/TravelInvalidDates'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    patch:
+      operationId: updateOrganizationDeparturePrice
+      tags: [Commerce]
+      summary: Изменить цену и валюту приватного черновика выезда
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateOrganizationDeparturePrice'}
+      responses:
+        '200':
+          description: Выезд с новой ценой и ревизией.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrganizationDeparture'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/OrganizationDepartureConflict'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/series/preview:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: previewDepartureSeries
+      tags: [Commerce]
+      summary: Предпросмотреть даты серии выездов
+      description: Возвращает сдвинутые диапазоны выездов и окон продаж и отмечает совпадения. Токен связан с сессией, версией шаблона, исходным выездом и выбором дат.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DepartureSeriesSelection'}
+      responses:
+        '200':
+          description: Даты серии.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DepartureSeriesPreview'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/TravelInvalidDates'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/series:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: confirmDepartureSeries
+      tags: [Commerce]
+      summary: Создать черновики серии выездов
+      description: Каждая свободная выбранная дата создаёт отдельный приватный черновик. Совпадения пропускаются. При состоянии pending повтор исходной команды с тем же ключом продолжает обработку этой даты.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DepartureSeriesConfirmation'}
+      responses:
+        '201':
+          description: Даты серии.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DepartureSeriesResult'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/OrganizationDepartureConflict'}
+        '422': {$ref: '#/components/responses/TravelInvalidDates'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/series/{key}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      - {name: key, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: readDepartureSeries
+      tags: [Commerce]
+      summary: Открыть результат создания серии
+      description: Результат доступен инициатору с действующим правом в организации.
+      responses:
+        '200':
+          description: Состояние каждой выбранной даты.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DepartureSeriesResult'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
   /trips:
     get:
@@ -5992,7 +6111,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     OrganizationDepartureConflict:
-      description: Изменилась версия шаблона, диапазон уже занят или использован ключ команды.
+      description: Изменился исходный выезд или версия шаблона, диапазон уже занят либо использован ключ команды.
       content:
         application/problem+json:
           schema:
@@ -6131,10 +6250,18 @@ components:
         currency: {$ref: '#/components/schemas/OrganizationDepartureCurrency'}
         sales_start_date: {$ref: '#/components/schemas/TripCalendarDate'}
         sales_end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+    UpdateOrganizationDeparturePrice:
+      type: object
+      additionalProperties: false
+      required: [price_minor, currency, trip_revision_id]
+      properties:
+        trip_revision_id: {$ref: '#/components/schemas/Uuid'}
+        price_minor: {type: integer, minimum: 0, maximum: 9007199254740991}
+        currency: {$ref: '#/components/schemas/OrganizationDepartureCurrency'}
     OrganizationDeparture:
       type: object
       additionalProperties: false
-      required: [id, organization_id, template_id, template_revision_id, trip_revision_id, start_date, end_date, capacity, price_minor, currency, sales_start_date, sales_end_date]
+      required: [id, organization_id, template_id, template_revision_id, trip_revision_id, start_date, end_date, capacity, price_minor, currency, sales_start_date, sales_end_date, status, occupied_slots, price_editable]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         organization_id: {$ref: '#/components/schemas/Uuid'}
@@ -6148,12 +6275,89 @@ components:
         currency: {$ref: '#/components/schemas/OrganizationDepartureCurrency'}
         sales_start_date: {$ref: '#/components/schemas/TripCalendarDate'}
         sales_end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        status: {type: string, enum: [draft, published]}
+        occupied_slots: {type: integer, minimum: 0}
+        price_editable: {type: boolean}
+        active_publication:
+          description: Даты и вместимость из действующей публикации. Поля выезда верхнего уровня содержат текущие параметры редактора.
+          type: [object, 'null']
+          additionalProperties: false
+          required: [start_date, end_date, capacity]
+          properties:
+            start_date: {type: string, format: date}
+            end_date: {type: string, format: date}
+            capacity: {type: integer, minimum: 1}
     OrganizationDepartureList:
       type: object
       additionalProperties: false
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/OrganizationDeparture'}}
+    DepartureSeriesSelection:
+      type: object
+      additionalProperties: false
+      required: [interval_days, count, excluded_offsets]
+      properties:
+        interval_days: {type: integer, enum: [7, 14]}
+        count: {type: integer, minimum: 1, maximum: 12}
+        excluded_offsets:
+          type: array
+          uniqueItems: true
+          maxItems: 12
+          items: {type: integer, minimum: 7, maximum: 168, multipleOf: 7}
+          description: Смещения исключённых дат в днях. Каждое смещение кратно выбранному интервалу и относится к этой серии.
+    DepartureSeriesConfirmation:
+      type: object
+      additionalProperties: false
+      required: [interval_days, count, excluded_offsets, preview_token]
+      properties:
+        interval_days: {type: integer, enum: [7, 14]}
+        count: {type: integer, minimum: 1, maximum: 12}
+        excluded_offsets:
+          type: array
+          uniqueItems: true
+          maxItems: 12
+          items: {type: integer, minimum: 7, maximum: 168, multipleOf: 7}
+          description: Смещения исключённых дат в днях. Каждое смещение кратно выбранному интервалу и относится к этой серии.
+        preview_token: {type: string, pattern: '^[0-9a-f]{3}\.[0-9a-f]{64}$'}
+    DepartureSeriesPreview:
+      type: object
+      additionalProperties: false
+      required: [preview_token, items]
+      properties:
+        preview_token: {type: string, pattern: '^[0-9a-f]{3}\.[0-9a-f]{64}$'}
+        items: {type: array, items: {$ref: '#/components/schemas/DepartureSeriesPreviewDate'}}
+    DepartureSeriesPreviewDate:
+      type: object
+      additionalProperties: false
+      required: [offset_days, start_date, end_date, sales_start_date, sales_end_date, status]
+      properties:
+        offset_days: {type: integer, minimum: 7, maximum: 168, multipleOf: 7}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        sales_start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        sales_end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        status: {type: string, enum: [available, skipped]}
+    DepartureSeriesResult:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/DepartureSeriesResultDate'}}
+    DepartureSeriesResultDate:
+      type: object
+      additionalProperties: false
+      required: [offset_days, start_date, end_date, sales_start_date, sales_end_date, status]
+      properties:
+        offset_days: {type: integer, minimum: 7, maximum: 168, multipleOf: 7}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        sales_start_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        sales_end_date: {$ref: '#/components/schemas/TripCalendarDate'}
+        status: {type: string, enum: [created, skipped, pending]}
+        departure:
+          description: Снимок созданного черновика для состояния created.
+          $ref: '#/components/schemas/OrganizationDeparture'
     OpenDirectConversationRequest:
       type: object
       additionalProperties: false
@@ -6998,6 +7202,9 @@ components:
       required: [admission_mode, trip_id, trip_revision_id, publication_id, visibility, title, description, start_date, end_date, timezone, free_capacity, difficulty, participation_rules, equipment, days]
       properties:
         organization_id: {$ref: '#/components/schemas/Uuid'}
+        organization_publication_available:
+          description: Доступность обычной публикации для готового бесплатного организационного выезда.
+          type: boolean
         cover_id: {$ref: '#/components/schemas/NullableUuid'}
         published_manifest:
           description: Состав активной публикации для сравнения черновика владельца. trip_revision_id соответствует моменту переключения на этот снимок.
@@ -8682,6 +8889,9 @@ components:
         - $ref: '#/components/schemas/PublicTripFields'
         - required: [days]
           properties:
+            organization_id:
+              description: UUID организации для выезда, опубликованного организацией.
+              $ref: '#/components/schemas/Uuid'
             days: {type: array, items: {$ref: '#/components/schemas/PublicDay'}}
     PublicTripRouteOverview:
       type: object
@@ -8690,6 +8900,9 @@ components:
         - $ref: '#/components/schemas/PublicTripFields'
         - required: [days]
           properties:
+            organization_id:
+              description: UUID организации для выезда, опубликованного организацией.
+              $ref: '#/components/schemas/Uuid'
             days: {type: array, items: {$ref: '#/components/schemas/PublicRouteOverviewDay'}}
     PublicTripRouteView:
       oneOf:

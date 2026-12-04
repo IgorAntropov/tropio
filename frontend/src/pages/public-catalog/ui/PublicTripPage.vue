@@ -89,7 +89,7 @@ watch(() => [props.trip?.trip_id, props.pending, props.status], focusDetails, { 
         <template #participation>
           <div v-if="trip" class="catalog-personal-actions">
             <TripParticipationAction :trip="trip" />
-            <TripCompletionAction v-if="trip.lifecycle === 'completed'" :trip-id="trip.trip_id" />
+            <TripCompletionAction v-if="!trip.organization_id && trip.lifecycle === 'completed'" :trip-id="trip.trip_id" />
             <OpenConversationButton
               v-if="chatViewer"
               kind="trip"
@@ -111,7 +111,7 @@ watch(() => [props.trip?.trip_id, props.pending, props.status], focusDetails, { 
           <CatalogTimelineSkeleton v-else :days="card.day_count" />
           <TripEquipmentList v-if="trip" :items="trip.equipment" />
           <TripReviews
-            v-if="trip?.lifecycle === 'completed'"
+            v-if="!trip?.organization_id && trip?.lifecycle === 'completed'"
             :key="trip.trip_id"
             :title="trip.title"
             :trip-id="trip.trip_id"

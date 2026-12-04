@@ -9,6 +9,10 @@ import {
 import type { PoolClient } from 'pg';
 import { Organizations } from '../commerce/organizations.js';
 import { BffProblem } from '../http/bff-problem.js';
+import {
+  lockOrganizationDepartureDates,
+  organizationDepartureDatesOccupied,
+} from './organization-departure-schedule.js';
 import type {
   OrganizationDepartureInput,
   OrganizationTemplateInput,
@@ -16,19 +20,23 @@ import type {
 import { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
 
-type Action = 'template.create' | 'template.update' | 'departure.create';
+type Action = 'template.create' | 'template.update' | 'departure.create' | 'departure.series' | 'departure.price';
 
-type OrganizationTemplate = OrganizationTemplateInput & {
+export type OrganizationTemplate = OrganizationTemplateInput & {
   id: string;
   organization_id: string;
   template_revision_id: string;
 };
 
-type OrganizationDeparture = OrganizationDepartureInput & {
+export type OrganizationDeparture = OrganizationDepartureInput & {
   id: string;
   organization_id: string;
   template_id: string;
   trip_revision_id: string;
+  status: 'draft' | 'published';
+  occupied_slots: number;
+  price_editable: boolean;
+  active_publication?: Pick<OrganizationDepartureInput, 'start_date' | 'end_date' | 'capacity'> | null;
 };
 
 const templateColumns = 't.id, t.organization_id, r.id AS template_revision_id, r.title, r.description, r.days';
@@ -37,7 +45,12 @@ const currentTemplate = `travel.trip_templates t
 const departureColumns = `id, organization_id, template_id, template_revision_id, trip_revision_id,
   to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date,
   free_capacity AS capacity, departure_price_minor::float8 AS price_minor, departure_currency AS currency,
-  to_char(sales_start_date, 'YYYY-MM-DD') AS sales_start_date, to_char(sales_end_date, 'YYYY-MM-DD') AS sales_end_date`;
+  to_char(sales_start_date, 'YYYY-MM-DD') AS sales_start_date, to_char(sales_end_date, 'YYYY-MM-DD') AS sales_end_date,
+  CASE WHEN visibility = 'public' AND publication_id IS NOT NULL THEN 'published' ELSE 'draft' END AS status,
+  (visibility = 'private' AND lifecycle = 'planned') AS price_editable`;
+
+const occupiedSlots = `(SELECT count(*)::integer FROM travel.trip_participants p
+  WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id IS DISTINCT FROM t.organization_representative_user_id) AS occupied_slots`;
 
 async function getTemplate(
   client: PoolClient, organizationId: string, templateId: string, lock: '' | ' FOR SHARE OF t' | ' FOR UPDATE OF t' = '',
@@ -67,6 +80,51 @@ async function insertRevision(client: PoolClient, editor: TravelEditor, template
      VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
     [revisionId, templateId, editor.userId, input.title, input.description, JSON.stringify(input.days)],
   );
+}
+
+export function assertOrganizationDepartureDuration(start: string, end: string, dayCount: number) {
+  const duration = (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1;
+  if (duration < dayCount) {
+    throw new BffProblem('INVALID_TRIP_DATES');
+  }
+}
+
+export async function insertOrganizationDeparture(
+  client: PoolClient, editor: TravelEditor, template: OrganizationTemplate, input: OrganizationDepartureInput,
+  options?: { creationKey: string; timezone: string | null },
+) {
+  assertOrganizationDepartureDuration(input.start_date, input.end_date, template.days.length);
+  await lockOrganizationDepartureDates(client, template.id);
+  if (await organizationDepartureDatesOccupied(client, template.organization_id, template.id, input.start_date, input.end_date)) {
+    return null;
+  }
+  const { rows: [departure] } = await client.query<OrganizationDeparture>(
+    `INSERT INTO travel.trips (
+       created_by_user_id, organization_id, template_id, template_revision_id, title, description,
+       start_date, end_date, free_capacity, departure_price_minor, departure_currency, sales_start_date, sales_end_date,
+       departure_series_ready, departure_series_creation_key, timezone)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+     ON CONFLICT (template_id, start_date, end_date) WHERE template_id IS NOT NULL DO NOTHING
+     RETURNING ${departureColumns}, 0 AS occupied_slots`,
+    [editor.userId, template.organization_id, template.id, template.template_revision_id, template.title, template.description,
+      input.start_date, input.end_date, input.capacity, input.price_minor, input.currency, input.sales_start_date, input.sales_end_date,
+      !options, options?.creationKey ?? null, options?.timezone ?? null],
+  );
+  if (!departure) {
+    return null;
+  }
+  await client.query(
+    `INSERT INTO travel.trip_days (trip_id, position, local_date, description)
+     SELECT $1, day.position, $2::date + (day.position - 1), day.description
+     FROM jsonb_to_recordset($3::jsonb) AS day(position integer, description text)`,
+    [departure.id, input.start_date, JSON.stringify(template.days)],
+  );
+  await client.query(
+    `INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+     VALUES ($1, $2, 'departure.create', $3)`,
+    [departure.id, editor.userId, template.id],
+  );
+  return departure;
 }
 
 @Injectable()
@@ -125,8 +183,12 @@ export class OrganizationTravel {
     return this.organizations.withDepartureAccess(organizationId, actorId, () => this.database.transaction(async (client) => {
       await getTemplate(client, organizationId, templateId);
       const { rows: items } = await client.query<OrganizationDeparture>(
-        `SELECT ${departureColumns} FROM travel.trips
-         WHERE (organization_id, template_id) = ($1, $2) AND archived_at IS NULL
+        `SELECT ${departureColumns}, ${occupiedSlots},
+           (SELECT jsonb_build_object('start_date', v.snapshot->'start_date', 'end_date', v.snapshot->'end_date',
+              'capacity', v.snapshot->'free_capacity') FROM travel.trip_versions v
+            WHERE (v.trip_id, v.publication_id) = (t.id, t.publication_id) AND t.visibility = 'public') AS active_publication
+         FROM travel.trips t
+         WHERE (organization_id, template_id) = ($1, $2) AND archived_at IS NULL AND departure_series_ready
          ORDER BY start_date, end_date, id`,
         [organizationId, templateId],
       );
@@ -140,39 +202,56 @@ export class OrganizationTravel {
       if (template.template_revision_id !== input.template_revision_id) {
         throw new BffProblem('TRIP_REVISION_CONFLICT');
       }
-      const duration = (Date.parse(input.end_date) - Date.parse(input.start_date)) / 86400000 + 1;
-      if (duration < template.days.length) {
-        throw new BffProblem('INVALID_TRIP_DATES');
-      }
-      const { rows: [departure] } = await client.query<OrganizationDeparture>(
-        `INSERT INTO travel.trips (
-          created_by_user_id, organization_id, template_id, template_revision_id, title, description,
-          start_date, end_date, free_capacity, departure_price_minor, departure_currency, sales_start_date, sales_end_date)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-         ON CONFLICT (template_id, start_date, end_date) WHERE template_id IS NOT NULL DO NOTHING
-         RETURNING ${departureColumns}`,
-        [editor.userId, organizationId, templateId, template.template_revision_id, template.title, template.description,
-          input.start_date, input.end_date, input.capacity, input.price_minor, input.currency, input.sales_start_date, input.sales_end_date],
-      );
+      const departure = await insertOrganizationDeparture(client, editor, template, input);
       if (!departure) {
         throw new BffProblem('TRIP_DEPARTURE_DATES_CONFLICT');
       }
-      await client.query(
-        `INSERT INTO travel.trip_days (trip_id, position, local_date, description)
-         SELECT $1, day.position, $2::date + (day.position - 1), day.description
-         FROM jsonb_to_recordset($3::jsonb) AS day(position integer, description text)`,
-        [departure.id, input.start_date, JSON.stringify(template.days)],
-      );
-      await client.query(
-        `INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
-         VALUES ($1, $2, 'departure.create', $3)`,
-        [departure.id, editor.userId, templateId],
-      );
       return departure;
     });
   }
 
-  private async command<Result>(
+  async updatePrice(
+    editor: TravelEditor, organizationId: string, templateId: string, departureId: string, key: string,
+    input: Pick<OrganizationDeparture, 'price_minor' | 'currency' | 'trip_revision_id'>,
+  ) {
+    return this.command(editor, organizationId, 'departure.price', departureId, key, { templateId, ...input }, async (client) => {
+      const { rows: [current] } = await client.query<OrganizationDeparture>(
+        `SELECT ${departureColumns}, ${occupiedSlots} FROM travel.trips t
+         WHERE (organization_id, template_id, id) = ($1, $2, $3) AND archived_at IS NULL AND departure_series_ready FOR UPDATE`,
+        [organizationId, templateId, departureId],
+      );
+      if (!current) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (current.trip_revision_id !== input.trip_revision_id) {
+        throw new BffProblem('TRIP_REVISION_CONFLICT', { currentTripRevisionId: current.trip_revision_id });
+      }
+      if (!current.price_editable) {
+        throw new BffProblem('INVALID_REQUEST');
+      }
+      if (current.price_minor === input.price_minor && current.currency === input.currency) {
+        return current;
+      }
+
+      const { rows: [updated] } = await client.query<OrganizationDeparture>(
+        `UPDATE travel.trips t SET departure_price_minor = $2, departure_currency = $3,
+           trip_revision_id = gen_random_uuid(), version = version + 1, updated_at = greatest(updated_at, clock_timestamp())
+         WHERE id = $1 RETURNING ${departureColumns}, ${occupiedSlots}`,
+        [departureId, input.price_minor, input.currency],
+      );
+      await client.query(
+        `INSERT INTO travel.trip_audit_events (trip_id, actor_user_id, action, object_id)
+         VALUES ($1, $2, 'departure.price', $1)`,
+        [departureId, editor.userId],
+      );
+      if (!updated) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      return updated;
+    });
+  }
+
+  private async command<Result extends object>(
     editor: TravelEditor,
     organizationId: string,
     action: Action,
@@ -181,31 +260,43 @@ export class OrganizationTravel {
     input: object,
     run: (client: PoolClient) => Promise<Result>,
   ): Promise<Result> {
-    const identity = [organizationId, editor.userId, action, targetId, key];
-    const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    return this.organizations.withDepartureAccess(organizationId, editor.userId, () => this.database.transaction(async (client) => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(identity)]);
-      await editor.confirmSession();
-      const { rows: [previous] } = await client.query<{ request_fingerprint: string; response: Result }>(
-        `SELECT request_fingerprint, response FROM travel.organization_travel_commands
-         WHERE (organization_id, actor_user_id, action, target_id, idempotency_key) = ($1, $2, $3, $4, $5)`,
-        identity,
-      );
-      if (previous) {
-        if (previous.request_fingerprint !== fingerprint) {
-          throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
-        }
-        return previous.response;
-      }
-      const response = await run(client);
-      await editor.confirmSession();
-      await client.query(
-        `INSERT INTO travel.organization_travel_commands
-          (organization_id, actor_user_id, action, target_id, idempotency_key, request_fingerprint, response)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
-        [...identity, fingerprint, JSON.stringify(response)],
-      );
-      return response;
-    }));
+    return this.organizations.withDepartureAccess(organizationId, editor.userId, () =>
+      this.database.transaction(client => executeOrganizationTravelCommand(client, editor, organizationId, action, targetId, key, input, run)));
   }
+}
+
+export async function executeOrganizationTravelCommand<Result extends object>(
+  client: PoolClient,
+  editor: TravelEditor,
+  organizationId: string,
+  action: Action,
+  targetId: string,
+  key: string,
+  input: object,
+  run: (client: PoolClient) => Promise<Result>,
+): Promise<Result> {
+  const identity = [organizationId, editor.userId, action, targetId, key];
+  const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(identity)]);
+  await editor.confirmSession();
+  const { rows: [previous] } = await client.query<{ request_fingerprint: string; response: Result }>(
+    `SELECT request_fingerprint, response FROM travel.organization_travel_commands
+     WHERE (organization_id, actor_user_id, action, target_id, idempotency_key) = ($1, $2, $3, $4, $5)`,
+    identity,
+  );
+  if (previous) {
+    if (previous.request_fingerprint !== fingerprint) {
+      throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
+    }
+    return previous.response;
+  }
+  const response = await run(client);
+  await editor.confirmSession();
+  await client.query(
+    `INSERT INTO travel.organization_travel_commands
+      (organization_id, actor_user_id, action, target_id, idempotency_key, request_fingerprint, response)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+    [...identity, fingerprint, JSON.stringify(response)],
+  );
+  return response;
 }

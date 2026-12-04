@@ -231,9 +231,14 @@ export interface OrganizationVersion {
   }[];
 }
 
+export interface OrganizationDepartureVersion {
+  version: number;
+  organizationDepartures: OrganizationVersion['organizations'][number]['departure'] & { organizationId: string };
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
-  | OrganizationVersion;
+  | OrganizationVersion | OrganizationDepartureVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -242,6 +247,7 @@ interface DemoContext {
   socialUrl: string;
   messagingUrl?: string;
   commerceUrl?: string;
+  organizationSeed?: { version: number; organization: OrganizationVersion['organizations'][number] };
   travelerId: string;
   startedAt: Date;
   assetsDirectory?: string;
@@ -734,6 +740,25 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('organizationDepartures' in version) {
+      const { organizationSeed } = context;
+      if (!organizationSeed) {
+        throw new Error('В демоданных не найдена исходная организация.');
+      }
+      const { organization } = organizationSeed;
+      const { organizationId, ...dates } = version.organizationDepartures;
+      const travel = application.get(OrganizationTravel);
+      const editor = { userId: organization.ownerId, confirmSession: async () => {} };
+      const seedTemplate = await travel.createTemplate(editor, organizationId,
+        commandKey(organizationId, organizationSeed.version, 'template'), createOrganizationTemplateInput(organization.template));
+      const template = await travel.readTemplate(editor.userId, organizationId, seedTemplate.id);
+      const departure = createOrganizationDepartureInput({ ...dates, template_revision_id: template.template_revision_id });
+      await unlessTripChanged(
+        travel.createDeparture(editor, organizationId, template.id, commandKey(organizationId, version.version, 'departure'), departure),
+        ['IDEMPOTENCY_KEY_REUSED', 'TRIP_DEPARTURE_DATES_CONFLICT', 'INVALID_TRIP_DATES'],
+      );
+      return;
+    }
     if ('organizations' in version) {
       const organizations = application.get(Organizations);
       const travel = application.get(OrganizationTravel);

@@ -127,7 +127,7 @@ export class ProfileTrips {
           WHEN EXISTS (SELECT FROM travel.active_trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'confirmed'
           WHEN EXISTS (SELECT FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'unavailable'
           WHEN EXISTS (
-            SELECT FROM travel.trips t WHERE t.id = $1 AND t.lifecycle = 'completed' AND t.archived_at IS NULL
+            SELECT FROM travel.trips t WHERE t.id = $1 AND t.lifecycle = 'completed' AND t.archived_at IS NULL AND t.organization_id IS NULL
               AND (t.owner_user_id = $2 OR EXISTS (SELECT FROM travel.trip_participants p
                 WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'))
           ) THEN 'ready'
@@ -268,7 +268,7 @@ export class ProfileTrips {
       const userId = editor.userId;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended(\'travel.trip_completions:\' || $1, 0))', [userId]);
       const { rows: [trip] } = await client.query<{ owner_user_id: string; eligible: boolean; source_publication_id: string | null }>(
-        `SELECT owner_user_id, (lifecycle = 'completed' AND archived_at IS NULL) AS eligible,
+        `SELECT owner_user_id, (lifecycle = 'completed' AND archived_at IS NULL AND organization_id IS NULL) AS eligible,
                 CASE WHEN visibility = 'public' THEN publication_id END AS source_publication_id
          FROM travel.trips WHERE id = $1 FOR UPDATE`,
         [tripId],

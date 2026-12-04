@@ -81,6 +81,12 @@ BEGIN
         OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'DELETE,TRUNCATE')
         OR NOT has_table_privilege('tropio_commerce_runtime', 'commerce.organization_audit_events', 'INSERT')
         OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_audit_events', 'UPDATE,DELETE,TRUNCATE')
+        OR NOT has_table_privilege('tropio_commerce_runtime', 'commerce.departure_series', 'INSERT')
+        OR has_table_privilege('tropio_commerce_runtime', 'commerce.departure_series', 'UPDATE,DELETE,TRUNCATE')
+        OR NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_series_dates', 'state', 'UPDATE')
+        OR NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_series_dates', 'departure', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_series_dates', 'creation_key', 'UPDATE')
+        OR has_table_privilege('tropio_travel_runtime', 'commerce.departure_series', 'SELECT')
         OR has_schema_privilege('tropio_messaging_runtime', 'commerce', 'USAGE')
     THEN
         RAISE EXCEPTION 'Unexpected Commerce organization privileges';

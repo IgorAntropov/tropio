@@ -10,23 +10,35 @@ import {
   Req,
 } from '@nestjs/common';
 import type { NodeRequest } from '@nestjs/platform-node';
+import { requireJson } from '../http/json-request.js';
 import { requireSession } from '../identity/identity-session.js';
 import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
 import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
+import { DepartureSeries } from './departure-series.js';
+import {
+  organizationSeriesConfirmation,
+  organizationSeriesSelection,
+} from './organization-series-input.js';
 import {
   createOrganizationDepartureInput,
   createOrganizationTemplateInput,
+  updateOrganizationDeparturePriceInput,
   updateOrganizationTemplateInput,
 } from './organization-template-input.js';
 import { OrganizationTravel } from './organization-travel.js';
-import { travelCommandContext } from './travel-command-context.js';
+import {
+  travelActor,
+  travelCommandContext,
+  travelReader,
+} from './travel-command-context.js';
 import { travelUuid } from './travel-input.js';
 
 @Controller('organizations/:organizationId/templates')
 export class OrganizationTravelController {
   constructor(
     @Inject(OrganizationTravel) private readonly travel: OrganizationTravel,
+    @Inject(DepartureSeries) private readonly series: DepartureSeries,
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(IDENTITY_SETTINGS) private readonly identitySettings: IdentitySettings,
   ) {}
@@ -85,5 +97,69 @@ export class OrganizationTravelController {
   ) {
     const { editor, key } = await this.commandContext(request);
     return this.travel.createDeparture(editor, travelUuid(organizationId), travelUuid(templateId), key, createOrganizationDepartureInput(input));
+  }
+
+  @Patch(':templateId/departures/:departureId')
+  async updateDeparturePrice(
+    @Req() request: NodeRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('templateId') templateId: string,
+    @Param('departureId') departureId: string,
+    @Body() input: unknown,
+  ) {
+    const { editor, key } = await this.commandContext(request);
+    return this.travel.updatePrice(editor, travelUuid(organizationId), travelUuid(templateId), travelUuid(departureId),
+      key, updateOrganizationDeparturePriceInput(input));
+  }
+
+  @Post(':templateId/departures/:departureId/series/preview')
+  @HttpCode(200)
+  async previewSeries(
+    @Req() request: NodeRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('templateId') templateId: string,
+    @Param('departureId') departureId: string,
+    @Body() input: unknown,
+  ) {
+    const editor = await travelActor(request, this.identity, this.identitySettings.browserOrigin);
+    requireJson(request);
+    return this.series.preview(editor, this.seriesScope(editor.userId, organizationId, templateId, departureId),
+      organizationSeriesSelection(input), requireSession(request));
+  }
+
+  @Post(':templateId/departures/:departureId/series')
+  @HttpCode(201)
+  async createSeries(
+    @Req() request: NodeRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('templateId') templateId: string,
+    @Param('departureId') departureId: string,
+    @Body() input: unknown,
+  ) {
+    const { editor, key } = await this.commandContext(request);
+    const { selection, preview_token } = organizationSeriesConfirmation(input);
+    return this.series.confirm(editor, this.seriesScope(editor.userId, organizationId, templateId, departureId),
+      key, selection, preview_token, requireSession(request));
+  }
+
+  @Get(':templateId/departures/:departureId/series/:key')
+  async readSeries(
+    @Req() request: NodeRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('templateId') templateId: string,
+    @Param('departureId') departureId: string,
+    @Param('key') key: string,
+  ) {
+    const editor = await travelReader(request, this.identity);
+    return this.series.read(editor, this.seriesScope(editor.userId, organizationId, templateId, departureId), travelUuid(key));
+  }
+
+  private seriesScope(actorId: string, organizationId: string, templateId: string, departureId: string) {
+    return {
+      actorId,
+      organizationId: travelUuid(organizationId),
+      templateId: travelUuid(templateId),
+      sourceId: travelUuid(departureId),
+    };
   }
 }

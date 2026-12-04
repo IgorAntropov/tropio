@@ -341,6 +341,7 @@ export class CatalogService {
     const organizer = (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null;
     return {
       ...fields(candidate, organizer),
+      ...(candidate.organization_id ? { organization_id: candidate.organization_id } : {}),
       ...(candidate.meeting ? { meeting: candidate.meeting } : {}),
       equipment: candidate.snapshot.equipment ?? [],
       start: geo.start,
@@ -358,6 +359,9 @@ export class CatalogService {
   }
 
   private async tripReviewsVisible(candidate: Candidate) {
+    if (candidate.organization_id) {
+      return false;
+    }
     const [geo, people] = await Promise.all([
       this.geo.readSummaries([manifest(candidate)]),
       this.identity.publicOrganizers([candidate.ownerId]),

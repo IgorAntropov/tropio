@@ -28,7 +28,7 @@ type Roster = Awaited<ReturnType<typeof editorApi.getTripRoster>>;
 type Entry = Roster['items'][number];
 type Action = Parameters<typeof editorApi.updateTripRoster>[2]['action'];
 type Rating = PublicProfileOverview['rating'];
-const props = defineProps<{ tripId: string; title: string; revision: string; published?: boolean }>();
+const props = withDefaults(defineProps<{ tripId: string; title: string; revision: string; published?: boolean; invitations?: boolean }>(), { invitations: true });
 const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
@@ -132,7 +132,7 @@ async function read(signal: AbortSignal) {
   roster.value = result;
   readError.value = undefined;
   canInviteFriend.value = false;
-  if (result.can_manage && props.published) {
+  if (result.can_manage && props.published && props.invitations) {
     void readFriendInvitationAccess(result.viewer_id, signal);
   }
 }
@@ -247,7 +247,7 @@ onMounted(() => {
   void load();
 });
 watch(() => route.hash, () => locateTab());
-watch(() => [props.tripId, props.revision, props.published, member.value?.id], load);
+watch(() => [props.tripId, props.revision, props.published, props.invitations, member.value?.id], load);
 onBeforeUnmount(() => {
   current?.abort();
   if (import.meta.client) {
@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
           ? t('tripRoster.occupied', { n: roster.occupied_slots })
           : t('tripRoster.capacity', { n: roster.occupied_slots, limit: roster.capacity }) }}</span>
       </div>
-      <template v-if="roster?.can_manage && published">
+      <template v-if="roster?.can_manage && published && invitations">
         <div class="trip-roster-invitation">
           <UiButton
             v-if="canInviteFriend"

@@ -8,6 +8,7 @@ import {
   candidateQuery,
   startingSoonSql,
 } from './public-catalog.js';
+import { tripOrganizerSql } from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
 import type { accountTripsInput } from './travel-input.js';
 import type { TravelEditor } from './travel.service.js';
@@ -124,7 +125,7 @@ export class AccountTrips {
   addFavorite(editor: TravelEditor, candidate: Candidate, confirmGeo: () => Promise<void>) {
     return this.database.transaction(async (client) => {
       const lock = await client.query<{ owner_user_id: string }>(
-        `SELECT owner_user_id FROM travel.trips WHERE id = $1 AND publication_id = $2 AND access_generation = $3
+        `SELECT ${tripOrganizerSql} AS owner_user_id FROM travel.trips t WHERE id = $1 AND publication_id = $2 AND access_generation = $3
          AND visibility = 'public' AND archived_at IS NULL FOR SHARE`,
         [candidate.tripId, candidate.publication_id, candidate.access_generation],
       );

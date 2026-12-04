@@ -1,0 +1,13 @@
+{
+  "version": 43,
+  "organizationDepartures": {
+    "organizationId": "9354f611-ccb2-425a-9422-118af419de32",
+    "start_date": "2027-07-03",
+    "end_date": "2027-07-04",
+    "capacity": 10,
+    "price_minor": 890000,
+    "currency": "RUB",
+    "sales_start_date": "2027-06-07",
+    "sales_end_date": "2027-07-01"
+  }
+}

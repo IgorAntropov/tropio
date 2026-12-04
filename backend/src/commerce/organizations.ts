@@ -177,11 +177,22 @@ export class Organizations {
     });
   }
 
-  async withDepartureAccess<T>(organizationId: string, actorId: string, operation: () => Promise<T>): Promise<T> {
+  async withDepartureAccess<T>(organizationId: string, actorId: string, operation: (client: PoolClient) => Promise<T>): Promise<T> {
     return this.database.transaction(async (client) => {
       await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
       await lockMembership(client, organizationId, actorId);
-      return operation();
+      return operation(client);
     });
+  }
+
+  async departureRepresentative(client: PoolClient, organizationId: string): Promise<string> {
+    const { rows: [member] } = await client.query<{ user_id: string }>(
+      `SELECT user_id FROM commerce.organization_members WHERE organization_id = $1 AND role = 'owner' AND enabled FOR SHARE`,
+      [organizationId],
+    );
+    if (!member) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return member.user_id;
   }
 }

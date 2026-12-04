@@ -64,6 +64,11 @@ export interface components {
             sales_start_date?: components["schemas"]["TripCalendarDate"];
             sales_end_date?: components["schemas"]["TripCalendarDate"];
         };
+        UpdateOrganizationDeparturePrice: {
+            trip_revision_id: components["schemas"]["Uuid"];
+            price_minor: number;
+            currency: components["schemas"]["OrganizationDepartureCurrency"];
+        };
         OrganizationDeparture: {
             id: components["schemas"]["Uuid"];
             organization_id: components["schemas"]["Uuid"];
@@ -77,9 +82,52 @@ export interface components {
             currency: components["schemas"]["OrganizationDepartureCurrency"];
             sales_start_date: components["schemas"]["TripCalendarDate"];
             sales_end_date: components["schemas"]["TripCalendarDate"];
+            status: "draft" | "published";
+            occupied_slots: number;
+            price_editable: boolean;
+            active_publication?: {
+                start_date: string;
+                end_date: string;
+                capacity: number;
+            } | null;
         };
         OrganizationDepartureList: {
             items: components["schemas"]["OrganizationDeparture"][];
+        };
+        DepartureSeriesSelection: {
+            interval_days: 7 | 14;
+            count: number;
+            excluded_offsets: number[];
+        };
+        DepartureSeriesConfirmation: {
+            interval_days: 7 | 14;
+            count: number;
+            excluded_offsets: number[];
+            preview_token: string;
+        };
+        DepartureSeriesPreview: {
+            preview_token: string;
+            items: components["schemas"]["DepartureSeriesPreviewDate"][];
+        };
+        DepartureSeriesPreviewDate: {
+            offset_days: number;
+            start_date: string;
+            end_date: string;
+            sales_start_date: components["schemas"]["TripCalendarDate"];
+            sales_end_date: components["schemas"]["TripCalendarDate"];
+            status: "available" | "skipped";
+        };
+        DepartureSeriesResult: {
+            items: components["schemas"]["DepartureSeriesResultDate"][];
+        };
+        DepartureSeriesResultDate: {
+            offset_days: number;
+            start_date: string;
+            end_date: string;
+            sales_start_date: components["schemas"]["TripCalendarDate"];
+            sales_end_date: components["schemas"]["TripCalendarDate"];
+            status: "created" | "skipped" | "pending";
+            departure?: components["schemas"]["OrganizationDeparture"];
         };
         OpenDirectConversationRequest: {
             peer_id: components["schemas"]["Uuid"];
@@ -477,6 +525,7 @@ export interface components {
         };
         TripDraft: {
             organization_id?: components["schemas"]["Uuid"];
+            organization_publication_available?: boolean;
             cover_id?: components["schemas"]["NullableUuid"];
             published_manifest?: {
                 trip_revision_id: components["schemas"]["Uuid"];
@@ -1432,9 +1481,11 @@ export interface components {
             pois: components["schemas"]["PublicPoi"][];
         };
         PublicTrip: components["schemas"]["PublicTripFields"] & {
+            organization_id?: components["schemas"]["Uuid"];
             days: components["schemas"]["PublicDay"][];
         };
         PublicTripRouteOverview: components["schemas"]["PublicTripFields"] & {
+            organization_id?: components["schemas"]["Uuid"];
             days: components["schemas"]["PublicRouteOverviewDay"][];
         };
         PublicTripRouteView: {
@@ -2695,6 +2746,142 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrganizationDepartureConflict"];
             422: components["responses"]["TravelInvalidDates"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    updateOrganizationDeparturePrice: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOrganizationDeparturePrice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationDeparture"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrganizationDepartureConflict"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    previewDepartureSeries: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartureSeriesSelection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureSeriesPreview"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["TravelInvalidDates"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    confirmDepartureSeries: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartureSeriesConfirmation"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureSeriesResult"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["OrganizationDepartureConflict"];
+            422: components["responses"]["TravelInvalidDates"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    readDepartureSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+                key: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureSeriesResult"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["TravelUnavailable"];
         };
     };

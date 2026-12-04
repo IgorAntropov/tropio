@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { Organizations } from '../commerce/organizations.js';
 import type {
   GeoManifest,
   GeoPublicationService,
@@ -22,6 +23,8 @@ import {
   publicationEvent,
   publicationTrip,
   revokePublication,
+  tripManagementSql,
+  withTripManagement,
 } from './publication-state.js';
 import type { PublicationTrip } from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
@@ -79,8 +82,8 @@ async function previous(
   return op;
 }
 
-async function ownerTrip(client: PoolClient, editor: TravelEditor, tripId: string) {
-  const trip = await publicationTrip(client, tripId, editor.userId);
+async function editablePublicationTrip(client: PoolClient, editor: TravelEditor, tripId: string, organizationId: string | null) {
+  const trip = await publicationTrip(client, tripId, editor.userId, organizationId);
   if (trip.archived_at) {
     throw new BffProblem('NOT_FOUND');
   }
@@ -118,7 +121,17 @@ async function publishedMeeting(client: PoolClient, schedule: Verified['startSch
 
 @Injectable()
 export class PublicationService {
-  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+  constructor(
+    @Inject(TravelDatabase) private readonly database: TravelDatabase,
+    @Inject(Organizations) private readonly organizations: Organizations,
+  ) {}
+
+  private managed<T>(
+    tripId: string, actorId: string, execute: (client: PoolClient, organizationId: string | null) => Promise<T>,
+  ) {
+    return withTripManagement(this.database, this.organizations, tripId, actorId, organizationId =>
+      this.database.transaction(client => execute(client, organizationId)));
+  }
 
   claim(phase: 'prepare' | 'release') {
     const condition = phase === 'prepare'
@@ -146,14 +159,14 @@ export class PublicationService {
 
   publish(editor: TravelEditor, tripId: string, key: string, command: ReturnType<typeof publishInput>) {
     const hash = fingerprint(command);
-    return this.database.transaction(async (client) => {
-      const trip = await ownerTrip(client, editor, tripId);
+    return this.managed(tripId, editor.userId, async (client, organizationId) => {
+      const trip = await editablePublicationTrip(client, editor, tripId, organizationId);
       const prior = await previous(client, tripId, editor.userId, 'publish', key, hash);
       if (prior) {
         return result(prior);
       }
       checkRevision(trip, command.trip_revision_id);
-      if (trip.visibility !== 'public') {
+      if (trip.visibility !== 'public' || (organizationId && !trip.organization_publication_available)) {
         throw new BffProblem('INVALID_PUBLICATION_MANIFEST');
       }
       const { rows: days } = await client.query<{ day_id: string; position: number; route_id: string | null }>(
@@ -188,11 +201,11 @@ export class PublicationService {
   }
 
   status(userId: string, tripId: string, operationId: string) {
-    return this.database.transaction(async (client) => {
+    return this.managed(tripId, userId, async (client, organizationId) => {
       const { rows: [op] } = await client.query<Operation>(
         `SELECT ${operationColumns} FROM travel.route_operations o JOIN travel.trips t ON t.id = o.trip_id
-         WHERE t.id = $1 AND t.owner_user_id = $2 AND t.archived_at IS NULL AND o.id = $3
-           AND o.kind = 'publish' AND o.initiator_user_id = $2`, [tripId, userId, operationId],
+         WHERE t.id = $1 AND ${tripManagementSql} AND t.archived_at IS NULL AND o.id = $4
+           AND o.kind = 'publish' AND o.initiator_user_id = $2`, [tripId, userId, organizationId, operationId],
       );
       if (!op) {
         throw new BffProblem('NOT_FOUND');
@@ -203,8 +216,8 @@ export class PublicationService {
 
   unpublish(editor: TravelEditor, tripId: string, key: string, command: ReturnType<typeof unpublishInput>) {
     const hash = fingerprint(command);
-    return this.database.transaction(async (client) => {
-      const trip = await ownerTrip(client, editor, tripId);
+    return this.managed(tripId, editor.userId, async (client, organizationId) => {
+      const trip = await editablePublicationTrip(client, editor, tripId, organizationId);
       const prior = await previous(client, tripId, editor.userId, 'unpublish', key, hash);
       if (prior) {
         return { publication_id: null, trip_revision_id: prior.result_trip_revision_id! };
@@ -264,7 +277,42 @@ export class PublicationService {
   }
 
   private async pending<T>(
-    job: Job, execute: (client: PoolClient, trip: PublicationTrip, op: Operation) => Promise<T>,
+    job: Job, execute: (client: PoolClient, trip: PublicationTrip, op: Operation, representative: string | null) => Promise<T>,
+  ) {
+    const scope = await this.database.transaction(async (client) => {
+      const { rows: [found] } = await client.query<{ organization_id: string | null; initiator_user_id: string }>(
+        `SELECT t.organization_id, o.initiator_user_id FROM travel.route_operations o
+         JOIN travel.trips t ON t.id = o.trip_id
+         WHERE o.id = $1 AND o.trip_id = $2 AND o.kind = 'publish' AND o.status = 'pending'`, [job.id, job.trip_id],
+      );
+      return found;
+    });
+    if (!scope) {
+      return null;
+    }
+    const { organization_id, initiator_user_id } = scope;
+    if (!organization_id) {
+      return this.finishPending(job, execute, null);
+    }
+    let authorized = false;
+    try {
+      return await this.organizations.withDepartureAccess(organization_id, initiator_user_id, async (client) => {
+        const representative = await this.organizations.departureRepresentative(client, organization_id);
+        authorized = true;
+        return this.finishPending(job, execute, representative);
+      });
+    }
+    catch (error) {
+      if (authorized || !(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
+        throw error;
+      }
+      return this.finishPending(job, execute, null);
+    }
+  }
+
+  private finishPending<T>(
+    job: Job, execute: (client: PoolClient, trip: PublicationTrip, op: Operation, representative: string | null) => Promise<T>,
+    representative: string | null,
   ) {
     return this.database.transaction(async (client) => {
       const trip = await publicationTrip(client, job.trip_id);
@@ -275,9 +323,12 @@ export class PublicationService {
       if (!op || op.status !== 'pending') {
         return null;
       }
+      const canPublish = trip.organization_id
+        ? representative !== null && trip.organization_publication_available
+        : trip.owner_user_id === op.initiator_user_id;
       const failure = op.expired
         ? 'PUBLICATION_TIMED_OUT'
-        : trip.archived_at || trip.visibility !== 'public' || trip.owner_user_id !== op.initiator_user_id
+        : trip.archived_at || trip.visibility !== 'public' || !canPublish
           ? 'PUBLICATION_PRECONDITION_FAILED'
           : trip.trip_revision_id !== op.expected_trip_revision_id || trip.publication_id !== op.expected_publication_id
             ? 'TRIP_REVISION_CONFLICT'
@@ -286,7 +337,7 @@ export class PublicationService {
         await failPending(client, trip.trip_id, failure, job.id);
         return null;
       }
-      return execute(client, trip, op);
+      return execute(client, trip, op, representative);
     });
   }
 
@@ -308,8 +359,8 @@ export class PublicationService {
   }
 
   commit(job: Job, verified: Verified) {
-    return this.pending(job, async (client, trip, op) => {
-      const draft = await getDraft(client, trip.owner_user_id, trip.trip_id);
+    return this.pending(job, async (client, trip, op, representative) => {
+      const draft = await getDraft(client, op.initiator_user_id, trip.trip_id, trip.organization_id);
       const { rows: [state] } = await client.query<{ lifecycle: string; version: string; confirmed_participants: number }>(
         `SELECT lifecycle, version + 1 AS version, seats.confirmed_participants FROM travel.trips t ${participantCountSql} WHERE t.id = $1`, [trip.trip_id],
       );
@@ -358,9 +409,9 @@ export class PublicationService {
         await closeActiveTripInvitations(client, trip.trip_id);
       }
       await client.query(
-        `UPDATE travel.trips SET publication_id = $2, trip_revision_id = $3, version = version + 1,
+        `UPDATE travel.trips SET publication_id = $2, trip_revision_id = $3, organization_representative_user_id = $4, version = version + 1,
          access_generation = access_generation + 1, updated_at = greatest(updated_at, clock_timestamp()) WHERE id = $1`,
-        [trip.trip_id, publicationId, revision],
+        [trip.trip_id, publicationId, revision, representative],
       );
       await client.query(
         `INSERT INTO travel.trip_catalog_entries (trip_id, publication_id, start_geog, search_text, first_local_date, trip_type, difficulty)

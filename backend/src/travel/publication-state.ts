@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import type { Organizations } from '../commerce/organizations.js';
 import { BffProblem } from '../http/bff-problem.js';
+import type { TravelDatabase } from './travel-database.js';
 
 export interface PublicationTrip {
   trip_id: string;
-  owner_user_id: string;
+  owner_user_id: string | null;
+  organization_id: string | null;
+  organization_publication_available: boolean;
   trip_revision_id: string;
   publication_id: string | null;
   visibility: 'private' | 'public';
@@ -16,11 +20,37 @@ export const manifestColumns = (operation: 'o.id' | 'v.operation_id') => `
   (SELECT jsonb_agg(jsonb_build_object('day_id', day_id, 'route_id', route_id, 'route_revision_id', route_revision_id)
      ORDER BY day_position) FROM travel.route_operation_routes WHERE operation_id = ${operation}) AS routes`;
 
-export async function publicationTrip(client: PoolClient, tripId: string, ownerId?: string) {
+export const tripManagementSql = '(($3::uuid IS NULL AND t.owner_user_id = $2) OR ($3::uuid IS NOT NULL AND t.organization_id = $3))';
+
+export const tripOrganizerSql = 'COALESCE(t.owner_user_id, t.organization_representative_user_id)';
+
+export const organizationPublicationSql = 'COALESCE(t.departure_series_ready AND t.departure_price_minor = 0, false)';
+
+export async function withTripManagement<T>(
+  database: TravelDatabase, organizations: Organizations, tripId: string, actorId: string,
+  operation: (organizationId: string | null) => Promise<T>,
+) {
+  const scope = await database.transaction(async (client) => {
+    const { rows: [trip] } = await client.query<Pick<PublicationTrip, 'owner_user_id' | 'organization_id'>>(
+      'SELECT owner_user_id, organization_id FROM travel.trips WHERE id = $1 AND departure_series_ready', [tripId],
+    );
+    return trip;
+  });
+  if (scope?.organization_id) {
+    return organizations.withDepartureAccess(scope.organization_id, actorId, () => operation(scope.organization_id));
+  }
+  if (scope?.owner_user_id !== actorId) {
+    throw new BffProblem('NOT_FOUND');
+  }
+  return operation(null);
+}
+
+export async function publicationTrip(client: PoolClient, tripId: string, ownerId?: string, organizationId: string | null = null) {
   const { rows: [trip] } = await client.query<PublicationTrip>(
-    `SELECT id AS trip_id, owner_user_id, trip_revision_id, publication_id, visibility, archived_at
-     FROM travel.trips WHERE id = $1 AND ($2::uuid IS NULL OR owner_user_id = $2) FOR UPDATE`,
-    [tripId, ownerId ?? null],
+    `SELECT t.id AS trip_id, t.owner_user_id, t.organization_id, t.trip_revision_id, t.publication_id, t.visibility, t.archived_at,
+       ${organizationPublicationSql} AS organization_publication_available
+     FROM travel.trips t WHERE t.id = $1 AND ($2::uuid IS NULL OR ${tripManagementSql}) FOR UPDATE`,
+    [tripId, ownerId ?? null, organizationId],
   );
   if (!trip) {
     throw new BffProblem('NOT_FOUND');

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   PhArrowLeft,
+  PhCalendarPlus,
   PhCaretRight,
   PhTicket,
 } from '@phosphor-icons/vue';
@@ -18,6 +19,8 @@ import type {
   OrganizationTemplate,
 } from '@fsd/shared/api';
 import { formatCalendarPeriod } from '@fsd/shared/i18n/format-calendar-period';
+import { workspaceMemberKey } from '@fsd/shared/session';
+import type { WorkspaceMember } from '@fsd/shared/session';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
@@ -28,8 +31,11 @@ import {
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
 import { useOrganizationRead } from '../model/read';
+import { clearStoredAttempts } from '../model/series';
 import { organizationsPath } from '../paths';
 import OrganizationDepartureDialog from './OrganizationDepartureDialog.vue';
+import OrganizationDeparturePriceDialog from './OrganizationDeparturePriceDialog.vue';
+import OrganizationSeriesDialog from './OrganizationSeriesDialog.vue';
 import OrganizationTemplateDialog from './OrganizationTemplateDialog.vue';
 import '@fsd/shared/ui/kit/kit.css';
 
@@ -37,28 +43,62 @@ const props = defineProps<{ organizationId: string; templateId: string }>();
 const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
+const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const editing = ref(false);
 const creating = ref(false);
-const template = useOrganizationRead(() => props.templateId, (id, signal) =>
-  organizationsApi.template(props.organizationId, id, signal));
-const departures = useOrganizationRead(() => props.templateId, (id, signal) =>
-  organizationsApi.departures(props.organizationId, id, signal));
+const priceOpen = ref(false);
+const priceDepartureId = ref<string>();
+const seriesOpen = ref(false);
+const seriesSourceId = ref<string>();
+const scope = () => `${props.organizationId}:${props.templateId}`;
+const template = useOrganizationRead(scope, (_, signal) =>
+  organizationsApi.template(props.organizationId, props.templateId, signal));
+const departures = useOrganizationRead(scope, (_, signal) =>
+  organizationsApi.departures(props.organizationId, props.templateId, signal));
 const loading = computed(() => template.loading.value || departures.loading.value);
 const status = computed(() => template.status.value ?? departures.status.value);
 const activeId = computed(() => typeof route.query.departure === 'string' ? route.query.departure : undefined);
-const selected = computed(() => {
-  const items = departures.data.value?.items ?? [];
-  return items.find(item => item.id === activeId.value) ?? items[0];
+const calendarItems = computed(() => (departures.data.value?.items ?? []).toSorted((a, b) => {
+  const first = calendarEntry(a);
+  const second = calendarEntry(b);
+  return first.start_date.localeCompare(second.start_date) || first.end_date.localeCompare(second.end_date);
+}));
+const seriesSource = computed(() => departures.data.value?.items.find(item => item.id === seriesSourceId.value));
+const priceDeparture = computed(() => departures.data.value?.items.find(item => item.id === priceDepartureId.value));
+const selected = computed(() => calendarItems.value.find(item => item.id === activeId.value) ?? calendarItems.value[0]);
+const selectedDates = computed(() => selected.value && calendarEntry(selected.value));
+const unpublishedChanges = computed(() => {
+  const draft = selected.value;
+  const current = draft?.active_publication;
+  return !!draft && !!current && (draft.start_date !== current.start_date || draft.end_date !== current.end_date || draft.capacity !== current.capacity);
 });
+const plural = computed(() => new Intl.PluralRules(locale.value));
 const viewingDeparture = computed(() => !!activeId.value && selected.value?.id === activeId.value);
 const backPath = computed(() => ({ path: organizationsPath, query: { organization: props.organizationId } }));
 
+function closeDialogs() {
+  editing.value = false;
+  creating.value = false;
+  priceOpen.value = false;
+  priceDepartureId.value = undefined;
+  seriesOpen.value = false;
+  seriesSourceId.value = undefined;
+}
+
 watch(status, (problem) => {
   if (problem && [401, 403, 404].includes(problem)) {
-    editing.value = false;
-    creating.value = false;
+    if (member.value?.id) {
+      clearStoredAttempts(member.value.id, props.organizationId, props.templateId);
+    }
+    closeDialogs();
   }
 });
+watch([scope, () => member.value?.id], ([, viewer], [, previous]) => {
+  if (previous && viewer !== previous) {
+    clearStoredAttempts(previous);
+  }
+  closeDialogs();
+}, { flush: 'sync' });
 
 function retry() {
   void template.load();
@@ -72,6 +112,20 @@ function accessLost() {
 
 function dates(start: string, end?: string | null) {
   return formatCalendarPeriod(t, new Date(start + 'T00:00:00Z'), end ? new Date(end + 'T00:00:00Z') : undefined);
+}
+
+function calendarEntry(departure: OrganizationDeparture) {
+  return departure.active_publication ?? departure;
+}
+
+function calendarDates(departure: OrganizationDeparture) {
+  const entry = calendarEntry(departure);
+  return dates(entry.start_date, entry.end_date);
+}
+
+function places(departure: OrganizationDeparture) {
+  const count = calendarEntry(departure).capacity;
+  return t('organizations.places.' + plural.value.select(count), { count });
 }
 
 function price(departure: OrganizationDeparture) {
@@ -91,17 +145,29 @@ function chooseDeparture(id?: string) {
   return { path: route.path, query: { departure: id } };
 }
 
+function openSeries(departure: OrganizationDeparture) {
+  seriesSourceId.value = departure.id;
+  seriesOpen.value = true;
+}
+
+function editPrice(departure: OrganizationDeparture) {
+  priceDepartureId.value = departure.id;
+  priceOpen.value = true;
+}
+
 function acceptTemplate(saved: OrganizationTemplate) {
   template.commit(saved);
 }
 
-function acceptDeparture(departure: OrganizationDeparture) {
+function receiveDeparture(departure: OrganizationDeparture) {
   const items = departures.data.value?.items ?? [];
-  if (!items.some(item => item.id === departure.id)) {
-    departures.commit({
-      items: [...items, departure].sort((a, b) => a.start_date.localeCompare(b.start_date) || a.end_date.localeCompare(b.end_date)),
-    });
-  }
+  departures.commit({
+    items: [...items.filter(item => item.id !== departure.id), departure],
+  });
+}
+
+function acceptDeparture(departure: OrganizationDeparture) {
+  receiveDeparture(departure);
   void router.push(chooseDeparture(departure.id));
 }
 </script>
@@ -133,16 +199,16 @@ function acceptDeparture(departure: OrganizationDeparture) {
             <span class="tk-sr-only" role="status">{{ t('organizations.loading') }}</span>
             <UiSkeleton v-for="row in 3" :key="row" class="organization-departure-skeleton" />
           </template>
-          <ul v-else-if="departures.data.value?.items.length">
-            <li v-for="departure in departures.data.value.items" :key="departure.id">
+          <ul v-else-if="calendarItems.length">
+            <li v-for="departure in calendarItems" :key="departure.id">
               <NuxtLink
                 :aria-current="departure.id === selected?.id ? 'true' : undefined"
                 class="tk-button"
                 :to="chooseDeparture(departure.id)"
               >
                 <span class="organization-date-label">
-                  <strong>{{ dates(departure.start_date, departure.end_date) }}</strong>
-                  <span class="tk-muted">{{ t('organizations.draft') }} · {{ t('organizations.places', { count: departure.capacity }) }}</span>
+                  <strong>{{ calendarDates(departure) }}</strong>
+                  <span class="tk-muted">{{ t(departure.status === 'published' ? 'organizations.published' : 'organizations.draft') }} · {{ places(departure) }}</span>
                 </span>
                 <PhCaretRight aria-hidden="true" class="organization-date-caret" />
               </NuxtLink>
@@ -156,7 +222,7 @@ function acceptDeparture(departure: OrganizationDeparture) {
           />
         </section>
         <section
-          v-if="selected"
+          v-if="selected && selectedDates"
           :aria-label="t('organizations.departureDetails')"
           class="organization-departure-details"
         >
@@ -164,8 +230,8 @@ function acceptDeparture(departure: OrganizationDeparture) {
             <PhArrowLeft aria-hidden="true" />{{ t('organizations.backToDates') }}
           </UiBackLink>
           <header>
-            <h2>{{ dates(selected.start_date, selected.end_date) }}</h2>
-            <UiStatus tone="muted">{{ t('organizations.draft') }}</UiStatus>
+            <h2>{{ dates(selectedDates.start_date, selectedDates.end_date) }}</h2>
+            <UiStatus :tone="selected.status === 'published' ? 'success' : 'muted'">{{ t(selected.status === 'published' ? 'organizations.published' : 'organizations.draft') }}</UiStatus>
           </header>
           <dl class="organization-departure-facts">
             <div>
@@ -174,17 +240,24 @@ function acceptDeparture(departure: OrganizationDeparture) {
             </div>
             <div>
               <dt>{{ t('organizations.occupied') }}</dt>
-              <dd>{{ t('organizations.seatsTaken', { occupied: 0, capacity: selected.capacity }) }}</dd>
+              <dd>{{ t('organizations.seatsTaken', { occupied: selected.occupied_slots, capacity: selectedDates.capacity }) }}</dd>
             </div>
           </dl>
           <p v-if="selected.sales_start_date" class="organization-sales-period tk-muted">
             <PhTicket aria-hidden="true" />
             {{ t('organizations.salesScheduled', { dates: dates(selected.sales_start_date, selected.sales_end_date) }) }}
           </p>
-          <NuxtLink
-            class="tk-button"
-            :to="{ path: `/trips/${selected.id}`, query: { returnTo: router.resolve(chooseDeparture(selected.id)).fullPath } }"
-          >{{ t('organizations.openDraft') }}</NuxtLink>
+          <p v-if="unpublishedChanges" class="tk-muted">{{ t('organizations.unpublishedCalendarChanges') }}</p>
+          <div class="organization-departure-tools">
+            <NuxtLink
+              class="tk-button"
+              :to="{ path: `/trips/${selected.id}`, query: { returnTo: router.resolve(chooseDeparture(selected.id)).fullPath } }"
+            >{{ t(selected.status === 'published' ? 'organizations.openDeparture' : 'organizations.openDraft') }}</NuxtLink>
+            <UiButton v-if="selected.price_editable" @click="editPrice(selected)">{{ t('organizations.editPrice') }}</UiButton>
+            <UiButton @click="openSeries(selected)">
+              <template #leading><PhCalendarPlus aria-hidden="true" /></template>{{ t('organizations.seriesTitle') }}
+            </UiButton>
+          </div>
         </section>
       </div>
       <template v-if="template.data.value && !status">
@@ -202,6 +275,23 @@ function acceptDeparture(departure: OrganizationDeparture) {
           @access-lost="accessLost"
           @refresh="retry"
           @saved="acceptDeparture"
+        />
+        <OrganizationDeparturePriceDialog
+          v-if="priceDeparture"
+          v-model="priceOpen"
+          :departure="priceDeparture"
+          @access-lost="accessLost"
+          @refresh="departures.load"
+          @saved="receiveDeparture"
+        />
+        <OrganizationSeriesDialog
+          v-if="seriesSource"
+          v-model="seriesOpen"
+          :price="price(seriesSource)"
+          :source="seriesSource"
+          :template-title="template.data.value.title"
+          @access-lost="accessLost"
+          @refresh="retry"
         />
       </template>
     </section>
@@ -229,7 +319,8 @@ function acceptDeparture(departure: OrganizationDeparture) {
 .organization-departure-skeleton { block-size: 3.75rem; }
 .organization-departure-details { border-inline-start: 1px solid var(--tk-line); }
 .organization-departure-details header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--tk-space-2); }
-.organization-departure-details > .tk-button { justify-self: start; text-decoration: none; }
+.organization-departure-tools { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }
+.organization-departure-tools .tk-button { inline-size: auto; text-decoration: none; }
 .organization-sales-period { display: flex; align-items: center; gap: var(--tk-space-2); }
 .organization-departure-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-raised); }
 .organization-departure-facts > div { padding: var(--tk-space-3); }

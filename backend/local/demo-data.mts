@@ -49,6 +49,12 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('organizationDepartures' in data) {
+    const item = data.organizationDepartures;
+    return filename.endsWith('-departure-series.json')
+      && Object.keys(data).every(key => ['version', 'organizationDepartures'].includes(key))
+      && item && canonicalDemoUuid(item.organizationId);
+  }
   if ('organizations' in data) {
     return filename.endsWith('-organizations.json') && Array.isArray(data.organizations) && data.organizations.length > 0
       && Object.keys(data).every(key => ['version', 'organizations'].includes(key))
@@ -304,6 +310,9 @@ function readDemoVersions(directory: string) {
         organizationIds.add(org.id);
       }
     }
+    if ('organizationDepartures' in data && !organizationIds.has(data.organizationDepartures.organizationId)) {
+      throw new Error(`Не найдена организация для демонстрационного выезда: ${filename}`);
+    }
     if ('travelers' in data) {
       for (const user of data.travelers) {
         if (users.has(user.id)) {
@@ -444,7 +453,7 @@ export async function retryDemoStatementTimeout(apply: () => Promise<void>) {
   }
 }
 
-async function applyPendingVersions(client: pg.Client, databases: DemoDatabases, versions: ReturnType<typeof readDemoVersions>) {
+async function applyPendingVersions(client: pg.Client, databases: DemoDatabases, versions: ReturnType<typeof readDemoVersions>, completed: number) {
   const outputRoot = fileURLToPath(new URL('./dist/', import.meta.url));
   const assetsDirectory = fileURLToPath(new URL('../../frontend/public/landing/', import.meta.url));
   const mediaDirectory = fileURLToPath(new URL('../../fixtures/demo/media/', import.meta.url));
@@ -461,7 +470,10 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
     const worker: Pick<typeof import('./travel-demo.js'), 'applyTravelDemoVersion'>
       = await import(pathToFileURL(join(output, 'local/travel-demo.js')).href);
 
-    for (const { version, filename, checksum, data } of versions) {
+    const organizationSeeds = versions.flatMap(({ version, data }) => 'organizations' in data
+      ? data.organizations.map(organization => ({ version, organization }))
+      : []);
+    for (const { version, filename, checksum, data } of versions.slice(completed)) {
       await client.query(
         'INSERT INTO travel.local_demo_versions (version, filename, checksum) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING',
         [version, filename, checksum],
@@ -494,8 +506,12 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
           const { id, email, displayName } = data.poiModerator;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
         }
+        const organizationSeed = 'organizationDepartures' in data
+          ? organizationSeeds.find(item => item.organization.id === data.organizationDepartures.organizationId)
+          : undefined;
         await worker.applyTravelDemoVersion({
           ...databases,
+          organizationSeed,
           travelerId: demoAccount.id,
           startedAt: entry!.started_at,
           assetsDirectory,
@@ -545,7 +561,7 @@ export async function applyLocalDemoData(
     await ensureLocalDemoAccount(databases.identityUrl, demoAccount);
     const completed = rows.filter(row => row.applied_at !== null).length;
     if (completed < versions.length) {
-      await applyPendingVersions(client, databases, versions.slice(completed));
+      await applyPendingVersions(client, databases, versions, completed);
     }
     return true;
   }

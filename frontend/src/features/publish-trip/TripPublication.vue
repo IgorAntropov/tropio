@@ -167,6 +167,7 @@ const publishLabel = computed(() => {
         </template>
       </template>
       <CompleteTripControl
+        v-if="!draft.organization_id"
         :disabled="locked || conflict || !!prepared"
         :draft="draft"
         @busy="completing = $event"

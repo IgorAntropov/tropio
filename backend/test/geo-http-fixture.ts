@@ -119,6 +119,7 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
     } },
   }, {
     publicationWorker: workers,
+    departureSeriesWorker: false,
     ...travelOptions,
     databaseUrl: travelUrl,
   }, {

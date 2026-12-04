@@ -55,11 +55,10 @@ export function createOrganizationDepartureInput(value: unknown): OrganizationDe
     'template_revision_id', 'start_date', 'end_date', 'capacity', 'price_minor', 'currency', 'sales_start_date', 'sales_end_date',
   ]);
   const { capacity, price_minor, currency } = input;
-  if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 1 || capacity > 2147483647
-    || typeof price_minor !== 'number' || !Number.isSafeInteger(price_minor) || price_minor < 0
-    || (currency !== 'RUB' && currency !== 'EUR' && currency !== 'USD')) {
+  if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 1 || capacity > 2147483647) {
     throw new BffProblem('INVALID_REQUEST');
   }
+  const price = departurePrice(price_minor, currency);
   const start = date(input.start_date);
   const end = input.end_date === undefined ? start : date(input.end_date);
   const salesStart = date(input.sales_start_date ?? null);
@@ -73,9 +72,21 @@ export function createOrganizationDepartureInput(value: unknown): OrganizationDe
     start_date: start,
     end_date: end,
     capacity,
-    price_minor,
-    currency,
+    ...price,
     sales_start_date: salesStart,
     sales_end_date: salesEnd,
   };
+}
+
+function departurePrice(price_minor: unknown, currency: unknown): Pick<OrganizationDepartureInput, 'price_minor' | 'currency'> {
+  if (typeof price_minor !== 'number' || !Number.isSafeInteger(price_minor) || price_minor < 0
+    || (currency !== 'RUB' && currency !== 'EUR' && currency !== 'USD')) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { price_minor, currency };
+}
+
+export function updateOrganizationDeparturePriceInput(value: unknown) {
+  const { price_minor, currency, trip_revision_id } = fields(value, ['price_minor', 'currency', 'trip_revision_id']);
+  return { ...departurePrice(price_minor, currency), trip_revision_id: travelUuid(trip_revision_id) };
 }

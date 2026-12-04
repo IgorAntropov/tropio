@@ -4,6 +4,7 @@ import {
   checkRevision,
   closeActiveTripInvitations,
   publicationTrip,
+  tripOrganizerSql,
 } from './publication-state.js';
 import type { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
@@ -39,7 +40,7 @@ async function applyLifecycle(
        RETURNING id, trip_id, action
      ), snapshot AS (
        INSERT INTO travel.trip_chat_roster_snapshots (trip_id, audit_event_id, organizer_user_id)
-       SELECT t.id, audit.id, t.owner_user_id FROM audited audit JOIN travel.trips t ON t.id = audit.trip_id
+       SELECT t.id, audit.id, ${tripOrganizerSql} FROM audited audit JOIN travel.trips t ON t.id = audit.trip_id
        WHERE audit.action IN ('trip.lifecycle.completed', 'trip.lifecycle.cancelled')
        RETURNING trip_id
      )

@@ -56,6 +56,7 @@ import tripReviewReportsVersion from '../../fixtures/demo/0039-trip-review-repor
 import tripReviewDiscussionsVersion from '../../fixtures/demo/0040-trip-review-discussions.json' with { type: 'json' };
 import organizerRatingsVersion from '../../fixtures/demo/0041-personal-profile.json' with { type: 'json' };
 import organizationsVersion from '../../fixtures/demo/0042-organizations.json' with { type: 'json' };
+import departureSeriesVersion from '../../fixtures/demo/0043-departure-series.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -2412,6 +2413,73 @@ it('adds organizations and independent template drafts without changing personal
   expect(await personalIds()).toEqual(personal);
 }, 120_000);
 
+it('upgrades the organization demo with an occupied series date and preserves existing and new draft edits', async () => {
+  type DemoDeparture = { id: string; start_date: string; end_date: string; status: string; price_minor: number };
+  const { organizationId, ...expectedDeparture } = departureSeriesVersion.organizationDepartures;
+  const templates = '/organizations/' + organizationId + '/templates';
+  const { items: [template] } = await read<{ items: { id: string }[] }>(templates, auth);
+  const departuresPath = templates + '/' + template!.id + '/departures';
+  const list = async () => (await read<{ items: DemoDeparture[] }>(departuresPath, auth)).items;
+  const publicAndPersonal = () => Promise.all([
+    read<{ items: Card[] }>('/catalog/trips?limit=100').then(page => page.items.map(card => card.trip_id)),
+    read<{ items: Trip[] }>('/me/trips?limit=100', auth).then(page => page.items.map(trip => trip.trip_id)),
+  ]);
+  const original = await list();
+  const lists = await publicAndPersonal();
+  expect(original).toHaveLength(1);
+  const sourceDraft = '/trips/' + original[0]!.id;
+  const source = await read<Trip>(sourceDraft + '/draft', auth);
+  expect(source.title).toBe('Изменение демовыезда организатором');
+
+  const filename = '0043-departure-series.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const [retained, added] = await list();
+  expect(retained).toEqual(original[0]);
+  expect(added).toMatchObject({ ...expectedDeparture, status: 'draft' });
+  expect(added?.id).not.toBe(retained?.id);
+  expect(await read<Trip>(sourceDraft + '/draft', auth)).toMatchObject(source);
+  const preview = await fetch(base + departuresPath + '/' + retained!.id + '/series/preview', {
+    method: 'POST',
+    headers: { ...auth, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ interval_days: 14, count: 3, excluded_offsets: [] }),
+  });
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toMatchObject({ items: [
+    { start_date: '2027-06-19', status: 'available' },
+    { start_date: expectedDeparture.start_date, status: 'skipped' },
+    { start_date: '2027-07-17', status: 'available' },
+  ] });
+
+  const addedPath = '/trips/' + added!.id;
+  const addedDraft = await read<Trip>(addedPath + '/draft', auth);
+  const title = 'Изменённый второй демовыезд';
+  const patch = await fetch(base + addedPath, {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({ title, trip_revision_id: addedDraft.trip_revision_id }),
+  });
+  expect(patch.status).toBe(200);
+  const snapshots = await list();
+  const travel = new pg.Pool({ connectionString: databases.travelUrl });
+  try {
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [departureSeriesVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await list()).toEqual(snapshots);
+  expect(await read<Trip>(sourceDraft + '/draft', auth)).toMatchObject(source);
+  expect(await read<Trip>(addedPath + '/draft', auth)).toMatchObject({ title });
+  expect(await publicAndPersonal()).toEqual(lists);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2421,7 +2489,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = organizationsVersion.version + 1;
+  const version = departureSeriesVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2485,7 +2553,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = organizationsVersion.version + 2;
+  const version = departureSeriesVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

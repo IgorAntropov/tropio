@@ -11,9 +11,17 @@ export type UpdateOrganizationTemplate = Schemas['UpdateOrganizationTemplateRequ
 export type OrganizationDepartureList = Schemas['OrganizationDepartureList'];
 export type OrganizationDeparture = Schemas['OrganizationDeparture'];
 export type CreateOrganizationDeparture = Schemas['CreateOrganizationDepartureRequest'];
+export type UpdateOrganizationDeparturePrice = Schemas['UpdateOrganizationDeparturePrice'];
+export type DepartureSeriesSelection = Schemas['DepartureSeriesSelection'];
+export type DepartureSeriesPreview = Schemas['DepartureSeriesPreview'];
+export type DepartureSeriesConfirmation = Schemas['DepartureSeriesConfirmation'];
+export type DepartureSeriesResult = Schemas['DepartureSeriesResult'];
 
 const templatesPath = (organizationId: string) => `/organizations/${encodeURIComponent(organizationId)}/templates`;
 const templatePath = (organizationId: string, templateId: string) => `${templatesPath(organizationId)}/${encodeURIComponent(templateId)}`;
+const departurePath = ({ organization_id, template_id, id }: OrganizationDeparture) =>
+  `${templatePath(organization_id, template_id)}/departures/${encodeURIComponent(id)}`;
+const seriesPath = (source: OrganizationDeparture) => departurePath(source) + '/series';
 
 export const organizationsApi = {
   memberships: (signal: AbortSignal) => identityRequest<OrganizationMembershipList>('/organizations', { signal }),
@@ -29,4 +37,12 @@ export const organizationsApi = {
     identityRequest<OrganizationDepartureList>(templatePath(organizationId, templateId) + '/departures', { signal }),
   createDeparture: (organizationId: string, templateId: string, body: CreateOrganizationDeparture, mutation: Mutation) =>
     identityRequest<OrganizationDeparture>(templatePath(organizationId, templateId) + '/departures', { ...mutation, method: 'POST', body }),
+  updateDeparturePrice: (departure: OrganizationDeparture, body: UpdateOrganizationDeparturePrice, mutation: Mutation) =>
+    identityRequest<OrganizationDeparture>(departurePath(departure), { ...mutation, method: 'PATCH', body }),
+  previewSeries: (source: OrganizationDeparture, body: DepartureSeriesSelection, options: Omit<Mutation, 'key'>) =>
+    identityRequest<DepartureSeriesPreview>(seriesPath(source) + '/preview', { ...options, method: 'POST', body }),
+  confirmSeries: (source: OrganizationDeparture, body: DepartureSeriesConfirmation, mutation: Mutation) =>
+    identityRequest<DepartureSeriesResult>(seriesPath(source), { ...mutation, method: 'POST', body }),
+  seriesResult: (source: OrganizationDeparture, key: string, signal: AbortSignal) =>
+    identityRequest<DepartureSeriesResult>(`${seriesPath(source)}/${encodeURIComponent(key)}`, { signal }),
 };

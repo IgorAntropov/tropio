@@ -8,7 +8,10 @@ import type {
   catalogInput,
   CatalogPosition,
 } from '../publication/publication-input.js';
-import { manifestColumns } from './publication-state.js';
+import {
+  manifestColumns,
+  tripOrganizerSql,
+} from './publication-state.js';
 import { TravelDatabase } from './travel-database.js';
 import type { TripCoverFile } from './trip-cover.js';
 import type {
@@ -38,6 +41,7 @@ interface Snapshot {
 }
 
 export interface Candidate extends GeoManifest {
+  organization_id?: string | null;
   cover_id: string | null;
   ownerId: string;
   starting_soon: boolean;
@@ -81,7 +85,7 @@ export const startingSoonSql = `(t.lifecycle = 'planned' AND COALESCE(
   tstzrange(statement_timestamp(), statement_timestamp() + interval '24 hours', '()') @>
     COALESCE(${automaticTripStartSql}, v.meeting_at, (v.snapshot->>'start_date')::date::timestamp AT TIME ZONE COALESCE(v.snapshot->>'timezone', 'UTC')), false))`;
 
-export const candidateQuery = (distance = '0', additionalProjection = '', additionalJoins = '') => `SELECT ${distance} AS distance_m, t.id AS "tripId", t.owner_user_id AS "ownerId", t.access_generation, t.lifecycle AS current_lifecycle, ${startingSoonSql} AS starting_soon, v.publication_id, v.operation_id AS "operationId",
+export const candidateQuery = (distance = '0', additionalProjection = '', additionalJoins = '') => `SELECT ${distance} AS distance_m, t.id AS "tripId", ${tripOrganizerSql} AS "ownerId", t.organization_id, t.access_generation, t.lifecycle AS current_lifecycle, ${startingSoonSql} AS starting_soon, v.publication_id, v.operation_id AS "operationId",
   v.snapshot, v.cover_id, seats.confirmed_participants, ${applicationsOpenSql} AS applications_open, ${manifestColumns('v.operation_id')}${additionalProjection}
   FROM travel.trip_catalog_entries c JOIN travel.trips t ON (t.id,t.publication_id) = (c.trip_id,c.publication_id)
   JOIN travel.trip_versions v ON (v.trip_id,v.publication_id) = (t.id,t.publication_id)
@@ -128,7 +132,7 @@ export class PublicCatalog {
     return this.database.transaction(async (client) => {
       await client.query('SELECT id FROM travel.trips WHERE id = $1 FOR SHARE', [tripId]);
       const { rows: [candidate] } = await client.query<Candidate>(
-        `${candidateQuery()} AND t.id = $1 AND t.lifecycle = 'completed'`,
+        `${candidateQuery()} AND t.id = $1 AND t.lifecycle = 'completed' AND t.organization_id IS NULL`,
         [tripId],
       );
       return operate(candidate);
@@ -138,7 +142,7 @@ export class PublicCatalog {
   withReviewAccess<T>(candidate: Candidate, reviewerId: string, write: () => Promise<T>) {
     return this.database.transaction(async (client) => {
       const { rowCount: eligible } = await client.query(
-        `SELECT id FROM travel.trips WHERE id = $1 AND owner_user_id <> $2
+        `SELECT id FROM travel.trips WHERE id = $1 AND owner_user_id <> $2 AND organization_id IS NULL
            AND publication_id = $3 AND access_generation = $4
            AND visibility = 'public' AND lifecycle = 'completed' AND archived_at IS NULL
          FOR SHARE`,
@@ -262,7 +266,7 @@ export class PublicCatalog {
         to_char(event.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at`;
       const { rows } = await client.query<FeedCandidate>(
         `${candidateQuery('0', projection, feedEvents)}
-         AND ($1::uuid[] IS NULL OR t.owner_user_id = ANY($1))
+         AND t.organization_id IS NULL AND ($1::uuid[] IS NULL OR t.owner_user_id = ANY($1))
          AND ($2::timestamptz IS NULL OR (event.published_at, event.id) < ($2::timestamptz, $3::uuid))
          AND ($5::timestamptz IS NULL OR event.published_at <= $5)
          AND ($6::uuid[] IS NULL OR event.id = ANY($6))
@@ -282,7 +286,7 @@ export class PublicCatalog {
        JOIN travel.trips t ON (t.id,t.publication_id) = (c.trip_id,c.publication_id)
        JOIN travel.trip_versions v ON (v.trip_id,v.publication_id) = (t.id,t.publication_id)
        ${feedEvents}
-       WHERE t.visibility = 'public' AND t.archived_at IS NULL AND event.id = ANY($1::uuid[])
+       WHERE t.visibility = 'public' AND t.archived_at IS NULL AND t.organization_id IS NULL AND event.id = ANY($1::uuid[])
          AND ($2::timestamptz IS NULL OR event.published_at <= $2)`,
       [includeIds, asOf ?? null],
     )).rows);
@@ -347,7 +351,7 @@ export class PublicCatalog {
   confirm(candidates: Candidate[], participantId?: string, participantEntries?: string[]) {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<{ id: string; ownerId: string; publication_id: string; access_generation: string; current_lifecycle: Candidate['current_lifecycle'] }>(
-        `SELECT id, owner_user_id AS "ownerId", publication_id, access_generation, lifecycle AS current_lifecycle FROM travel.trips t
+        `SELECT id, ${tripOrganizerSql} AS "ownerId", publication_id, access_generation, lifecycle AS current_lifecycle FROM travel.trips t
          WHERE id = ANY($1::uuid[]) AND visibility = 'public' AND archived_at IS NULL AND publication_id IS NOT NULL
            AND ($2::uuid IS NULL OR EXISTS (SELECT FROM travel.trip_participants p
              WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'

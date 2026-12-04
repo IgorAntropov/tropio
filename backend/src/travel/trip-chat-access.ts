@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import { tripOrganizerSql } from './publication-state.js';
 import type { TripCoverFile } from './trip-cover.js';
 import { TravelDatabase } from './travel-database.js';
 
@@ -21,14 +22,14 @@ const liveTripSql = `t.lifecycle IN ('planned', 'in_progress')
 
 const historicalTripSql = `t.lifecycle IN ('completed', 'cancelled')`;
 const activeTripMembershipSql = `
-  SELECT t.id, t.owner_user_id FROM travel.trips t WHERE t.owner_user_id = $1 AND ${liveTripSql}
+  SELECT t.id, ${tripOrganizerSql} AS owner_user_id FROM travel.trips t WHERE ${tripOrganizerSql} = $1 AND ${liveTripSql}
   UNION ALL
-  SELECT t.id, t.owner_user_id FROM travel.trip_participants viewer
+  SELECT t.id, ${tripOrganizerSql} FROM travel.trip_participants viewer
   JOIN travel.trips t ON t.id = viewer.trip_id
-  WHERE viewer.user_id = $1 AND viewer.status = 'confirmed' AND t.owner_user_id <> $1 AND ${liveTripSql}`;
+  WHERE viewer.user_id = $1 AND viewer.status = 'confirmed' AND ${tripOrganizerSql} <> $1 AND ${liveTripSql}`;
 
 const groupDecisionSql = `CASE
-           WHEN ${liveTripSql} AND (t.owner_user_id = $1 OR EXISTS (
+           WHEN ${liveTripSql} AND (${tripOrganizerSql} = $1 OR EXISTS (
              SELECT FROM travel.trip_participants p WHERE p.trip_id = t.id AND p.user_id = $1 AND p.status = 'confirmed'
            )) THEN 'write'
            WHEN s.organizer_user_id = $1 OR EXISTS (
@@ -80,10 +81,10 @@ export class TripChatAccess {
       const { rows: [snapshot] } = await client.query<GroupSendSnapshot>(
         `SELECT decision.access, coalesce((
            SELECT jsonb_agg(recipient) FROM (
-             SELECT t.owner_user_id AS recipient_user_id, NULL::uuid AS participant_id WHERE t.owner_user_id <> $1
+             SELECT ${tripOrganizerSql} AS recipient_user_id, NULL::uuid AS participant_id WHERE ${tripOrganizerSql} <> $1
              UNION ALL
              SELECT p.user_id, p.id FROM travel.trip_participants p
-             WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id NOT IN ($1, t.owner_user_id)
+             WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id NOT IN ($1, ${tripOrganizerSql})
            ) recipient
            WHERE decision.access = 'write'
          ), '[]'::jsonb) AS recipients
@@ -106,7 +107,7 @@ export class TripChatAccess {
          JOIN travel.trips t ON t.id = requested.trip_id
          LEFT JOIN travel.trip_chat_roster_snapshots s ON s.trip_id = t.id AND ${historicalTripSql}
          WHERE (${liveTripSql} AND (
-           (requested.participant_id IS NULL AND requested.recipient_user_id = t.owner_user_id)
+           (requested.participant_id IS NULL AND requested.recipient_user_id = ${tripOrganizerSql})
            OR EXISTS (
              SELECT FROM travel.trip_participants p
              WHERE (p.id, p.trip_id, p.user_id) = (requested.participant_id, t.id, requested.recipient_user_id)
@@ -163,11 +164,11 @@ export class TripChatAccess {
              SELECT FROM travel.trip_catalog_entries c WHERE (c.trip_id, c.publication_id) = (t.id, t.publication_id)
            )) AS catalog_available,
            (SELECT jsonb_agg(member ORDER BY member.role, member.user_id) FROM (
-             SELECT CASE WHEN decision.access = 'write' THEN t.owner_user_id ELSE s.organizer_user_id END AS user_id,
+             SELECT CASE WHEN decision.access = 'write' THEN ${tripOrganizerSql} ELSE s.organizer_user_id END AS user_id,
                'organizer'::text AS role
              UNION ALL
              SELECT p.user_id, 'participant' FROM travel.trip_participants p
-             WHERE decision.access = 'write' AND p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> t.owner_user_id
+             WHERE decision.access = 'write' AND p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id <> ${tripOrganizerSql}
              UNION ALL
              SELECT m.user_id, 'participant' FROM travel.trip_chat_roster_members m
              WHERE decision.access = 'read' AND m.trip_id = s.trip_id AND m.user_id <> s.organizer_user_id
