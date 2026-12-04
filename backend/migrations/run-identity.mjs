@@ -75,7 +75,7 @@ async function testService(service) {
         const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
         env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
       }
-      if (service === 'notifications') {
+      if (service === 'notifications' || service === 'commerce-payment') {
         env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
       }
       env.TROPIO_COMMERCE_DATABASE_URL = env.TROPIO_COMMERCE_TEST_DATABASE_URL ?? '';
@@ -175,6 +175,7 @@ const testCommands = {
   'test-notifications': 'notifications',
   'test-messaging': 'messaging',
   'test-commerce': 'commerce',
+  'test-commerce-payment': 'commerce-payment',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',

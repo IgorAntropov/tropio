@@ -9,8 +9,8 @@ import { BffProblem } from '../http/bff-problem.js';
 import { CommerceDatabase } from './commerce-database.js';
 import { organizationUuid } from './organization-input.js';
 
-type OrderClock = (client: PoolClient) => Promise<string>;
-type OrderStatus = 'awaiting_payment' | 'expired' | 'cancelled';
+export type OrderClock = (client: PoolClient) => Promise<string>;
+type OrderStatus = 'awaiting_payment' | 'expired' | 'cancelled' | 'paid' | 'needs_reconciliation';
 type CommandAction = 'create' | 'cancel';
 type CommandScope = [inventoryId: string, buyerId: string, action: CommandAction, key: string];
 
@@ -38,7 +38,7 @@ export type CreateDepartureOrderResult = OrderView
 const DEPARTURE_ORDER_CLOCK = Symbol('departure order clock');
 const holdMinutes = 15;
 
-async function databaseTime(client: PoolClient) {
+export async function databaseTime(client: PoolClient) {
   const { rows: [result] } = await client.query<{ now: string }>('SELECT clock_timestamp()::text AS now');
   if (!result) {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
@@ -86,7 +86,17 @@ async function saveCommand(client: PoolClient, command: CommandScope, inputFinge
   );
 }
 
-async function getOrder(client: PoolClient, buyerId: string, orderId: string, now: string): Promise<OrderView> {
+export async function lockOrderInventory(client: PoolClient, orderId: string, buyerId?: string) {
+  const { rows: [inventory] } = await client.query<{ id: string; organization_id: string; trip_id: string }>(
+    `SELECT inventory.id, inventory.organization_id, inventory.trip_id
+     FROM commerce.departure_orders o JOIN commerce.departure_inventory inventory ON inventory.id = o.inventory_id
+     WHERE o.id = $1 AND ($2::uuid IS NULL OR o.buyer_user_id = $2) FOR UPDATE OF inventory`,
+    [orderId, buyerId ?? null],
+  );
+  return inventory;
+}
+
+export async function getOrder(client: PoolClient, buyerId: string, orderId: string, now: string): Promise<OrderView> {
   const { rows: [row] } = await client.query<Omit<OrderView, 'expires_at'> & { expires_at: Date }>(
     `SELECT o.id, o.reservation_id, inventory.trip_id, o.offer_revision_id, o.quantity,
        o.amount_minor::float8 AS amount_minor, o.currency, r.expires_at,
@@ -103,7 +113,7 @@ async function getOrder(client: PoolClient, buyerId: string, orderId: string, no
   return { ...row, expires_at: row.expires_at.toISOString() };
 }
 
-async function expireHolds(client: PoolClient, inventoryId: string, now: string) {
+export async function expireHolds(client: PoolClient, inventoryId: string, now: string) {
   await client.query(
     `WITH expired AS (
        UPDATE commerce.seat_reservations SET state = 'expired', closed_at = expires_at
@@ -252,12 +262,7 @@ export class DepartureOrders {
     const inputFingerprint = fingerprint(id);
 
     return this.database.transaction(async (client) => {
-      const { rows: [inventory] } = await client.query<{ id: string }>(
-        `SELECT inventory.id FROM commerce.departure_orders o
-         JOIN commerce.departure_inventory inventory ON inventory.id = o.inventory_id
-         WHERE (o.id, o.buyer_user_id) = ($1, $2) FOR UPDATE OF inventory`,
-        [id, buyerId],
-      );
+      const inventory = await lockOrderInventory(client, id, buyerId);
       await buyer.confirmSession();
       if (!inventory) {
         throw new BffProblem('NOT_FOUND');

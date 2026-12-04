@@ -9,6 +9,7 @@ import { DepartureOrders } from './departure-orders.js';
 import { DepartureSeriesStore } from './departure-series.js';
 import { OrganizationsController } from './organizations.controller.js';
 import { Organizations } from './organizations.js';
+import { SeatConfirmationOutbox } from './seat-confirmation-outbox.js';
 
 @Module({})
 export class CommerceModule {
@@ -23,8 +24,9 @@ export class CommerceModule {
         DepartureOrders,
         DepartureSeriesStore,
         Organizations,
+        SeatConfirmationOutbox,
       ],
-      exports: [Organizations, DepartureSeriesStore],
+      exports: [Organizations, DepartureSeriesStore, SeatConfirmationOutbox],
     };
   }
 }

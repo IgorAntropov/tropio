@@ -248,8 +248,11 @@ export class TripApplications {
       const state = await ownedRosterState(client, tripId, editor.userId, organizationId, true);
       await editor.confirmSession();
       if (action === 'remove') {
-        const { rows: [participant] } = await client.query<{ status: string }>(
-          'SELECT status FROM travel.trip_participants WHERE trip_id = $1 AND id = $2', [tripId, entryId],
+        const { rows: [participant] } = await client.query<{ status: string; paid: boolean }>(
+          `SELECT p.status, EXISTS (
+             SELECT FROM travel.paid_participation_receipts r WHERE r.participant_id = p.id
+           ) AS paid
+           FROM travel.trip_participants p WHERE p.trip_id = $1 AND p.id = $2`, [tripId, entryId],
         );
         if (!participant) {
           throw new BffProblem('NOT_FOUND');
@@ -257,7 +260,7 @@ export class TripApplications {
         if (participant.status === 'removed') {
           return;
         }
-        if (!state.can_manage) {
+        if (!state.can_manage || participant.paid) {
           throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
         }
         await client.query(

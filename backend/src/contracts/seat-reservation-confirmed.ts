@@ -1,0 +1,64 @@
+export interface SeatReservationConfirmed {
+  event_type: 'seat.reservation.confirmed';
+  event_version: 1;
+  event_id: string;
+  occurred_at: string;
+  payload: {
+    reservation_id: string;
+    order_id: string;
+    trip_id: string;
+    organization_id: string;
+    buyer_user_id: string;
+  };
+}
+
+export type PaidParticipationResult
+  = | { status: 'confirmed'; participant_id: string }
+    | { status: 'needs_reconciliation'; reason: 'TRIP_UNAVAILABLE' | 'PARTICIPATION_EXISTS' | 'EVENT_CONFLICT' };
+
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function invalidEvent(): never {
+  throw new TypeError('Invalid seat.reservation.confirmed event');
+}
+
+function record(input: unknown, fields: string[]): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    invalidEvent();
+  }
+  if (Object.keys(input).length !== fields.length || fields.some(field => !Object.hasOwn(input, field))) {
+    invalidEvent();
+  }
+  return input as Record<string, unknown>;
+}
+
+function uuid(input: unknown): string {
+  if (typeof input !== 'string' || !uuidPattern.test(input)) {
+    invalidEvent();
+  }
+  return input.toLowerCase();
+}
+
+export function parseSeatReservationConfirmed(input: unknown): SeatReservationConfirmed {
+  const event = record(input, ['event_type', 'event_version', 'event_id', 'occurred_at', 'payload']);
+  const { event_type, event_version, occurred_at } = event;
+  if (event_type !== 'seat.reservation.confirmed' || event_version !== 1
+    || typeof occurred_at !== 'string' || !timestampPattern.test(occurred_at) || !Number.isFinite(Date.parse(occurred_at))) {
+    invalidEvent();
+  }
+  const payload = record(event.payload, ['reservation_id', 'order_id', 'trip_id', 'organization_id', 'buyer_user_id']);
+  return {
+    event_type,
+    event_version,
+    event_id: uuid(event.event_id),
+    occurred_at,
+    payload: {
+      reservation_id: uuid(payload.reservation_id),
+      order_id: uuid(payload.order_id),
+      trip_id: uuid(payload.trip_id),
+      organization_id: uuid(payload.organization_id),
+      buyer_user_id: uuid(payload.buyer_user_id),
+    },
+  };
+}

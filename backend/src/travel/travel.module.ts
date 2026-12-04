@@ -10,6 +10,7 @@ import { EquipmentLibraryController } from './equipment/equipment-library.contro
 import { EquipmentLibrary } from './equipment/equipment-library.service.js';
 import { OrganizationTravelController } from './organization-travel.controller.js';
 import { OrganizationTravel } from './organization-travel.js';
+import { PaidParticipation } from './paid-participation.js';
 import { ProfileTrips } from './profile-trips.js';
 import { PublicCatalog } from './public-catalog.js';
 import { PublicationService } from './publication.service.js';
@@ -54,6 +55,7 @@ export class TravelModule {
         DepartureSeriesWorker,
         EquipmentLibrary,
         OrganizationTravel,
+        PaidParticipation,
         TravelService,
         PublicationService,
         ProfileTrips,
@@ -67,7 +69,7 @@ export class TravelModule {
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, OrganizationTravel, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

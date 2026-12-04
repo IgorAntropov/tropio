@@ -76,6 +76,26 @@ BEGIN
         RAISE EXCEPTION 'A domain foreign key crosses service schemas';
     END IF;
 
+    IF to_regclass('commerce.departure_payment_attempts') IS NULL
+        OR to_regclass('travel.paid_participation_receipts') IS NULL
+    THEN
+        RAISE EXCEPTION 'Paid participation migrations are missing';
+    END IF;
+
+    IF NOT has_table_privilege('tropio_commerce_runtime', 'commerce.departure_payment_attempts', 'INSERT')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_payment_attempts', 'amount_minor', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_orders', 'currency', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_payment_provider_events', 'fingerprint', 'UPDATE')
+        OR NOT has_column_privilege('tropio_commerce_runtime', 'commerce.seat_confirmation_outbox', 'state', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.seat_confirmation_outbox', 'envelope', 'UPDATE')
+        OR has_table_privilege('tropio_travel_runtime', 'commerce.seat_confirmation_outbox', 'INSERT,UPDATE,DELETE')
+        OR has_table_privilege('tropio_commerce_runtime', 'travel.paid_participation_receipts', 'INSERT,UPDATE,DELETE')
+        OR NOT has_table_privilege('tropio_travel_runtime', 'travel.paid_participation_receipts', 'INSERT')
+        OR has_table_privilege('tropio_travel_runtime', 'travel.paid_participation_receipts', 'UPDATE,DELETE,TRUNCATE')
+    THEN
+        RAISE EXCEPTION 'Unexpected paid participation privileges';
+    END IF;
+
     IF NOT has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'enabled', 'UPDATE')
         OR has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'role', 'UPDATE')
         OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'DELETE,TRUNCATE')

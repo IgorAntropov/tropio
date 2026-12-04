@@ -62,6 +62,7 @@ const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const organizationDeparturesMigration = '0031_organization_departures.sql';
 const departureSeriesMigrations = ['0032_departure_series.sql', '0033_organization_free_publication.sql'];
 const departureOrdersMigration = '0003_departure_orders.sql';
+const paidParticipationMigrations = ['0004_departure_payments.sql', '0034_paid_participation_receipts.sql'];
 const messagingPlatformMigration = '0005_messaging.sql';
 const commercePlatformMigration = '0006_commerce.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
@@ -89,6 +90,7 @@ const decisionMigrations = [
   chatPublicationMigration,
   organizationDeparturesMigration,
   ...departureSeriesMigrations,
+  ...paidParticipationMigrations,
   chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
@@ -914,7 +916,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations].includes(basename(entry)),
+      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -1879,7 +1881,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations].includes(basename(entry)),
+      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
@@ -1938,7 +1940,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-orders-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== departureOrdersMigration });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2024,6 +2026,84 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Commerce 0003 сохраняет организации и серии и проверяет ограничения остатка, резервов и заказов.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-participation-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !paidParticipationMigrations.includes(basename(entry)) });
+    applyMigrations({ database, directory: prior });
+    checkHistory(sql, countMigrations(prior));
+    sql(`
+SET LOCAL ROLE tropio_commerce_runtime;
+WITH org AS (
+    INSERT INTO commerce.organizations (name) VALUES ('Организация перед оплатой') RETURNING id
+), inventory AS (
+    INSERT INTO commerce.departure_inventory
+        (organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until)
+    SELECT id, gen_random_uuid(), gen_random_uuid(), 3, 890000, 'RUB', now(), now() + interval '1 day' FROM org
+    RETURNING id
+)
+INSERT INTO commerce.seat_reservations (id, inventory_id, buyer_user_id, state, created_at, expires_at, closed_at)
+SELECT holds.id, inventory.id, gen_random_uuid(), state, now() - interval '1 hour', now() + interval '15 minutes', closed_at
+FROM inventory CROSS JOIN (VALUES
+    ('00000000-0000-4000-8000-000000000001'::uuid, 'held', NULL::timestamptz),
+    ('00000000-0000-4000-8000-000000000002', 'expired', now()),
+    ('00000000-0000-4000-8000-000000000003', 'released', now())
+) AS holds (id, state, closed_at);
+
+INSERT INTO commerce.departure_orders
+    (id, inventory_id, buyer_user_id, reservation_id, offer_revision_id, amount_minor, currency, state, created_at, closed_at)
+SELECT r.id, r.inventory_id, r.buyer_user_id, r.id, i.offer_revision_id, orders.price, orders.currency, orders.state, r.created_at, r.closed_at
+FROM commerce.seat_reservations r JOIN commerce.departure_inventory i ON i.id = r.inventory_id
+JOIN (VALUES ('held', 'awaiting_payment', 890000, 'RUB'), ('expired', 'expired', 910000, 'EUR'),
+    ('released', 'cancelled', 920000, 'USD')) AS orders (hold, state, price, currency) ON orders.hold = r.state;
+
+SET LOCAL ROLE tropio_travel_runtime;
+WITH trip AS (
+    INSERT INTO travel.trips (owner_user_id, created_by_user_id, title)
+    VALUES (gen_random_uuid(), gen_random_uuid(), 'Бесплатный выезд перед обновлением') RETURNING id
+)
+INSERT INTO travel.trip_participants (id, trip_id, user_id)
+SELECT '00000000-0000-4000-8000-000000000004', id, gen_random_uuid() FROM trip;
+`);
+    applyMigrations({ database });
+    checkHistory(sql, migrationCount);
+    sql(`
+DO $fixture$
+BEGIN
+    IF to_regclass('commerce.departure_payment_attempts') IS NULL OR to_regclass('travel.paid_participation_receipts') IS NULL THEN
+        RAISE EXCEPTION 'Paid participation migrations are missing';
+    END IF;
+    IF EXISTS (
+        (VALUES
+            ('00000000-0000-4000-8000-000000000001'::uuid, 'awaiting_payment', 890000::bigint, 'RUB', 'held'),
+            ('00000000-0000-4000-8000-000000000002', 'expired', 910000, 'EUR', 'expired'),
+            ('00000000-0000-4000-8000-000000000003', 'cancelled', 920000, 'USD', 'released')
+        )
+        EXCEPT
+        SELECT o.id, o.state, o.amount_minor, o.currency, r.state
+        FROM commerce.departure_orders o JOIN commerce.seat_reservations r ON r.id = o.reservation_id
+        WHERE o.id = r.id AND o.credited_payment_id IS NULL AND o.closed_at IS NOT DISTINCT FROM r.closed_at
+    ) OR NOT EXISTS (
+        SELECT FROM travel.trip_participants p JOIN travel.trips t ON t.id = p.trip_id
+        WHERE p.id = '00000000-0000-4000-8000-000000000004' AND t.title = 'Бесплатный выезд перед обновлением'
+    ) OR EXISTS (SELECT FROM commerce.departure_payment_attempts)
+      OR EXISTS (SELECT FROM commerce.departure_payment_provider_events)
+      OR EXISTS (SELECT FROM commerce.seat_confirmation_outbox)
+      OR EXISTS (SELECT FROM travel.paid_participation_receipts) THEN
+        RAISE EXCEPTION 'Paid participation upgrade changed historical orders or participants or created payment facts';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Commerce 0004 и Travel 0034 сохраняют резервы, суммы и участников при обновлении.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });
