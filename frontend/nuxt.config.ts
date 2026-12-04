@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { defineNuxtModule } from 'nuxt/kit';
 
 const defaultLocale = 'ru';
+const checkoutBuild = process.env.TROPIO_CHECKOUT_NUXT_BUILD === '1';
 const localConversationSocket = defineNuxtModule({
   async setup(_, nuxt) {
     if (!nuxt.options.dev) {
@@ -62,6 +63,7 @@ const localAdmin = defineNuxtModule({
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-11-18',
+  buildDir: checkoutBuild ? fileURLToPath(new URL('../.local/checkout/nuxt', import.meta.url)) : undefined,
   devtools: { enabled: false },
   modules: ['@nuxt/eslint', '@nuxtjs/i18n', localAdmin, localConversationSocket],
   plugins: [
@@ -102,6 +104,7 @@ export default defineNuxtConfig({
     '@fsd': fileURLToPath(new URL('./src', import.meta.url)),
   },
   vite: {
+    cacheDir: checkoutBuild ? fileURLToPath(new URL('../.local/checkout/vite', import.meta.url)) : undefined,
     plugins: [tailwindcss()],
     ssr: { noExternal: ['@phosphor-icons/vue'] },
   },

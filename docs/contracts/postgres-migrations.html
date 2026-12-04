@@ -19,6 +19,7 @@
         <li><a href="#demo-data">Данные демостенда и их обновление</a></li>
         <li><a href="#owners">Миграции и роли по владельцам</a></li>
         <li><a href="#paid-publication-storage">Платная публикация и состояние продаж</a></li>
+        <li><a href="#checkout-storage">Покупка места из каталога</a></li>
         <li><a href="#completion-feed-backfill">Заполнение индекса личного прогресса</a></li>
         <li><a href="#completion-projection">Проекция завершений Social</a></li>
         <li><a href="#trip-chat-roster-snapshots">Итоговый состав чата поездки</a></li>
@@ -120,6 +121,13 @@
       <p>Travel <code>0035</code> закрепляет цену, валюту, вместимость и окно продаж для конкретной ревизии публикации вместе с программой и ревизиями Geo. Travel сохраняет ожидающую активацию в PostgreSQL, чтобы повтор вызова использовал то же предложение. Commerce <code>0005</code> связывает остаток с UUID публикации и фиксирует момент закрытия продаж. <a href="../../backend/migrations/travel/0035_paid_departure_publications.sql">Миграция Travel 0035</a> · <a href="../../backend/migrations/commerce/0005_paid_departure_publications.sql">Миграция Commerce 0005</a></p>
       <p>Публичная выдача и факт публикации становятся доступны после подтверждения активации в Commerce. При снятии публикации или переходе в приватную видимость Commerce закрывает новые резервы под той же блокировкой строки остатка, которую использует создание заказа. Ранее оформленные заказы сохраняются. <a href="../travel/template-departures.html#paid-publication">Сценарий платной публикации</a></p>
       <p>Команда <code>pnpm db:test:commerce-publication</code> проверяет на временной PostgreSQL видимость до и после подтверждения, повтор активации после потери ответа и закрытие продаж при конкурентном резервировании. Проверка включает платную публикацию только на изолированном HTTP-стенде. <a href="../../backend/test/commerce-publication-http.test.ts">Сценарии Commerce и Travel</a></p>
+    </section>
+
+    <section aria-labelledby="checkout-storage">
+      <h2 id="checkout-storage">Покупка места из каталога</h2>
+      <p>Команда <code>pnpm dev:checkout</code> поднимает отдельную демонстрацию на <code>http://127.0.0.1:3543</code> при работающем PostgreSQL из Docker Compose. Она создаёт временную базу, применяет миграции и публикует платный выезд «К Томи через сосновый бор» по данным версии <code>0044</code>. При остановке стенда временная база удаляется. При обычном запуске версия <code>0044</code> добавляет приватный черновик. <a href="../../fixtures/demo/0044-organizations.json">Демоданные</a> · <a href="../../backend/migrations/run-identity.mjs">Локальный запуск</a> · <a href="../travel/participation.html#paid-checkout">Сценарий покупки</a></p>
+      <p>Commerce <code>0006</code> сохраняет UUID публикации в заказе и связывает его с ревизией предложения через ограничение внутри схемы Commerce. При обновлении заказ получает UUID публикации из связанного остатка, если публикация была закреплена. Commerce передаёт в событии <code>seat.reservation.confirmed</code> версии <code>2</code> UUID публикации и предложения из оплаченного заказа. Travel сверяет их с неизменяемой исторической записью. После сохранения участника Notifications импортирует подтверждение участия по действующему процессу. <a href="../../backend/migrations/commerce/0006_catalog_checkout_orders.sql">Миграция Commerce 0006</a> · <a href="../../backend/src/contracts/seat-reservation-confirmed.ts">Контракт события</a> · <a href="../../backend/src/travel/paid-participation.ts">Подтверждение в Travel</a></p>
+      <p>Команда <code>pnpm db:test:commerce-checkout</code> поднимает изолированную временную PostgreSQL для проверки покупки через HTTP. Сценарии проверяют гонку за последнее место, серверную цену, доступ к своему заказу, закрытие продаж, позднюю оплату и доставку ранее зачтённого участия. <a href="../../backend/test/commerce-checkout-http.test.ts">Проверки покупки места</a></p>
     </section>
 
     <section aria-labelledby="completion-feed-backfill">

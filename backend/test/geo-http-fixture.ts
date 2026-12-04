@@ -76,15 +76,21 @@ let categoryId: string;
 let notificationOptions: NotificationOptions | undefined;
 
 let paidDeparturePublication = false;
+let checkoutFixture = false;
 
-export function configurePaidDeparturePublicationFixture() {
+export function configurePaidDeparturePublicationFixture(suite = 'commerce-publication') {
   const messagingUrl = process.env.TROPIO_MESSAGING_TEST_DATABASE_URL;
   const notificationUrl = process.env.TROPIO_NOTIFICATION_TEST_DATABASE_URL;
   if (!messagingUrl || process.env.TROPIO_MESSAGING_DATABASE_URL !== messagingUrl || !notificationUrl) {
-    throw new Error('Use pnpm db:test:commerce-publication to provision isolated PostgreSQL roles');
+    throw new Error(`Use pnpm db:test:${suite} to provision isolated PostgreSQL roles`);
   }
   paidDeparturePublication = true;
   configureNotificationFixture({ databaseUrl: notificationUrl, worker: false });
+}
+
+export function configureCheckoutFixture() {
+  configurePaidDeparturePublicationFixture('commerce-checkout');
+  checkoutFixture = true;
 }
 
 export function configureNotificationFixture(options: NotificationOptions) {
@@ -120,7 +126,7 @@ function encodeShape(points: Position[]): string {
 }
 
 async function start(databaseUrl: string, identityUrl: string, travelUrl: string, routing: 'mock' | 'down' | 'pilot' = 'mock',
-  travelOptions: Omit<TravelOptions, 'databaseUrl'> = {}) {
+  travelOptions: Omit<TravelOptions, 'databaseUrl'> = {}, checkoutOptions?: { enabled: boolean; worker: boolean }) {
   const workers = routing !== 'down' && !travelUrl.includes('127.0.0.1:1/');
   const app = await createApplication({ logger: false }, {
     databaseUrl: identityUrl,
@@ -162,7 +168,7 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
             } });
           },
         },
-  }, process.env.TROPIO_SOCIAL_TEST_DATABASE_URL, notificationOptions, { tripConversationIntakeWorker: workers });
+  }, process.env.TROPIO_SOCIAL_TEST_DATABASE_URL, notificationOptions, { tripConversationIntakeWorker: workers }, checkoutOptions);
   await app.listen(0, '127.0.0.1');
   const result = { app, origin: await app.getUrl() };
   servers.push(result);
@@ -320,7 +326,7 @@ beforeAll(async () => {
   geoPool = new pg.Pool({ connectionString: geoUrl });
   server = await start(geoUrl, identityUrl, travelUrl, 'mock', paidDeparturePublication
     ? { paidDeparturePublication: true, publicationWorker: false }
-    : {});
+    : {}, checkoutFixture ? { enabled: true, worker: false } : undefined);
   unavailable = await start('postgresql://127.0.0.1:1/unavailable', identityUrl, travelUrl, 'down');
   owner = await actor();
   visitor = await actor();

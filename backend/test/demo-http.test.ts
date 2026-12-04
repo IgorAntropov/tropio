@@ -57,6 +57,7 @@ import tripReviewDiscussionsVersion from '../../fixtures/demo/0040-trip-review-d
 import organizerRatingsVersion from '../../fixtures/demo/0041-personal-profile.json' with { type: 'json' };
 import organizationsVersion from '../../fixtures/demo/0042-organizations.json' with { type: 'json' };
 import departureSeriesVersion from '../../fixtures/demo/0043-departure-series.json' with { type: 'json' };
+import checkoutDemoVersion from '../../fixtures/demo/0044-organizations.json' with { type: 'json' };
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -2480,6 +2481,39 @@ it('upgrades the organization demo with an occupied series date and preserves ex
   expect(await publicAndPersonal()).toEqual(lists);
 }, 120_000);
 
+it('adds the checkout demo draft while preserving the previous catalog and traveler trips', async () => {
+  const org = checkoutDemoVersion.organizations[0]!;
+  const publicAndPersonal = () => Promise.all([
+    read<{ items: Card[] }>('/catalog/trips?limit=100').then(page => page.items.map(card => card.trip_id)),
+    read<{ items: Trip[] }>('/me/trips?limit=100', auth).then(page => page.items.map(trip => trip.trip_id)),
+  ]);
+  const before = await publicAndPersonal();
+  const filename = '0044-organizations.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const travel = new pg.Pool({ connectionString: databases.travelUrl });
+  try {
+    const draft = () => travel.query(
+      `SELECT id, title, visibility, departure_price_minor::int AS price_minor, free_capacity AS capacity
+       FROM travel.trips WHERE organization_id = $1`, [org.id],
+    ).then(result => result.rows);
+    const added = await draft();
+    expect(added).toEqual([{
+      id: expect.any(String),
+      title: org.template.title,
+      visibility: 'private',
+      price_minor: 890000,
+      capacity: 4,
+    }]);
+    expect(await publicAndPersonal()).toEqual(before);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await draft()).toEqual(added);
+  }
+  finally {
+    await travel.end();
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2489,7 +2523,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = departureSeriesVersion.version + 1;
+  const version = checkoutDemoVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2553,7 +2587,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = departureSeriesVersion.version + 2;
+  const version = checkoutDemoVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

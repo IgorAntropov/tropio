@@ -9,3 +9,8 @@ export interface PaidDepartureOffer {
   sales_from: string;
   sales_until: string;
 }
+
+export type PublicPaidOffer = Pick<PaidDepartureOffer, 'publication_id' | 'offer_revision_id' | 'price_minor' | 'currency' | 'sales_from' | 'sales_until'> & {
+  available_seats: number;
+  sales_state: 'open' | 'not_started' | 'closed' | 'sold_out';
+};

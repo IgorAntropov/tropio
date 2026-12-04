@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.19.0
+  version: 0.20.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -3478,6 +3478,156 @@ paths:
           $ref: '#/components/responses/TravelDraftNotFound'
         '503':
           $ref: '#/components/responses/TravelUnavailable'
+  /trips/{tripId}/order:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: findCheckoutOrder
+      tags: [Checkout]
+      summary: Восстановить свой заказ по выезду
+      description: Доступно в контуре тестовой оплаты. Действующая сессия определяет покупателя.
+      responses:
+        '200':
+          description: Заказ владельца, состояние участия и доступные действия.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CheckoutStatus'
+                  - type: 'null'
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /trips/{tripId}/orders:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    post:
+      operationId: createCheckoutOrder
+      tags: [Checkout]
+      summary: Создать резерв одного места
+      description: Доступно в контуре тестовой оплаты. Действующая сессия определяет покупателя.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCheckoutOrder'
+      responses:
+        '200':
+          description: Заказ владельца, состояние участия и доступные действия.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutStatus'
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '409': {$ref: '#/components/responses/CheckoutConflict'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /orders/{orderId}:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: readCheckoutOrder
+      tags: [Checkout]
+      summary: Проверить состояние своего заказа
+      description: Доступно в контуре тестовой оплаты. Действующая сессия определяет покупателя.
+      responses:
+        '200':
+          description: Заказ владельца, состояние участия и доступные действия.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutStatus'
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /orders/{orderId}/test-payment:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    post:
+      operationId: payCheckoutOrderInTest
+      tags: [Checkout]
+      summary: Запустить тестовую оплату своего заказа
+      description: Доступно в контуре тестовой оплаты. Действующая сессия определяет покупателя.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Заказ владельца, состояние участия и доступные действия.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutStatus'
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '409': {$ref: '#/components/responses/CheckoutConflict'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /orders/{orderId}/cancel:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    post:
+      operationId: cancelCheckoutOrder
+      tags: [Checkout]
+      summary: Отменить неоплаченный резерв
+      description: Доступно в контуре тестовой оплаты. Действующая сессия определяет покупателя.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: Заказ владельца, состояние участия и доступные действия.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutStatus'
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '409': {$ref: '#/components/responses/CheckoutConflict'}
+        '404': {$ref: '#/components/responses/TravelDraftNotFound'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
   /catalog/trips/{tripId}/reviews:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -5652,6 +5802,16 @@ components:
                 properties:
                   status: {const: 503}
                   code: {const: DEPENDENCY_UNAVAILABLE}
+    CheckoutConflict:
+      description: Команда уже использована с другими реквизитами, предложение изменилось, мест нет или состояние заказа не позволяет выполнить действие.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
     TravelInvalidRequest:
       description: Путь, параметры, заголовки или тело запроса недопустимы.
       content:
@@ -8820,6 +8980,53 @@ components:
         pending_count: {type: integer, minimum: 0}
         participation_status: {enum: [pending, joined, null]}
         saved: {type: boolean}
+    CheckoutOffer:
+      type: object
+      additionalProperties: false
+      required: [publication_id, offer_revision_id, price_minor, currency, sales_from, sales_until, available_seats, sales_state]
+      properties:
+        publication_id: {$ref: '#/components/schemas/Uuid'}
+        offer_revision_id: {$ref: '#/components/schemas/Uuid'}
+        price_minor: {type: integer, minimum: 1, maximum: 9007199254740991}
+        currency: {enum: [RUB, EUR, USD]}
+        sales_from: {type: string, format: date-time}
+        sales_until: {type: string, format: date-time}
+        available_seats: {type: integer, minimum: 0}
+        sales_state: {enum: [open, not_started, closed, sold_out]}
+    CreateCheckoutOrder:
+      type: object
+      additionalProperties: false
+      required: [publication_id, offer_revision_id, quantity]
+      properties:
+        publication_id: {$ref: '#/components/schemas/Uuid'}
+        offer_revision_id: {$ref: '#/components/schemas/Uuid'}
+        quantity: {const: 1, type: integer}
+    CheckoutOrder:
+      type: object
+      additionalProperties: false
+      required: [id, reservation_id, trip_id, publication_id, offer_revision_id, quantity, amount_minor, currency, status, expires_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        reservation_id: {$ref: '#/components/schemas/Uuid'}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        publication_id: {$ref: '#/components/schemas/Uuid'}
+        offer_revision_id: {$ref: '#/components/schemas/Uuid'}
+        quantity: {const: 1, type: integer}
+        amount_minor: {type: integer, minimum: 1, maximum: 9007199254740991}
+        currency: {enum: [RUB, EUR, USD]}
+        status: {enum: [awaiting_payment, expired, cancelled, paid, needs_reconciliation]}
+        expires_at: {type: string, format: date-time}
+    CheckoutStatus:
+      type: object
+      additionalProperties: false
+      required: [viewer_id, order, participation, can_pay, can_cancel]
+      properties:
+        viewer_id: {$ref: '#/components/schemas/Uuid'}
+        order: {$ref: '#/components/schemas/CheckoutOrder'}
+        participation: {enum: [none, pending, confirmed, needs_reconciliation]}
+        participant_id: {$ref: '#/components/schemas/Uuid'}
+        can_pay: {type: boolean}
+        can_cancel: {type: boolean}
     PublicTripSummary:
       type: object
       additionalProperties: false
@@ -8834,6 +9041,7 @@ components:
             - type: 'null'
         distance_m: {type: integer, minimum: 0, description: Расстояние до публичного старта при запросе с near.}
         trip_id: {$ref: '#/components/schemas/Uuid'}
+        paid_offer: {$ref: '#/components/schemas/CheckoutOffer'}
         publication_id: {$ref: '#/components/schemas/Uuid'}
         admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
         title: {type: string}
@@ -8863,6 +9071,7 @@ components:
             - $ref: '#/components/schemas/PublicOrganizer'
             - type: 'null'
         trip_id: {$ref: '#/components/schemas/Uuid'}
+        paid_offer: {$ref: '#/components/schemas/CheckoutOffer'}
         publication_id: {$ref: '#/components/schemas/Uuid'}
         admission_mode: {$ref: '#/components/schemas/TripAdmissionMode'}
         title: {type: string}

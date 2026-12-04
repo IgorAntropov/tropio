@@ -13,6 +13,7 @@ import { MessagingModule } from './messaging/messaging.module.js';
 import { NotificationModule } from './notification/notification.module.js';
 import type { NotificationOptions } from './notification/notification.module.js';
 import { ProfileModule } from './profile/profile.module.js';
+import type { LocalCheckoutOptions } from './publication/local-checkout-config.js';
 import { PublicationModule } from './publication/publication.module.js';
 import { SocialModule } from './social/social.module.js';
 import { travelDatabaseUrl } from './travel/travel.config.js';
@@ -30,16 +31,23 @@ export class AppModule {
     messagingDatabaseUrl = process.env.TROPIO_MESSAGING_DATABASE_URL,
     tripConversationIntakeWorker = true,
     commerceUrl = process.env.TROPIO_COMMERCE_DATABASE_URL,
+    checkout: LocalCheckoutOptions = {},
   ): DynamicModule {
+    if (checkout.enabled) {
+      const origin = new URL(identity.browserOrigin ?? process.env.TROPIO_BROWSER_ORIGIN ?? 'http://127.0.0.1:3000');
+      if (process.env.NODE_ENV === 'production' || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)) {
+        throw new Error('Local checkout requires a loopback development origin');
+      }
+    }
     const identityModule = IdentityModule.configure(identity);
-    const commerceModule = CommerceModule.configure(identityModule, commerceUrl);
+    const commerceModule = CommerceModule.configure(identityModule, commerceUrl, checkout.enabled === true);
     const travelModule = TravelModule.configure(travel, identityModule, commerceModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
     const socialModule = SocialModule.configure(socialUrl);
     const hasTravelDatabase = Boolean(travelDatabaseUrl(travel));
     const workerEnabled = hasTravelDatabase && travel.publicationWorker !== false;
     const intakeEnabled = hasTravelDatabase && Boolean(messagingDatabaseUrl) && tripConversationIntakeWorker;
-    const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, commerceModule, workerEnabled);
+    const publication = PublicationModule.configure(identityModule, travelModule, geoModule, socialModule, commerceModule, workerEnabled, checkout, travelDatabaseUrl(travel));
     const messaging = MessagingModule.configure(identityModule, travelModule, socialModule, messagingDatabaseUrl, intakeEnabled);
     const notifications = NotificationModule.configure(identityModule, travelModule, publication, messaging, {
       databaseUrl: notification.databaseUrl ?? process.env.TROPIO_NOTIFICATION_DATABASE_URL,

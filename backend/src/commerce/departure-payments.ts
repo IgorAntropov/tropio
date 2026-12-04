@@ -39,7 +39,7 @@ export type StartDeparturePaymentResult = PaymentAttemptView
   | { code: 'ORDER_NOT_PAYABLE' }
   | { code: 'PAYMENT_ATTEMPT_PENDING'; attempt_id: string };
 
-type ReconciliationReason = 'RESERVATION_EXPIRED' | 'ORDER_CANCELLED' | 'ADDITIONAL_PAYMENT';
+type ReconciliationReason = 'RESERVATION_EXPIRED' | 'ORDER_CANCELLED' | 'ADDITIONAL_PAYMENT' | 'SALES_CLOSED';
 type VerificationReason = 'AWAITING_PAYMENT_ID' | 'CONTRADICTORY_SUCCESS';
 type EventReason = ReconciliationReason | VerificationReason | 'PAYMENT_DETAILS_MISMATCH' | 'EVENT_CONFLICT';
 
@@ -52,6 +52,13 @@ export interface PaymentOrderStatus {
   order: OrderView;
   participation: 'none' | 'pending' | 'confirmed' | 'needs_reconciliation';
   participant_id?: string;
+}
+
+export interface CheckoutStatus extends PaymentOrderStatus {
+  viewer_id: string;
+  order: OrderView & { publication_id: string };
+  can_pay: boolean;
+  can_cancel: boolean;
 }
 
 interface StoredAttempt extends ProviderPaymentRequest {
@@ -201,23 +208,25 @@ async function recordEvent(client: PoolClient, event: StoredProviderEvent, resul
 async function commitSeat(
   client: PoolClient,
   inventory: Inventory,
-  order: Pick<OrderView, 'id' | 'reservation_id'> & { buyer_user_id: string },
+  order: Pick<OrderView, 'id' | 'reservation_id' | 'offer_revision_id'> & { buyer_user_id: string; publication_id: string | null },
   attempt: StoredAttempt,
   now: string,
 ) {
-  const event: SeatReservationConfirmed = {
-    event_type: 'seat.reservation.confirmed',
-    event_version: 1,
+  const identity = {
+    event_type: 'seat.reservation.confirmed' as const,
     event_id: randomUUID(),
     occurred_at: new Date(now).toISOString(),
-    payload: {
-      reservation_id: order.reservation_id,
-      order_id: order.id,
-      trip_id: inventory.trip_id,
-      organization_id: inventory.organization_id,
-      buyer_user_id: order.buyer_user_id,
-    },
   };
+  const payload = {
+    reservation_id: order.reservation_id,
+    order_id: order.id,
+    trip_id: inventory.trip_id,
+    organization_id: inventory.organization_id,
+    buyer_user_id: order.buyer_user_id,
+  };
+  const event: SeatReservationConfirmed = order.publication_id
+    ? { ...identity, event_version: 2, payload: { ...payload, publication_id: order.publication_id, offer_revision_id: order.offer_revision_id } }
+    : { ...identity, event_version: 1, payload };
   await client.query(
     `UPDATE commerce.departure_payment_attempts SET provider_state = 'succeeded', credit_state = 'credited' WHERE id = $1`,
     [attempt.attempt_id],
@@ -237,16 +246,26 @@ async function commitSeat(
   );
 }
 
-async function recordLatePayment(client: PoolClient, orderId: string, attemptId: string, reason: ReconciliationReason) {
+async function recordLatePayment(
+  client: PoolClient, order: { id: string; reservation_id: string }, attemptId: string, reason: ReconciliationReason, now: string,
+) {
   await client.query(
     `UPDATE commerce.departure_payment_attempts
      SET provider_state = 'succeeded', credit_state = 'needs_reconciliation', reconciliation_reason = $2
      WHERE id = $1`,
     [attemptId, reason],
   );
+  if (reason === 'SALES_CLOSED') {
+    await client.query(
+      `UPDATE commerce.seat_reservations SET state = 'released', closed_at = $2
+       WHERE id = $1 AND state = 'held'`,
+      [order.reservation_id, now],
+    );
+  }
   await client.query(
-    `UPDATE commerce.departure_orders SET state = 'needs_reconciliation' WHERE id = $1 AND state IN ('cancelled', 'expired')`,
-    [orderId],
+    `UPDATE commerce.departure_orders SET state = 'needs_reconciliation', closed_at = COALESCE(closed_at, $3::timestamptz)
+     WHERE id = $1 AND (state IN ('cancelled', 'expired') OR (state = 'awaiting_payment' AND $2 = 'SALES_CLOSED'))`,
+    [order.id, reason, now],
   );
 }
 
@@ -257,7 +276,7 @@ export class DeparturePayments {
     private readonly clock: OrderClock = databaseTime,
   ) {}
 
-  async start(buyer: BuyerSession, orderId: string, key: string): Promise<StartDeparturePaymentResult> {
+  async start(buyer: BuyerSession, orderId: string, key: string, publishedOnly = false): Promise<StartDeparturePaymentResult> {
     await buyer.confirmSession();
     const buyerId = organizationUuid(buyer.userId);
     const id = organizationUuid(orderId);
@@ -270,13 +289,16 @@ export class DeparturePayments {
       }
       const now = await this.clock(client);
       const order = await getOrder(client, buyerId, id, now);
+      if (publishedOnly && !order.publication_id) {
+        throw new BffProblem('NOT_FOUND');
+      }
       const { rows: [previous] } = await client.query<StoredAttempt>(
         `SELECT ${attemptColumns} FROM commerce.departure_payment_attempts
          WHERE order_id = $1 AND (idempotency_key = $2 OR (provider_state = 'pending' AND credit_state = 'uncredited'))
          ORDER BY (idempotency_key = $2) DESC LIMIT 1`,
         [id, commandKey],
       );
-      const payable = order.status === 'awaiting_payment';
+      const payable = order.status === 'awaiting_payment' && !inventory.sales_closed;
       if (previous?.idempotency_key === commandKey) {
         return { attempt: previous, created: false, payable };
       }
@@ -284,7 +306,9 @@ export class DeparturePayments {
         return { code: 'ORDER_NOT_PAYABLE' } as const;
       }
       if (previous) {
-        return { code: 'PAYMENT_ATTEMPT_PENDING', attempt_id: previous.attempt_id } as const;
+        return publishedOnly
+          ? { attempt: previous, created: false, payable }
+          : { code: 'PAYMENT_ATTEMPT_PENDING', attempt_id: previous.attempt_id } as const;
       }
 
       await buyer.confirmSession();
@@ -360,25 +384,59 @@ export class DeparturePayments {
   }
 
   async status(buyer: BuyerSession, orderId: string): Promise<PaymentOrderStatus> {
+    return this.readStatus(buyer, orderId, async (_client, status) => status);
+  }
+
+  async checkoutStatus(buyer: BuyerSession, orderId: string): Promise<CheckoutStatus> {
+    return this.readStatus(buyer, orderId, async (client, status) => {
+      const { order } = status;
+      if (!order.publication_id) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const can_cancel = order.status === 'awaiting_payment';
+      const { rows: [inventory] } = can_cancel
+        ? await client.query<{ open: boolean }>(
+            `SELECT i.active AND i.sales_closed_at IS NULL AND i.sales_until > clock_timestamp() AS open
+           FROM commerce.departure_orders o JOIN commerce.departure_inventory i ON i.id = o.inventory_id WHERE o.id = $1`,
+            [order.id],
+          )
+        : { rows: [] };
+      return {
+        ...status,
+        viewer_id: buyer.userId,
+        order: { ...order, publication_id: order.publication_id },
+        can_pay: Boolean(inventory?.open),
+        can_cancel,
+      };
+    });
+  }
+
+  private async readStatus<T>(
+    buyer: BuyerSession, orderId: string, project: (client: PoolClient, status: PaymentOrderStatus) => Promise<T>,
+  ): Promise<T> {
     await buyer.confirmSession();
     const buyerId = organizationUuid(buyer.userId);
     const id = organizationUuid(orderId);
-    return this.database.transaction(async (client): Promise<PaymentOrderStatus> => {
+    return this.database.transaction(async (client) => {
       const order = await getOrder(client, buyerId, id, await this.clock(client));
-      if (order.status !== 'paid') {
-        await buyer.confirmSession();
-        return { order, participation: 'none' };
-      }
-      const { rows: [outbox] } = await client.query<{
-        state: 'pending' | 'delivered' | 'needs_reconciliation';
-        participant_id: string | null;
-      }>('SELECT state, participant_id FROM commerce.seat_confirmation_outbox WHERE order_id = $1', [id]);
+      const status = await project(client, await this.participationStatus(client, order));
       await buyer.confirmSession();
-      if (outbox?.state === 'delivered' && outbox.participant_id) {
-        return { order, participation: 'confirmed', participant_id: outbox.participant_id };
-      }
-      return { order, participation: outbox?.state === 'needs_reconciliation' ? 'needs_reconciliation' : 'pending' };
+      return status;
     });
+  }
+
+  private async participationStatus(client: PoolClient, order: OrderView): Promise<PaymentOrderStatus> {
+    if (order.status !== 'paid') {
+      return { order, participation: 'none' };
+    }
+    const { rows: [outbox] } = await client.query<{
+      state: 'pending' | 'delivered' | 'needs_reconciliation';
+      participant_id: string | null;
+    }>('SELECT state, participant_id FROM commerce.seat_confirmation_outbox WHERE order_id = $1', [order.id]);
+    if (outbox?.state === 'delivered' && outbox.participant_id) {
+      return { order, participation: 'confirmed', participant_id: outbox.participant_id };
+    }
+    return { order, participation: outbox?.state === 'needs_reconciliation' ? 'needs_reconciliation' : 'pending' };
   }
 
   private async verifyStoredEvent(
@@ -466,12 +524,13 @@ export class DeparturePayments {
 
     const now = await this.clock(client);
     await expireHolds(client, inventory.id, now);
-    const { rows: [order] } = await client.query<Pick<OrderView, 'id' | 'reservation_id'> & {
+    const { rows: [order] } = await client.query<Pick<OrderView, 'id' | 'reservation_id' | 'offer_revision_id'> & {
+      publication_id: string | null;
       buyer_user_id: string;
       state: OrderView['status'];
       reservation_state: 'held' | 'expired' | 'released' | 'committed';
     }>(
-      `SELECT o.id, o.reservation_id, o.buyer_user_id, o.state, r.state AS reservation_state
+      `SELECT o.id, o.reservation_id, o.offer_revision_id, o.publication_id, o.buyer_user_id, o.state, r.state AS reservation_state
        FROM commerce.departure_orders o JOIN commerce.seat_reservations r ON r.id = o.reservation_id
        WHERE o.id = $1`,
       [event.order_id],
@@ -479,16 +538,16 @@ export class DeparturePayments {
     if (!order) {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
-    if (order.state === 'awaiting_payment' && order.reservation_state === 'held') {
+    if (order.state === 'awaiting_payment' && order.reservation_state === 'held' && !inventory.sales_closed) {
       await commitSeat(client, inventory, order, attempt, now);
       return { status: 'processed' };
     }
     const reason = order.state === 'paid'
       ? 'ADDITIONAL_PAYMENT'
-      : order.reservation_state === 'released'
-        ? 'ORDER_CANCELLED'
-        : 'RESERVATION_EXPIRED';
-    await recordLatePayment(client, order.id, attempt.attempt_id, reason);
+      : order.reservation_state === 'held' && inventory.sales_closed
+        ? 'SALES_CLOSED'
+        : order.reservation_state === 'released' ? 'ORDER_CANCELLED' : 'RESERVATION_EXPIRED';
+    await recordLatePayment(client, order, attempt.attempt_id, reason, now);
     return { status: 'needs_reconciliation', reason };
   }
 }

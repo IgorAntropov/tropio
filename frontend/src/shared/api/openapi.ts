@@ -1434,6 +1434,41 @@ export interface components {
             participation_status: "pending" | "joined" | null;
             saved: boolean;
         };
+        CheckoutOffer: {
+            publication_id: components["schemas"]["Uuid"];
+            offer_revision_id: components["schemas"]["Uuid"];
+            price_minor: number;
+            currency: "RUB" | "EUR" | "USD";
+            sales_from: string;
+            sales_until: string;
+            available_seats: number;
+            sales_state: "open" | "not_started" | "closed" | "sold_out";
+        };
+        CreateCheckoutOrder: {
+            publication_id: components["schemas"]["Uuid"];
+            offer_revision_id: components["schemas"]["Uuid"];
+            quantity: 1;
+        };
+        CheckoutOrder: {
+            id: components["schemas"]["Uuid"];
+            reservation_id: components["schemas"]["Uuid"];
+            trip_id: components["schemas"]["Uuid"];
+            publication_id: components["schemas"]["Uuid"];
+            offer_revision_id: components["schemas"]["Uuid"];
+            quantity: 1;
+            amount_minor: number;
+            currency: "RUB" | "EUR" | "USD";
+            status: "awaiting_payment" | "expired" | "cancelled" | "paid" | "needs_reconciliation";
+            expires_at: string;
+        };
+        CheckoutStatus: {
+            viewer_id: components["schemas"]["Uuid"];
+            order: components["schemas"]["CheckoutOrder"];
+            participation: "none" | "pending" | "confirmed" | "needs_reconciliation";
+            participant_id?: components["schemas"]["Uuid"];
+            can_pay: boolean;
+            can_cancel: boolean;
+        };
         PublicTripSummary: {
             route_count: number;
             total_distance_m: number;
@@ -1441,6 +1476,7 @@ export interface components {
             organizer: components["schemas"]["PublicOrganizer"] | null;
             distance_m?: number;
             trip_id: components["schemas"]["Uuid"];
+            paid_offer?: components["schemas"]["CheckoutOffer"];
             publication_id: components["schemas"]["Uuid"];
             admission_mode: components["schemas"]["TripAdmissionMode"];
             title: string;
@@ -1463,6 +1499,7 @@ export interface components {
             equipment?: components["schemas"]["TripEquipment"];
             organizer: components["schemas"]["PublicOrganizer"] | null;
             trip_id: components["schemas"]["Uuid"];
+            paid_offer?: components["schemas"]["CheckoutOffer"];
             publication_id: components["schemas"]["Uuid"];
             admission_mode: components["schemas"]["TripAdmissionMode"];
             title: string;
@@ -1865,6 +1902,16 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 503;
                     code?: "DEPENDENCY_UNAVAILABLE";
+                };
+            };
+        };
+        CheckoutConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
                 };
             };
         };
@@ -4461,6 +4508,158 @@ export interface operations {
             404: components["responses"]["FriendRequestNotFound"];
             409: components["responses"]["FriendRequestAlreadyHandled"];
             503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    findCheckoutOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutStatus"] | null;
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    createCheckoutOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCheckoutOrder"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutStatus"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            409: components["responses"]["CheckoutConflict"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    readCheckoutOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutStatus"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    payCheckoutOrderInTest: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orderId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutStatus"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            409: components["responses"]["CheckoutConflict"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    cancelCheckoutOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orderId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutStatus"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            409: components["responses"]["CheckoutConflict"];
+            503: components["responses"]["TravelUnavailable"];
         };
     };
     getTripFavorite: {

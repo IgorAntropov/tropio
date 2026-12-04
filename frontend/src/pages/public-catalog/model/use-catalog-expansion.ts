@@ -28,7 +28,7 @@ export function useCatalogExpansion(tripId: Ref<string>, selectedId: Ref<string>
     if (event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
       return;
     }
-    const control = event.target instanceof Element ? event.target.closest<HTMLElement>('.catalog-card-link, .catalog-view-trip') : null;
+    const control = event.target instanceof Element ? event.target.closest<HTMLElement>('.catalog-card-link, .catalog-view-trip, .catalog-purchase-link') : null;
     const link = control?.closest('.catalog-card')?.querySelector<HTMLAnchorElement>('.catalog-card-link');
     const card = link?.closest('.catalog-card');
     const board = card?.closest('.catalog-board');

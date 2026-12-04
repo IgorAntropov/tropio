@@ -13,14 +13,20 @@ import { TravelDatabase } from './travel-database.js';
 
 type Receipt = PaidParticipationResult & { fingerprint: string };
 
-async function confirmParticipant(
-  client: PoolClient, { trip_id, organization_id, buyer_user_id }: SeatReservationConfirmed['payload'],
-): Promise<PaidParticipationResult> {
+async function confirmParticipant(client: PoolClient, event: SeatReservationConfirmed): Promise<PaidParticipationResult> {
+  const { trip_id, organization_id, buyer_user_id } = event.payload;
+  const publicationId = event.event_version === 2 ? event.payload.publication_id : null;
+  const offerRevisionId = event.event_version === 2 ? event.payload.offer_revision_id : null;
   const { rows: [trip] } = await client.query<{ available: boolean }>(
-    `SELECT organization_id = $2 AND lifecycle = 'planned' AND visibility = 'private' AND archived_at IS NULL
-       AND departure_series_ready AND departure_price_minor > 0 AS available
+    `SELECT organization_id = $2 AND archived_at IS NULL AND departure_series_ready
+       AND CASE WHEN $3::uuid IS NULL THEN lifecycle = 'planned' AND visibility = 'private' AND departure_price_minor > 0
+           AND NOT EXISTS (SELECT FROM travel.paid_departure_publications paid WHERE paid.trip_id = $1)
+         ELSE lifecycle IN ('planned', 'in_progress') AND EXISTS (SELECT FROM travel.paid_departure_publications paid
+           WHERE (paid.publication_id, paid.offer_revision_id, paid.trip_id, paid.organization_id) = ($3, $4, $1, $2)
+             AND paid.activated_at IS NOT NULL)
+       END AS available
      FROM travel.trips WHERE id = $1 FOR UPDATE`,
-    [trip_id, organization_id],
+    [trip_id, organization_id, publicationId, offerRevisionId],
   );
   if (!trip?.available) {
     return { status: 'needs_reconciliation', reason: 'TRIP_UNAVAILABLE' };
@@ -69,7 +75,7 @@ export class PaidParticipation {
           : { status: existing.status, reason: existing.reason };
       }
 
-      const result = await confirmParticipant(client, event.payload);
+      const result = await confirmParticipant(client, event);
       await client.query(
         `INSERT INTO travel.paid_participation_receipts
            (reservation_id, event_id, order_id, trip_id, organization_id, buyer_user_id, fingerprint, status, participant_id, reason)

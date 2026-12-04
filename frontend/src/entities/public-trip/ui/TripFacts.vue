@@ -4,10 +4,12 @@ import { formatCalendarPeriod } from '@fsd/shared/i18n/format-calendar-period';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import { tripTypeIcons } from '../trip-type';
 
-const props = defineProps<{ trip: Pick<PublicTripSummary, 'start_date' | 'end_date' | 'trip_type' | 'difficulty' | 'free_capacity' | 'day_count' | 'confirmed_participants'> }>();
+const props = defineProps<{ trip: Pick<PublicTripSummary, 'start_date' | 'end_date' | 'trip_type' | 'difficulty' | 'free_capacity' | 'paid_offer' | 'day_count' | 'confirmed_participants'> }>();
 defineSlots<{ dateNote?(): unknown; routeMetrics?(): unknown }>();
 const { t, locale } = useI18n();
-const availablePlaces = computed(() => props.trip.free_capacity === null ? null : Math.max(0, props.trip.free_capacity - (props.trip.confirmed_participants ?? 0)));
+const availablePlaces = computed(() => props.trip.paid_offer || props.trip.free_capacity === null
+  ? null
+  : Math.max(0, props.trip.free_capacity - (props.trip.confirmed_participants ?? 0)));
 const daysText = computed(() => {
   const form = new Intl.PluralRules(locale.value).select(props.trip.day_count);
   return t('catalog.daysCount.' + form, { count: props.trip.day_count });

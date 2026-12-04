@@ -1,7 +1,10 @@
 import {
   Inject,
   Injectable,
+  Optional,
 } from '@nestjs/common';
+import { PublishedDepartureOffers } from '../commerce/published-departure-offers.js';
+import type { PublicPaidOffer } from '../contracts/paid-departure-offer.js';
 import { GeoPublicationService } from '../geo/publication/geo-publication.service.js';
 import type { GeoManifest } from '../geo/publication/geo-publication.service.js';
 import { BffProblem } from '../http/bff-problem.js';
@@ -17,6 +20,7 @@ import type {
 } from '../travel/public-catalog.js';
 import type { AdmissionMode } from '../travel/travel-input.js';
 import type { TravelEditor } from '../travel/travel.service.js';
+import { CheckoutTravelCatalog } from './checkout-travel-catalog.js';
 import type { RosterAction } from '../travel/trip-applications.js';
 import { TripApplications } from '../travel/trip-applications.js';
 import { TripInvitations } from '../travel/trip-invitations.js';
@@ -25,6 +29,7 @@ import type {
   routeGeometryInput,
   routeReadInput,
 } from './publication-input.js';
+import { LOCAL_CHECKOUT_ENABLED } from './local-checkout-config.js';
 
 function accountFields({ tripId, publication_id, cover_id, snapshot, confirmed_participants, current_lifecycle }: Candidate, organizer: PublicOrganizer | null) {
   return {
@@ -88,7 +93,7 @@ function matches(candidate: Candidate, row: { publication_id: string; access_gen
 }
 
 type CatalogInput = ReturnType<typeof catalogInput>;
-type Summary = ReturnType<typeof fields> & { route_count: number; total_distance_m: number; distance_m?: number; start: { lon: number; lat: number } };
+type Summary = ReturnType<typeof fields> & { route_count: number; total_distance_m: number; distance_m?: number; start: { lon: number; lat: number }; paid_offer?: PublicPaidOffer };
 type TripGeoDetail = NonNullable<Awaited<ReturnType<GeoPublicationService['read']>>>;
 type RouteContext = ReturnType<typeof routeReadInput> & { route_id: string };
 type GeometryRequest = ReturnType<typeof routeGeometryInput>['request'];
@@ -121,7 +126,51 @@ export class CatalogService {
     @Inject(TripApplications) private readonly applications: TripApplications,
     @Inject(TripInvitations) private readonly invitations: TripInvitations,
     @Inject(AccountTrips) private readonly account: AccountTrips,
+    @Inject(PublishedDepartureOffers) private readonly departureOffers: PublishedDepartureOffers,
+    @Inject(LOCAL_CHECKOUT_ENABLED) private readonly checkoutEnabled: boolean,
+    @Optional() @Inject(CheckoutTravelCatalog) private readonly checkoutTravel?: CheckoutTravelCatalog,
   ) {}
+
+  async checkoutVisible(tripId: string, publicationId: string, offerRevisionId: string, buyerId: string) {
+    if (!this.checkoutTravel) {
+      return false;
+    }
+    try {
+      await this.readCurrent(tripId, async (candidate) => {
+        if (candidate.publication_id !== publicationId || candidate.operationId !== offerRevisionId
+          || !candidate.organization_id || candidate.current_lifecycle !== 'planned' || candidate.ownerId === buyerId) {
+          return null;
+        }
+        const [summary] = await this.geo.readSummaries([manifest(candidate)]);
+        return summary ?? null;
+      }, undefined, this.checkoutTravel);
+      return true;
+    }
+    catch (error) {
+      if (error instanceof BffProblem && error.code === 'NOT_FOUND') {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  private offersFor(candidates: Candidate[]) {
+    return this.departureOffers.publicOffers(this.checkoutEnabled
+      ? candidates.flatMap(candidate => candidate.organization_id
+          ? [{
+              trip_id: candidate.tripId,
+              publication_id: candidate.publication_id,
+              offer_revision_id: candidate.operationId,
+              organization_id: candidate.organization_id,
+            }]
+          : [])
+      : []);
+  }
+
+  private offerField(candidate: Candidate, offers: Map<string, PublicPaidOffer>) {
+    const offer = offers.get(candidate.publication_id);
+    return offer ? { paid_offer: candidate.current_lifecycle === 'planned' ? offer : { ...offer, sales_state: 'closed' as const } } : {};
+  }
 
   filterOptions() {
     return this.travel.filterOptions();
@@ -301,9 +350,11 @@ export class CatalogService {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
 
-  private async readCurrent<T extends object>(id: string, read: (candidate: Candidate) => Promise<T | null>, context?: RouteContext) {
+  private async readCurrent<T extends object>(
+    id: string, read: (candidate: Candidate) => Promise<T | null>, context?: RouteContext, travel = this.travel,
+  ) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const candidate = await this.travel.candidate(id);
+      const candidate = await travel.candidate(id);
       if (!candidate || (context && (candidate.publication_id !== context.publication_id
         || !candidate.routes.some(route => route.route_id === context.route_id && route.route_revision_id === context.route_revision_id)))) {
         throw new BffProblem('NOT_FOUND');
@@ -319,11 +370,11 @@ export class CatalogService {
         }
         readIssue = error;
       }
-      const current = (await this.travel.confirm([candidate])).get(id);
+      const current = (await travel.confirm([candidate])).get(id);
       if (!current || (context && current.publication_id !== context.publication_id)) {
         throw new BffProblem('NOT_FOUND');
       }
-      if (!matches(candidate, current)) {
+      if (!matches(candidate, current) || candidate.current_lifecycle !== current.current_lifecycle) {
         continue;
       }
       if (readIssue) {
@@ -341,6 +392,7 @@ export class CatalogService {
     const organizer = (await this.identity.publicOrganizers([candidate.ownerId])).get(candidate.ownerId) ?? null;
     return {
       ...fields(candidate, organizer),
+      ...this.offerField(candidate, await this.offersFor([candidate])),
       ...(candidate.organization_id ? { organization_id: candidate.organization_id } : {}),
       ...(candidate.meeting ? { meeting: candidate.meeting } : {}),
       equipment: candidate.snapshot.equipment ?? [],
@@ -354,7 +406,11 @@ export class CatalogService {
   detail(id: string) {
     return this.readCurrent(id, async (candidate) => {
       const geo = await this.geo.read(manifest(candidate));
-      return geo && { ...await this.detailFields(candidate, geo), days: tripDays(candidate, geo.days, fullRouteFields) };
+      if (!geo) {
+        return null;
+      }
+      const fields = await this.detailFields(candidate, geo);
+      return { ...fields, days: tripDays(candidate, geo.days, fullRouteFields) };
     });
   }
 
@@ -688,8 +744,14 @@ export class CatalogService {
     const size = Math.max(16, input.limit + 1);
     do {
       const { candidates, visible } = await this.visibleCandidates(() => this.travel.candidates(input.filters, after, size));
+      const offers = await this.offersFor(visible.map(item => item.candidate));
       for (const { candidate, summary, organizer } of visible) {
-        const item = { ...fields(candidate, organizer), ...summary, ...(input.filters.near ? { distance_m: candidate.distance_m } : {}) };
+        const item = {
+          ...fields(candidate, organizer),
+          ...summary,
+          ...this.offerField(candidate, offers),
+          ...(input.filters.near ? { distance_m: candidate.distance_m } : {}),
+        };
         if (seen.has(item.trip_id)) {
           continue;
         }

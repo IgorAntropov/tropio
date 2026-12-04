@@ -11,7 +11,12 @@ import {
   fileURLToPath,
   URL,
 } from 'node:url';
-import { allowLocalDemoData } from '../local/demo-account.mts';
+import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' };
+import checkoutFixture from '../../fixtures/demo/0044-organizations.json' with { type: 'json' };
+import {
+  allowLocalDemoData,
+  ensureLocalDemoAccount,
+} from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mts';
 import { withClickHouseWriter } from './clickhouse.mjs';
 import { composeSql } from './compose-sql.mjs';
@@ -75,7 +80,7 @@ async function testService(service) {
         const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
         env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
       }
-      if (['notifications', 'commerce-payment', 'commerce-publication'].includes(service)) {
+      if (['notifications', 'commerce-payment', 'commerce-publication', 'commerce-checkout'].includes(service)) {
         env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
       }
       env.TROPIO_COMMERCE_DATABASE_URL = env.TROPIO_COMMERCE_TEST_DATABASE_URL ?? '';
@@ -167,6 +172,68 @@ async function runLocal(command) {
   });
 }
 
+async function runCheckoutDemo() {
+  const database = `tropio_checkout_demo_${randomBytes(8).toString('hex')}`;
+  composeSql(`CREATE DATABASE ${database} TEMPLATE template0;`);
+  try {
+    applyMigrations({ database });
+    return await withDatabaseRoles(database, services, true, async (testEnv) => {
+      const env = Object.fromEntries(Object.entries(testEnv).map(([name, value]) => [name.replace('_TEST_', '_'), value]));
+      const local = {
+        browserOrigin: 'http://127.0.0.1:3543',
+        bffHost: '127.0.0.1',
+        bffBaseUrl: 'http://127.0.0.1:3544',
+      };
+      if (!allowLocalDemoData(Object.values(env), local)) {
+        throw new Error('Checkout demo databases must be local');
+      }
+      const org = checkoutFixture.organizations[0];
+      for (const profile of [
+        demoAccount,
+        { id: org.ownerId, email: 'checkout-organizer@tropio.test', displayName: 'Мария Белова' },
+        { id: org.editorId, email: 'checkout-editor@tropio.test', displayName: 'Редактор выезда' },
+      ]) {
+        await ensureLocalDemoAccount(env.TROPIO_IDENTITY_DATABASE_URL, profile, local);
+      }
+      await ensureLocalDemoAccount(env.TROPIO_IDENTITY_DATABASE_URL, {
+        id: '98f632c4-5c66-4a14-81ec-fe37f2e387bb',
+        email: 'checkout-browser@tropio.test',
+        displayName: 'Алексей Лесков',
+        password: demoAccount.password,
+      }, local);
+      const built = await runPnpm(['--filter', '@tropio/backend', 'build'], env);
+      if (built !== 0) {
+        return built;
+      }
+      const proxySecret = randomBytes(32).toString('hex');
+      const appEnv = {
+        ...env,
+        NUXT_BFF_BASE_URL: local.bffBaseUrl,
+        NUXT_LOCAL_DEMO_LOGIN: '1',
+        NUXT_BFF_PROXY_SECRET: proxySecret,
+        TROPIO_BFF_PROXY_SECRET: proxySecret,
+        NUXT_IGNORE_LOCK: '1',
+        TROPIO_CHECKOUT_NUXT_BUILD: '1',
+      };
+      const stop = new globalThis.AbortController();
+      const children = [
+        runPnpm(['--filter', '@tropio/backend', 'exec', 'node', 'local/start-commerce-checkout.mts'], appEnv, stop.signal),
+        runPnpm(['--filter', '@tropio/frontend', 'dev', '--port', '3543'], appEnv, stop.signal),
+      ];
+      try {
+        return await Promise.race(children);
+      }
+      finally {
+        stop.abort();
+        await Promise.allSettled(children);
+      }
+    });
+  }
+  finally {
+    composeSql(`DROP DATABASE ${database};`);
+  }
+}
+
 const command = process.argv[2];
 const testCommands = {
   'test': 'identity',
@@ -177,6 +244,7 @@ const testCommands = {
   'test-commerce': 'commerce',
   'test-commerce-payment': 'commerce-payment',
   'test-commerce-publication': 'commerce-publication',
+  'test-commerce-checkout': 'commerce-checkout',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-publication': 'publication',
@@ -185,7 +253,10 @@ const testCommands = {
   'test-demo': 'demo',
   'test-friendships': 'friendships',
 };
-if (['dev', 'start', 'demo-data'].includes(command)) {
+if (command === 'dev-commerce-checkout') {
+  process.exitCode = await runCheckoutDemo();
+}
+else if (['dev', 'start', 'demo-data'].includes(command)) {
   process.exitCode = await runLocal(command);
 }
 else if (command === 'start-containers') {

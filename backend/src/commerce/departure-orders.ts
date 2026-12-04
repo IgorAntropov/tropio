@@ -23,6 +23,7 @@ export interface OrderView {
   id: string;
   reservation_id: string;
   trip_id: string;
+  publication_id?: string;
   offer_revision_id: string;
   quantity: 1;
   amount_minor: number;
@@ -88,8 +89,8 @@ async function saveCommand(client: PoolClient, command: CommandScope, inputFinge
 }
 
 export async function lockOrderInventory(client: PoolClient, orderId: string, buyerId?: string) {
-  const { rows: [inventory] } = await client.query<{ id: string; organization_id: string; trip_id: string }>(
-    `SELECT inventory.id, inventory.organization_id, inventory.trip_id
+  const { rows: [inventory] } = await client.query<{ id: string; organization_id: string; trip_id: string; sales_closed: boolean }>(
+    `SELECT inventory.id, inventory.organization_id, inventory.trip_id, inventory.sales_closed_at IS NOT NULL AS sales_closed
      FROM commerce.departure_orders o JOIN commerce.departure_inventory inventory ON inventory.id = o.inventory_id
      WHERE o.id = $1 AND ($2::uuid IS NULL OR o.buyer_user_id = $2) FOR UPDATE OF inventory`,
     [orderId, buyerId ?? null],
@@ -98,8 +99,8 @@ export async function lockOrderInventory(client: PoolClient, orderId: string, bu
 }
 
 export async function getOrder(client: PoolClient, buyerId: string, orderId: string, now: string): Promise<OrderView> {
-  const { rows: [row] } = await client.query<Omit<OrderView, 'expires_at'> & { expires_at: Date }>(
-    `SELECT o.id, o.reservation_id, inventory.trip_id, o.offer_revision_id, o.quantity,
+  const { rows: [row] } = await client.query<Omit<OrderView, 'expires_at' | 'publication_id'> & { expires_at: Date; publication_id: string | null }>(
+    `SELECT o.id, o.reservation_id, inventory.trip_id, o.publication_id, o.offer_revision_id, o.quantity,
        o.amount_minor::float8 AS amount_minor, o.currency, r.expires_at,
        CASE WHEN o.state = 'awaiting_payment' AND r.state = 'held' AND r.expires_at <= $3::timestamptz
          THEN 'expired' ELSE o.state END AS status
@@ -111,7 +112,8 @@ export async function getOrder(client: PoolClient, buyerId: string, orderId: str
   if (!row) {
     throw new BffProblem('NOT_FOUND');
   }
-  return { ...row, expires_at: row.expires_at.toISOString() };
+  const { publication_id, expires_at, ...order } = row;
+  return { ...order, expires_at: expires_at.toISOString(), ...(publication_id ? { publication_id } : {}) };
 }
 
 export async function expireHolds(client: PoolClient, inventoryId: string, now: string) {
@@ -134,8 +136,8 @@ async function insertOrder(client: PoolClient, inventoryId: string, buyerId: str
        SELECT id, $2, $3::timestamptz, LEAST($3::timestamptz + make_interval(mins => $4::int), sales_until)
        FROM commerce.departure_inventory WHERE id = $1 RETURNING id
      )
-     INSERT INTO commerce.departure_orders (inventory_id, buyer_user_id, reservation_id, offer_revision_id, amount_minor, currency, created_at)
-     SELECT inventory.id, $2, held.id, inventory.offer_revision_id, inventory.price_minor, inventory.currency, $3::timestamptz
+     INSERT INTO commerce.departure_orders (inventory_id, buyer_user_id, reservation_id, publication_id, offer_revision_id, amount_minor, currency, created_at)
+     SELECT inventory.id, $2, held.id, inventory.publication_id, inventory.offer_revision_id, inventory.price_minor, inventory.currency, $3::timestamptz
      FROM commerce.departure_inventory inventory CROSS JOIN held WHERE inventory.id = $1 RETURNING id`,
     [inventoryId, buyerId, now, holdMinutes],
   );
@@ -169,7 +171,10 @@ export class DepartureOrders {
     @Optional() @Inject(DEPARTURE_ORDER_CLOCK) private readonly clock: OrderClock = databaseTime,
   ) {}
 
-  async create(buyer: BuyerSession, offerTripId: string, key: string, body: unknown): Promise<CreateDepartureOrderResult> {
+  async create(
+    buyer: BuyerSession, offerTripId: string, key: string, body: unknown,
+    confirmOffer?: (publicationId: string, offerRevisionId: string) => Promise<boolean>,
+  ): Promise<CreateDepartureOrderResult> {
     await buyer.confirmSession();
     const buyerId = organizationUuid(buyer.userId);
     const tripId = organizationUuid(offerTripId);
@@ -178,8 +183,8 @@ export class DepartureOrders {
     const inputFingerprint = fingerprint(input);
 
     return this.database.transaction(async (client) => {
-      const { rows: [inventory] } = await client.query<{ id: string; offer_revision_id: string; publication_id: string | null }>(
-        'SELECT id, offer_revision_id, publication_id FROM commerce.departure_inventory WHERE trip_id = $1 FOR UPDATE',
+      const { rows: [inventory] } = await client.query<{ id: string; offer_revision_id: string; publication_id: string | null; active: boolean }>(
+        'SELECT id, offer_revision_id, publication_id, active FROM commerce.departure_inventory WHERE trip_id = $1 FOR UPDATE',
         [tripId],
       );
       await buyer.confirmSession();
@@ -187,15 +192,25 @@ export class DepartureOrders {
         return { code: 'OFFER_UNAVAILABLE' };
       }
 
-      const now = await this.clock(client);
       const command: CommandScope = [inventory.id, buyerId, 'create', commandKey];
       const previous = await commandOrder(client, command, inputFingerprint);
       if (previous) {
-        return getOrder(client, buyerId, previous, now);
+        return getOrder(client, buyerId, previous, await this.clock(client));
       }
       if (input.quantity !== 1) {
         throw new BffProblem('INVALID_REQUEST');
       }
+      if (!inventory.active) {
+        return { code: 'OFFER_UNAVAILABLE' };
+      }
+      if (input.offer_revision_id !== inventory.offer_revision_id || (input.publication_id ?? null) !== inventory.publication_id) {
+        return { code: 'OFFER_VERSION_CHANGED' };
+      }
+      if (confirmOffer && (!inventory.publication_id || !await confirmOffer(inventory.publication_id, inventory.offer_revision_id))) {
+        return { code: 'OFFER_UNAVAILABLE' };
+      }
+
+      const now = await this.clock(client);
       const { rows: [offer] } = await client.query<{ available: boolean }>(
         `SELECT inventory.active AND organization.status = 'active'
            AND inventory.sales_from <= $2::timestamptz AND $2::timestamptz < inventory.sales_until AS available
@@ -205,9 +220,6 @@ export class DepartureOrders {
       );
       if (!offer?.available) {
         return { code: 'OFFER_UNAVAILABLE' };
-      }
-      if (input.offer_revision_id !== inventory.offer_revision_id || (input.publication_id ?? null) !== inventory.publication_id) {
-        return { code: 'OFFER_VERSION_CHANGED' };
       }
 
       await expireHolds(client, inventory.id, now);
@@ -221,6 +233,11 @@ export class DepartureOrders {
         return { code: 'SEAT_ALREADY_COMMITTED' };
       }
       if (existing?.order_id) {
+        if (confirmOffer) {
+          await buyer.confirmSession();
+          await saveCommand(client, command, inputFingerprint, existing.order_id);
+          return getOrder(client, buyerId, existing.order_id, now);
+        }
         return { code: 'ORDER_ALREADY_PENDING', order_id: existing.order_id };
       }
       if (existing) {
@@ -244,6 +261,22 @@ export class DepartureOrders {
     });
   }
 
+  async latestPublishedOrder(buyer: BuyerSession, offerTripId: string) {
+    await buyer.confirmSession();
+    const buyerId = organizationUuid(buyer.userId);
+    const tripId = organizationUuid(offerTripId);
+    return this.database.transaction(async (client) => {
+      const { rows: [order] } = await client.query<{ id: string }>(
+        `SELECT o.id FROM commerce.departure_orders o JOIN commerce.departure_inventory i ON i.id = o.inventory_id
+         WHERE i.trip_id = $1 AND o.buyer_user_id = $2 AND o.publication_id IS NOT NULL
+         ORDER BY o.created_at DESC, o.id DESC LIMIT 1`,
+        [tripId, buyerId],
+      );
+      await buyer.confirmSession();
+      return order?.id ?? null;
+    });
+  }
+
   async read(buyer: BuyerSession, orderId: string): Promise<OrderView> {
     await buyer.confirmSession();
     const buyerId = organizationUuid(buyer.userId);
@@ -255,7 +288,7 @@ export class DepartureOrders {
     });
   }
 
-  async cancel(buyer: BuyerSession, orderId: string, key: string): Promise<OrderView> {
+  async cancel(buyer: BuyerSession, orderId: string, key: string, publishedOnly = false): Promise<OrderView> {
     await buyer.confirmSession();
     const buyerId = organizationUuid(buyer.userId);
     const id = organizationUuid(orderId);
@@ -270,6 +303,9 @@ export class DepartureOrders {
       }
 
       const now = await this.clock(client);
+      if (publishedOnly && !(await getOrder(client, buyerId, id, now)).publication_id) {
+        throw new BffProblem('NOT_FOUND');
+      }
       const command: CommandScope = [inventory.id, buyerId, 'cancel', commandKey];
       const previous = await commandOrder(client, command, inputFingerprint);
       if (previous) {

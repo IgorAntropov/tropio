@@ -11,9 +11,11 @@ import { BffProblemFilter } from './http/bff-problem.js';
 import type { IdentityOptions } from './identity/identity.config.js';
 import { ConversationSocket } from './messaging/conversation-socket.js';
 import type { NotificationOptions } from './notification/notification.module.js';
+import type { LocalCheckoutOptions } from './publication/local-checkout-config.js';
 import type { TravelOptions } from './travel/travel.config.js';
 
 const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
+const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 
 function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'route-text' | 'chat-text' | 'default' | undefined {
@@ -63,11 +65,12 @@ export async function createApplication(
   socialUrl?: string,
   notification: NotificationOptions = {},
   messaging: { databaseUrl?: string; tripConversationIntakeWorker?: boolean } = {},
+  checkout: LocalCheckoutOptions = {},
 ) {
   const adapter = new NodeAdapter();
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
-    if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)) {
+    if (friendInvitationPath.test(request.path) || conversationPath.test(request.path) || checkoutPath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }
@@ -78,7 +81,7 @@ export async function createApplication(
   });
 
   const app = await NestFactory.create<NestNodeApplication>(
-    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl, messaging.tripConversationIntakeWorker),
+    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl, messaging.tripConversationIntakeWorker, undefined, checkout),
     adapter,
     { ...options, bodyParser: false },
   );

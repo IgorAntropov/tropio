@@ -3,7 +3,10 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { OnModuleDestroy } from '@nestjs/common';
-import type { PaidDepartureOffer } from '../contracts/paid-departure-offer.js';
+import type {
+  PaidDepartureOffer,
+  PublicPaidOffer,
+} from '../contracts/paid-departure-offer.js';
 import { BffProblem } from '../http/bff-problem.js';
 import {
   COMMERCE_DATABASE_URL,
@@ -31,6 +34,38 @@ export class PublishedDepartureOffers implements OnModuleDestroy {
       );
       return Boolean(rowCount);
     });
+  }
+
+  async publicOffers(publications: Pick<PaidDepartureOffer, 'trip_id' | 'publication_id' | 'offer_revision_id' | 'organization_id'>[]) {
+    if (!publications.length) {
+      return new Map<string, PublicPaidOffer>();
+    }
+    const rows = await this.database.transaction(async (client) => {
+      const offerIds = publications.map(row => row.offer_revision_id);
+      const tripIds = publications.map(row => row.trip_id);
+      const publicationIds = publications.map(row => row.publication_id);
+      const ownerIds = publications.map(row => row.organization_id);
+      return (await client.query<Omit<PublicPaidOffer, 'sales_from' | 'sales_until'> & { sales_from: Date; sales_until: Date }>(
+        `SELECT i.publication_id, i.offer_revision_id, i.price_minor::float8 AS price_minor, i.currency,
+           i.sales_from, i.sales_until, stock.available_seats,
+           CASE WHEN NOT i.active OR o.status <> 'active' OR i.sales_until <= statement_timestamp() THEN 'closed'
+             WHEN i.sales_from > statement_timestamp() THEN 'not_started'
+             WHEN stock.available_seats = 0 THEN 'sold_out' ELSE 'open' END AS sales_state
+         FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[]) snapshot(trip_id, publication_id, offer_revision_id, organization_id)
+         JOIN commerce.departure_inventory i USING (trip_id, publication_id, offer_revision_id, organization_id)
+         JOIN commerce.organizations o ON o.id = i.organization_id
+         CROSS JOIN LATERAL (
+           SELECT greatest(0, i.capacity - count(*)::int) AS available_seats FROM commerce.seat_reservations r
+           WHERE r.inventory_id = i.id AND (r.state = 'committed' OR (r.state = 'held' AND r.expires_at > statement_timestamp()))
+         ) stock`,
+        [tripIds, publicationIds, offerIds, ownerIds],
+      )).rows;
+    });
+    return new Map<string, PublicPaidOffer>(rows.map(row => [row.publication_id, {
+      ...row,
+      sales_from: row.sales_from.toISOString(),
+      sales_until: row.sales_until.toISOString(),
+    }]));
   }
 
   activate(offer: PaidDepartureOffer): Promise<'active' | 'closed'> {

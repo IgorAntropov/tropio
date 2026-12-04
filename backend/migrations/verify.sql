@@ -113,6 +113,13 @@ BEGIN
         RAISE EXCEPTION 'Unexpected paid departure publication privileges';
     END IF;
 
+    IF NOT EXISTS (
+        SELECT FROM information_schema.columns WHERE table_schema = 'commerce' AND table_name = 'departure_orders'
+          AND column_name = 'publication_id'
+    ) OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_orders', 'publication_id', 'UPDATE') THEN
+        RAISE EXCEPTION 'Missing or mutable order publication references';
+    END IF;
+
     IF NOT has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'enabled', 'UPDATE')
         OR has_column_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'role', 'UPDATE')
         OR has_table_privilege('tropio_commerce_runtime', 'commerce.organization_members', 'DELETE,TRUNCATE')

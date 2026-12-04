@@ -1,0 +1,22 @@
+{
+  "version": 44,
+  "organizations": [
+    {
+      "id": "11aef509-5692-4e31-aa55-e1728dfb7603",
+      "name": "Прогулки над Томью",
+      "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+      "editorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+      "template": {
+        "title": "К Томи через сосновый бор",
+        "description": "Пеший выезд по сосновому бору с привалом у Томи. Идём в спокойном темпе, возвращаемся к вечеру.",
+        "days": [{ "description": "Прогулка по тропам и привал у воды" }]
+      },
+      "departure": {
+        "start_date": "2027-06-12",
+        "capacity": 4,
+        "price_minor": 890000,
+        "currency": "RUB"
+      }
+    }
+  ]
+}

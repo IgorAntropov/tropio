@@ -9,6 +9,8 @@ import {
   provideTripParticipation,
   TripParticipationAction,
 } from '@fsd/features/trip-participation';
+import { TripPurchaseOfferAction } from '@fsd/features/trip-purchase';
+import type { CheckoutStatus } from '@fsd/features/trip-purchase';
 import { RouteMap } from '@fsd/shared/map';
 import type {
   MapSelection,
@@ -26,6 +28,7 @@ import {
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import type { useCatalogData } from '../model/use-catalog-data';
 import { useCatalogExpansion } from '../model/use-catalog-expansion';
+import { catalogQuery } from '../model/use-catalog-screens';
 import CatalogListSkeleton from './CatalogListSkeleton.vue';
 import PublicReadIssue from './PublicReadIssue.vue';
 import PublicTripPageView from './PublicTripPage.vue';
@@ -34,6 +37,8 @@ const props = defineProps<{ catalog: ReturnType<typeof useCatalogData> }>();
 const emit = defineEmits<{ reset: [] }>();
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
+const nuxt = useNuxtApp();
 const config = useRuntimeConfig().public;
 const {
   expandedId, expandedTrip, routeView, detailStatus, routeReadFailed, retryDetail, catalogVisited, filters, screens, showNearbyNotice, filterKey, detail,
@@ -69,6 +74,41 @@ const legacy = useTripRoute(expandedTrip);
 const { day, segment, pois } = legacy;
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const sessionKey = computed(() => member.value?.id);
+const purchaseOrders = shallowRef(new Map<string, CheckoutStatus>());
+
+watch(sessionKey, () => {
+  purchaseOrders.value = new Map();
+}, { flush: 'sync' });
+
+function receivePurchase(tripId: string, checkout: CheckoutStatus | null) {
+  if (checkout && checkout.viewer_id !== sessionKey.value) {
+    return;
+  }
+  const previous = purchaseOrders.value.get(tripId);
+  const next = new Map(purchaseOrders.value);
+  if (checkout) {
+    next.set(tripId, checkout);
+  }
+  else {
+    next.delete(tripId);
+  }
+  purchaseOrders.value = next;
+  if (checkout?.participation === 'confirmed' && previous?.participation !== 'confirmed') {
+    void nuxt.hooks.callHook('catalog:participation:refresh', tripId);
+  }
+}
+
+function openPurchase(tripId: string) {
+  void router.push({ path: '/catalog/' + tripId, query: catalogQuery(route.query), hash: '#participation' });
+}
+
+function refreshPurchase() {
+  detail.refresh();
+  if (catalogVisited.value) {
+    refresh();
+  }
+}
+
 const detailUnavailable = computed(() => Boolean(detailStatus.value && detailStatus.value !== 200));
 const routeScreen = computed(() => routeMap.value && !detailUnavailable.value);
 const viewport = useTripViewport({
@@ -315,7 +355,16 @@ async function focusMarker(id: string) {
                     @changed="changeFavorite(trip.trip_id, $event)"
                   />
                 </template>
-                <template #participation><TripParticipationAction :trip="trip" /></template>
+                <template #participation>
+                  <TripPurchaseOfferAction
+                    v-if="trip.paid_offer"
+                    :checkout="purchaseOrders.get(trip.trip_id)"
+                    :offer="trip.paid_offer"
+                    :own="owned.has(trip.trip_id)"
+                    @open="openPurchase(trip.trip_id)"
+                  />
+                  <TripParticipationAction v-else :trip="trip" />
+                </template>
               </TripCard>
             </div>
           </div>
@@ -475,8 +524,11 @@ async function focusMarker(id: string) {
         :scheme="viewport.scheme.value"
         :status="detailStatus"
         :trip="expandedTrip"
+        :trip-id="expandedId"
         @close="closeDetail"
         @favorite="changeFavorite(expandedId, $event)"
+        @order="receivePurchase(expandedId, $event)"
+        @purchase-changed="refreshPurchase"
         @retry="retryDetail"
         @show-map="showRoute(expandedId)"
       />

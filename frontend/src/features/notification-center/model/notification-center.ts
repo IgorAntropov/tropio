@@ -320,6 +320,7 @@ function createNotificationCenter() {
     }
   }
 
+  useRuntimeHook('catalog:participation:refresh', refresh);
   useRuntimeHook('notifications:invitation:read', () => {
     countRequest?.abort();
     countRequest = undefined;
