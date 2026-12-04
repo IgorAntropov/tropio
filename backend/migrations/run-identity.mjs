@@ -69,9 +69,6 @@ async function testService(service) {
     if (service === 'messaging') {
       args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts', 'test/messaging-search-http.test.ts', 'test/messaging-media-http.test.ts', 'test/messaging-attachments-http.test.ts');
     }
-    if (service === 'publication') {
-      args.push('test/feed-actions-http.test.ts', 'test/feed-rank-http.test.ts', 'test/feed-progress-http.test.ts');
-    }
     const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
     return await withDatabaseRoles(database, required, true, async (env) => {
       if (service === 'notifications' || service === 'messaging') {
@@ -82,10 +79,7 @@ async function testService(service) {
         env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
       }
       env.TROPIO_COMMERCE_DATABASE_URL = env.TROPIO_COMMERCE_TEST_DATABASE_URL ?? '';
-      const code = await runPnpm(args, env);
-      return code === 0 && service === 'publication'
-        ? runPnpm([...vitest, 'test/completion-progress-shadow-http.test.ts'], env)
-        : code;
+      return runPnpm(args, env);
     });
   }
   finally {
@@ -216,7 +210,16 @@ else if (command === 'events') {
     runWithEventWorkers(database, env, workerEnv => runPnpm(['--filter', '@tropio/backend', 'events:start'], workerEnv)));
 }
 else if (Object.hasOwn(testCommands, command)) {
-  process.exitCode = await testService(testCommands[command]);
+  const service = testCommands[command];
+  const suites = service === 'publication'
+    ? [service, 'feed-actions', 'feed-rank', 'feed-progress', 'completion-progress-shadow']
+    : [service];
+  for (const suite of suites) {
+    process.exitCode = await testService(suite);
+    if (process.exitCode !== 0) {
+      break;
+    }
+  }
 }
 else {
   throw new Error('Неизвестная команда локального запуска');
