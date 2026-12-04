@@ -23,6 +23,7 @@
         <li><a href="#completion-feed-backfill">Заполнение индекса личного прогресса</a></li>
         <li><a href="#completion-projection">Проекция завершений Social</a></li>
         <li><a href="#organization-achievement-projection">Серверный зачёт достижений турфирм</a></li>
+        <li><a href="#partner-verification-storage">Проверка турфирмы в Commerce</a></li>
         <li><a href="#trip-chat-roster-snapshots">Итоговый состав чата поездки</a></li>
         <li><a href="#messaging-storage">Хранилище бесед Messaging</a></li>
         <li><a href="#messaging-websocket">Доставка сообщений по WebSocket</a></li>
@@ -162,6 +163,13 @@
         <li>Запись новых организационных подтверждений выключена по умолчанию. Локальный интеграционный контур включает её опцией <code>TravelOptions.organizationCompletionEnabled</code> после подготовки совместимых читателей. При отключении записи они продолжают читать ранее сохранённые события обеих версий. <a href="../../backend/src/travel/travel.config.ts">Опция Travel</a> · <a href="../../backend/src/travel/travel.module.ts">Значение по умолчанию</a></li>
       </ol>
       <p><code>pnpm db:test:organization-achievements</code> проверяет серверный зачёт AT-25 на временной PostgreSQL, <code>pnpm db:test:events</code> проверяет доставку через Kafka. Для этого среза выдачи фирмы остаются в серверной проекции. <a href="../../backend/test/organization-achievements-http.test.mjs">Сценарии AT-25</a> · <a href="../travel/participation.html#organization-completion">Подтверждение выезда</a></p>
+    </section>
+
+    <section aria-labelledby="partner-verification-storage">
+      <h2 id="partner-verification-storage">Проверка турфирмы в Commerce</h2>
+      <p>Миграция Commerce <code>0007</code> добавляет <code>partner_verifier_permissions</code> для истории выдачи и отзыва прав и <code>partner_verifications</code> для истории решений по фирмам. Прикладная роль читает и добавляет записи в обе таблицы. Каждое решение по фирме связывает UUID организации, сотрудника и команды, внутреннюю версию, состояние и время записи. Ограничение для <code>approved</code> требует срок позже времени решения. Для <code>suspended</code> и <code>revoked</code> срок пуст. <a href="../../backend/migrations/commerce/0007_partner_verifications.sql">Миграция</a></p>
+      <p>Commerce сериализует изменение права и запись решения по сотруднику, а решения одной фирмы — по организации. Право определяет последняя запись по сотруднику. Повтор любой команды с прежним ключом и данными оставляет историю без новой записи. Публичная отметка определяется при чтении по последней версии решения и текущему времени PostgreSQL. <a href="../travel/partner-verification.html">Сценарий проверки и API</a></p>
+      <p>Локальная версия <code>0045</code> подготавливает начальное подтверждение для «Прогулок над Томью» на 365 дней от начала применения версии. При наличии истории проверки загрузчик сохраняет ранее принятые решения. Для проверки отметки в публичном профиле нужен открытый выезд этой турфирмы. <a href="../../fixtures/demo/0045-partner-verification.json">Демоданные</a></p>
     </section>
 
     <section aria-labelledby="trip-chat-roster-snapshots">

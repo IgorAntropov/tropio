@@ -21,6 +21,7 @@ export class OrganizationProfileController {
   ) {}
 
   @Get('profile')
+  @Header('Cache-Control', 'no-store')
   publicProfile(@Param('organizationId') organizationId: string) {
     return this.profile.publicProfile(organizationUuid(organizationId));
   }

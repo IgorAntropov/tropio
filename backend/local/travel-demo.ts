@@ -5,6 +5,7 @@ import type { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module.js';
 import { Organizations } from '../src/commerce/organizations.js';
+import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import type { PointInput } from '../src/geo/routes/route-input.js';
@@ -236,9 +237,14 @@ export interface OrganizationDepartureVersion {
   organizationDepartures: OrganizationVersion['organizations'][number]['departure'] & { organizationId: string };
 }
 
+export interface PartnerVerificationVersion {
+  version: number;
+  partnerVerification: { organizationId: string; decisionId: string; verifierId: string; durationDays: number };
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
-  | OrganizationVersion | OrganizationDepartureVersion;
+  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -740,6 +746,12 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('partnerVerification' in version) {
+      const { organizationId, decisionId, verifierId, durationDays } = version.partnerVerification;
+      const expiresAt = new Date(context.startedAt.getTime() + durationDays * 86_400_000).toISOString();
+      await application.get(PartnerVerifications).seedInitial(organizationId, decisionId, expiresAt, verifierId);
+      return;
+    }
     if ('organizationDepartures' in version) {
       const { organizationSeed } = context;
       if (!organizationSeed) {

@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import { Organizations } from '../commerce/organizations.js';
 import type { OrganizationActor } from '../commerce/organizations.js';
+import { PartnerVerifications } from '../commerce/partner-verifications.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { OrganizationAchievements } from '../social/organization-achievements.js';
 import { OrganizationCompletionEvidence } from '../travel/organization-completion-evidence.js';
@@ -16,6 +17,7 @@ export class OrganizationProfileService {
     @Inject(CatalogService) private readonly catalog: CatalogService,
     @Inject(OrganizationAchievements) private readonly achievements: OrganizationAchievements,
     @Inject(OrganizationCompletionEvidence) private readonly evidence: OrganizationCompletionEvidence,
+    @Inject(PartnerVerifications) private readonly verifications: PartnerVerifications,
   ) {}
 
   async publicProfile(organizationId: string) {
@@ -27,7 +29,8 @@ export class OrganizationProfileService {
     if (!await this.catalog.organizationHasPublicDeparture(organizationId)) {
       throw new BffProblem('NOT_FOUND');
     }
-    return { ...organization, achievements };
+    const verified_partner = await this.verifications.isVerified(organizationId);
+    return { ...organization, achievements, verified_partner };
   }
 
   private async publicAchievements(organizationId: string) {

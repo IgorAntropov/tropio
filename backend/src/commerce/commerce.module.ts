@@ -11,6 +11,8 @@ import { DepartureSeriesStore } from './departure-series.js';
 import { LocalCheckoutPaymentAdapter } from './local-checkout-payment-adapter.js';
 import { OrganizationsController } from './organizations.controller.js';
 import { Organizations } from './organizations.js';
+import { PartnerVerificationsController } from './partner-verifications.controller.js';
+import { PartnerVerifications } from './partner-verifications.js';
 import { PublishedDepartureOffers } from './published-departure-offers.js';
 import { SeatConfirmationOutbox } from './seat-confirmation-outbox.js';
 
@@ -20,13 +22,14 @@ export class CommerceModule {
     return {
       module: CommerceModule,
       imports: [identity],
-      controllers: [OrganizationsController],
+      controllers: [OrganizationsController, PartnerVerificationsController],
       providers: [
         { provide: COMMERCE_DATABASE_URL, useValue: databaseUrl },
         CommerceDatabase,
         DepartureOrders,
         DepartureSeriesStore,
         Organizations,
+        PartnerVerifications,
         PublishedDepartureOffers,
         SeatConfirmationOutbox,
         ...(checkout
@@ -41,7 +44,7 @@ export class CommerceModule {
           : []),
       ],
       exports: [
-        Organizations, DepartureOrders, DepartureSeriesStore, PublishedDepartureOffers, SeatConfirmationOutbox,
+        Organizations, PartnerVerifications, DepartureOrders, DepartureSeriesStore, PublishedDepartureOffers, SeatConfirmationOutbox,
         ...(checkout ? [DeparturePayments, LocalCheckoutPaymentAdapter] : []),
       ],
     };

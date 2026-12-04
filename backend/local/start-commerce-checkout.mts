@@ -4,7 +4,9 @@ import process from 'node:process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { URL } from 'node:url';
 import fixture from '../../fixtures/demo/0044-organizations.json' with { type: 'json' };
+import partnerFixture from '../../fixtures/demo/0045-partner-verification.json' with { type: 'json' };
 import { Organizations } from '../dist/commerce/organizations.js';
+import { PartnerVerifications } from '../dist/commerce/partner-verifications.js';
 import { createApplication } from '../dist/create-application.js';
 import { RouteService } from '../dist/geo/routes/route.service.js';
 import {
@@ -32,6 +34,10 @@ async function prepareTrip(application: Awaited<ReturnType<typeof createApplicat
   const organizations = application.get(Organizations);
   await organizations.create(editor, randomUUID(), { name: org.name, owner_user_id: org.ownerId }, org.id);
   await organizations.setMember(editor, org.id, org.editorId, true);
+  const { organizationId, decisionId, verifierId, durationDays } = partnerFixture.partnerVerification;
+  await application.get(PartnerVerifications).seedInitial(
+    organizationId, decisionId, new Date(Date.now() + durationDays * 86_400_000).toISOString(), verifierId,
+  );
   const organization = application.get(OrganizationTravel);
   const template = await organization.createTemplate(editor, org.id, randomUUID(), createOrganizationTemplateInput(org.template));
   const trip = await organization.createDeparture(editor, org.id, template.id, randomUUID(), createOrganizationDepartureInput({

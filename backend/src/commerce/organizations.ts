@@ -38,6 +38,10 @@ function commandLock(client: PoolClient, ...key: string[]) {
   return client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(key)]);
 }
 
+export function lockOrganizationMember(client: PoolClient, organizationId: string, userId: string) {
+  return commandLock(client, 'commerce.organization.member', organizationId, userId);
+}
+
 async function lockMembership(client: PoolClient, organizationId: string, userId: string): Promise<OrganizationRole> {
   const { rows: [member] } = await client.query<{ role: OrganizationRole }>(
     `SELECT m.role FROM commerce.organization_members m
@@ -182,7 +186,7 @@ export class Organizations {
       if (actor.userId === userId) {
         throw new BffProblem('ORGANIZATION_OWNER_IMMUTABLE');
       }
-      await commandLock(client, 'commerce.organization.member', organizationId, userId);
+      await lockOrganizationMember(client, organizationId, userId);
       const { rows: [member] } = await client.query<Membership>(
         `SELECT user_id, role, enabled FROM commerce.organization_members
          WHERE organization_id = $1 AND user_id = $2 FOR UPDATE`,

@@ -1,5 +1,9 @@
-import { createHash } from 'node:crypto';
+import {
+  createHash,
+  randomUUID,
+} from 'node:crypto';
 import process from 'node:process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
 import {
   afterAll,
@@ -200,7 +204,7 @@ it('shows only public grades and preserves the owner’s AT-25 progress after wi
   await confirmAndProject(first, visitor);
   await confirmAndProject(second, visitor);
 
-  const publicWithGrade = { ...organization, achievements: [firstDepartureGrade] };
+  const publicWithGrade = { ...organization, verified_partner: false, achievements: [firstDepartureGrade] };
   for (const viewer of [undefined, editor, otherOwner, owner]) {
     expect(await json(await publicProfile(organization, viewer), 200)).toEqual(publicWithGrade);
   }
@@ -227,7 +231,7 @@ it('shows only public grades and preserves the owner’s AT-25 progress after wi
   await withdraw(first, owner);
   expect(await json(await publicProfile(organization), 200)).toEqual(publicWithGrade);
   await withdraw(second, owner);
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [] });
   expect(await progress(organization, owner)).toEqual(ownerProgress);
   await withdraw(extra, owner);
   expect(await json(await publicProfile(organization), 404)).toMatchObject({ code: 'NOT_FOUND' });
@@ -247,7 +251,7 @@ it('hides a revoked public grade before Social catches up and restores the origi
     counts: { departures: 1, participants: 1 },
     achievements: [{ id: expect.stringMatching(uuid), ...firstDepartureGrade }],
   });
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [firstDepartureGrade] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [firstDepartureGrade] });
 
   const revoked = await json(await send('POST', `/admin/trip-completions/${completionId}/revoke`, admin, {
     expected_fact_version: 1,
@@ -255,7 +259,7 @@ it('hides a revoked public grade before Social catches up and restores the origi
   }), 200);
   expect(revoked).toEqual({ completion_id: completionId, fact_version: 2, status: 'revoked' });
   expect(await progress(organization, organizer)).toEqual(originalProgress);
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [] });
 
   await projectCompletion(completionId, 2);
   expect(await progress(organization, organizer)).toEqual({
@@ -271,7 +275,7 @@ it('hides a revoked public grade before Social catches up and restores the origi
   await finishDepartures(nextDate, 1);
   await confirmAndProject(recovery, visitor);
   expect(await progress(organization, organizer)).toEqual(originalProgress);
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [firstDepartureGrade] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [firstDepartureGrade] });
 }, 30_000);
 
 it('drops evidence when the exact publication changes between visibility and counting', async () => {
@@ -282,7 +286,7 @@ it('drops evidence when the exact publication changes between visibility and cou
   await join(departure, visitor);
   await finishDepartures(date, 1);
   await confirmAndProject(departure, visitor);
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [firstDepartureGrade] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [firstDepartureGrade] });
 
   const catalog = server.app.get(CatalogService);
   const visibleTripIds = catalog.organizationVisibleTripIds.bind(catalog);
@@ -293,7 +297,7 @@ it('drops evidence when the exact publication changes between visibility and cou
     return visible;
   });
   try {
-    expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [] });
+    expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [] });
     const current = await json(await send('GET', departure.path + '/draft', organizer), 200);
     expect(current.publication_id).toEqual(expect.stringMatching(uuid));
     expect(current.publication_id).not.toBe(departure.publicationId);
@@ -332,7 +336,7 @@ it('does not count a new fact against a Geo visibility check that preceded it', 
     counts: { departures: 2, participants: 10 },
     achievements: [expect.objectContaining(firstDepartureGrade), expect.objectContaining(firstParticipantGrade)],
   });
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [firstDepartureGrade] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [firstDepartureGrade] });
 
   const catalog = server.app.get(CatalogService);
   const visibleTripIds = catalog.organizationVisibleTripIds.bind(catalog);
@@ -347,12 +351,12 @@ it('does not count a new fact against a Geo visibility check that preceded it', 
     return visible;
   });
   try {
-    expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [firstDepartureGrade] });
+    expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [firstDepartureGrade] });
   }
   finally {
     visibility.mockRestore();
   }
-  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, achievements: [] });
+  expect(await json(await publicProfile(organization), 200)).toEqual({ ...organization, verified_partner: false, achievements: [] });
 }, 30_000);
 
 it('keeps catalog cards available when organization names cannot be loaded', async () => {
@@ -374,3 +378,56 @@ it('keeps catalog cards available when organization names cannot be loaded', asy
     lookup.mockRestore();
   }
 }, 30_000);
+
+it('shows the partner badge only for the latest effective decision made by an authorized verifier', async () => {
+  const verifier = await actor();
+  const organization = await createOrganization(owner, 'Партнёр на Томи');
+  await publishDeparture(organization, owner, '2200-02-10');
+  const decisions = `/admin/organizations/${organization.id}/partner-verifications`;
+  const grant = `/admin/partner-verifiers/${verifier.id}`;
+  const approval = { status: 'approved', valid_until: '2200-01-01T00:00:00.000Z' };
+  const badge = async () => (await json(await publicProfile(organization), 200)).verified_partner === true;
+
+  expect(await badge()).toBe(false);
+  expect((await send('POST', decisions, owner, approval)).status).toBe(404);
+  expect((await send('PUT', grant, owner, { enabled: true })).status).toBe(404);
+  const permissionCommand = { key: randomUUID() };
+  expect((await send('PUT', grant, admin, { enabled: true }, permissionCommand)).status).toBe(204);
+  expect((await send('PUT', `/admin/partner-verifiers/${owner.id}`, admin, { enabled: true })).status).toBe(204);
+  expect((await send('POST', decisions, owner, approval)).status).toBe(404);
+  expect((await send('POST', decisions, verifier, approval, { csrf: 'invalid' })).status).toBe(403);
+  expect((await send('POST', decisions, verifier, { ...approval, valid_until: '2000-01-01T00:00:00.000Z' })).status).toBe(400);
+  const command = { key: randomUUID() };
+  const confirmed = await json(await send('POST', decisions, verifier, approval, command), 201);
+  expect(confirmed).toMatchObject(approval);
+  expect(await badge()).toBe(true);
+
+  await json(await send('POST', decisions, verifier, { status: 'suspended', valid_until: null }), 201);
+  expect(await badge()).toBe(false);
+  await json(await send('POST', decisions, verifier, approval), 201);
+  expect(await badge()).toBe(true);
+  await json(await send('POST', decisions, verifier, { status: 'revoked', valid_until: null }), 201);
+  expect(await badge()).toBe(false);
+  expect(await json(await send('POST', decisions, verifier, approval, command), 201)).toEqual(confirmed);
+  expect(await badge()).toBe(false);
+  expect((await send('POST', decisions, verifier, { ...approval, valid_until: '2201-01-01T00:00:00Z' }, command)).status).toBe(409);
+  expect((await send('PUT', grant, admin, { enabled: false })).status).toBe(204);
+  expect((await send('PUT', grant, admin, { enabled: true }, permissionCommand)).status).toBe(204);
+  expect((await send('PUT', grant, admin, { enabled: false }, permissionCommand)).status).toBe(409);
+  expect((await send('POST', decisions, verifier, approval)).status).toBe(404);
+});
+
+it('hides the badge at expiry without replacing the approved decision', async () => {
+  const verifier = await actor();
+  const organization = await createOrganization(owner, 'Партнёр со сроком');
+  await publishDeparture(organization, owner, '2200-02-11');
+  expect((await send('PUT', `/admin/partner-verifiers/${verifier.id}`, admin, { enabled: true })).status).toBe(204);
+  const validUntil = new Date(Date.now() + 3000).toISOString();
+  await json(await send('POST', `/admin/organizations/${organization.id}/partner-verifications`, verifier, {
+    status: 'approved',
+    valid_until: validUntil,
+  }), 201);
+  expect(await json(await publicProfile(organization), 200)).toMatchObject({ verified_partner: true });
+  await sleep(Math.max(0, Date.parse(validUntil) - Date.now()) + 50);
+  expect(await json(await publicProfile(organization), 200)).toMatchObject({ verified_partner: false });
+}, 15_000);

@@ -65,6 +65,7 @@ const departureOrdersMigration = '0003_departure_orders.sql';
 const paidParticipationMigrations = ['0004_departure_payments.sql', '0034_paid_participation_receipts.sql'];
 const paidPublicationMigrations = ['0005_paid_departure_publications.sql', '0035_paid_departure_publications.sql'];
 const checkoutMigration = '0006_catalog_checkout_orders.sql';
+const partnerVerificationMigration = '0007_partner_verifications.sql';
 const organizationCompletionMigration = '0036_organization_trip_completions.sql';
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
@@ -97,6 +98,7 @@ const decisionMigrations = [
   ...paidParticipationMigrations,
   ...paidPublicationMigrations,
   checkoutMigration,
+  partnerVerificationMigration,
   organizationCompletionMigration,
   organizationAchievementMigration,
   chatNotificationsMigration,
@@ -924,7 +926,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, organizationCompletionMigration].includes(basename(entry)),
+      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -1889,7 +1891,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, organizationCompletionMigration].includes(basename(entry)),
+      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
@@ -1948,7 +1950,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-orders-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, organizationCompletionMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2043,7 +2045,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-participation-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, organizationCompletionMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2121,7 +2123,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-publication-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidPublicationMigrations, checkoutMigration, organizationCompletionMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2181,7 +2183,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-checkout-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== checkoutMigration });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![checkoutMigration, partnerVerificationMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2323,6 +2325,45 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Travel 0036 и Social 0017 сохраняют личные факты, отзывы, байты событий и счётчики при обновлении.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-partner-verification-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== partnerVerificationMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_commerce_runtime;
+WITH org AS (
+    INSERT INTO commerce.organizations (name) VALUES ('Турфирма до проверки') RETURNING id
+)
+INSERT INTO commerce.organization_members (organization_id, user_id, role)
+SELECT id, gen_random_uuid(), 'owner' FROM org;
+`);
+    applyMigrations({ database });
+    checkHistory(sql, migrationCount);
+    sql(`
+DO $fixture$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM commerce.organizations o JOIN commerce.organization_members m ON m.organization_id = o.id
+        WHERE o.name = 'Турфирма до проверки' AND m.role = 'owner' AND m.enabled
+    ) OR EXISTS (SELECT FROM commerce.partner_verifications) OR EXISTS (SELECT FROM commerce.partner_verifier_permissions) THEN
+        RAISE EXCEPTION 'Partner verification upgrade changed existing membership or assigned implicit verification';
+    END IF;
+    IF has_table_privilege('tropio_commerce_runtime', 'commerce.partner_verifications', 'UPDATE,DELETE')
+        OR has_table_privilege('tropio_travel_runtime', 'commerce.partner_verifications', 'SELECT') THEN
+        RAISE EXCEPTION 'Partner decision history has excessive privileges';
+    END IF;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    log('Commerce 0007 сохраняет организации и членство и защищает журнал решений при обновлении.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

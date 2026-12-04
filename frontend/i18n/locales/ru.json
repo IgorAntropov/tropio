@@ -1300,6 +1300,7 @@
     }
   },
   "organizationProfile": {
+    "verifiedPartner": "Проверенный партнёр",
     "title": "Профиль турфирмы",
     "link": "Профиль",
     "back": "Назад",

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проверка турфирмы — справочник Тру-ла-ла</title>
+  <link rel="icon" href="../generated/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="../handbook.css">
+</head>
+<body>
+  <main>
+    <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Турфирмы и продажи</nav>
+    <h1>Проверка турфирмы</h1>
+    <p>Сотрудник Тру-ла-ла с правом проверки фиксирует решение о партнёрстве. Посетитель видит отметку «Проверенный партнёр» под названием турфирмы, пока действует её последнее решение. <a href="../../.agents/docs/tropio_tz_v1.1.md#151-профиль-организации">ТЗ, § 15.1</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#155-fr-18-проверенные-партнёры-и-акции-с-наградами-согласовано">ТЗ, § 15.5</a></p>
+    <p class="document-note"><strong>Первый шаг COM-04.</strong> Ручное решение и управление правом доступны через API. Отметка подключена к публичному профилю. Каталог партнёров, акции и способы подтверждения прохождения маршрута или посещения точки относятся к следующим шагам. <a href="../../.agents/docs/TODO.md#этап-3--продажи-и-проверенные-партнёры">Очередь COM-04</a></p>
+
+    <nav class="document-links" aria-label="На этой странице">
+      <ul>
+        <li><a href="#decision">Право и решение</a></li>
+        <li><a href="#profile">Отметка в профиле</a></li>
+        <li><a href="#api">Контракт и ошибки</a></li>
+        <li><a href="#acceptance">Приёмка</a></li>
+      </ul>
+    </nav>
+
+    <section aria-labelledby="decision">
+      <h2 id="decision">Право и решение</h2>
+      <ol>
+        <li>Владелец платформы выдаёт право сотруднику с активной учётной записью и подтверждённым email.</li>
+        <li>Сотрудник выбирает активную турфирму по UUID. Действующее членство в этой фирме закрывает ему служебную операцию.</li>
+        <li>Для подтверждения сотрудник вручную задаёт момент окончания проверки. Для приостановки или отзыва он записывает новое решение с пустым сроком. Повторное подтверждение — отдельное решение с будущим сроком.</li>
+        <li>Commerce записывает UUID решения, организацию, сотрудника, состояние, время и срок. Последнее решение определяется по внутренней версии записи. При достижении границы срока подтверждение перестаёт действовать. История сохраняется.</li>
+      </ol>
+      <p>Владелец платформы может отозвать право сотрудника. Отзыв закрывает ему служебные операции, а ранее принятые решения о фирмах остаются в истории. Повтор исходной команды выдачи сохраняет отзыв. Чтобы выдать право заново, владелец отправляет новую команду. Identity проверяет сессию и учётную запись, Commerce проверяет право и ведёт журналы его изменений и решений по фирмам, BFF отдаёт публичную отметку. <a href="../../.agents/docs/microservices.md#26-commerce--подтверждение-партнёров-кампании-и-погашение">Границы сервисов</a> · <a href="../contracts/postgres-migrations.html#partner-verification-storage">Хранилище Commerce</a></p>
+    </section>
+
+    <section aria-labelledby="profile">
+      <h2 id="profile">Отметка в профиле</h2>
+      <p>Открой публичный профиль активной турфирмы с открытым выездом по имени организатора в каталоге. Гостю и вошедшему посетителю доступна одна отметка. На десктопе, планшете и смартфоне она находится под названием компании и содержит текст «Проверенный партнёр». Зелёное состояние оформляет общий <code>UiStatus</code>. <a href="../../frontend/src/pages/organization-profile/ui/OrganizationProfilePage.vue">Шапка профиля</a> · <a href="../../.agents/images/layouts/desktop/organizer-profile-header.png">Макет десктопа UX-01</a> · <a href="../../.agents/images/layouts/mobile/organizer-profile-header.png">Макет смартфона UX-01</a></p>
+      <p>При следующем открытии или обновлении профиля сервер сверяет текущее время с последним решением. После истечения срока, приостановки или отзыва строка с отметкой скрыта. Во время первоначальной загрузки профиль показывает скелетон. Если публичный профиль недоступен, посетитель увидит состояние недоступности или сможет повторить запрос при временном сбое. Достижения выводятся отдельно по своим условиям. <a href="catalog.html">Каталог</a></p>
+    </section>
+
+    <section aria-labelledby="api">
+      <h2 id="api">Контракт и ошибки</h2>
+      <p>Запросы используют BFF <code>/api/v1</code>. Для изменения передай cookie <code>tropio_session</code>, разрешённый <code>Origin</code>, <code>X-CSRF-Token</code> текущей сессии и <code>Content-Type: application/json</code>. Ответы на служебные операции используют <code>Cache-Control: private, no-store</code>. Публичный профиль использует <code>Cache-Control: no-store</code>. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Операция</th><th scope="col">Доступ, параметры и результат</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>PUT /api/v1/admin/partner-verifiers/{userId}</code><br><code>setPartnerVerifier</code></th><td>Владелец платформы указывает UUID сотрудника и UUID команды в <code>Idempotency-Key</code>. Тело <code>{"enabled": true}</code> выдаёт право, <code>{"enabled": false}</code> отзывает его. Успешный ответ <code>204</code> без тела. Повтор исходного запроса возвращает <code>204</code> и сохраняет текущее право.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/admin/organizations/{organizationId}/partner-verifications</code><br><code>recordPartnerVerification</code></th><td>Сотрудник с действующим правом указывает UUID фирмы, UUID команды в <code>Idempotency-Key</code> и передаёт <code>status</code> и <code>valid_until</code>. Для <code>approved</code> укажи будущий момент в UTC с секундами и суффиксом <code>Z</code>. Допускаются три цифры миллисекунд. Для <code>suspended</code> и <code>revoked</code> укажи <code>null</code>. Ответ <code>201</code> содержит <code>id</code>, <code>status</code>, <code>decided_at</code> и <code>valid_until</code>. Повтор с исходным ключом и решением возвращает исходную запись.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/organizations/{organizationId}/profile</code><br><code>getOrganizationPublicProfile</code></th><td>Публичный запрос по UUID организации. Ответ <code>200</code> содержит <code>id</code>, <code>name</code>, <code>achievements</code> и <code>verified_partner</code>. Показывай отметку только при <code>verified_partner: true</code>. Срок и журнал решений остаются в служебном контуре.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Пример тела подтверждения и служебного ответа.</p>
+      <pre><code>{"status":"approved","valid_until":"2027-12-01T00:00:00Z"}</code></pre>
+      <pre><code>{
+  "id": "0d21388e-ec38-45da-afbb-f864fc3552aa",
+  "status": "approved",
+  "decided_at": "2026-12-04T08:30:00.000Z",
+  "valid_until": "2027-12-01T00:00:00.000Z"
+}</code></pre>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">HTTP и код</th><th scope="col">Действие</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Исправь UUID, состав запроса, формат срока или укажи будущий момент для подтверждения.</td></tr>
+            <tr><th scope="row"><code>401 SESSION_REQUIRED</code></th><td>Восстанови действующую сессию перед служебным запросом.</td></tr>
+            <tr><th scope="row"><code>403 CSRF_REJECTED</code></th><td>Проверь <code>Origin</code> и CSRF текущей сессии.</td></tr>
+            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Служебное действие недоступно для этого сотрудника, аккаунта или фирмы. Публичный профиль недоступен, если у фирмы нет доступного открытого выезда или она неактивна.</td></tr>
+            <tr><th scope="row"><code>409 IDEMPOTENCY_KEY_REUSED</code></th><td>Ключ уже использован тем же исполнителем с другими данными для этого сотрудника или для этой фирмы в соответствующей операции. Для нового решения создай новый ключ.</td></tr>
+            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Повтори чтение после восстановления сервиса. При неопределённом результате записи используй тот же ключ и исходное тело запроса.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><a href="../../backend/src/commerce/partner-verifications.ts">Запись решения и проверка срока</a> · <a href="../../backend/src/commerce/partner-verifications.controller.ts">Маршруты служебных операций</a></p>
+    </section>
+
+    <section aria-labelledby="acceptance">
+      <h2 id="acceptance">Приёмка</h2>
+      <ul>
+        <li><strong>AT-29, отметка в профиле.</strong> Выдай право, подтверди фирму с открытым выездом и проверь профиль гостем. Приостанови проверку, подтверди снова, затем отзови. После каждого решения запрашивай профиль заново. Отдельно проверь скрытие на границе срока.</li>
+        <li><strong>AT-53 и AT-54, служебный доступ.</strong> Проверь отсутствие сессии, отсутствие права и попытку сотрудника проверить свою организацию. После отзыва повтори исходную выдачу с прежним ключом и проверь, что запрет действует. Проверь UUID другой фирмы и служебные заголовки при корректном доступе.</li>
+        <li><strong>Desktop, планшет и смартфон.</strong> Открой профиль фирмы с действующей отметкой и без неё. Проверь чтение подписи и расположение кнопки «Путешествия» при длинном названии. На смартфоне используй сенсорный ввод.</li>
+      </ul>
+      <p><code>pnpm db:test:organization-profile</code> запускает HTTP-сценарии на временной PostgreSQL. <a href="../../backend/test/organization-profile-http.test.mjs">Сценарии профиля</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#291-приёмочные-сценарии">Приёмочные сценарии ТЗ</a></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -49,6 +49,13 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('partnerVerification' in data) {
+    const item = data.partnerVerification;
+    return filename.endsWith('-partner-verification.json')
+      && Object.keys(data).every(key => ['version', 'partnerVerification'].includes(key))
+      && item && canonicalDemoUuid(item.organizationId) && canonicalDemoUuid(item.decisionId) && canonicalDemoUuid(item.verifierId)
+      && Number.isInteger(item.durationDays) && item.durationDays > 0 && item.durationDays <= 366;
+  }
   if ('organizationDepartures' in data) {
     const item = data.organizationDepartures;
     return filename.endsWith('-departure-series.json')
@@ -538,7 +545,7 @@ export async function applyLocalDemoData(
   if (!messagingUrl && versions.some(({ data }) => 'chats' in data)) {
     throw new Error('Для демонстрационных бесед нужен локальный адрес базы Messaging.');
   }
-  if (!commerceUrl && versions.some(({ data }) => 'organizations' in data)) {
+  if (!commerceUrl && versions.some(({ data }) => 'organizations' in data || 'partnerVerification' in data)) {
     throw new Error('Для демонстрационных организаций нужен локальный адрес базы Commerce.');
   }
   const client = new pg.Client({ connectionString: databases.travelUrl, connectionTimeoutMillis: 5000 });

@@ -57,7 +57,9 @@ import tripReviewDiscussionsVersion from '../../fixtures/demo/0040-trip-review-d
 import organizerRatingsVersion from '../../fixtures/demo/0041-personal-profile.json' with { type: 'json' };
 import organizationsVersion from '../../fixtures/demo/0042-organizations.json' with { type: 'json' };
 import departureSeriesVersion from '../../fixtures/demo/0043-departure-series.json' with { type: 'json' };
+import partnerDemoVersion from '../../fixtures/demo/0045-partner-verification.json' with { type: 'json' };
 import checkoutDemoVersion from '../../fixtures/demo/0044-organizations.json' with { type: 'json' };
+import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
@@ -2514,6 +2516,33 @@ it('adds the checkout demo draft while preserving the previous catalog and trave
   }
 }, 120_000);
 
+it('seeds the partner decision once and preserves a manual revoke when the demo resumes', async () => {
+  const { organizationId } = partnerDemoVersion.partnerVerification;
+  const publicAndPersonal = () => Promise.all([
+    read<{ items: Card[] }>('/catalog/trips?limit=100').then(page => page.items.map(card => card.trip_id)),
+    read<{ items: Trip[] }>('/me/trips?limit=100', auth).then(page => page.items.map(trip => trip.trip_id)),
+  ]);
+  const before = await publicAndPersonal();
+  const filename = '0045-partner-verification.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const verifications = app.get(PartnerVerifications);
+  expect(await verifications.isVerified(organizationId)).toBe(true);
+  const actor = { userId: account.id, confirmSession: async () => {} };
+  await verifications.setVerifier(actor.userId, randomUUID(), true, actor);
+  await verifications.record(organizationId, randomUUID(), { status: 'revoked', valid_until: null }, actor);
+  const travel = new pg.Pool({ connectionString: databases.travelUrl });
+  try {
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [partnerDemoVersion.version]);
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await verifications.isVerified(organizationId)).toBe(false);
+    expect(await publicAndPersonal()).toEqual(before);
+  }
+  finally {
+    await travel.end();
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2523,7 +2552,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = checkoutDemoVersion.version + 1;
+  const version = partnerDemoVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2587,7 +2616,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = checkoutDemoVersion.version + 2;
+  const version = partnerDemoVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

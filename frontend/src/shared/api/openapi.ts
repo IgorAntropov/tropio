@@ -1487,6 +1487,7 @@ export interface components {
         OrganizationPublicProfile: {
             id: components["schemas"]["Uuid"];
             name: string;
+            verified_partner: boolean;
             achievements: components["schemas"]["OrganizationAchievementGrade"][] | null;
         };
         OrganizationAchievementProgress: {

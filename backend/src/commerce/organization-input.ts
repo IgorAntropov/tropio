@@ -37,3 +37,23 @@ export function membershipEnabled(value: unknown): boolean {
   }
   return input.enabled;
 }
+
+export type PartnerVerificationInput
+  = | { status: 'approved'; valid_until: string }
+    | { status: 'suspended' | 'revoked'; valid_until: null };
+
+export function partnerVerificationInput(value: unknown): PartnerVerificationInput {
+  const { status, valid_until } = object(value, ['status', 'valid_until']);
+  if ((status === 'suspended' || status === 'revoked') && valid_until === null) {
+    return { status, valid_until };
+  }
+  if (status !== 'approved' || typeof valid_until !== 'string'
+    || !/^[1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(valid_until)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const expiration = new Date(valid_until);
+  if (Number.isNaN(expiration.getTime()) || expiration.toISOString().slice(0, 19) !== valid_until.slice(0, 19)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { status, valid_until: expiration.toISOString() };
+}

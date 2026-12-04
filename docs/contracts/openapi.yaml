@@ -442,6 +442,88 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /admin/partner-verifiers/{userId}:
+    put:
+      operationId: setPartnerVerifier
+      tags: [Commerce]
+      summary: Выдать или отозвать право проверки партнёров
+      description: Доступно владельцу платформы. Для выдачи права нужен активный аккаунт с подтверждённым email.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {in: path, name: userId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '204': {description: Право обновлено.}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /admin/organizations/{organizationId}/partner-verifications:
+    post:
+      operationId: recordPartnerVerification
+      tags: [Commerce]
+      summary: Зафиксировать решение о проверке партнёра
+      description: Сотрудник с выданным правом проверяет активную организацию, в которой не состоит. Повтор с тем же ключом и решением возвращает исходную запись.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/OrganizationId'
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, valid_until]
+              properties:
+                status: {enum: [approved, suspended, revoked]}
+                valid_until:
+                  description: Для approved укажи будущий момент в UTC с суффиксом Z и секундами, допускаются три цифры миллисекунд. Для suspended и revoked укажи null.
+                  anyOf:
+                    - {type: string, format: date-time}
+                    - {type: 'null'}
+      responses:
+        '201':
+          description: Записанное решение с UUID, временем и сроком.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, status, decided_at, valid_until]
+                properties:
+                  id: {$ref: '#/components/schemas/Uuid'}
+                  status: {enum: [approved, suspended, revoked]}
+                  decided_at: {type: string, format: date-time}
+                  valid_until:
+                    anyOf:
+                      - {type: string, format: date-time}
+                      - {type: 'null'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /admin/feed-comment-reports:
     get:
       operationId: listAdminFeedCommentReports
@@ -2228,11 +2310,11 @@ paths:
       operationId: getOrganizationPublicProfile
       tags: [Commerce]
       summary: Открыть публичный профиль турфирмы
-      description: Публичный профиль доступен активной фирме с открытым выездом. Порог каждой награды проверяется по открытым подтверждениям.
+      description: Публичный профиль доступен активной фирме с открытым выездом. Порог каждой награды проверяется по открытым подтверждениям. Отметка партнёра вычисляется на момент запроса.
       security: []
       responses:
         '200':
-          description: Название фирмы и доступные награды. Null означает временный сбой получения наград.
+          description: Название фирмы, действующая отметка и доступные награды. Null означает временный сбой получения наград.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OrganizationPublicProfile'}
@@ -9095,10 +9177,11 @@ components:
     OrganizationPublicProfile:
       type: object
       additionalProperties: false
-      required: [id, name, achievements]
+      required: [id, name, achievements, verified_partner]
       properties:
         id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string, minLength: 1, maxLength: 120}
+        verified_partner: {type: boolean}
         achievements:
           anyOf:
             - type: array

@@ -5,6 +5,7 @@ import {
   vi,
 } from 'vitest';
 import { Organizations } from '../src/commerce/organizations.js';
+import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { createApplication } from '../src/create-application.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { CatalogService } from '../src/publication/catalog.service.js';
@@ -48,6 +49,7 @@ it('publishes only active grades with enough exact public evidence', async () =>
     const stale = { trip_id: randomUUID(), publication_id: randomUUID() };
     vi.spyOn(app.get(Organizations), 'publicNames').mockResolvedValue(new Map([[organization.id, organization]]));
     vi.spyOn(app.get(CatalogService), 'organizationHasPublicDeparture').mockResolvedValue(true);
+    vi.spyOn(app.get(PartnerVerifications), 'isVerified').mockResolvedValue(false);
     vi.spyOn(app.get(CatalogService), 'organizationVisibleTripIds')
       .mockImplementation(async (_id, refs) => new Set(refs.filter(ref => ref.publication_id === visible.publication_id).map(ref => ref.trip_id)));
     vi.spyOn(app.get(OrganizationAchievements), 'activeGrades').mockResolvedValue([grantedDeparture, grantedParticipants]);
@@ -58,6 +60,7 @@ it('publishes only active grades with enough exact public evidence', async () =>
 
     expect(await app.get(OrganizationProfileService).publicProfile(organization.id)).toEqual({
       ...organization,
+      verified_partner: false,
       achievements: [{ code: 'organization_departures_1', group: 'departures', threshold: 1 }],
     });
   }
@@ -71,9 +74,10 @@ it('retains the public name when reading active achievements fails', async () =>
   try {
     vi.spyOn(app.get(Organizations), 'publicNames').mockResolvedValue(new Map([[organization.id, organization]]));
     vi.spyOn(app.get(CatalogService), 'organizationHasPublicDeparture').mockResolvedValue(true);
+    vi.spyOn(app.get(PartnerVerifications), 'isVerified').mockResolvedValue(false);
     vi.spyOn(app.get(OrganizationAchievements), 'activeGrades').mockRejectedValue(new BffProblem('DEPENDENCY_UNAVAILABLE'));
 
-    expect(await app.get(OrganizationProfileService).publicProfile(organization.id)).toEqual({ ...organization, achievements: null });
+    expect(await app.get(OrganizationProfileService).publicProfile(organization.id)).toEqual({ ...organization, achievements: null, verified_partner: false });
   }
   finally {
     await app.close();

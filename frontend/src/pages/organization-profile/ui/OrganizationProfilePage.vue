@@ -14,6 +14,7 @@ import {
   UiDialog,
   UiSegmented,
   UiSkeleton,
+  UiStatus,
 } from '@fsd/shared/ui/kit';
 import { useOrganizationProgress } from '../model/use-organization-progress';
 
@@ -168,7 +169,12 @@ function closeAward() {
     <article v-if="profile || loadingProfile" class="organization-profile-panel">
       <header v-if="profile" class="organization-profile-header">
         <UiAvatar :name="profile.name" />
-        <h1 ref="heading" tabindex="-1">{{ profile.name }}</h1>
+        <div class="organization-profile-identity">
+          <h1 ref="heading" tabindex="-1">{{ profile.name }}</h1>
+          <UiStatus v-if="props.profile?.verified_partner" tone="success">
+            {{ t('organizationProfile.verifiedPartner') }}
+          </UiStatus>
+        </div>
         <NuxtLink
           class="tk-button tk-ui-button organization-profile-trips"
           data-variant="primary"
@@ -317,6 +323,7 @@ function closeAward() {
 .organization-profile-avatar-placeholder { inline-size: 60px; block-size: 60px; }
 .organization-profile-name-placeholder { inline-size: min(100%, 16rem); block-size: 2rem; }
 .organization-profile-trips-placeholder { inline-size: 8rem; block-size: var(--tk-target); }
+.organization-profile-identity { display: grid; justify-items: start; gap: 5px; min-inline-size: 0; }
 .organization-profile-header .organization-profile-trips { justify-content: center; }
 .organization-profile-content { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 28px; padding-block-start: 26px; }
 .organization-profile-content--progress { grid-template-columns: minmax(0, 1fr) minmax(220px, 312px); }

@@ -85,10 +85,15 @@ const checkoutPaths = [
   /^GET orders\/[^/]+$/u,
   /^POST orders\/[^/]+\/(?:test-payment|cancel)$/u,
 ];
+const partnerVerificationPaths = [
+  /^PUT admin\/partner-verifiers\/[^/]+$/u,
+  /^POST admin\/organizations\/[^/]+\/partner-verifications$/u,
+];
 const organizationProgressPath = /^GET organizations\/[^/]+\/achievement-progress$/u;
 const editorPaths = [
   ...checkoutPaths,
   ...friendInvitationPaths,
+  ...partnerVerificationPaths,
   organizationProgressPath,
   organizationTemplateCommandPath,
   /^GET organizations\/[^/]+\/(?:members|templates(?:\/[^/]+(?:\/departures)?)?)$/u,
@@ -310,6 +315,7 @@ export default defineEventHandler(async (event) => {
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const participation = methodPath === 'GET catalog/participation';
+  const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
   const moderation = /^admin\/(?:feed-(?:comment|entry)|trip-review)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
@@ -325,13 +331,13 @@ export default defineEventHandler(async (event) => {
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
   const account = checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  if (account || draftRouteRead || adminUsers || moderation) {
+  if (account || draftRouteRead || adminUsers || moderation || partnerVerification) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
-  if (participation || account || draftRouteRead || adminUsers || moderation) {
+  if (participation || account || draftRouteRead || adminUsers || moderation || partnerVerification) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress) {
+  if (checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || partnerVerification) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
