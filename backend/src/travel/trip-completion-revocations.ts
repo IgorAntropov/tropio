@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { BffProblem } from '../http/bff-problem.js';
-import type { Completion } from './profile-trips.js';
+import type { CompletionFact } from './profile-trips.js';
 import { TravelDatabase } from './travel-database.js';
 import { COMPLETION_REVOCATION_ENABLED } from './travel.config.js';
 import type { TravelEditor } from './travel.service.js';
@@ -40,8 +40,8 @@ export class TripCompletionRevocations {
         throw new BffProblem('NOT_FOUND');
       }
 
-      const { rows: [fact] } = await client.query<Completion & { id: string }>(
-        'SELECT id, trip_id, participant_id, organizer_id FROM travel.trip_completions WHERE id = $1',
+      const { rows: [fact] } = await client.query<CompletionFact & { id: string }>(
+        'SELECT id, trip_id, participant_id, organizer_id, organization_id FROM travel.trip_completions WHERE id = $1',
         [prior?.completion_id ?? completionId],
       );
       if (fact) {

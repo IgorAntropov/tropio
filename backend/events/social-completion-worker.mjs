@@ -4,7 +4,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { TextDecoder } from 'node:util';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { CompletionProjectionConflict } from './social-completion-store.mjs';
+import {
+  CompletionProjectionConflict,
+  matchesCompletionIdentity,
+} from './social-completion-store.mjs';
 import schema from './trip-completion.schema.json' with { type: 'json' };
 
 export const completionTopic = 'tropio.travel.completions';
@@ -38,7 +41,7 @@ function decode({ key, value, offset }, partition) {
   catch {
     throw reject('invalid_json');
   }
-  if (Number.isSafeInteger(event?.event_version) && event.event_version > 1) {
+  if (Number.isSafeInteger(event?.event_version) && event.event_version > 2) {
     throw reject('unsupported_version');
   }
   if (!validEvent(event)) {
@@ -108,10 +111,7 @@ async function applyRecord({ source, store, partition, message, active }) {
   if (fact.fact_version < event.aggregate_version) {
     throw reject('source_version_mismatch');
   }
-  if (fact.completion_id !== event.aggregate_id
-    || fact.trip_id !== event.payload.trip_id
-    || fact.participant_id !== event.payload.participant_id
-    || fact.organizer_id !== event.payload.organizer_id) {
+  if (!matchesCompletionIdentity(event, fact)) {
     throw reject('source_mismatch');
   }
   try {

@@ -138,7 +138,7 @@ async function seedCompletion(pool, organizerId, participantId, revoked = false)
   return fact;
 }
 
-async function exerciseCompletionConsumer(pools, kafka, producerFor, clients, close) {
+async function exerciseCompletionConsumer(pools, kafka, producerFor, clients, close, env) {
   const organizer = randomUUID();
   const participant = randomUUID();
   const historical = await seedCompletion(pools.travel, organizer, participant);
@@ -230,6 +230,52 @@ async function exerciseCompletionConsumer(pools, kafka, producerFor, clients, cl
     await analyticsAdmin.connect();
     await assert.rejects(analyticsAdmin.fetchTopicOffsets(completionTopic), { type: 'TOPIC_AUTHORIZATION_FAILED' });
     await close(analyticsAdmin);
+
+    execFileSync('pnpm', ['--filter', '@tropio/backend', 'exec', 'vitest', 'run',
+      'test/organization-achievements-http.test.mjs', '-t', 'publishes the AT-25 broker fixture'], {
+      env: {
+        ...process.env,
+        ...env,
+        TROPIO_MESSAGING_DATABASE_URL: env.TROPIO_MESSAGING_TEST_DATABASE_URL,
+        TROPIO_COMMERCE_DATABASE_URL: env.TROPIO_COMMERCE_TEST_DATABASE_URL,
+        TROPIO_ORGANIZATION_ACHIEVEMENTS_BROKER_FIXTURE: '1',
+      },
+      stdio: 'inherit',
+    });
+    const { rows: organizationEnvelopes } = await pools.travel.query(`
+      SELECT envelope FROM travel.completion_outbox_events WHERE published_at IS NULL AND event_version = 2
+    `);
+    const orgEvents = organizationEnvelopes.map(({ envelope }) => JSON.parse(envelope));
+    assert.equal(orgEvents.length, 2);
+    for (const event of orgEvents) {
+      assert(validEvent(event), JSON.stringify(validEvent.errors));
+      assert.equal(event.event_type, 'trip.completion.confirmed');
+      assert.equal(await relayCompletion(), true);
+    }
+    assert.equal(await relayCompletion(), false);
+    await applied('AT-25 completion events reach Social', async () => await inbox(orgEvents) === 2);
+    const organizationId = orgEvents[0].payload.organization_id;
+    assert.equal(new Set(orgEvents.map(event => event.payload.organization_id)).size, 1);
+    assert.equal(new Set(orgEvents.map(event => event.payload.participant_id)).size, 1);
+    assert.equal(new Set(orgEvents.map(event => event.payload.trip_id)).size, 2);
+    const organizationProgress = () => socialRows(`
+      SELECT trip_count, participant_count FROM social.organization_achievement_progress WHERE organization_id = $1
+    `, [organizationId]);
+    const organizationGrants = () => socialRows(`
+      SELECT id, code, active, state_version FROM social.organization_achievement_grants WHERE organization_id = $1
+    `, [organizationId]);
+    assert.deepEqual(await organizationProgress(), [{ trip_count: 2, participant_count: 1 }]);
+    const grants = await organizationGrants();
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0].code, 'organization_departures_1');
+    assert.equal(grants[0].active, true);
+    assert.equal(grants[0].state_version, 1);
+    const duplicateFact = { ...orgEvents[0], event_id: randomUUID() };
+    await send(duplicateFact);
+    await applied('AT-25 repeated fact is processed', async () => await inbox([duplicateFact]) === 1);
+    assert.deepEqual(await organizationProgress(), [{ trip_count: 2, participant_count: 1 }]);
+    assert.deepEqual(await organizationGrants(), grants);
+    log('AT-25: два подтверждения организации прошли через Kafka, зачтены два выезда, один участник и одна выдача.');
 
     const tail = await seedCompletion(pools.travel, organizer, participant, true);
     const firstRevocation = {
@@ -360,7 +406,7 @@ async function exercise(env, brokers, writerEnv) {
     }
     assert.equal(facts.length, 3);
 
-    await exerciseCompletionConsumer(pools, kafka, producerFor, clients, close);
+    await exerciseCompletionConsumer(pools, kafka, producerFor, clients, close, env);
 
     const stoppedOffsets = new Set();
     const interrupted = await startConsumer(([{ topic, partition, offset }]) => {
@@ -432,7 +478,8 @@ await withBroker(async (brokers) => {
     await clickHouseSql('default', `CREATE DATABASE ${database}`);
     try {
       await verifyClickHouseUpgrade();
-      await withDatabaseRoles(database, ['identity', 'travel', 'geo', 'social', 'analytics'], true, async (env) => {
+      const services = ['identity', 'travel', 'geo', 'social', 'notification', 'messaging', 'commerce', 'analytics'];
+      await withDatabaseRoles(database, services, true, async (env) => {
         execFileSync('pnpm', ['--filter', '@tropio/backend', 'exec', 'vitest', 'run', 'test/event-sources-http.test.ts'], {
           env: { ...process.env, ...env, TROPIO_TRAVEL_COMPLETION_REVOCATION_ENABLED: 'true' },
           stdio: 'inherit',

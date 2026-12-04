@@ -65,7 +65,7 @@ async function testService(service) {
   composeSql(`CREATE DATABASE ${database} TEMPLATE template0;`);
   try {
     applyMigrations({ database });
-    const extension = service === 'relay' ? 'mjs' : 'ts';
+    const extension = ['relay', 'organization-achievements'].includes(service) ? 'mjs' : 'ts';
     const vitest = ['--filter', '@tropio/backend', 'exec', 'vitest', 'run'];
     const args = [...vitest, `test/${service}-http.test.${extension}`];
     if (service === 'travel') {
@@ -80,7 +80,7 @@ async function testService(service) {
         const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
         env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
       }
-      if (['notifications', 'commerce-payment', 'commerce-publication', 'commerce-checkout'].includes(service)) {
+      if (['notifications', 'commerce-payment', 'commerce-publication', 'commerce-checkout', 'organization-achievements'].includes(service)) {
         env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
       }
       env.TROPIO_COMMERCE_DATABASE_URL = env.TROPIO_COMMERCE_TEST_DATABASE_URL ?? '';
@@ -238,6 +238,7 @@ const command = process.argv[2];
 const testCommands = {
   'test': 'identity',
   'test-travel': 'travel',
+  'test-organization-achievements': 'organization-achievements',
   'test-trip-lifecycle': 'trip-lifecycle',
   'test-notifications': 'notifications',
   'test-messaging': 'messaging',

@@ -77,6 +77,7 @@ let notificationOptions: NotificationOptions | undefined;
 
 let paidDeparturePublication = false;
 let checkoutFixture = false;
+let organizationAchievementsOptions: Partial<TravelOptions> | undefined;
 
 export function configurePaidDeparturePublicationFixture(suite = 'commerce-publication') {
   const messagingUrl = process.env.TROPIO_MESSAGING_TEST_DATABASE_URL;
@@ -91,6 +92,34 @@ export function configurePaidDeparturePublicationFixture(suite = 'commerce-publi
 export function configureCheckoutFixture() {
   configurePaidDeparturePublicationFixture('commerce-checkout');
   checkoutFixture = true;
+}
+
+export function configureOrganizationAchievementsFixture() {
+  configurePaidDeparturePublicationFixture('organization-achievements');
+  checkoutFixture = true;
+  organizationAchievementsOptions = {
+    organizationCompletionEnabled: true,
+    completionRevocationEnabled: true,
+    tripLifecycleWorker: false,
+  };
+}
+
+export async function organizationAchievementsAdmin(reuse: boolean): Promise<Actor> {
+  if (reuse) {
+    const { rows: [existing] } = await identityPool.query<{ email_normalized: string }>(
+      `SELECT u.email_normalized FROM identity.users u
+       JOIN identity.user_roles r ON r.user_id = u.id WHERE r.role_code = 'super_admin'`,
+    );
+    if (!existing) {
+      throw new Error('AT-19 must create the platform owner before preparing the organization broker fixture');
+    }
+    const loggedIn = await send('POST', '/auth/login', undefined, { email: existing.email_normalized, password });
+    const profile = await json<{ id: string; csrf_token: string }>(loggedIn, 200);
+    return { id: profile.id, csrf: profile.csrf_token, cookie: cookie(loggedIn, 'tropio_session') };
+  }
+  const admin = await actor();
+  await identityPool.query('INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, $2)', [admin.id, 'super_admin']);
+  return admin;
 }
 
 export function configureNotificationFixture(options: NotificationOptions) {
@@ -325,7 +354,7 @@ beforeAll(async () => {
   identityPool = new pg.Pool({ connectionString: identityUrl });
   geoPool = new pg.Pool({ connectionString: geoUrl });
   server = await start(geoUrl, identityUrl, travelUrl, 'mock', paidDeparturePublication
-    ? { paidDeparturePublication: true, publicationWorker: false }
+    ? { paidDeparturePublication: true, publicationWorker: false, ...organizationAchievementsOptions }
     : {}, checkoutFixture ? { enabled: true, worker: false } : undefined);
   unavailable = await start('postgresql://127.0.0.1:1/unavailable', identityUrl, travelUrl, 'down');
   owner = await actor();

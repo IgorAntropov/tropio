@@ -10,6 +10,7 @@ import type {
   TravelFeedQuery,
 } from './public-catalog.js';
 import { TravelDatabase } from './travel-database.js';
+import { ORGANIZATION_COMPLETION_ENABLED } from './travel.config.js';
 import type { TravelEditor } from './travel.service.js';
 import { publishCompletionEvent } from './trip-completion-events.js';
 
@@ -18,6 +19,9 @@ export interface Completion {
   participant_id: string;
   organizer_id: string;
 }
+
+export type CompletionFact = (Completion & { organization_id: null })
+  | (Omit<Completion, 'organizer_id'> & { organizer_id: null; organization_id: string });
 
 export interface CompletionMilestone extends FeedPosition {
   participant_id: string;
@@ -57,7 +61,10 @@ interface TripStatistics {
 
 @Injectable()
 export class ProfileTrips {
-  constructor(@Inject(TravelDatabase) private readonly database: TravelDatabase) {}
+  constructor(
+    @Inject(TravelDatabase) private readonly database: TravelDatabase,
+    @Inject(ORGANIZATION_COMPLETION_ENABLED) private readonly organizationCompletionEnabled = false,
+  ) {}
 
   ownFacts(userId: string) {
     return this.database.transaction(async (client) => {
@@ -102,7 +109,8 @@ export class ProfileTrips {
   completion(participantId: string, tripId: string) {
     return this.database.transaction(async (client) => {
       const { rows: [fact] } = await client.query<Completion>(
-        'SELECT trip_id, participant_id, organizer_id FROM travel.active_trip_completions WHERE (trip_id, participant_id) = ($1, $2)',
+        `SELECT trip_id, participant_id, organizer_id FROM travel.active_trip_completions
+         WHERE (trip_id, participant_id) = ($1, $2) AND organizer_id IS NOT NULL`,
         [tripId, participantId],
       );
       return fact;
@@ -129,11 +137,12 @@ export class ProfileTrips {
           WHEN EXISTS (SELECT FROM travel.active_trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'confirmed'
           WHEN EXISTS (SELECT FROM travel.trip_completions WHERE (trip_id, participant_id) = ($1, $2)) THEN 'unavailable'
           WHEN EXISTS (
-            SELECT FROM travel.trips t WHERE t.id = $1 AND t.lifecycle = 'completed' AND t.archived_at IS NULL AND t.organization_id IS NULL
+            SELECT FROM travel.trips t WHERE t.id = $1 AND t.lifecycle = 'completed' AND t.archived_at IS NULL
+              AND (t.organization_id IS NULL OR $3::boolean)
               AND (t.owner_user_id = $2 OR EXISTS (SELECT FROM travel.trip_participants p
                 WHERE p.trip_id = t.id AND p.user_id = $2 AND p.status = 'confirmed'))
           ) THEN 'ready'
-          ELSE 'unavailable' END AS status`, [tripId, userId],
+          ELSE 'unavailable' END AS status`, [tripId, userId, this.organizationCompletionEnabled],
       );
       return rows[0]!.status;
     });
@@ -269,15 +278,21 @@ export class ProfileTrips {
     return this.database.transaction(async (client) => {
       const userId = editor.userId;
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended(\'travel.trip_completions:\' || $1, 0))', [userId]);
-      const { rows: [trip] } = await client.query<{ owner_user_id: string; eligible: boolean; source_publication_id: string | null }>(
-        `SELECT owner_user_id, (lifecycle = 'completed' AND archived_at IS NULL AND organization_id IS NULL) AS eligible,
+      const { rows: [trip] } = await client.query<{
+        owner_user_id: string | null;
+        organization_id: string | null;
+        eligible: boolean;
+        source_publication_id: string | null;
+      }>(
+        `SELECT owner_user_id, organization_id,
+                (lifecycle = 'completed' AND archived_at IS NULL AND (organization_id IS NULL OR $2::boolean)) AS eligible,
                 CASE WHEN visibility = 'public' THEN publication_id END AS source_publication_id
          FROM travel.trips WHERE id = $1 FOR UPDATE`,
-        [tripId],
+        [tripId, this.organizationCompletionEnabled],
       );
       await editor.confirmSession();
-      const { rows: [existing] } = await client.query<Completion & { revoked: boolean }>(
-        `SELECT c.trip_id, c.participant_id, c.organizer_id, r.completion_id IS NOT NULL AS revoked
+      const { rows: [existing] } = await client.query<CompletionFact & { revoked: boolean }>(
+        `SELECT c.trip_id, c.participant_id, c.organizer_id, c.organization_id, r.completion_id IS NOT NULL AS revoked
          FROM travel.trip_completions c LEFT JOIN travel.trip_completion_revocations r ON r.completion_id = c.id
          WHERE (c.trip_id, c.participant_id) = ($1, $2)`,
         [tripId, userId],
@@ -298,16 +313,16 @@ export class ProfileTrips {
           [tripId, userId],
         );
       }
-      const { rows: [fact] } = await client.query<Completion & { id: string; occurred_at: Date }>(
+      const { rows: [fact] } = await client.query<CompletionFact & { id: string; occurred_at: Date }>(
         `INSERT INTO travel.trip_completions (
-           trip_id, participant_id, participant_entry_id, organizer_id, confirmed_at, source_scope, source_publication_id
+           trip_id, participant_id, participant_entry_id, organizer_id, organization_id, confirmed_at, source_scope, source_publication_id
          )
-         SELECT trip_id, user_id, id, $3, greatest(clock_timestamp(), (
+         SELECT trip_id, user_id, id, $3, $4, greatest(clock_timestamp(), (
            SELECT max(confirmed_at) + interval '1 microsecond' FROM travel.trip_completions WHERE participant_id = $2
-         )), $4, $5 FROM travel.trip_participants
+         )), $5, $6 FROM travel.trip_participants
          WHERE trip_id = $1 AND user_id = $2 AND status = 'confirmed'
-         RETURNING id, trip_id, participant_id, organizer_id, clock_timestamp() AS occurred_at`,
-        [tripId, userId, trip.owner_user_id, trip.source_publication_id ? 'published' : 'closed', trip.source_publication_id],
+         RETURNING id, trip_id, participant_id, organizer_id, organization_id, clock_timestamp() AS occurred_at`,
+        [tripId, userId, trip.owner_user_id, trip.organization_id, trip.source_publication_id ? 'published' : 'closed', trip.source_publication_id],
       );
       if (!fact) {
         throw new BffProblem('NOT_FOUND');

@@ -1,5 +1,5 @@
 const completionFacts = `
-  SELECT f.id AS completion_id, f.trip_id, f.participant_id, f.organizer_id,
+  SELECT f.id AS completion_id, f.trip_id, f.participant_id, f.organizer_id, f.organization_id,
          CASE WHEN r.completion_id IS NULL THEN 1 ELSE 2 END AS fact_version,
          CASE WHEN r.completion_id IS NULL THEN 'confirmed' ELSE 'revoked' END AS status,
          to_char(f.confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS confirmed_at,

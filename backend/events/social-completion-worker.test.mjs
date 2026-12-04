@@ -14,6 +14,10 @@ import {
   SocialCompletionConsumerBlocked,
 } from './social-completion-worker.mjs';
 
+import {
+  createSocialCompletionStore,
+} from './social-completion-store.mjs';
+
 vi.mock(import('node:timers/promises'), async (importOriginal) => {
   const timers = await importOriginal();
   return { ...timers, setTimeout: vi.fn(timers.setTimeout) };
@@ -35,6 +39,13 @@ const event = {
   },
 };
 
+const { organizer_id: organizationId, ...participants } = event.payload;
+const organizationEvent = {
+  ...event,
+  event_version: 2,
+  payload: { ...participants, organization_id: organizationId },
+};
+
 const row = {
   completion_id: event.aggregate_id,
   ...event.payload,
@@ -51,7 +62,7 @@ const partitions = [
   { partition: 2, low: '4', high: '19' },
 ];
 
-function setup() {
+function setup(projection) {
   const stop = new globalThis.AbortController();
   const lease = new EventEmitter();
   lease.query = vi.fn().mockResolvedValue({ rows: [{ acquired: true }] });
@@ -108,7 +119,7 @@ function setup() {
     admin,
     pool,
     source,
-    store,
+    store: projection ?? store,
     signal: stop.signal,
   });
   return {
@@ -372,4 +383,111 @@ it('blocks immutable metadata that disagrees with Travel', async () => {
   expect(store.recordConflict).toHaveBeenCalledWith({ partition: 0, offset: '3', reason: 'source_mismatch' });
   expect(store.applyEvent).not.toHaveBeenCalled();
   expect(consumer.commitOffsets).toHaveBeenCalledOnce();
+});
+
+it('stores a revoked organization fact when its first delivered event is a late confirmation', async () => {
+  const client = Object.assign(new EventEmitter(), {
+    query: vi.fn().mockImplementation(async sql => ({
+      rows: sql.includes('COUNT(DISTINCT') ? [{ trip_count: 0, participant_count: 0 }] : [],
+      rowCount: sql.includes('INSERT INTO social.trip_completion_inbox') ? 1 : 0,
+    })),
+    release: vi.fn(),
+  });
+  const projection = createSocialCompletionStore({ connect: async () => client });
+  const { run, ready, source, stop, consumer } = setup(projection);
+  const confirmed = {
+    ...organizationEvent,
+    event_type: 'trip.completion.confirmed',
+    aggregate_version: 1,
+  };
+  source.page.mockReset().mockResolvedValue([]);
+  source.find.mockResolvedValue({ ...row, organizer_id: null, organization_id: organizationId });
+  const handling = run();
+  const outcome = handling.catch(error => error);
+  try {
+    const eachBatch = await ready;
+    await eachBatch(batch(message({ value: Buffer.from(JSON.stringify(confirmed)) })));
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO social.trip_completion_facts'),
+      expect.arrayContaining([organizationId, 2]),
+    );
+    expect(consumer.commitOffsets).toHaveBeenCalledWith([{ topic: completionTopic, partition: 0, offset: '4' }]);
+  }
+  finally {
+    stop.abort();
+    expect(await outcome).toBeUndefined();
+  }
+});
+
+it('blocks a completion whose partition key differs from the fact UUID', async () => {
+  const { run, ready, source, store } = setup();
+  const handling = expect(run()).rejects.toMatchObject({ reason: 'invalid_key' });
+  const eachBatch = await ready;
+  await eachBatch(batch(message({ key: Buffer.from(event.payload.trip_id) })));
+  await handling;
+  expect(source.find).not.toHaveBeenCalled();
+  expect(store.applyEvent).not.toHaveBeenCalled();
+});
+
+it('blocks an event that changes the organization of its completion fact', async () => {
+  const { run, ready, source, store } = setup();
+  source.find.mockResolvedValue({ ...row, organizer_id: null, organization_id: row.participant_id });
+  const handling = expect(run()).rejects.toMatchObject({ reason: 'source_mismatch' });
+  const eachBatch = await ready;
+  await eachBatch(batch(message({ value: Buffer.from(JSON.stringify(organizationEvent)) })));
+  await handling;
+  expect(store.recordConflict).toHaveBeenCalledWith({ partition: 0, offset: '3', reason: 'source_mismatch' });
+  expect(store.applyEvent).not.toHaveBeenCalled();
+});
+
+it('rejects a reused event UUID whose recorded fingerprint differs', async () => {
+  const client = Object.assign(new EventEmitter(), {
+    query: vi.fn().mockImplementation(async (sql) => {
+      if (sql.includes('SELECT fingerprint')) {
+        return { rows: [{ fingerprint: 'a'.repeat(64) }] };
+      }
+      if (sql.includes('AS same_identity')) {
+        return { rows: [{ fact_version: 2, same_identity: true, same_context: true }] };
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    release: vi.fn(),
+  });
+  const projection = createSocialCompletionStore({ connect: async () => client });
+  await expect(projection.applyEvent(event, 'a'.repeat(64), row)).resolves.toBe('duplicate');
+  await expect(projection.applyEvent(event, 'b'.repeat(64), row)).rejects.toMatchObject({ code: 'conflicting_event_id' });
+  expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
+});
+
+it('applies the newer Travel fact when the same confirmation envelope is delivered again', async () => {
+  const fingerprint = 'a'.repeat(64);
+  const client = Object.assign(new EventEmitter(), {
+    query: vi.fn().mockImplementation(async (sql) => {
+      if (sql.includes('SELECT fingerprint')) {
+        return { rows: [{ fingerprint }] };
+      }
+      if (sql.includes('SELECT fact_version')) {
+        return { rows: [{ fact_version: 1, same_identity: true, same_context: true }] };
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    release: vi.fn(),
+  });
+  const projection = createSocialCompletionStore({ connect: async () => client });
+  const confirmed = {
+    ...organizationEvent,
+    event_type: 'trip.completion.confirmed',
+    aggregate_version: 1,
+  };
+  const revokedFact = { ...row, organizer_id: null, organization_id: organizationId };
+  await expect(projection.applyEvent(confirmed, fingerprint, revokedFact)).resolves.toBe('applied');
+  expect(client.query).toHaveBeenCalledWith(
+    expect.stringContaining('INSERT INTO social.trip_completion_facts'),
+    expect.arrayContaining([organizationId, 2]),
+  );
+  expect(client.query).toHaveBeenCalledWith(
+    expect.stringContaining('INSERT INTO social.organization_achievement_outbox_events'),
+    [organizationId],
+  );
+  expect(client.query).toHaveBeenLastCalledWith('COMMIT');
 });

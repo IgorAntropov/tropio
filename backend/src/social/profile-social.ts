@@ -5,7 +5,7 @@ import {
 import { ServiceDatabase } from '../database/service-database.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { ProfileTrips } from '../travel/profile-trips.js';
-import type { Completion } from '../travel/profile-trips.js';
+import type { CompletionFact } from '../travel/profile-trips.js';
 import {
   achievementGroups,
   travelerLevel,
@@ -28,7 +28,7 @@ export class ProfileSocial {
     @Inject(ProfileTrips) private readonly travel: ProfileTrips,
   ) {}
 
-  async rateOrganizer(completion: Completion, stars: number) {
+  async rateOrganizer(completion: Pick<CompletionFact, 'trip_id' | 'participant_id' | 'organizer_id'>, stars: number) {
     if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
       throw new BffProblem('INVALID_REQUEST');
     }

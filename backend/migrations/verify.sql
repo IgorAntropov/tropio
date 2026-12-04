@@ -676,3 +676,176 @@ BEGIN
 END $$;
 
 RESET ROLE;
+
+DO $organization_contract$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM information_schema.columns WHERE table_schema = 'travel' AND table_name = 'active_trip_completions'
+            AND column_name = 'organization_id' AND data_type = 'uuid' AND ordinal_position = 9
+    ) OR NOT EXISTS (
+        SELECT FROM information_schema.columns WHERE table_schema = 'social' AND table_name = 'trip_completion_facts'
+            AND column_name = 'organization_id' AND data_type = 'uuid'
+    ) THEN
+        RAISE EXCEPTION 'Missing organization ownership on Travel and Social completion facts';
+    END IF;
+
+    IF NOT has_table_privilege('tropio_social_runtime', 'social.organization_achievement_progress', 'SELECT')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.organization_achievement_progress', 'INSERT')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.organization_achievement_progress', 'trip_count', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.organization_achievement_progress', 'organization_id', 'UPDATE')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'SELECT')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'INSERT')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'active', 'UPDATE')
+        OR NOT has_column_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'state_version', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'issued_at', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'code', 'UPDATE')
+        OR has_table_privilege('tropio_social_runtime', 'social.organization_achievement_grants', 'DELETE')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.organization_achievement_outbox_events', 'SELECT')
+        OR NOT has_table_privilege('tropio_social_runtime', 'social.organization_achievement_outbox_events', 'INSERT')
+        OR has_table_privilege('tropio_social_runtime', 'social.organization_achievement_outbox_events', 'UPDATE,DELETE')
+        OR has_table_privilege('tropio_commerce_runtime', 'social.organization_achievement_grants', 'INSERT')
+        OR has_table_privilege('tropio_travel_runtime', 'social.organization_achievement_outbox_events', 'INSERT')
+        OR has_table_privilege('tropio_social_runtime', 'travel.trip_completions', 'INSERT')
+        OR has_column_privilege('tropio_travel_runtime', 'travel.trip_completions', 'organization_id', 'UPDATE')
+        OR has_column_privilege('tropio_social_runtime', 'social.trip_completion_facts', 'organization_id', 'UPDATE') THEN
+        RAISE EXCEPTION 'Unexpected organization achievement runtime grants';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM pg_indexes WHERE schemaname = 'social' AND tablename = 'trip_completion_facts'
+            AND indexname = 'trip_completion_facts_active_organization_idx'
+            AND indexdef LIKE '%(organization_id)%fact_version = 1%organization_id IS NOT NULL%'
+    ) THEN
+        RAISE EXCEPTION 'Missing partial index for active organization completion facts';
+    END IF;
+END;
+$organization_contract$;
+
+SAVEPOINT organization_fixtures;
+
+SET LOCAL ROLE tropio_travel_runtime;
+
+SET CONSTRAINTS travel.trip_templates_current_revision_fk DEFERRED;
+
+DO $organization_completion$
+DECLARE
+    trip uuid;
+    owner_id uuid := gen_random_uuid();
+    organization uuid := gen_random_uuid();
+    personal uuid;
+    tourist uuid := gen_random_uuid();
+    personal_completion uuid;
+    organization_completion uuid;
+    entry_id uuid;
+    template uuid := gen_random_uuid();
+    revision uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO travel.trips (owner_user_id, created_by_user_id, title)
+    VALUES (owner_id, owner_id, 'Personal completion fixture') RETURNING id INTO personal;
+    INSERT INTO travel.trip_templates (id, organization_id, current_revision_id) VALUES (template, organization, revision);
+    INSERT INTO travel.trip_template_revisions (id, template_id, title, days, actor_user_id)
+    VALUES (revision, template, 'Organization fixture', '[{}]', owner_id);
+    INSERT INTO travel.trips (organization_id, created_by_user_id, title, template_id, template_revision_id,
+        start_date, end_date, free_capacity, departure_price_minor, departure_currency)
+    VALUES (organization, owner_id, 'Organization completion fixture', template, revision,
+        DATE '2027-01-03', DATE '2027-01-04', 1, 0, 'RUB') RETURNING id INTO trip;
+    INSERT INTO travel.trip_participants (trip_id, user_id, status)
+    VALUES (personal, tourist, 'confirmed') RETURNING id INTO entry_id;
+    INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id)
+    VALUES (personal, tourist, entry_id, owner_id) RETURNING id INTO personal_completion;
+    INSERT INTO travel.trip_participants (trip_id, user_id, status)
+    VALUES (trip, tourist, 'confirmed') RETURNING id INTO entry_id;
+
+    BEGIN
+        INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id)
+        VALUES (trip, tourist, entry_id);
+        RAISE EXCEPTION 'Travel completion accepted no owner';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organizer_id, organization_id)
+        VALUES (trip, tourist, entry_id, owner_id, organization);
+        RAISE EXCEPTION 'Travel completion accepted both owners';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO travel.trip_completions (trip_id, participant_id, participant_entry_id, organization_id)
+    VALUES (trip, tourist, entry_id, organization) RETURNING id INTO organization_completion;
+    IF NOT EXISTS (SELECT FROM travel.active_trip_completions WHERE id = organization_completion AND organization_id = organization) THEN
+        RAISE EXCEPTION 'Active Travel view omitted the organization owner';
+    END IF;
+
+    BEGIN
+        INSERT INTO travel.completion_outbox_events
+            (event_id, aggregate_id, aggregate_version, event_type, event_version, correlation_id, occurred_at, envelope)
+        VALUES (gen_random_uuid(), organization_completion, 1, 'trip.completion.confirmed', 3, gen_random_uuid(), now(), decode('00', 'hex'));
+        RAISE EXCEPTION 'Travel outbox accepted an unknown envelope version';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO travel.completion_outbox_events
+            (event_id, aggregate_id, aggregate_version, event_type, event_version, correlation_id, occurred_at, envelope)
+        VALUES (gen_random_uuid(), organization_completion, 1, 'trip.completion.revoked', 2, gen_random_uuid(), now(), decode('00', 'hex'));
+        RAISE EXCEPTION 'Travel outbox accepted a v2 revocation at fact version 1';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO travel.completion_outbox_events
+        (event_id, aggregate_id, aggregate_version, event_type, event_version, correlation_id, occurred_at, envelope)
+    SELECT gen_random_uuid(), completion, fact_version, event_type, envelope_version, gen_random_uuid(), now(), decode('00', 'hex')
+    FROM (VALUES (personal_completion, 1), (organization_completion, 2)) AS completions (completion, envelope_version)
+        CROSS JOIN (VALUES (1, 'trip.completion.confirmed'), (2, 'trip.completion.revoked')) AS transitions (fact_version, event_type);
+END;
+$organization_completion$;
+
+SET LOCAL ROLE tropio_social_runtime;
+
+DO $organization_projection$
+DECLARE
+    trip uuid := gen_random_uuid();
+    participant uuid := gen_random_uuid();
+    organization uuid := gen_random_uuid();
+    grant_id_value uuid;
+BEGIN
+    BEGIN
+        INSERT INTO social.trip_completion_facts (completion_id, trip_id, participant_id, fact_version, confirmed_at, source_scope)
+        VALUES (gen_random_uuid(), trip, participant, 1, now(), 'closed');
+        RAISE EXCEPTION 'Social completion fact accepted no owner';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO social.trip_completion_facts
+            (completion_id, trip_id, participant_id, organizer_id, organization_id, fact_version, confirmed_at, source_scope)
+        VALUES (gen_random_uuid(), trip, participant, gen_random_uuid(), organization, 1, now(), 'closed');
+        RAISE EXCEPTION 'Social completion fact accepted both owners';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO social.trip_completion_facts
+        (completion_id, trip_id, participant_id, organization_id, fact_version, confirmed_at, source_scope)
+    VALUES (gen_random_uuid(), trip, participant, organization, 1, now(), 'closed');
+    INSERT INTO social.organization_achievement_progress (organization_id, trip_count, participant_count) VALUES (organization, 1, 1);
+    INSERT INTO social.organization_achievement_grants (organization_id, code, issued_at, active, state_version)
+    VALUES (organization, 'organization_trips_1', now(), true, 1) RETURNING id INTO grant_id_value;
+    BEGIN
+        INSERT INTO social.organization_achievement_grants (organization_id, code, issued_at, active, state_version)
+        VALUES (organization, 'organization_trips_1', now(), true, 1);
+        RAISE EXCEPTION 'Organization obtained two grants for one grade';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    UPDATE social.organization_achievement_grants SET active = false, state_version = 2 WHERE id = grant_id_value;
+    BEGIN
+        UPDATE social.organization_achievement_grants SET active = true, state_version = 1 WHERE id = grant_id_value;
+        RAISE EXCEPTION 'Organization grant state version regressed';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO social.organization_achievement_outbox_events (event_id, grant_id, state_version, occurred_at, envelope)
+    VALUES (gen_random_uuid(), grant_id_value, 1, now(), decode('00', 'hex'));
+    BEGIN
+        INSERT INTO social.organization_achievement_outbox_events (event_id, grant_id, state_version, occurred_at, envelope)
+        VALUES (gen_random_uuid(), grant_id_value, 1, now(), decode('00', 'hex'));
+        RAISE EXCEPTION 'Organization grant emitted two events for one state version';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+END;
+$organization_projection$;
+
+ROLLBACK TO SAVEPOINT organization_fixtures;
+RELEASE SAVEPOINT organization_fixtures;

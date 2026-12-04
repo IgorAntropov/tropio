@@ -17,7 +17,7 @@
   "properties": {
     "event_id": { "$ref": "#/$defs/uuid" },
     "event_type": { "type": "string" },
-    "event_version": { "const": 1 },
+    "event_version": { "enum": [1, 2] },
     "occurred_at": {
       "type": "string",
       "format": "date-time",
@@ -28,16 +28,7 @@
     "aggregate_id": { "$ref": "#/$defs/uuid" },
     "aggregate_version": { "type": "integer" },
     "correlation_id": { "$ref": "#/$defs/uuid" },
-    "payload": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["trip_id", "participant_id", "organizer_id"],
-      "properties": {
-        "trip_id": { "$ref": "#/$defs/uuid" },
-        "participant_id": { "$ref": "#/$defs/uuid" },
-        "organizer_id": { "$ref": "#/$defs/uuid" }
-      }
-    }
+    "payload": { "type": "object" }
   },
   "oneOf": [
     {
@@ -53,7 +44,30 @@
       }
     }
   ],
+  "if": { "properties": { "event_version": { "const": 1 } } },
+  "then": { "properties": { "payload": { "$ref": "#/$defs/personalPayload" } } },
+  "else": { "properties": { "payload": { "$ref": "#/$defs/organizationPayload" } } },
   "$defs": {
+    "personalPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trip_id", "participant_id", "organizer_id"],
+      "properties": {
+        "trip_id": { "$ref": "#/$defs/uuid" },
+        "participant_id": { "$ref": "#/$defs/uuid" },
+        "organizer_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "organizationPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trip_id", "participant_id", "organization_id"],
+      "properties": {
+        "trip_id": { "$ref": "#/$defs/uuid" },
+        "participant_id": { "$ref": "#/$defs/uuid" },
+        "organization_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
     "uuid": {
       "type": "string",
       "format": "uuid",

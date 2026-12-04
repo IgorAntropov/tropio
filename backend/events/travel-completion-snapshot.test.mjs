@@ -43,6 +43,17 @@ it('rejects invalid limits before connecting and returns undefined for a missing
   expect(await snapshot.find(completionId)).toBeUndefined();
 });
 
+it('includes the persisted organization owner for a point lookup', async () => {
+  const row = {
+    completion_id: completionId,
+    organizer_id: null,
+    organization_id: '00000000-0000-4000-8000-000000000003',
+  };
+  const { client, snapshot } = source([row]);
+  expect(await snapshot.find(completionId)).toEqual(row);
+  expect(client.query).toHaveBeenNthCalledWith(3, expect.stringContaining('f.organization_id'), [completionId]);
+});
+
 it('rolls back a read failure and discards a connection that cannot roll back', async () => {
   const { client, snapshot } = source();
   const readFailure = new Error('read failed');

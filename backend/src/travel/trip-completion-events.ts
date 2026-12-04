@@ -1,24 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import type { Completion } from './profile-trips.js';
+import type { CompletionFact } from './profile-trips.js';
 
 type CompletionEventType = 'trip.completion.confirmed' | 'trip.completion.revoked';
 
 export async function publishCompletionEvent(
-  client: PoolClient, completionId: string, completion: Completion,
+  client: PoolClient, completionId: string, completion: CompletionFact,
   type: CompletionEventType, occurredAt: Date, correlationId: string,
 ) {
-  const { trip_id, participant_id, organizer_id } = completion;
+  const { trip_id, participant_id, organizer_id, organization_id } = completion;
   const envelope = {
     event_id: randomUUID(),
     event_type: type,
-    event_version: 1,
+    event_version: organization_id === null ? 1 : 2,
     occurred_at: occurredAt.toISOString(),
     producer: 'travel',
     aggregate_id: completionId,
     aggregate_version: type === 'trip.completion.confirmed' ? 1 : 2,
     correlation_id: correlationId,
-    payload: { trip_id, participant_id, organizer_id },
+    payload: organization_id === null
+      ? { trip_id, participant_id, organizer_id }
+      : { trip_id, participant_id, organization_id },
   };
   await client.query(
     `INSERT INTO travel.completion_outbox_events

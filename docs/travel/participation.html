@@ -20,6 +20,7 @@
         <li><a href="#states">Статусы заявок и участия</a></li>
         <li><a href="#flow">Действия туриста и организатора</a></li>
         <li><a href="#paid-checkout">Покупка места в тестовом контуре</a></li>
+        <li><a href="#organization-completion">Подтверждение завершения выезда организации</a></li>
         <li><a href="#invitations">Приглашения по ссылке</a></li>
         <li><a href="#friend-invitations">Адресные приглашения друзьям</a></li>
         <li><a href="#interface">Состояния интерфейса</a></li>
@@ -121,6 +122,13 @@
   "quantity": 1
 }</code></pre>
       <p>При <code>409 OFFER_VERSION_CHANGED</code> перечитай предложение. При <code>409 SOLD_OUT</code> или <code>409 OFFER_UNAVAILABLE</code> обнови наличие мест и состояние продаж. При <code>409 ORDER_NOT_PAYABLE</code> перечитай заказ и доступные действия. Чужой заказ возвращает <code>404 NOT_FOUND</code>. При временном сбое перечитай состояние. Повтор исходной операции использует прежний ключ. <a href="../../backend/test/commerce-checkout-http.test.ts">Проверки тестовой покупки</a></p>
+    </section>
+
+    <section aria-labelledby="organization-completion">
+      <h2 id="organization-completion">Подтверждение завершения выезда организации</h2>
+      <p>Серверный сценарий COM-03 включается в локальном тестовом контуре. Участник с подтверждённым местом может записать собственное прохождение после перехода выезда в <code>completed</code> и до архивации. Право определяется подтверждённым участием. Членство в организации само по себе этого права не даёт. Оплата и переход календарного статуса сами по себе зачёта не создают. Обычный интерфейс сохраняет действие подтверждения на личных поездках. <a href="../../backend/src/travel/profile-trips.ts">Условия подтверждения Travel</a></p>
+      <p>В локальном контуре <code>GET /api/v1/trips/{tripId}/completion</code> (<code>getTripCompletion</code>) возвращает <code>200</code> с UUID зрителя и состоянием <code>ready</code>, <code>confirmed</code> либо <code>unavailable</code>. Для <code>PUT</code> по тому же пути (<code>confirmTripCompletion</code>) передай действующую сессию, <code>Origin</code> и <code>X-CSRF-Token</code>. Тело запроса отсутствует. Успех возвращает <code>200</code> с состоянием <code>confirmed</code>. Повтор успешной команды сохраняет исходный факт. Без сессии запрос получает <code>401 SESSION_REQUIRED</code>, при недействительном Origin или CSRF — <code>403 CSRF_REJECTED</code>. Попытка записать недоступное подтверждение возвращает <code>404 NOT_FOUND</code>. <a href="../contracts/openapi.yaml">OpenAPI 0.20.0</a></p>
+      <p>Подтверждённый организационный выезд учитывается в личных «Путешествиях» и уровне самого туриста. Зачёт за проведение выезда получает турфирма. Личный «Проводник» остаётся достижением за личные выезды организатора. После служебного отзыва Social пересчитывает зачёт фирмы и деактивирует грейд, если оставшихся действующих фактов меньше порога. Если новые факты снова дают нужный порог, активируется прежняя выдача. <a href="../contracts/events-deduplication.html#organization-completion">События, повтор и AT-25</a> · <a href="../contracts/postgres-migrations.html#organization-achievement-projection">Хранение прогресса</a></p>
     </section>
 
     <section aria-labelledby="invitations">

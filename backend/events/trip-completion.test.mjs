@@ -57,3 +57,24 @@ it('limits completion messages to UUIDs and a valid UTC time without disclosing 
   expect(validate({ ...completion, payload: { ...completion.payload, source_scope: 'closed' } })).toBe(false);
   expect(validate({ ...completion, reason_code: 'incorrect_confirmation' })).toBe(false);
 });
+
+it('accepts organization confirmations and revocations only with a v2 organization payload', () => {
+  const { organizer_id: organization_id, ...participants } = completion.payload;
+  const organizationCompletion = {
+    ...completion,
+    event_version: 2,
+    payload: { ...participants, organization_id },
+  };
+  expect(validate(organizationCompletion)).toBe(true);
+  expect(validate({
+    ...organizationCompletion,
+    event_type: 'trip.completion.revoked',
+    aggregate_version: 2,
+  })).toBe(true);
+  expect(validate({ ...organizationCompletion, event_version: 1 })).toBe(false);
+  expect(validate({ ...organizationCompletion, aggregate_version: 2 })).toBe(false);
+  expect(validate({
+    ...organizationCompletion,
+    payload: { ...organizationCompletion.payload, organizer_id: organization_id },
+  })).toBe(false);
+});
