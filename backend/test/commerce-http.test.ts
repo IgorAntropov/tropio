@@ -11,6 +11,7 @@ import { DepartureSeries } from '../src/travel/departure-series.js';
 import { ProfileTrips } from '../src/travel/profile-trips.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
 import { runTripLifecycleTick } from '../src/travel/trip-lifecycle.js';
+import { registerCommerceOrderScenarios } from './commerce-order-scenarios.js';
 import {
   actor,
   draftBody,
@@ -84,6 +85,8 @@ async function organization(platform: Actor, user: Actor, name: string) {
 function templatePath(organizationId: string) {
   return '/organizations/' + organizationId + '/templates';
 }
+
+registerCommerceOrderScenarios(async () => (await organization(platform, owner, 'Тестовый организатор заказов')).id);
 
 const program = {
   title: 'Тропы над Томью',

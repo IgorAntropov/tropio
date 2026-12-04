@@ -5,6 +5,7 @@ import {
   COMMERCE_DATABASE_URL,
   CommerceDatabase,
 } from './commerce-database.js';
+import { DepartureOrders } from './departure-orders.js';
 import { DepartureSeriesStore } from './departure-series.js';
 import { OrganizationsController } from './organizations.controller.js';
 import { Organizations } from './organizations.js';
@@ -19,6 +20,7 @@ export class CommerceModule {
       providers: [
         { provide: COMMERCE_DATABASE_URL, useValue: databaseUrl },
         CommerceDatabase,
+        DepartureOrders,
         DepartureSeriesStore,
         Organizations,
       ],

@@ -61,6 +61,7 @@ const chatRosterMigration = '0029_chat_roster_snapshots.sql';
 const chatPublicationMigration = '0030_trip_chat_publication_facts.sql';
 const organizationDeparturesMigration = '0031_organization_departures.sql';
 const departureSeriesMigrations = ['0032_departure_series.sql', '0033_organization_free_publication.sql'];
+const departureOrdersMigration = '0003_departure_orders.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
 const commercePlatformMigration = '0006_commerce.sql';
 const messagingActivityMigration = '0002_conversation_activity.sql';
@@ -1878,10 +1879,10 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => !['0002_departure_series.sql', ...departureSeriesMigrations].includes(basename(entry)),
+      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
-    checkHistory(sql, migrationCount - 3);
+    checkHistory(sql, countMigrations(prior));
     sql(`
 WITH ids AS (
     SELECT gen_random_uuid() AS org, gen_random_uuid() AS template, gen_random_uuid() AS revision,
@@ -1928,6 +1929,101 @@ END;
 $fixture$;
 `);
     log('Commerce 0002 и Travel 0032–0033 сохраняют старые выезды, ответы на повторы команд и личные черновики.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-orders-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== departureOrdersMigration });
+    applyMigrations({ database, directory: prior });
+    checkHistory(sql, countMigrations(prior));
+    sql(`
+SET LOCAL ROLE tropio_commerce_runtime;
+WITH org AS (
+    INSERT INTO commerce.organizations (name) VALUES ('Организация перед обновлением') RETURNING id
+), series AS (
+    INSERT INTO commerce.departure_series (organization_id, actor_user_id, template_id, source_departure_id,
+        idempotency_key, request_fingerprint, template_revision_id, capacity, price_minor, currency)
+    SELECT id, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), repeat('a', 64),
+        gen_random_uuid(), 1, 890000, 'RUB' FROM org RETURNING id
+)
+INSERT INTO commerce.departure_series_dates (series_id, offset_days, start_date, end_date, state)
+SELECT id, 7, DATE '2027-07-07', DATE '2027-07-07', 'pending' FROM series;
+`);
+    applyMigrations({ database });
+    checkHistory(sql, migrationCount);
+    sql(`
+SET LOCAL ROLE tropio_commerce_runtime;
+DO $fixture$
+DECLARE
+    org uuid;
+    buyer uuid := gen_random_uuid();
+    offer uuid;
+    reservation uuid;
+    order_id uuid := gen_random_uuid();
+BEGIN
+    SELECT id INTO org FROM commerce.organizations WHERE name = 'Организация перед обновлением';
+    IF org IS NULL OR NOT EXISTS (
+        SELECT FROM commerce.departure_series s JOIN commerce.departure_series_dates d ON d.series_id = s.id
+        WHERE s.organization_id = org AND d.offset_days = 7 AND d.state = 'pending'
+    ) OR EXISTS (SELECT FROM commerce.departure_orders) THEN
+        RAISE EXCEPTION 'Commerce upgrade must preserve its organizations and series and start with empty orders';
+    END IF;
+    BEGIN
+        INSERT INTO commerce.departure_inventory
+            (organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until)
+        VALUES (org, gen_random_uuid(), gen_random_uuid(), -1, 890000, 'RUB', now(), now() + interval '1 day');
+        RAISE EXCEPTION 'Negative capacity accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO commerce.departure_inventory
+            (organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until)
+        VALUES (org, gen_random_uuid(), gen_random_uuid(), 1, 0, 'RUB', now(), now() + interval '1 day');
+        RAISE EXCEPTION 'Zero paid offer price accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO commerce.departure_inventory
+        (organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until, active)
+    VALUES (org, gen_random_uuid(), gen_random_uuid(), 1, 890000, 'RUB', now(), now() + interval '1 day', true)
+    RETURNING id INTO offer;
+    PERFORM id FROM commerce.departure_inventory WHERE id = offer FOR UPDATE;
+    INSERT INTO commerce.seat_reservations (inventory_id, buyer_user_id, created_at, expires_at)
+    VALUES (offer, buyer, now(), now() + interval '15 minutes') RETURNING id INTO reservation;
+    BEGIN
+        INSERT INTO commerce.seat_reservations (inventory_id, buyer_user_id, created_at, expires_at)
+        VALUES (offer, buyer, now(), now() + interval '15 minutes');
+        RAISE EXCEPTION 'A buyer obtained two active holds';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO commerce.departure_orders
+            (id, inventory_id, buyer_user_id, reservation_id, offer_revision_id, amount_minor, currency)
+        VALUES (order_id, offer, gen_random_uuid(), reservation, gen_random_uuid(), 890000, 'RUB');
+        RAISE EXCEPTION 'Order accepted a reservation belonging to another buyer';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO commerce.departure_orders
+        (id, inventory_id, buyer_user_id, reservation_id, offer_revision_id, amount_minor, currency)
+    SELECT order_id, offer, buyer, reservation, offer_revision_id, price_minor, currency
+    FROM commerce.departure_inventory WHERE id = offer;
+    BEGIN
+        INSERT INTO commerce.departure_order_commands
+            (inventory_id, buyer_user_id, action, idempotency_key, request_fingerprint, order_id)
+        VALUES (offer, gen_random_uuid(), 'create', gen_random_uuid(), repeat('b', 64), order_id);
+        RAISE EXCEPTION 'A command linked to an order owned by another buyer';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Commerce 0003 сохраняет организации и серии и проверяет ограничения остатка, резервов и заказов.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

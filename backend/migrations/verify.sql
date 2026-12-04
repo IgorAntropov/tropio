@@ -87,9 +87,18 @@ BEGIN
         OR NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_series_dates', 'departure', 'UPDATE')
         OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_series_dates', 'creation_key', 'UPDATE')
         OR has_table_privilege('tropio_travel_runtime', 'commerce.departure_series', 'SELECT')
+        OR NOT has_table_privilege('tropio_commerce_runtime', 'commerce.departure_orders', 'SELECT')
+        OR NOT has_table_privilege('tropio_commerce_runtime', 'commerce.departure_orders', 'INSERT')
+        OR NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_inventory', 'active', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_inventory', 'price_minor', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_inventory', 'offer_revision_id', 'UPDATE')
+        OR NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_orders', 'state', 'UPDATE')
+        OR has_column_privilege('tropio_commerce_runtime', 'commerce.departure_orders', 'amount_minor', 'UPDATE')
+        OR has_table_privilege('tropio_commerce_runtime', 'commerce.departure_order_commands', 'UPDATE,DELETE,TRUNCATE')
+        OR has_table_privilege('tropio_travel_runtime', 'commerce.departure_orders', 'SELECT')
         OR has_schema_privilege('tropio_messaging_runtime', 'commerce', 'USAGE')
     THEN
-        RAISE EXCEPTION 'Unexpected Commerce organization privileges';
+        RAISE EXCEPTION 'Unexpected Commerce privileges';
     END IF;
 
     IF NOT EXISTS (
