@@ -355,7 +355,12 @@ function rememberEmail() {
       >{{ t('identity.reset.newLink') }}</NuxtLink>
     </template>
     <div v-else-if="view === 'sent'" class="account-form">
-      <p class="account-notice" role="status">{{ t(`identity.${mode}.sentHint`, { email }) }}</p>
+      <p v-if="mode === 'register'" class="account-notice account-registration-notice" role="status">
+        <span>{{ t('identity.register.sentHint') }}</span>
+        <strong>{{ email }}</strong>
+        <span>{{ t('identity.register.sentBrowserHint') }}</span>
+      </p>
+      <p v-else class="account-notice" role="status">{{ t('identity.recovery.sentHint') }}</p>
       <p v-if="resent" class="account-notice" role="status">{{ t('identity.register.resent') }}</p>
       <div v-if="mode === 'register'" class="account-resend">
         <p v-if="resendSecondsLeft" class="account-notice" role="timer">
@@ -517,6 +522,17 @@ function rememberEmail() {
   min-block-size: var(--tk-target);
   text-decoration: underline;
 }
+
+.account-registration-notice {
+  display: grid;
+  gap: var(--tk-space-2);
+  padding: var(--tk-space-4);
+  border-radius: var(--tk-radius);
+  background: var(--tk-raised);
+  color: var(--tk-ink);
+}
+
+.account-registration-notice strong { overflow-wrap: anywhere; }
 
 .account-resend {
   display: grid;
