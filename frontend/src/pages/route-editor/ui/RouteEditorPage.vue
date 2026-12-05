@@ -9,7 +9,10 @@ import {
   watch,
 } from 'vue';
 import { RouteEditor } from '@fsd/widgets/route-editor';
-import type { EditorMode } from '@fsd/widgets/route-editor';
+import type {
+  EditorDraft,
+  EditorMode,
+} from '@fsd/widgets/route-editor';
 import {
   geodesicTrack,
   measurePath,
@@ -79,6 +82,9 @@ const poiBusy = ref(false);
 const ready = ref(false);
 const schemeVisible = ref(false);
 const viewSelection = shallowRef<EditSelection | null>(null);
+const daySelections = new Map<string, { routeId: string; item: EditSelection }>();
+const selectionToRestore = shallowRef<EditSelection>();
+const restoringSelection = computed(() => Boolean(selectionToRestore.value));
 const viewIssue = ref('');
 const pendingObject = ref<EditSelection['type']>();
 const createdDay = useCreatedTripDay();
@@ -104,16 +110,20 @@ const {
 } = editor;
 const viewport = useRouteDraftViewport({
   schemeVisible,
+  restoreSelection: restoringSelection,
   selection: viewSelection,
   apply: (data) => {
+    const item = viewSelection.value ?? selectionToRestore.value;
+    selectionToRestore.value = undefined;
     editor.resetDraft(data);
-    if (viewSelection.value) {
-      editor.select(viewSelection.value, false);
+    if (item && containsSelection(data, item)) {
+      editor.select(item, false);
     }
     viewSelection.value = null;
     viewIssue.value = '';
   },
   restricted: (data) => {
+    selectionToRestore.value = undefined;
     hidePoiData();
     viewSelection.value = null;
     editor.resetDraft(data);
@@ -169,6 +179,18 @@ const shownDraft = computed(() => overview.value
     }
   : draft.value);
 const shownSelection = computed(() => overview.value ? viewSelection.value : selection.value);
+watch(scheme, (next) => {
+  const item = selectionToRestore.value;
+  if (next && item) {
+    if (containsSelection(next, item)) {
+      viewSelection.value = item;
+    }
+    else if (day.value) {
+      daySelections.delete(day.value.day_id);
+    }
+    selectionToRestore.value = undefined;
+  }
+}, { flush: 'sync' });
 const mapRouteKey = computed(() => routeAvailable.value ? day.value?.route_id ?? undefined : undefined);
 
 const activeDay = computed(() => loaded.value?.days.find(item => item.day_id === props.dayId));
@@ -265,6 +287,7 @@ function showViewportError(error: unknown) {
     return;
   }
   hidePoiData();
+  selectionToRestore.value = undefined;
   viewSelection.value = null;
   markerFocus.value = null;
   ready.value = false;
@@ -292,6 +315,12 @@ async function loadPois(signal: AbortSignal) {
   }
 }
 
+function containsSelection(route: Pick<EditorDraft, 'points' | 'tracks'>, item: EditSelection) {
+  return item.type === 'point'
+    ? route.points.some(point => point.point_id === item.id)
+    : route.tracks.some(track => track.track_id === item.id);
+}
+
 async function sync(next: TravelDraft, signal: AbortSignal) {
   signal.throwIfAborted();
   loaded.value = next;
@@ -311,11 +340,20 @@ async function sync(next: TravelDraft, signal: AbortSignal) {
   if ((data.mode === 'complete' ? data.draft.route_id : data.route_id) !== id) {
     throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
   }
+  const remembered = daySelections.get(day.value.day_id);
+  const item = remembered?.routeId === id ? remembered.item : undefined;
   if (data.mode === 'complete') {
     editor.resetDraft(data.draft);
+    if (item && data.draft.availability === 'available' && containsSelection(data.draft, item)) {
+      editor.select(item, false);
+    }
+    else {
+      daySelections.delete(day.value.day_id);
+    }
   }
   else {
     viewport.show(data);
+    selectionToRestore.value = item;
   }
   ready.value = true;
   loading.value = false;
@@ -323,6 +361,17 @@ async function sync(next: TravelDraft, signal: AbortSignal) {
 }
 
 function resetDay() {
+  const previous = day.value;
+  if (previous?.route_id && routeAvailable.value && !readOnly.value && !selectionToRestore.value) {
+    const item = shownSelection.value;
+    if (item) {
+      daySelections.set(previous.day_id, { routeId: previous.route_id, item });
+    }
+    else {
+      daySelections.delete(previous.day_id);
+    }
+  }
+  selectionToRestore.value = undefined;
   request.abort();
   request = new AbortController();
   viewport.clear();
@@ -491,7 +540,11 @@ function focus(item: EditSelection, openDetails: boolean) {
     const point = item.type === 'point' && data?.points.find(point => point.point_id === item.id);
     const track = item.type === 'track' && data?.tracks.find(track => track.track_id === item.id);
     if (point || track) {
+      selectionToRestore.value = undefined;
       viewSelection.value = item;
+      if (track) {
+        viewport.retryTrackHighlight(item.id);
+      }
       markerFocus.value = {
         kind: item.type,
         id: item.id,
@@ -808,6 +861,7 @@ onBeforeUnmount(() => {
     :preparing-edit="preparing"
     :preview="preview"
     :read-only="!routeAvailable || readOnly"
+    :scheme-route-id="mapRouteKey"
     :selection="shownSelection"
     :sign-in-required="signInRequired"
     :status="overview ? 'saved' : status"

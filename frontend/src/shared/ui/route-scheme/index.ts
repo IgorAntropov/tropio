@@ -7,6 +7,7 @@ export {
 } from './route-scheme';
 export type {
   SchemePoint,
+  SchemeScrollPosition,
   SchemeSelection,
   SchemeTrack,
 } from './route-scheme';

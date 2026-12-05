@@ -8,8 +8,10 @@ import {
 import type { Ref } from 'vue';
 import type { EditSelection } from '@fsd/features/edit-route';
 import {
+  canRetryRead,
   editorApi,
   EditorResponseError,
+  readFailureStatus,
 } from '@fsd/shared/api';
 import type {
   ReadableRouteDraft,
@@ -87,6 +89,7 @@ async function readGeometry(route: RouteContext, frame: MapViewport, signal: Abo
 
 export function useRouteDraftViewport(options: {
   schemeVisible: Readonly<Ref<boolean>>;
+  restoreSelection?: Readonly<Ref<boolean>>;
   selection: Readonly<Ref<EditSelection | null>>;
   apply(draft: ReadableRouteDraft): void;
   restricted(draft: RestrictedRoute): void;
@@ -95,13 +98,16 @@ export function useRouteDraftViewport(options: {
 }) {
   const overview = shallowRef<RouteDraftOverview>();
   const scheme = shallowRef<RouteDraftScheme>();
+  const schemePrefetchFailed = ref(false);
   const frame = shallowRef<MapViewport>();
   const packet = shallowRef<ViewportPage>();
   const selectedTrack = shallowRef<MapTrackHighlight>();
   const selectedTrackId = computed(() => options.selection.value?.type === 'track' ? options.selection.value.id : undefined);
+  const trackRetry = ref(0);
   const preparing = ref(false);
   let requests = new AbortController();
   let editRequest: AbortController | undefined;
+  let failedRestoredTrack: string | undefined;
 
   const overviewTracks = computed<MapTrack[]>(() => overview.value?.overview.map(({ coordinates }, index) => ({
     id: `overview:${overview.value?.route_id}:${index}`,
@@ -143,6 +149,7 @@ export function useRouteDraftViewport(options: {
     cancelEdit();
     overview.value = undefined;
     scheme.value = undefined;
+    schemePrefetchFailed.value = false;
     selectedTrack.value = undefined;
     resetViewport();
   }
@@ -164,8 +171,9 @@ export function useRouteDraftViewport(options: {
     }
   }
 
-  watch([overview, options.schemeVisible], async ([route, visible], _old, onCleanup) => {
-    if (!route || !visible || scheme.value) {
+  const needsScheme = computed(() => options.schemeVisible.value || (!!options.restoreSelection?.value && !schemePrefetchFailed.value));
+  watch([overview, needsScheme], async ([route, requested], _old, onCleanup) => {
+    if (!route || !requested || scheme.value) {
       return;
     }
     const pending = new AbortController();
@@ -180,16 +188,30 @@ export function useRouteDraftViewport(options: {
       scheme.value = next;
     }
     catch (error) {
-      failure(error, signal);
+      if (!signal.aborted && !options.schemeVisible.value && options.restoreSelection?.value
+        && canRetryRead(readFailureStatus(error))) {
+        schemePrefetchFailed.value = true;
+      }
+      else {
+        failure(error, signal);
+      }
     }
   }, { flush: 'post' });
 
-  watch([overview, selectedTrackId], async ([route, id], _old, onCleanup) => {
+  function retryTrackHighlight(id: string) {
+    if (failedRestoredTrack === id) {
+      trackRetry.value += 1;
+    }
+  }
+
+  watch([overview, selectedTrackId, trackRetry], async ([route, id, retry], [, , lastRetry], onCleanup) => {
     selectedTrack.value = undefined;
+    failedRestoredTrack = undefined;
     if (!route || !id) {
       return;
     }
     const pending = new AbortController();
+    const optional = options.restoreSelection?.value === true || retry !== lastRetry;
     const signal = AbortSignal.any([requests.signal, pending.signal]);
     onCleanup(() => pending.abort());
     try {
@@ -202,7 +224,12 @@ export function useRouteDraftViewport(options: {
       selectedTrack.value = { id, fragments: ordered.map(track => track.geometry.coordinates) };
     }
     catch (error) {
-      failure(error, signal);
+      if (!signal.aborted && optional && canRetryRead(readFailureStatus(error))) {
+        failedRestoredTrack = id;
+      }
+      else {
+        failure(error, signal);
+      }
     }
   }, { flush: 'sync' });
 
@@ -292,6 +319,7 @@ export function useRouteDraftViewport(options: {
     points,
     tracks,
     selectedTrack,
+    retryTrackHighlight,
     show,
     clear,
     observe,

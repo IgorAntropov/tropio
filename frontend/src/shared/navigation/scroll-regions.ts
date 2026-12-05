@@ -29,6 +29,9 @@ export function capturePositions(outstanding: RegionPosition[] = []): RegionPosi
 function restorePosition(position: RegionPosition) {
   const selector = '[data-scroll-region="' + CSS.escape(position.name) + '"]';
   const region = position.name ? document.querySelector<HTMLElement>(selector) : document.scrollingElement;
+  if (region?.getAttribute('data-scroll-local') === 'true') {
+    return true;
+  }
   if (!region?.clientHeight || region.closest('[data-scroll-pending="true"]') || region.querySelector('[data-scroll-pending="true"]')) {
     return false;
   }

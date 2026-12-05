@@ -7,6 +7,7 @@ import {
 import { UiIcon } from '@fsd/shared/ui/icon';
 import { UiButton } from '@fsd/shared/ui/kit';
 import { RouteScheme } from '@fsd/shared/ui/route-scheme';
+import type { SchemeScrollPosition } from '@fsd/shared/ui/route-scheme';
 import type {
   EditorDraft,
   EditorSelection,
@@ -20,6 +21,7 @@ const props = defineProps<{
   readOnly?: boolean;
   canMove?: boolean;
   canSplit?: boolean;
+  restoringScroll?: boolean;
   view?: string;
 }>();
 const emit = defineEmits<{
@@ -45,15 +47,22 @@ const tracks = computed(() => props.draft.tracks.map((track, index) => ({
 })));
 const editLabel = (name: string) => t('editTimeline', { name });
 watch([() => props.selection, () => props.view], ([selection]) => {
-  if (selection && props.interactive) {
+  if (selection && props.interactive && !props.restoringScroll) {
     scheme.value?.scrollToSelection();
   }
 }, { flush: 'post' });
+
+defineExpose({
+  captureScroll: (host: HTMLElement) => scheme.value?.captureScroll(host),
+  restoreScroll: (host: HTMLElement, position: SchemeScrollPosition, signal: AbortSignal) =>
+    scheme.value?.restoreScroll(host, position, signal),
+});
 </script>
 
 <template>
   <RouteScheme
     ref="scheme"
+    :auto-reveal-selection="false"
     :edit-label="readOnly ? undefined : editLabel"
     :interactive="interactive"
     :label="t('scheme')"

@@ -90,16 +90,16 @@ export function useRouteSchemeWindow(list: Readonly<Ref<HTMLOListElement | null>
     }
   }
 
-  async function reveal(index: number) {
+  async function reveal(index: number, signal?: AbortSignal) {
     const element = list.value;
     const before = element && readViewport(element);
-    if (!element || !before) {
+    if (!element || !before || signal?.aborted) {
       return;
     }
     scrollToBounds(before, offsets.value[index]!, offsets.value[index + 1]!);
     refresh();
     await nextTick();
-    if (element !== list.value || !active.value) {
+    if (element !== list.value || !active.value || signal?.aborted) {
       return;
     }
 
@@ -112,6 +112,31 @@ export function useRouteSchemeWindow(list: Readonly<Ref<HTMLOListElement | null>
       refresh();
     }
     return row;
+  }
+
+  function measureRows(rows: Iterable<HTMLElement>) {
+    let measured: Map<string, number> | undefined;
+    for (const row of rows) {
+      const key = row.dataset.rowKey;
+      const height = row.offsetHeight;
+      if (key && height && (heights.value.get(key) ?? estimate) !== height) {
+        measured ??= new Map(heights.value);
+        measured.set(key, height);
+      }
+    }
+    return measured;
+  }
+
+  async function prepareScrollAnchor(index: number, signal: AbortSignal) {
+    const element = list.value;
+    if (!element || !await reveal(index, signal) || signal.aborted || element !== list.value) {
+      return;
+    }
+    const measured = measureRows(element.querySelectorAll<HTMLElement>('li[data-row-key]'));
+    if (measured) {
+      heights.value = measured;
+      await nextTick();
+    }
   }
 
   watch(keys, (next) => {
@@ -137,16 +162,7 @@ export function useRouteSchemeWindow(list: Readonly<Ref<HTMLOListElement | null>
       schedule();
     });
     const sizes = new ResizeObserver((entries) => {
-      let measured: Map<string, number> | undefined;
-      for (const { target } of entries) {
-        const row = target as HTMLElement;
-        const key = row.dataset.rowKey;
-        const height = row.offsetHeight;
-        if (key && height && (heights.value.get(key) ?? estimate) !== height) {
-          measured ??= new Map(heights.value);
-          measured.set(key, height);
-        }
-      }
+      const measured = measureRows(entries.map(({ target }) => target as HTMLElement));
       if (measured) {
         const current = readViewport(element);
         const anchor = current && current.start > 0 && current.start < total.value
@@ -226,6 +242,7 @@ export function useRouteSchemeWindow(list: Readonly<Ref<HTMLOListElement | null>
   return {
     active,
     offsets,
+    prepareScrollAnchor,
     range,
     reveal,
     total,

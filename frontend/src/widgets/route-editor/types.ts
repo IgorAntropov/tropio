@@ -105,6 +105,7 @@ export type EditorProps = {
   titlePending?: boolean;
   dayLabel: string;
   dayId?: string;
+  schemeRouteId?: string;
   firstDay?: boolean;
   dayDate?: string | null;
   backTo?: string;

@@ -13,6 +13,7 @@ import type { ImageUpload } from '@fsd/shared/image-file';
 import {
   UiBackLink,
   UiButton,
+  UiScrollArea,
   UiSegmented,
   UiSelect,
   UiSkeleton,
@@ -20,6 +21,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
+import type { SchemeScrollPosition } from '@fsd/shared/ui/route-scheme';
 import type {
   EditorBuildMode,
   EditorMode,
@@ -88,6 +90,10 @@ const { t } = useEditorCopy();
 const view = ref('map');
 const comparison = ref(false);
 const schemePanel = useTemplateRef<HTMLElement>('schemePanel');
+const schemeArea = useTemplateRef<InstanceType<typeof UiScrollArea>>('schemeArea');
+const timeline = useTemplateRef<InstanceType<typeof EditorTimeline>>('timeline');
+const dayScrollPositions = new Map<string, { routeId: string; position: SchemeScrollPosition }>();
+const restoringDay = ref<string>();
 const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButton');
 const mobileToolsButton = useTemplateRef<InstanceType<typeof UiButton>>('mobileToolsButton');
 const mapToolsId = useId();
@@ -98,6 +104,7 @@ let objectInvoker: HTMLElement | undefined;
 let elevationInvoker: HTMLElement | undefined;
 let pointMoveOrigin: string | undefined;
 let schemeObserver: ResizeObserver | undefined;
+let hiddenScheme: { dayId: string; selection: EditorSelection | null | undefined } | undefined;
 
 onMounted(() => {
   const panel = schemePanel.value;
@@ -123,6 +130,37 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => schemeObserver?.disconnect());
+
+function rememberSchemeScroll(dayId: string | undefined, routeId: string | undefined) {
+  const host = schemeArea.value?.viewport;
+  if (!dayId || !routeId || dayId === restoringDay.value || !host?.clientHeight || !timeline.value) {
+    return;
+  }
+  const position = timeline.value.captureScroll(host);
+  if (position) {
+    dayScrollPositions.set(dayId, { routeId, position });
+  }
+}
+
+watch([restoringDay, waitingScheme, schemeVisible, timeline, () => props.schemeRouteId],
+  async ([dayId, waiting, visible, list, routeId], _, onCleanup) => {
+    const host = schemeArea.value?.viewport;
+    if (!dayId || !routeId || waiting || !visible || !host?.clientHeight || dayId !== props.dayId) {
+      return;
+    }
+    const restore = new AbortController();
+    onCleanup(() => restore.abort());
+    const saved = dayScrollPositions.get(dayId);
+    if (saved && saved.routeId === routeId && list) {
+      await list.restoreScroll(host, saved.position, restore.signal);
+    }
+    else {
+      host.scrollTop = 0;
+    }
+    if (!restore.signal.aborted && dayId === props.dayId) {
+      restoringDay.value = undefined;
+    }
+  }, { flush: 'post' });
 
 function selectFromTimeline(item: EditorSelection, openDetails: boolean, invoker: EventTarget | null) {
   if (openDetails && invoker instanceof HTMLElement) {
@@ -353,14 +391,33 @@ watch(() => props.mode, (mode) => {
 watch(view, (value) => {
   if (value === 'scheme') {
     mapToolsOpen.value = false;
+    if (hiddenScheme && hiddenScheme.dayId === props.dayId && hiddenScheme.selection === props.selection
+      && !restoringDay.value && dayScrollPositions.has(hiddenScheme.dayId)) {
+      restoringDay.value = hiddenScheme.dayId;
+    }
     if (props.mode === 'measure') {
       emit('mode-change', 'view');
     }
   }
+  else {
+    rememberSchemeScroll(props.dayId, props.schemeRouteId);
+    hiddenScheme = props.dayId ? { dayId: props.dayId, selection: props.selection } : undefined;
+  }
 });
 
-watch(() => props.dayId, () => {
-  mapToolsOpen.value = false;
+watch([() => props.dayId, () => props.schemeRouteId], ([dayId, routeId], [previousDay, previousRoute]) => {
+  if (dayId !== previousDay) {
+    rememberSchemeScroll(previousDay, previousRoute);
+    restoringDay.value = dayId;
+    mapToolsOpen.value = false;
+    hiddenScheme = undefined;
+  }
+  else if (dayId && routeId) {
+    const saved = dayScrollPositions.get(dayId);
+    if (saved && saved.routeId !== routeId) {
+      restoringDay.value = dayId;
+    }
+  }
 });
 
 watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
@@ -640,7 +697,13 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             >›</button>
           </nav>
         </header>
-        <div class="editor-scheme-body" :data-scroll-pending="waitingScheme" data-scroll-region="route-scheme">
+        <UiScrollArea
+          ref="schemeArea"
+          class="editor-scheme-body"
+          :data-scroll-local="dayId && dayScrollPositions.has(dayId) ? 'true' : undefined"
+          :data-scroll-pending="waitingScheme"
+          data-scroll-region="route-scheme"
+        >
           <div v-if="waitingScheme" aria-hidden="true" class="editor-scheme-skeleton">
             <div v-for="row in 12" :key="row" class="editor-scheme-skeleton-row">
               <UiSkeleton class="editor-scheme-skeleton-icon" />
@@ -652,11 +715,13 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
           <EditorTimeline
             v-else-if="!$slots.unavailable && draft.points.length"
+            ref="timeline"
             :can-move="canMovePoint && !blocked && !preparingEdit"
             :can-split="canSplitTrack && !blocked && !preparingEdit && mode !== 'measure'"
             :draft="draft"
             interactive
             :read-only="readOnly || preparingEdit || mode === 'measure'"
+            :restoring-scroll="Boolean(restoringDay) && restoringDay === dayId"
             :selection="selection"
             :view="view"
             @move="startPointMove"
@@ -681,7 +746,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
               @click="view = 'map'; emit('mode-change', 'draw')"
             >{{ t('openMap') }}</button>
           </UiEmptyState>
-        </div>
+        </UiScrollArea>
       </aside>
       <section v-if="!loading && $slots.unavailable" class="editor-unavailable">
         <slot name="unavailable" />

@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import {
   expect,
   it,
@@ -18,7 +19,8 @@ const api = vi.hoisted(() => ({
   getRouteScheme: vi.fn(),
 }));
 
-vi.mock('@fsd/shared/api', () => ({
+vi.mock('@fsd/shared/api', async () => ({
+  ...await import('../src/shared/api/read-failure'),
   editorApi: api,
   EditorResponseError: class extends Error {
     constructor(readonly status: number, readonly problem: { code: string }) {
@@ -53,6 +55,7 @@ function setup() {
   vi.resetAllMocks();
   const scope = effectScope();
   const schemeVisible = ref(false);
+  const restoreSelection = ref(false);
   const selection = ref<EditSelection | null>(null);
   const apply = vi.fn();
   const fail = vi.fn();
@@ -60,6 +63,7 @@ function setup() {
   const restricted = vi.fn();
   const model = scope.run(() => useRouteDraftViewport({
     schemeVisible,
+    restoreSelection,
     selection,
     apply,
     fail,
@@ -71,6 +75,7 @@ function setup() {
     scope,
     model,
     schemeVisible,
+    restoreSelection,
     selection,
     apply,
     fail,
@@ -78,6 +83,47 @@ function setup() {
     restricted,
   };
 }
+
+it('reads the compact scheme for a remembered selection while the scheme is hidden', async () => {
+  const { scope, model, restoreSelection, schemeVisible } = setup();
+  try {
+    api.getRouteScheme.mockResolvedValue(scheme);
+    await nextTick();
+    expect(api.getRouteScheme).not.toHaveBeenCalled();
+
+    restoreSelection.value = true;
+    await vi.waitFor(() => expect(model.scheme.value).toEqual(scheme));
+    restoreSelection.value = false;
+    schemeVisible.value = true;
+    await nextTick();
+
+    expect(api.getRouteScheme).toHaveBeenCalledTimes(1);
+    expect(api.getRoute).not.toHaveBeenCalled();
+  }
+  finally {
+    scope.stop();
+  }
+});
+
+it('keeps the overview when a hidden scheme temporarily fails and retries on opening the scheme', async () => {
+  const { scope, model, restoreSelection, schemeVisible, fail } = setup();
+  try {
+    api.getRouteScheme.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce(scheme);
+    restoreSelection.value = true;
+    await vi.waitFor(() => expect(api.getRouteScheme).toHaveBeenCalledTimes(1));
+    await nextTick();
+
+    expect(model.overview.value).toEqual(overview);
+    expect(fail).not.toHaveBeenCalled();
+    schemeVisible.value = true;
+    await vi.waitFor(() => expect(model.scheme.value).toEqual(scheme));
+    expect(api.getRouteScheme).toHaveBeenCalledTimes(2);
+    expect(api.getRoute).not.toHaveBeenCalled();
+  }
+  finally {
+    scope.stop();
+  }
+});
 
 it('opens the overview immediately and reads the scheme and viewport without the editable snapshot', async () => {
   const { scope, model, schemeVisible } = setup();
@@ -177,6 +223,37 @@ it('highlights all ordered fragments of a selected track without reading the dra
       [{ bounds: world, zoom: 0 }, 'page-two', trackId],
     ]);
     expect(api.getRoute).not.toHaveBeenCalled();
+  }
+  finally {
+    scope.stop();
+  }
+});
+
+it('retries the highlight of a remembered track when it is selected again after a temporary error', async () => {
+  const { scope, model, restoreSelection, selection, fail } = setup();
+  try {
+    const id = 'remembered-track';
+    api.getRouteScheme.mockResolvedValue(scheme);
+    api.getRouteGeometry.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce({
+      ...context,
+      coverage: [-180, -90, 180, 90],
+      points: [],
+      tracks: [{ track_id: id, part: 0, geometry: line }],
+      next_cursor: null,
+    });
+
+    restoreSelection.value = true;
+    selection.value = { type: 'track', id };
+    restoreSelection.value = false;
+    await setImmediate();
+    expect(model.overview.value).toEqual(overview);
+    expect(api.getRouteGeometry).toHaveBeenCalledTimes(1);
+    expect(fail).not.toHaveBeenCalled();
+
+    model.retryTrackHighlight(id);
+    await vi.waitFor(() => expect(model.selectedTrack.value).toEqual({ id, fragments: [line.coordinates] }));
+    model.retryTrackHighlight(id);
+    expect(api.getRouteGeometry).toHaveBeenCalledTimes(2);
   }
   finally {
     scope.stop();

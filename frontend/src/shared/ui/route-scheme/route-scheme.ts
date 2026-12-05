@@ -5,6 +5,7 @@ export const transportIcons = {
 } as const;
 
 export type SchemeSelection = { type: 'point' | 'track'; id: string };
+export type SchemeScrollPosition = { top: number; anchor?: { key: string; offset: number } };
 export type SchemePoint = { id: string; label: string; position: { lon: number; lat: number } };
 export type SchemeTrack = {
   id: string;

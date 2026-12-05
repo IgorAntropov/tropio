@@ -14,6 +14,7 @@ import {
 import { useRouteSchemeWindow } from './route-scheme-window';
 import type {
   SchemePoint,
+  SchemeScrollPosition,
   SchemeSelection,
   SchemeTrack,
 } from './route-scheme';
@@ -24,6 +25,7 @@ const props = defineProps<{
   tracks: readonly SchemeTrack[];
   selection?: SchemeSelection | null;
   interactive?: boolean;
+  autoRevealSelection?: boolean;
   editLabel?: (name: string) => string;
 }>();
 const emit = defineEmits<{
@@ -67,7 +69,7 @@ const rows = computed(() => {
   return entries;
 });
 const keys = computed(() => rows.value.map(({ target }) => target.type + ':' + target.id));
-const { active: windowed, offsets, range, reveal, total } = useRouteSchemeWindow(list, keys);
+const { active: windowed, offsets, prepareScrollAnchor, range, reveal, total } = useRouteSchemeWindow(list, keys);
 const selectedIndex = computed(() => rows.value.findIndex(({ target }) => selected(target)));
 const mountedRows = computed(() => {
   const { from, to } = range.value;
@@ -104,6 +106,38 @@ function scrollToSelection() {
   else {
     list.value?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+}
+
+function captureScroll(host: HTMLElement): SchemeScrollPosition {
+  const top = host.scrollTop;
+  if (!top) {
+    return { top };
+  }
+  const viewportTop = host.getBoundingClientRect().top + host.clientTop;
+  const row = Array.from(list.value?.querySelectorAll<HTMLElement>('li[data-row-key]') ?? [])
+    .find((item) => {
+      const bounds = item.getBoundingClientRect();
+      return bounds.height > 0 && bounds.bottom > viewportTop && bounds.top < viewportTop + host.clientHeight;
+    });
+  return row?.dataset.rowKey
+    ? { top, anchor: { key: row.dataset.rowKey, offset: row.getBoundingClientRect().top - viewportTop } }
+    : { top };
+}
+
+async function restoreScroll(host: HTMLElement, position: SchemeScrollPosition, signal: AbortSignal) {
+  const element = list.value;
+  const anchor = position.anchor;
+  const index = anchor ? keys.value.indexOf(anchor.key) : -1;
+  if (index >= 0 && windowed.value) {
+    await prepareScrollAnchor(index, signal);
+  }
+  if (signal.aborted || element !== list.value || !host.clientHeight) {
+    return;
+  }
+  const row = anchor && index >= 0 && element?.querySelector(`li[data-row-key="${CSS.escape(anchor.key)}"]`);
+  host.scrollTop = row && anchor
+    ? host.scrollTop + row.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientTop - anchor.offset
+    : position.top;
 }
 
 function setFocused(event: FocusEvent) {
@@ -144,12 +178,12 @@ async function navigate(event: KeyboardEvent) {
 }
 
 watch([list, () => props.selection], () => {
-  if (props.interactive && windowed.value) {
+  if (props.interactive && windowed.value && props.autoRevealSelection !== false) {
     scrollToSelection();
   }
 }, { flush: 'post' });
 
-defineExpose({ scrollToSelection });
+defineExpose({ captureScroll, restoreScroll, scrollToSelection });
 </script>
 
 <template>
@@ -177,7 +211,7 @@ defineExpose({ scrollToSelection });
       :aria-setsize="windowed ? rows.length : undefined"
       :class="{ 'route-scheme-first': index === 0, 'route-scheme-last': index === rows.length - 1 }"
       :data-kind="row.target.type"
-      :data-row-key="windowed ? key : undefined"
+      :data-row-key="key"
       :data-selected="selected(row.target)"
       :style="windowed ? { '--route-scheme-row-top': offsets[index] + 'px' } : undefined"
     >
