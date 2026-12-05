@@ -391,6 +391,7 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
     --catalog-map-right: max(var(--catalog-gutter), env(safe-area-inset-right));
     --catalog-map-bottom: env(safe-area-inset-bottom, 0px);
   }
+  .catalog-stage-route > .catalog-map .route-map .maplibregl-ctrl-top-right { top: 0; }
   .catalog-stage-route .maplibregl-control-container {
     position: absolute;
     inset: 0;
