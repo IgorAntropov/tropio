@@ -40,11 +40,20 @@ head -c 536870913 > "$incoming/release.tar.gz"
 test "$(stat -c %s "$incoming/release.tar.gz")" -le 536870912
 printf '%s  %s\n' "$2" "$incoming/release.tar.gz" | sha256sum --check --status
 
+check_runtime_environment() (
+  cd "$1"
+  bin/node --env-file="$shared/stack.env" --input-type=module -e '
+    const runtime = await import("./infra/deploy/prepare-runtime.mjs");
+    runtime.validateRuntimeEnvironment?.();
+  '
+)
+
 if [[ -d $release ]]; then
   if [[ ! -f $release/.archive-sha256 || $(<"$release/.archive-sha256") != "$2" ]]; then
     printf '%s\n' 'A different archive is already registered for this commit.' >&2
     exit 1
   fi
+  check_runtime_environment "$release"
 else
   mkdir "$incoming/unpacked"
   (
@@ -60,6 +69,7 @@ with tarfile.open(sys.argv[1], "r:gz") as bundle:
   test -x "$incoming/unpacked/bin/node"
   test -f "$incoming/unpacked/frontend/.output/server/index.mjs"
   test -f "$incoming/unpacked/backend/dist/main.js"
+  check_runtime_environment "$incoming/unpacked"
   printf '%s\n' "$2" > "$incoming/unpacked/.archive-sha256"
   chmod 0755 "$incoming/unpacked"
   mv -T "$incoming/unpacked" "$release"

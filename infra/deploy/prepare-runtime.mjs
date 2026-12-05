@@ -221,6 +221,10 @@ async function protectKafkaCredentials(directory) {
   await Promise.all([chmod(directory, 0o750), ...paths.map(path => chmod(path, 0o640))]);
 }
 
+export function validateRuntimeEnvironment(env = process.env) {
+  runtimeConfig(env, shared);
+}
+
 export async function prepareRuntime({
   directory = shared,
   env = process.env,

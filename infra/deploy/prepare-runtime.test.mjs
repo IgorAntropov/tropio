@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { test } from 'node:test';
-import { prepareRuntime } from './prepare-runtime.mjs';
+import {
+  prepareRuntime,
+  validateRuntimeEnvironment,
+} from './prepare-runtime.mjs';
 
 async function workspace(t) {
   const directory = await mkdtemp(join(tmpdir(), 'trulala-runtime-test-'));
@@ -121,6 +124,18 @@ const aiEnv = {
   TROPIO_AI_PREVIEW_SIGNING_KEY: 'a'.repeat(43),
   GROQ_API_KEY: 'test-groq-secret',
 };
+
+test('validates production environment without provisioning or returning credentials', () => {
+  const valid = { ...aiEnv, TROPIO_VALHALLA_LIVE_URL: 'https://routing.example.test' };
+  assert.equal(validateRuntimeEnvironment(valid), undefined);
+  assert.throws(() => validateRuntimeEnvironment({ ...valid, GROQ_API_KEY: '' }), {
+    message: 'Missing or invalid GROQ_API_KEY',
+  });
+  assert.throws(() => validateRuntimeEnvironment({ ...valid, TROPIO_AI_PHOTON_URL: 'invalid' }), {
+    message: 'Invalid URL in TROPIO_AI_PHOTON_URL',
+  });
+  assert.doesNotThrow(() => validateRuntimeEnvironment(env));
+});
 
 const routingConfigurations = [
   { TROPIO_VALHALLA_LIVE_URL: 'https://routing.example.test' },
