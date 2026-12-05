@@ -160,7 +160,6 @@ if (props.mode === 'login') {
 const invalidToken = computed(() => !findingToken.value
   && (props.mode === 'verify' || props.mode === 'reset') && view.value !== 'done'
   && (!token.value || (problem.value?.status === 422 && problem.value.code === 'INVALID_AUTH_TOKEN')));
-const invalidResetLink = computed(() => props.mode === 'reset' && invalidToken.value);
 
 const { valid, errors, touch, reset: resetValidation } = useFormValidation({
   email: () => needsEmail.value && !isEmailAddress(email.value) ? t('identity.emailError') : undefined,
@@ -348,12 +347,11 @@ function rememberEmail() {
     <template v-else-if="invalidToken">
       <p class="account-notice">{{ t(`identity.${mode}.invalidHint`) }}</p>
       <NuxtLink
-        v-if="invalidResetLink"
-        class="tk-button tk-ui-button account-reset-primary"
+        class="tk-button tk-ui-button account-invalid-link-primary"
         data-size="md"
         data-variant="primary"
-        :to="authLink('/request-password-reset')"
-      >{{ t('identity.reset.newLink') }}</NuxtLink>
+        :to="authLink(mode === 'reset' ? '/request-password-reset' : '/register')"
+      >{{ t(mode === 'reset' ? 'identity.reset.newLink' : 'identity.verify.returnToRegistration') }}</NuxtLink>
     </template>
     <div v-else-if="view === 'sent'" class="account-form">
       <p v-if="mode === 'register'" class="account-notice account-registration-notice" role="status">
@@ -494,7 +492,7 @@ function rememberEmail() {
       v-if="!oauthConfirm && mode !== 'recovery' && (mode !== 'verify' || !redirecting)"
       :aria-label="t('identity.navigation')"
       class="account-links"
-      :class="{ 'account-login-prompt': mode === 'register', 'account-reset-login': invalidResetLink }"
+      :class="{ 'account-login-prompt': mode === 'register', 'account-invalid-link-login': invalidToken }"
     >
       <template v-if="mode === 'login'">
         <NuxtLink :to="authLink('/register')">{{ t('identity.register.submit') }}</NuxtLink>
@@ -504,7 +502,6 @@ function rememberEmail() {
         <span v-if="mode === 'register'">{{ t('identity.register.existingAccount') }}</span>
         <NuxtLink :to="authLink('/login')">{{ t('identity.login.submit') }}</NuxtLink>
       </template>
-      <NuxtLink v-if="invalidToken && mode === 'verify'" :to="authLink('/register')">{{ t('identity.verify.retry') }}</NuxtLink>
     </nav>
   </AccountPanel>
 </template>
@@ -515,17 +512,17 @@ function rememberEmail() {
   border-color: color-mix(in srgb, var(--tk-danger) 30%, var(--tk-surface));
 }
 
-.account-reset-primary {
+.account-invalid-link-primary {
   margin-block-start: var(--tk-space-4);
   text-decoration: none;
 }
 
-.account-reset-login {
+.account-invalid-link-login {
   justify-content: center;
   margin-block-start: var(--tk-space-2);
 }
 
-.account-links.account-reset-login a {
+.account-links.account-invalid-link-login a {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--tk-target);
