@@ -1,4 +1,5 @@
 export {
+  aiTripApi,
   editorApi,
   EditorResponseError,
 } from './editor';
@@ -8,6 +9,8 @@ export type {
   AccountTripPage,
   AccountTripQuery,
   AccountTripStatus,
+  AiTripPreview,
+  AiTripPreviewRequest,
   CreatePoiRequest,
   CreateTripDraftRequest,
   DraftDay,

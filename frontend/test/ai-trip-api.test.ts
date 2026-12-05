@@ -1,0 +1,85 @@
+import {
+  afterEach,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import {
+  aiTripApi,
+  sessionEvents,
+} from '../src/shared/api';
+import type { AiTripPreviewRequest } from '../src/shared/api';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const versionId = 'c03cbf18-f670-4ac7-a355-bf6be8097895';
+const tripId = '62eeb44f-0627-4e31-8e88-4bc368d2a2bb';
+const versionToken = 'payload.signature';
+
+it('sends only the structured constraints and uses both supported interests by default', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ version_id: versionId }));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  const input: AiTripPreviewRequest & { prompt: string } = {
+    city: 'Томск',
+    days: 3,
+    transport_mode: 'foot',
+    interests: [],
+    prompt: 'Три дня пешком по Томску',
+  };
+  await expect(aiTripApi.preview(input, { csrf: 'csrf', signal })).resolves.toMatchObject({ version_id: versionId });
+  expect(request).toHaveBeenCalledWith('/api/v1/ai/preview', expect.objectContaining({
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal,
+    body: JSON.stringify({
+      city: 'Томск',
+      days: 3,
+      transport_mode: 'foot',
+      interests: ['culture', 'city_walks'],
+    }),
+  }));
+  expect(new Headers(request.mock.calls[0]?.[1]?.headers).get('x-csrf-token')).toBe('csrf');
+});
+
+it('submits the original signed token and invalidates the overview after a valid confirmation', async () => {
+  const response = { version_id: versionId, trip_id: tripId };
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(response));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  const changed = vi.fn();
+  sessionEvents.addEventListener('overview-changed', changed);
+  try {
+    const body = { version_token: versionToken, proposed_trip_id: 'different-trip' };
+    await expect(aiTripApi.confirm(body, { csrf: 'csrf', signal })).resolves.toEqual(response);
+    await expect(aiTripApi.confirm(body, { csrf: 'csrf', signal })).resolves.toEqual(response);
+    expect(request.mock.calls.map(([url, options]) => [url, options?.method, options?.body, options?.signal])).toEqual([
+      ['/api/v1/ai/preview/confirm', 'POST', JSON.stringify({ version_token: versionToken }), signal],
+      ['/api/v1/ai/preview/confirm', 'POST', JSON.stringify({ version_token: versionToken }), signal],
+    ]);
+    expect(changed).toHaveBeenCalledTimes(2);
+  }
+  finally {
+    sessionEvents.removeEventListener('overview-changed', changed);
+  }
+});
+
+it('preserves stale-version errors and rejects malformed success without invalidating the overview', async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'AI_PREVIEW_STALE' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ version_id: versionId, trip_id: '../feed' }));
+  vi.stubGlobal('fetch', request);
+  const changed = vi.fn();
+  sessionEvents.addEventListener('overview-changed', changed);
+  try {
+    const body = { version_token: versionToken };
+    const options = { csrf: 'csrf' };
+    await expect(aiTripApi.confirm(body, options)).rejects.toMatchObject({ status: 409, code: 'AI_PREVIEW_STALE' });
+    await expect(aiTripApi.confirm(body, options)).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(changed).not.toHaveBeenCalled();
+  }
+  finally {
+    sessionEvents.removeEventListener('overview-changed', changed);
+  }
+});

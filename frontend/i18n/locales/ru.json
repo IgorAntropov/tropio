@@ -1636,6 +1636,7 @@
   },
   "tripDrafts": {
     "loading": "Загружаем путешествие…",
+    "createWithAi": "Создать с ИИ",
     "noDays": "В этом путешествии пока нет дней.",
     "programTitle": "Программа путешествия",
     "status": {
@@ -1774,6 +1775,7 @@
     "collapseSidebarShort": "Свернуть",
     "expandSidebar": "Развернуть боковую панель",
     "createTrip": "Создать путешествие",
+    "aiAssistant": "Помощник Труля",
     "comingSoon": "Раздел в разработке, скоро будет",
     "feed": {
       "title": "Лента",

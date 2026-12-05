@@ -25,7 +25,12 @@ const identityRoutes = new Set([
   'GET admin/users',
 ]);
 
+const aiPreviewPost = 'POST ai/preview';
+const aiConfirmationPost = 'POST ai/preview/confirm';
+
 const editorRoutes = new Set([
+  aiPreviewPost,
+  aiConfirmationPost,
   'GET feed',
   'GET feed/people',
   'GET admin/feed-comment-reports',
@@ -201,7 +206,7 @@ function bodyLimit(methodPath: string) {
   if (conversationSendPath.test(methodPath) || conversationSearchPath.test(methodPath)) {
     return 32 * 1024;
   }
-  return /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
+  return methodPath === aiConfirmationPost || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024
     : 8 * 1024;
 }
@@ -314,6 +319,8 @@ export default defineEventHandler(async (event) => {
   const oauthRedirect = methodPath.match(oauthRedirectPath);
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
+  const ai = path === 'ai' || path.startsWith('ai/');
+  const aiPreview = methodPath === aiPreviewPost;
   const participation = methodPath === 'GET catalog/participation';
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
@@ -330,14 +337,14 @@ export default defineEventHandler(async (event) => {
   const organizationDepartures = /^organizations\/[^/]+\/templates\/[^/]+\/departures(?:\/|$)/u.test(path);
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
-  const account = checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
+  const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
   if (account || draftRouteRead || adminUsers || moderation || partnerVerification) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
   if (participation || account || draftRouteRead || adminUsers || moderation || partnerVerification) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || partnerVerification) {
+  if (ai || checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || partnerVerification) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
@@ -365,7 +372,7 @@ export default defineEventHandler(async (event) => {
   const recordingTypes = ['audio/mp4', 'video/mp4'];
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
-  const allowedHeaders = publicRead || participation || ((invitation || notifications || conversations) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity ? ['idempotency-key'] : [])];
+  const allowedHeaders = publicRead || participation || ((invitation || notifications || conversations) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {
@@ -436,24 +443,29 @@ export default defineEventHandler(async (event) => {
   }
 
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
-  const mediaAbort = binaryRead || binaryUpload ? new AbortController() : undefined;
-  const closeMedia = () => mediaAbort?.abort();
-  if (mediaAbort) {
-    event.node.res.once('close', closeMedia);
+  const binaryTransfer = binaryRead || binaryUpload;
+  const clientAbort = binaryTransfer || aiPreview ? new AbortController() : undefined;
+  const abortUpstream = () => clientAbort?.abort();
+  if (clientAbort) {
+    event.node.res.once('close', abortUpstream);
+    if (event.node.res.destroyed) {
+      abortUpstream();
+    }
   }
   try {
     const url = new URL(`/api/v1/${upstreamPath}`, config.bffBaseUrl);
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const deadline = AbortSignal.timeout(mediaAbort ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000);
+    const aiTimeout = aiPreview ? 90_000 : methodPath === aiConfirmationPost ? 45_000 : undefined;
+    const deadline = AbortSignal.timeout(aiTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,
       headers,
       body,
       duplex: binaryUpload ? 'half' : undefined,
       redirect: oauthRedirect ? 'manual' : 'error',
-      signal: mediaAbort ? AbortSignal.any([deadline, mediaAbort.signal]) : deadline,
+      signal: clientAbort ? AbortSignal.any([deadline, clientAbort.signal]) : deadline,
     };
     const response = await fetch(url, request);
     const type = response.headers.get('content-type');
@@ -462,7 +474,8 @@ export default defineEventHandler(async (event) => {
     const oauthRedirectResponse = response.status === 303 && oauthRedirect && location
       && safeOAuthLocation(location, oauthRedirect[1]!, oauthRedirect[2]!);
     const rejectedRange = binaryRead && response.status === 416;
-    if (!response.ok && !oauthRedirectResponse && !rejectedRange && mime !== 'application/problem+json') {
+    if ((!response.ok && !oauthRedirectResponse && !rejectedRange && mime !== 'application/problem+json')
+      || (ai && response.ok && mime !== 'application/json')) {
       await response.body?.cancel();
       return unavailable();
     }
@@ -525,14 +538,14 @@ export default defineEventHandler(async (event) => {
     return send(event, payload);
   }
   catch {
-    if (mediaAbort && (event.node.res.headersSent || event.node.res.destroyed)) {
+    if (clientAbort && (event.node.res.headersSent || event.node.res.destroyed)) {
       return;
     }
     return exceeded() ? problem(event, requestId, 400, 'INVALID_REQUEST', 'Invalid media') : unavailable();
   }
   finally {
-    if (mediaAbort) {
-      event.node.res.off('close', closeMedia);
+    if (clientAbort) {
+      event.node.res.off('close', abortUpstream);
     }
   }
 });

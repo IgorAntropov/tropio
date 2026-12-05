@@ -142,6 +142,7 @@ export default defineNuxtConfig({
     bffProxySecret: '',
     bffTrustProxy: false,
     public: {
+      aiTripPlannerEnabled: process.env.TROPIO_AI_PREVIEW_ENABLED === '1',
       appUrl: '',
       oauthProviders: '',
       registrationDocumentsRequired: false,

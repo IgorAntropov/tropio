@@ -488,6 +488,9 @@ onBeforeUnmount(() => {
         <button class="tk-button" type="button" @click="loadAttempt++">{{ t('identity.retry') }}</button>
       </div>
       <footer class="trip-settings-actions">
+        <div v-if="!draft && $slots['creation-action']" class="trip-settings-creation-action">
+          <slot :disabled="locked" name="creation-action" />
+        </div>
         <p v-if="sessionReady && issue" class="tk-field-error" role="alert">{{ issue }}</p>
         <button
           v-if="sessionReady && conflict"
@@ -532,6 +535,7 @@ onBeforeUnmount(() => {
 .trip-settings-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--tk-space-3); padding-top: var(--tk-space-4); border-top: 1px solid var(--tk-line); }
 .trip-settings-actions p { flex: 1 1 16rem; margin: 0; }
 .trip-settings-actions a { text-decoration: none; }
+.trip-settings-creation-action { margin-inline-end: auto; }
 @media (min-width: 800px) {
   .trip-settings-columns { grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); overflow: clip; scrollbar-gutter: auto; }
   .trip-basics { overflow-y: auto; padding-inline: 3px var(--tk-space-5); padding-block-end: 3px; border-inline-end: 1px solid var(--tk-line); }
@@ -545,6 +549,8 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 639px) {
   .trip-settings-actions > .tk-button { width: 100%; }
+  .trip-settings-creation-action,
+  .trip-settings-creation-action :deep(.tk-ui-button) { width: 100%; }
 }
 .trip-settings .tk-input { min-width: 0; }
 .trip-capacity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--tk-space-2); }

@@ -258,10 +258,17 @@ body:has(.workspace-shell) {
   text-decoration: none;
 }
 
+.workspace-assistant.tk-ui-button {
+  --trulya-avatar-size: 2.25rem;
+  flex: none;
+  inline-size: var(--tk-target);
+}
+
 .workspace-header-actions {
   display: flex;
   align-items: center;
   gap: var(--tk-space-3);
+  margin-inline-start: auto;
 }
 
 .workspace-account {

@@ -26,6 +26,9 @@ let forwardedRouteView = '';
 let invitationForwards = 0;
 let adminUserListReads = 0;
 let interruptedPlayback = false;
+let waitForAiPreviewAbort = false;
+let aiPreviewStarted = false;
+let aiPreviewInterrupted = false;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
@@ -38,6 +41,8 @@ const friendInvitationManagement = `/api/v1/trips/${routeId}/friend-invitations`
 const friendInvitationRead = `/api/v1/trip-friend-invitations/${invitationId}`;
 const applicationEmailPath = '/api/v1/notifications/email/preferences';
 const chatEmailPath = '/api/v1/notifications/chat-email/preferences';
+const aiPreviewPath = '/api/v1/ai/preview';
+const aiConfirmPath = '/api/v1/ai/preview/confirm';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
 const chatPushPath = `${pushConfigPath}/chat-messages/${routeId}/${invitationId}`;
@@ -100,6 +105,26 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if (request.method === 'POST' && (request.url === aiPreviewPath || request.url === aiConfirmPath)) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (request.url === aiPreviewPath && waitForAiPreviewAbort) {
+      const timer = setTimeout(() => response.end('{}'), 4000);
+      response.once('close', () => {
+        aiPreviewInterrupted = !response.writableFinished;
+        clearTimeout(timer);
+      });
+      aiPreviewStarted = true;
+      return;
+    }
+    if (request.headers['x-csrf-token'] !== 'csrf') {
+      response.writeHead(403, { 'content-type': 'application/problem+json' }).end('{"code":"CSRF_REJECTED"}');
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
   if (request.url?.startsWith('/api/v1/auth/oauth/yandex/')) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -1058,6 +1083,84 @@ it('rejects a route text edit above the 64 KiB proxy limit before forwarding', a
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ code: 'INVALID_REQUEST' });
   expect(forwardedBody).toBe(previousBody);
+});
+
+it('proxies only the allowed AI preview operations with session, origin and CSRF headers', async () => {
+  const headers = {
+    'content-type': 'application/json',
+    'cookie': 'tropio_session=active; tropio_registration=temporary; ignored=hidden',
+    'origin': 'http://127.0.0.1:3000',
+    'x-csrf-token': 'csrf',
+    'x-request-id': requestId,
+    'x-other-secret': 'unrelated',
+    'idempotency-key': revision,
+  };
+  for (const [url, body] of [
+    [aiPreviewPath, JSON.stringify({
+      city: 'Томск',
+      days: 3,
+      transport_mode: 'foot',
+      interests: ['culture'],
+    })],
+    [aiConfirmPath, JSON.stringify({ version_token: 'a'.repeat(199_996) + '.sig' })],
+  ] as const) {
+    const response = await fetch(url, { method: 'POST', headers, body });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(forwardedRouteView).toBe(url);
+    expect(forwarded).toMatchObject({
+      'cookie': 'tropio_session=active',
+      'origin': 'http://127.0.0.1:3000',
+      'x-csrf-token': 'csrf',
+    });
+    expect(forwarded['x-other-secret']).toBeUndefined();
+    expect(forwarded['idempotency-key']).toBeUndefined();
+    expect(forwardedBody).toBe(body);
+  }
+  const confirmedBody = forwardedBody;
+  for (const [url, method, status, body] of [
+    [aiConfirmPath, 'POST', 400, JSON.stringify({ version_token: 'a'.repeat(256 * 1024) })],
+    [aiPreviewPath, 'POST', 400, JSON.stringify({ unexpected: 'a'.repeat(8192) })],
+    [aiConfirmPath, 'GET', 404, undefined],
+    [aiPreviewPath, 'GET', 404, undefined],
+    [aiConfirmPath + '/extra', 'POST', 404, '{}'],
+  ] as const) {
+    const response = await fetch(url, { method, headers, body });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(forwardedBody).toBe(confirmedBody);
+  }
+  const denied = await fetch(aiPreviewPath, { method: 'POST', headers: { ...headers, 'x-csrf-token': 'expired' }, body: '{}' });
+  expect(denied.status).toBe(403);
+  expect(denied.headers.get('cache-control')).toBe('private, no-store');
+  expect(denied.headers.get('vary')).toBe('Cookie');
+  expect(await denied.json()).toMatchObject({ code: 'CSRF_REJECTED' });
+});
+
+it('interrupts AI preview work at the upstream when the client leaves', async () => {
+  waitForAiPreviewAbort = true;
+  aiPreviewStarted = false;
+  aiPreviewInterrupted = false;
+  const controller = new AbortController();
+  const pending = fetch(aiPreviewPath, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': 'csrf' },
+    body: '{}',
+    signal: controller.signal,
+  }).catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() => expect(aiPreviewStarted).toBe(true), { timeout: 2000 });
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(aiPreviewInterrupted).toBe(true), { timeout: 2000 });
+  }
+  finally {
+    waitForAiPreviewAbort = false;
+    controller.abort();
+  }
 });
 
 it('serves POI images without modifying the bytes or enabling caching', async () => {

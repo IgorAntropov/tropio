@@ -1,0 +1,251 @@
+.planner-dialog {
+  overflow: hidden;
+}
+
+.planner-dialog :deep(.tk-dialog-inner) {
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100%;
+  box-sizing: border-box;
+}
+
+.planner-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tk-space-4);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.planner-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--tk-space-5);
+  min-block-size: 0;
+}
+
+.planner-chat,
+.planner-map {
+  display: grid;
+  gap: var(--tk-space-3);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.planner-chat {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.planner-map {
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0;
+}
+
+.planner-days {
+  margin-block-end: var(--tk-space-3);
+}
+
+.planner-map-body {
+  position: relative;
+  grid-row: 2;
+  min-block-size: 0;
+  overflow: hidden;
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: var(--tk-raised);
+}
+
+.planner-map-note {
+  position: absolute;
+  inset-block-end: var(--tk-space-5);
+  inset-inline-start: var(--tk-space-3);
+  max-inline-size: calc(100% - var(--tk-space-5));
+  margin: 0;
+  padding: var(--tk-space-2) var(--tk-space-3);
+  border-radius: var(--tk-radius);
+  background: var(--tk-surface);
+  color: var(--tk-muted);
+  font-size: var(--tk-text-sm);
+  pointer-events: none;
+}
+
+.planner-conversation,
+.planner-messages,
+.planner-loading,
+.planner-program {
+  display: grid;
+  gap: var(--tk-space-3);
+}
+
+.planner-scroll {
+  padding-inline-end: var(--tk-space-2);
+}
+
+.planner-conversation,
+.planner-map-note {
+  overflow-wrap: anywhere;
+}
+
+.planner-quick,
+.planner-actions-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tk-space-2);
+  min-inline-size: 0;
+}
+
+.planner-actions-context :deep(.tk-status) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.planner-quick > .tk-ui-button,
+.planner-actions-context > .tk-ui-button,
+.planner-day-header > .tk-ui-button {
+  inline-size: auto;
+}
+
+.planner-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--tk-target);
+  gap: var(--tk-space-2);
+  align-items: start;
+}
+
+.planner-composer > .tk-ui-button {
+  inline-size: var(--tk-target);
+  margin-block-start: calc((var(--tk-text-input-height) - var(--tk-target)) / 2);
+}
+
+.planner-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: var(--tk-space-2);
+  border-block-start: 1px solid var(--tk-line);
+  padding-block-start: var(--tk-space-3);
+}
+
+.planner-restart.tk-ui-button {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  inline-size: auto;
+  max-inline-size: 100%;
+  min-block-size: var(--tk-target);
+}
+
+.planner-save.tk-ui-button {
+  grid-column: 2;
+  grid-row: 1;
+  inline-size: 15rem;
+  white-space: nowrap;
+}
+
+.planner-day {
+  padding: var(--tk-space-3);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+}
+
+.planner-day[data-active] {
+  border-color: var(--tk-accent);
+}
+
+.planner-day-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--tk-space-2);
+}
+
+.planner-day-copy {
+  min-inline-size: 0;
+}
+
+.planner-day-header > .tk-ui-button {
+  flex: none;
+}
+
+.planner-program h3,
+.planner-program h4,
+.planner-program p {
+  margin: 0;
+}
+
+.planner-program-author {
+  display: flex;
+  align-items: center;
+  gap: var(--tk-space-2);
+  margin-block-end: var(--tk-space-2);
+  color: var(--tk-accent);
+  font-size: var(--tk-text-sm);
+}
+
+.planner-program h3 {
+  font-size: var(--tk-text-lg);
+  line-height: 1.25;
+}
+
+.planner-program h4 {
+  font-size: var(--tk-text-md);
+  line-height: 1.35;
+}
+
+.planner-program p,
+.planner-stops {
+  font-size: var(--tk-text-sm);
+}
+
+.planner-program p {
+  margin-block-start: var(--tk-space-1);
+}
+
+.planner-stops {
+  display: grid;
+  gap: var(--tk-space-1);
+  margin: var(--tk-space-2) 0 0;
+  padding-inline-start: 1.25rem;
+  line-height: 1.45;
+}
+
+.planner-stops li::marker {
+  color: var(--tk-muted);
+}
+
+.planner-stops a {
+  color: var(--tk-accent);
+  text-underline-offset: .15em;
+}
+
+.planner-loading {
+  inline-size: min(80%, 19rem);
+}
+
+.planner-loading > :nth-child(2) {
+  inline-size: 90%;
+}
+
+.planner-loading > :nth-child(3) {
+  inline-size: 65%;
+}
+
+@media (max-width: 639px) {
+  .planner-dialog :deep(.tk-dialog-inner),
+  .planner-shell {
+    gap: var(--tk-space-3);
+  }
+
+  .planner-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .planner-restart.tk-ui-button {
+    padding-inline: var(--tk-space-2);
+  }
+
+  .planner-save.tk-ui-button {
+    inline-size: max-content;
+  }
+}

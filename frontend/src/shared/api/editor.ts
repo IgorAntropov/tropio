@@ -27,6 +27,8 @@ export type TripListQuery = NonNullable<operations['listMyTripDrafts']['paramete
 export type PoiListQuery = operations['listPois']['parameters']['query'];
 export type EditorRequest = { csrf: string; signal?: AbortSignal };
 export type EditorCommand = EditorRequest & { key: string };
+export type AiTripPreviewRequest = Input<'previewAiTrip'>;
+export type AiTripPreview = Output<'previewAiTrip'>;
 
 export type TravelDraft = Schemas['TripDraft'];
 export type TripCompletion = Schemas['TripCompletion'];
@@ -186,6 +188,10 @@ function responseObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isAiTripConfirmation(value: unknown): value is Output<'confirmAiTripPreview'> {
+  return responseObject(value) && isResourceId(value.trip_id) && isResourceId(value.version_id);
+}
+
 function isPointSchedule(value: unknown) {
   return responseObject(value) && Object.keys(value).length === 3
     && (value.local_date === null || (typeof value.local_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.local_date)))
@@ -209,6 +215,28 @@ function isTextConfirmation(value: unknown, routeId: string, request: UpdateRout
       ? target.kind === 'point' && (changes.schedule === null || isPointSchedule(changes.schedule))
       : changes[field] === null || typeof changes[field] === 'string'));
 }
+
+export const aiTripApi = {
+  preview: ({ city, days, transport_mode, interests }: AiTripPreviewRequest, options: EditorRequest) =>
+    call<AiTripPreview>('/ai/preview', {
+      ...options,
+      method: 'POST',
+      body: {
+        city,
+        days,
+        transport_mode,
+        interests: interests.length ? interests : ['culture', 'city_walks'],
+      },
+    }),
+  confirm: ({ version_token }: Input<'confirmAiTripPreview'>, options: EditorRequest) =>
+    call<Output<'confirmAiTripPreview'>>('/ai/preview/confirm', {
+      ...options,
+      method: 'POST',
+      body: { version_token },
+      acceptsConfirmation: isAiTripConfirmation,
+      changesOverview: true,
+    }),
+};
 
 export const editorApi = {
   getTripRoster: (tripId: string, signal: AbortSignal) =>

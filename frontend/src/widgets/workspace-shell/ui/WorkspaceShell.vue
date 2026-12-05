@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import {
+  AiTripPlannerDialog,
+  TrulyaAvatar,
+} from '@fsd/features/ai-trip-planner';
+import {
   NotificationBell,
   provideNotificationCenter,
 } from '@fsd/features/notification-center';
@@ -14,7 +18,10 @@ import {
   identityApi,
 } from '@fsd/shared/api';
 import { UiIcon } from '@fsd/shared/ui/icon';
-import { UiBrandLogo } from '@fsd/shared/ui/kit';
+import {
+  UiBrandLogo,
+  UiButton,
+} from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
 import { createConversationUnread } from '../model/conversation-unread';
 import WorkspaceAccount from './WorkspaceAccount.vue';
@@ -22,8 +29,11 @@ import './workspace-shell.css';
 
 const props = defineProps<{ guest?: boolean; immersive?: boolean }>();
 const route = useRoute();
+const router = useRouter();
 const { t } = useI18n();
+const { public: { aiTripPlannerEnabled } } = useRuntimeConfig();
 const creating = useTripCreation();
+const planning = ref(false);
 provideNotificationCenter();
 const canAccessAdmin = ref(false);
 const sidebarStorageKey = 'tropio:sidebar-collapsed';
@@ -39,6 +49,18 @@ const { count: chatUnread, refresh: refreshChatUnread, invalidate: invalidateCha
   () => document.visibilityState === 'visible',
   conversationsApi.unreadCount,
 );
+
+async function openAiDraft({ tripId, dayId }: { tripId: string; dayId: string }) {
+  const path = `/trips/${encodeURIComponent(tripId)}/days/${encodeURIComponent(dayId)}/route`;
+  if (router.currentRoute.value.path !== path) {
+    await router.push(path);
+    if (router.currentRoute.value.path !== path) {
+      throw new Error('Trip editor did not open');
+    }
+  }
+  creating.value = false;
+  planning.value = false;
+}
 
 function syncSidebar() {
   compactSidebar.value = compactMedia?.matches ?? false;
@@ -224,6 +246,17 @@ const active = computed(() => {
         <NuxtLink :aria-label="t('workspace.openFeed')" class="workspace-brand workspace-header-brand" to="/feed">
           <UiBrandLogo alt="" :height="44" />
         </NuxtLink>
+        <UiButton
+          v-if="aiTripPlannerEnabled"
+          aria-haspopup="dialog"
+          :aria-label="t('workspace.aiAssistant')"
+          class="workspace-assistant"
+          icon-only
+          variant="ghost"
+          @click="planning = true"
+        >
+          <TrulyaAvatar />
+        </UiButton>
         <div class="workspace-header-actions">
           <button
             aria-haspopup="dialog"
@@ -247,6 +280,19 @@ const active = computed(() => {
         <slot />
       </div>
     </div>
-    <TripDraftDialog v-if="!guest" v-model="creating" />
+    <TripDraftDialog v-if="!guest" v-model="creating">
+      <template v-if="aiTripPlannerEnabled" #creation-action="{ disabled }">
+        <UiButton
+          aria-haspopup="dialog"
+          :disabled="disabled"
+          @click="planning = true"
+        >{{ t('tripDrafts.createWithAi') }}</UiButton>
+      </template>
+    </TripDraftDialog>
+    <AiTripPlannerDialog
+      v-if="!guest && aiTripPlannerEnabled"
+      v-model="planning"
+      :open-draft="openAiDraft"
+    />
   </div>
 </template>
