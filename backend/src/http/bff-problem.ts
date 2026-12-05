@@ -43,6 +43,7 @@ const problems = {
   FRIEND_REQUEST_ALREADY_HANDLED: [409, 'Friend request already handled'],
   PUSH_SUBSCRIPTION_CONFLICT: [409, 'Push subscription conflict'],
   ROUTE_REVISION_CONFLICT: [409, 'Route revision conflict'],
+  AI_PREVIEW_STALE: [409, 'AI preview is stale'],
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
   INVALID_PUBLICATION_MANIFEST: [422, 'Invalid publication manifest'],
   ROUTE_NOT_READY: [422, 'Route is not ready'],

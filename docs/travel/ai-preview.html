@@ -3,20 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Предпросмотр пешего путешествия — справочник Тру-ла-ла</title>
+  <title>Предпросмотр и сохранение пешего путешествия — справочник Тру-ла-ла</title>
   <link rel="icon" href="../generated/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="../handbook.css">
 </head>
 <body>
   <main>
     <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Планирование</nav>
-    <h1>Предпросмотр пешего путешествия</h1>
-    <p class="document-note"><strong>Статус.</strong> Пилотная серверная операция для трёх пеших дней по Томску. Доступность задаётся конфигурацией сервера. Ответ содержит предпросмотр без сохранения поездки или истории диалога. Мини-чат и применение плана относятся к дальнейшим шагам.</p>
+    <h1>Предпросмотр и сохранение пешего путешествия</h1>
+    <p class="document-note"><strong>Статус.</strong> Серверный пилот для трёх пеших дней по Томску включается конфигурацией BFF. Предпросмотр выдаёт подписанную версию. Личный черновик создаётся после отдельного запроса подтверждения. Мини-чат и кнопка подтверждения относятся к следующему шагу.</p>
 
     <nav class="document-links" aria-label="На этой странице">
       <ul>
         <li><a href="#flow">Как строится план</a></li>
-        <li><a href="#api">Запрос и ответ</a></li>
+        <li><a href="#api">Запрос предпросмотра</a></li>
+        <li><a href="#confirmation">Подтверждение и импорт</a></li>
         <li><a href="#errors">Ошибки</a></li>
         <li><a href="#configuration">Конфигурация сервера</a></li>
       </ul>
@@ -33,8 +34,8 @@
     </section>
 
     <section aria-labelledby="api">
-      <h2 id="api">Запрос и ответ</h2>
-      <p><code>POST /api/v1/ai/preview</code>, <code>operationId: previewAiTrip</code>. Нужны действующая cookie <code>tropio_session</code>, допустимый <code>Origin</code>, заголовок <code>X-CSRF-Token</code> текущей сессии и <code>Content-Type: application/json</code>. <a href="../contracts/openapi.yaml">OpenAPI 0.22.0</a></p>
+      <h2 id="api">Запрос предпросмотра</h2>
+      <p><code>POST /api/v1/ai/preview</code>, <code>operationId: previewAiTrip</code>. Для предпросмотра и подтверждения нужны действующая cookie <code>tropio_session</code>, допустимый <code>Origin</code>, заголовок <code>X-CSRF-Token</code> текущей сессии и <code>Content-Type: application/json</code>. <a href="../contracts/openapi.yaml">OpenAPI 0.23.0</a></p>
       <pre><code>{
   "city": "Томск",
   "days": 3,
@@ -42,7 +43,7 @@
   "interests": ["culture", "city_walks"]
 }</code></pre>
       <p>Обязательны <code>city</code>, <code>days</code> и <code>transport_mode</code> со значениями из примера. В <code>interests</code> можно указать одно или два уникальных значения. Если поле пропущено, применяются оба интереса. Дополнительные поля отклоняются.</p>
-      <p>Ответ <code>200</code> с <code>Cache-Control: private, no-store</code> содержит <code>city</code>, <code>transport_mode</code> и три элемента <code>days</code>.</p>
+      <p>Ответ <code>200</code> с <code>Cache-Control: private, no-store</code> содержит <code>city</code>, <code>transport_mode</code>, три элемента <code>days</code>, UUID версии <code>version_id</code>, подписанный <code>version_token</code> и время <code>expires_at</code>. Последнее поле показывает, до какого момента можно начать импорт. Срок начала импорта составляет один час с выдачи версии. До подтверждения сервер выдаёт только данные предпросмотра.</p>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Поля предпросмотра дня">
         <table>
           <thead><tr><th scope="col">Поле дня</th><th scope="col">Содержимое</th></tr></thead>
@@ -56,19 +57,39 @@
       </div>
     </section>
 
+    <section aria-labelledby="confirmation">
+      <h2 id="confirmation">Подтверждение и импорт</h2>
+      <p><code>POST /api/v1/ai/preview/confirm</code>, <code>operationId: confirmAiTripPreview</code>. Передай <code>version_token</code> из ответа предпросмотра под действующей сессией того же владельца. Подходит и новая сессия после повторного входа. Для заголовков действуют те же требования, что и при предпросмотре. Это единственное поле тела. Передавай токен целиком и без изменений. <a href="../contracts/openapi.yaml">OpenAPI 0.23.0</a></p>
+      <pre><code>{
+  "version_token": "&lt;version_token из ответа предпросмотра&gt;"
+}</code></pre>
+      <ol>
+        <li>BFF проверяет подпись и владельца версии. Travel закрепляет за версией UUID поездки, трёх дней и их маршрутов в таблице импорта из миграции <code>0037_ai_draft_imports.sql</code>.</li>
+        <li>Geo сохраняет два трека с геометрией из предпросмотра и три обычные маршрутные точки в рабочей ревизии каждого дня. После готовности трёх ревизий Travel одной транзакцией создаёт личный черновик со всеми днями и привязками. Тогда черновик появляется в «Моих путешествиях» и становится доступен для редактирования. <a href="drafts.html#collections">Мои путешествия</a> · <a href="../route-editor/editor.html#saving">Сохранение маршрута</a></li>
+        <li>При частичном сбое повтор с тем же токеном продолжает импорт. Уже начатый импорт можно продолжить после <code>expires_at</code>. Параллельные подтверждения одной версии используют одни и те же UUID. Повтор после завершения возвращает прежний черновик без обращения к Geo и сохраняет ручные изменения.</li>
+      </ol>
+      <p>Ответ <code>200</code> с <code>Cache-Control: private, no-store</code> означает, что черновик готов. По <code>trip_id</code> его можно прочитать через <code>GET /api/v1/trips/{tripId}/draft</code>. <a href="drafts.html">Чтение черновика</a></p>
+      <pre><code>{
+  "trip_id": "8e485725-cea1-44a7-a7b5-fc78d0e08b51",
+  "version_id": "60a28276-e60c-4a71-9103-73feaef5a2a3"
+}</code></pre>
+      <p>Серверный пилот покрывает часть AT-12 от генерации до готового черновика и серверную часть AT-48 с параллельным подтверждением и восстановлением после сбоя. Начало сценария на экране «Новое путешествие» и визуальная проверка на компьютере и смартфоне относятся к будущему интерфейсу. <a href="../../.agents/docs/tropio_tz_v1.1.md#291-приёмочные-сценарии">Приёмочные сценарии ТЗ</a></p>
+    </section>
+
     <section aria-labelledby="errors">
       <h2 id="errors">Ошибки</h2>
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Ошибки предпросмотра">
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Ошибки предпросмотра и подтверждения">
         <table>
           <thead><tr><th scope="col">HTTP и код</th><th scope="col">Причина и реакция клиента</th></tr></thead>
           <tbody>
-            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Проверь формат JSON и параметры пилота перед повтором.</td></tr>
+            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Проверь JSON и параметры пилота. При подтверждении передай исходный <code>version_token</code> из ответа предпросмотра. Изменённый токен отклоняется.</td></tr>
             <tr><th scope="row"><code>401 SESSION_REQUIRED</code></th><td>Нужна действующая сессия. Выполни вход и повтори запрос.</td></tr>
             <tr><th scope="row"><code>403 CSRF_REJECTED</code></th><td>Сервер отклонил <code>Origin</code> или CSRF-токен. Используй разрешённый адрес приложения и токен текущей сессии.</td></tr>
-            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Пилотная операция отсутствует на этом сервере. Уточни доступность пилота.</td></tr>
-            <tr><th scope="row"><code>422 ROUTE_BUILD_UNAVAILABLE</code></th><td>Для плана недостаточно проверенных мест или отсутствует проходимый маршрут. Покажи причину и предложи уточнить запрос.</td></tr>
+            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Пилот выключен или версия недоступна текущему пользователю. Если истёк срок начала импорта и подтверждение ещё не началось, запроси свежий предпросмотр.</td></tr>
+            <tr><th scope="row"><code>409 AI_PREVIEW_STALE</code></th><td>До завершения импорта изменился граф маршрутизации. Построй новый предпросмотр по актуальному графу и подтверди полученную версию.</td></tr>
+            <tr><th scope="row"><code>422 ROUTE_BUILD_UNAVAILABLE</code></th><td>При предпросмотре недостаточно проверенных мест или отсутствует проходимый маршрут. Покажи причину и предложи уточнить запрос.</td></tr>
             <tr><th scope="row"><code>429 RATE_LIMITED</code></th><td>Предпросмотр занят или достигнут лимит внешнего сервиса. Повтори позже с учётом <code>Retry-After</code>, если он передан.</td></tr>
-            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Внешний сервис недоступен, его данные не прошли проверку или изменилась версия графа. Покажи состояние ошибки с возможностью повторить запрос.</td></tr>
+            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Временный сбой предпросмотра или импорта. При сбое подтверждения повтори его с тем же <code>version_token</code>.</td></tr>
           </tbody>
         </table>
       </div>
@@ -76,7 +97,8 @@
 
     <section aria-labelledby="configuration">
       <h2 id="configuration">Конфигурация сервера</h2>
-      <p>Для пилота нужны <code>TROPIO_AI_PREVIEW_ENABLED</code>, <code>TROPIO_AI_PHOTON_URL</code>, <code>TROPIO_VALHALLA_URL</code> и <code>TROPIO_VALHALLA_GRAPH_VERSION</code>. Версия графа задаётся в формате <code>&lt;version&gt;/&lt;tileset_last_modified&gt;</code> по ответу Valhalla на <code>/status</code>. Передай секрет <code>GROQ_API_KEY</code> отдельно и только процессу BFF. Общий корневой <code>.env</code> при <code>dev:all</code> передаётся также клиенту и фоновым процессам.</p>
+      <p>Для пилота нужны <code>TROPIO_AI_PREVIEW_ENABLED=1</code>, <code>TROPIO_AI_PHOTON_URL</code> и <code>TROPIO_VALHALLA_URL</code>. Обычному Geo требуется <code>TROPIO_VALHALLA_GRAPH_VERSION</code> в формате <code>&lt;version&gt;/&lt;tileset_last_modified&gt;</code>. Для каждого нового AI-предпросмотра сервер получает фактическую версию графа из Valhalla <code>/status</code> и закрепляет её за расчётом.</p>
+      <p>Передай <code>GROQ_API_KEY</code> и отдельный секрет <code>TROPIO_AI_PREVIEW_SIGNING_KEY</code> только процессу BFF. Для подписи нужны 32 случайных байта в base64url без дополнения. Сохраняй одинаковый ключ для экземпляров BFF и между перезапусками, чтобы они принимали ранее выданные версии. Используй отдельную серверную конфигурацию. Общий корневой <code>.env</code> при <code>dev:all</code> передаётся также клиенту и фоновым процессам.</p>
     </section>
   </main>
 </body>

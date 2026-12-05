@@ -20,6 +20,7 @@ import type {
   Preview,
   PreviewRequest,
 } from '../src/geo/providers/index.js';
+import { AiRouteImports } from '../src/geo/routes/ai-route-imports.js';
 import {
   BffProblem,
   BffProblemFilter,
@@ -27,6 +28,8 @@ import {
 import { IDENTITY_SETTINGS } from '../src/identity/identity.config.js';
 import { csrfToken } from '../src/identity/identity-crypto.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { AiDraftImports } from '../src/travel/ai-draft-imports.js';
+import type { AiImportReservation } from '../src/travel/ai-draft-imports.js';
 
 const origin = 'http://localhost:3000';
 const cookie = 'a'.repeat(43);
@@ -54,6 +57,16 @@ const authenticate = vi.fn(async () => 'user');
 const findCandidates = vi.fn(async () => candidates);
 const assignDays = vi.fn(async (): Promise<unknown> => ({ days: validDays }));
 const routingGraph = vi.fn(async () => 'test-graph');
+const tripId = randomUUID();
+const reservation = {
+  tripId,
+  days: Array.from({ length: 3 }, () => ({ dayId: randomUUID(), routeId: randomUUID() })),
+  ready: false,
+};
+const find = vi.fn<AiDraftImports['find']>().mockResolvedValue(undefined);
+const reserve = vi.fn(async (): Promise<AiImportReservation> => reservation);
+const finish = vi.fn(async () => tripId);
+const write = vi.fn(async () => randomUUID());
 const preview = vi.fn(async ({ from, to }: PreviewRequest): Promise<Preview> => ({
   status: 'available',
   from: { requested: from, snapped: from, distance_m: 0 },
@@ -72,6 +85,9 @@ class IdentityFixture {}
 @Module({})
 class GeoFixture {}
 
+@Module({})
+class TravelFixture {}
+
 const identity: DynamicModule = {
   module: IdentityFixture,
   providers: [
@@ -82,8 +98,16 @@ const identity: DynamicModule = {
 };
 const geo: DynamicModule = {
   module: GeoFixture,
-  providers: [{ provide: GeoProviders, useValue: { preview, routingGraph } }],
-  exports: [GeoProviders],
+  providers: [
+    { provide: GeoProviders, useValue: { preview, routingGraph } },
+    { provide: AiRouteImports, useValue: { write } },
+  ],
+  exports: [GeoProviders, AiRouteImports],
+};
+const travel: DynamicModule = {
+  module: TravelFixture,
+  providers: [{ provide: AiDraftImports, useValue: { find, reserve, finish } }],
+  exports: [AiDraftImports],
 };
 
 describe('Tomsk AI preview BFF', () => {
@@ -91,9 +115,10 @@ describe('Tomsk AI preview BFF', () => {
   let url: string;
 
   beforeAll(async () => {
-    app = await NestFactory.create<NestNodeApplication>(AiPreviewModule.configure(identity, geo, {
+    app = await NestFactory.create<NestNodeApplication>(AiPreviewModule.configure(identity, geo, travel, {
       providers: { findCandidates, assignDays },
       routeIntervalMs: 0,
+      signingKey: Buffer.alloc(32, 1),
     }), new NodeAdapter(), { logger: false, abortOnError: false, bodyParser: false });
     app.useBodyParser('json', { limit: '8kb', inflate: false });
     app.setGlobalPrefix('api/v1');
@@ -114,8 +139,8 @@ describe('Tomsk AI preview BFF', () => {
     'cookie': `tropio_session=${cookie}`,
     origin,
     'x-csrf-token': csrfToken(cookie),
-  }) {
-    return fetch(`${url}/api/v1/ai/preview`, {
+  }, path = 'preview') {
+    return fetch(`${url}/api/v1/ai/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
@@ -130,6 +155,9 @@ describe('Tomsk AI preview BFF', () => {
     expect(result).toMatchObject({
       city: 'Томск',
       transport_mode: 'foot',
+      version_id: expect.stringMatching(/^[\da-f-]{36}$/u),
+      version_token: expect.any(String),
+      expires_at: expect.any(String),
       days: [{ day: 1, area: 'Набережная Томи' }, { day: 2, area: 'Университетский квартал' }, { day: 3, area: 'Белое озеро' }],
     });
     expect(result.days[0]).toMatchObject({
@@ -147,6 +175,64 @@ describe('Tomsk AI preview BFF', () => {
     });
     expect(authenticate).toHaveBeenCalledWith(cookie);
     expect(preview).toHaveBeenCalledTimes(18);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('can confirm the exact signed plan once and replay the completed result without accessing Geo', async () => {
+    const planned = await post();
+    const { version_id, version_token } = await planned.json() as { version_id: string; version_token: string };
+    const first = await post({ version_token }, undefined, 'preview/confirm');
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ trip_id: tripId, version_id });
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(3);
+
+    find.mockResolvedValueOnce({ ...reservation, ready: true });
+    routingGraph.mockResolvedValueOnce('new-graph');
+    const repeat = await post({ version_token }, undefined, 'preview/confirm');
+    expect(repeat.status).toBe(200);
+    expect(await repeat.json()).toEqual({ trip_id: tripId, version_id });
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(routingGraph).toHaveBeenCalledTimes(4);
+    routingGraph.mockReset().mockResolvedValue('test-graph');
+  });
+
+  it('rejects a tampered signed plan or one belonging to a different user before Travel', async () => {
+    const { version_token } = await (await post()).json() as { version_token: string };
+    const altered = (version_token.startsWith('e') ? 'a' : 'e') + version_token.slice(1);
+    expect((await post({ version_token: altered }, undefined, 'preview/confirm')).status).toBe(400);
+    authenticate.mockResolvedValueOnce('other-user');
+    expect((await post({ version_token }, undefined, 'preview/confirm')).status).toBe(404);
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it('requests a fresh preview if the routing graph changed before import', async () => {
+    const { version_token } = await (await post()).json() as { version_token: string };
+    routingGraph.mockResolvedValueOnce('updated-graph');
+    const response = await post({ version_token }, undefined, 'preview/confirm');
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'AI_PREVIEW_STALE' });
+    expect(reserve).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('does not start an expired import and still returns its existing completed trip', async () => {
+    const { version_token, expires_at } = await (await post()).json() as { version_token: string; expires_at: string };
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expires_at) + 1);
+    try {
+      expect((await post({ version_token }, undefined, 'preview/confirm')).status).toBe(404);
+      expect(reserve).not.toHaveBeenCalled();
+      find.mockResolvedValueOnce({ ...reservation, ready: true });
+      const replay = await post({ version_token }, undefined, 'preview/confirm');
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ trip_id: tripId });
+      expect(write).not.toHaveBeenCalled();
+    }
+    finally {
+      clock.mockRestore();
+    }
   });
 
   it('rejects a guest, invalid CSRF and unknown input fields before external calls', async () => {

@@ -15,7 +15,14 @@ type BuildMode = 'automatic' | 'straight';
 type Reason = 'no_edge' | 'disconnected' | 'outside_coverage';
 type Endpoint = { requested: LonLat; snapped: LonLat | null; distance_m: number | null };
 
-export type PreviewRequest = { from: LonLat; to: LonLat; transport_mode: TransportMode; build_mode: BuildMode; signal?: AbortSignal };
+export type PreviewRequest = {
+  from: LonLat;
+  to: LonLat;
+  transport_mode: TransportMode;
+  build_mode: BuildMode;
+  signal?: AbortSignal;
+  graphVersion?: string;
+};
 type Alternative = {
   build_mode: BuildMode;
   transport_mode: TransportMode;
@@ -216,7 +223,7 @@ export class Valhalla {
     }
 
     try {
-      const graphVersion = this.options.graphVersion ?? process.env.TROPIO_VALHALLA_GRAPH_VERSION;
+      const graphVersion = request.graphVersion ?? this.options.graphVersion ?? process.env.TROPIO_VALHALLA_GRAPH_VERSION;
       const url = this.options.valhallaUrl ?? process.env.TROPIO_VALHALLA_URL;
       if (!url || !graphVersion?.trim()) {
         throw new Error('Valhalla graph is unconfigured');

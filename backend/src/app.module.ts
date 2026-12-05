@@ -66,7 +66,7 @@ export class AppModule {
       module: AppModule,
       imports: [
         commerceModule,
-        ...AiPreviewModule.configured(identityModule, geoModule),
+        ...AiPreviewModule.configured(identityModule, geoModule, travelModule),
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
         notifications,
         messaging,

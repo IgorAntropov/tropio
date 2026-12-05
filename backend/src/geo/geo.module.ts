@@ -9,6 +9,7 @@ import { PoiAccess } from './pois/poi-access.js';
 import { PoiService } from './pois/poi.service.js';
 import { GeoPublicationService } from './publication/geo-publication.service.js';
 import { GeoProviders } from './providers/index.js';
+import { AiRouteImports } from './routes/ai-route-imports.js';
 import { RouteService } from './routes/route.service.js';
 
 @Module({})
@@ -25,10 +26,11 @@ export class GeoModule {
         GeoPublicationService,
         GeoAccess,
         RouteService,
+        AiRouteImports,
         PoiAccess,
         PoiService,
       ],
-      exports: [GeoPublicationService, GeoProviders],
+      exports: [AiRouteImports, GeoPublicationService, GeoProviders],
     };
   }
 }

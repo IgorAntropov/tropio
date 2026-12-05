@@ -625,6 +625,9 @@ export interface components {
         AiTripPreview: {
             city: "Томск";
             transport_mode: "foot";
+            version_id: components["schemas"]["Uuid"];
+            version_token: string;
+            expires_at: string;
             days: {
                 day: number;
                 area: string;
@@ -640,6 +643,13 @@ export interface components {
                 duration_s: number;
                 graph_version: string;
             }[];
+        };
+        AiTripPreviewConfirmationRequest: {
+            version_token: string;
+        };
+        AiTripPreviewConfirmation: {
+            version_id: components["schemas"]["Uuid"];
+            trip_id: components["schemas"]["Uuid"];
         };
         RouteTrackPreviewRequest: {
             from: components["schemas"]["LonLat"];
@@ -7108,6 +7118,57 @@ export interface operations {
                 };
             };
             429: components["responses"]["IdentityRateLimited"];
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 503;
+                        code?: "DEPENDENCY_UNAVAILABLE";
+                    };
+                };
+            };
+        };
+    };
+    confirmAiTripPreview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiTripPreviewConfirmationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripPreviewConfirmation"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 409;
+                        code?: "AI_PREVIEW_STALE";
+                    };
+                };
+            };
             503: {
                 headers: {
                     [name: string]: unknown;

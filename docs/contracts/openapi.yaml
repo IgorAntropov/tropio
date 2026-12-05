@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.22.0
+  version: 0.23.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4227,7 +4227,7 @@ paths:
       operationId: previewAiTrip
       tags: [AI]
       summary: Построить предпросмотр трёх пеших дней по Томску
-      description: Пилотная операция с действующей сессией. Возвращает источники, оптимизированный порядок и пешую геометрию каждого дня без записи поездки. Доступность задаётся конфигурацией сервера.
+      description: Пилотная операция с действующей сессией. Возвращает источники, оптимизированный порядок, пешую геометрию каждого дня и подписанную версию без записи поездки. Доступность задаётся конфигурацией сервера.
       security:
         - session: []
           csrf: []
@@ -4269,6 +4269,60 @@ paths:
           $ref: '#/components/responses/IdentityRateLimited'
         '503':
           description: Поставщик недоступен либо его ответ не прошёл проверку.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 503}
+                      code: {const: DEPENDENCY_UNAVAILABLE}
+  /ai/preview/confirm:
+    post:
+      operationId: confirmAiTripPreview
+      tags: [AI]
+      summary: Подтвердить версию пешего плана и создать личный черновик
+      description: Принимает подписанную версию от предпросмотра в действующей сессии того же владельца. Возвращает UUID готового личного черновика после записи всех трёх дней с маршрутами. Повтор завершённого подтверждения возвращает тот же UUID. После частичного сбоя повтор продолжает тот же импорт.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiTripPreviewConfirmationRequest'
+      responses:
+        '200':
+          description: Личный черновик готов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiTripPreviewConfirmation'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          description: Граф маршрутизации изменился. Требуется новый предпросмотр.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 409}
+                      code: {const: AI_PREVIEW_STALE}
+        '503':
+          description: Импорт или обязательная зависимость временно недоступны.
           content:
             application/problem+json:
               schema:
@@ -7715,10 +7769,17 @@ components:
     AiTripPreview:
       type: object
       additionalProperties: false
-      required: [city, transport_mode, days]
+      required: [city, transport_mode, days, version_id, version_token, expires_at]
       properties:
         city: {const: Томск}
         transport_mode: {const: foot}
+        version_id: {$ref: '#/components/schemas/Uuid'}
+        version_token:
+          type: string
+          minLength: 1
+          maxLength: 200000
+          description: Непрозрачная подписанная версия. Передаётся без изменений при подтверждении.
+        expires_at: {type: string, format: date-time, description: Срок начала импорта.}
         days:
           type: array
           minItems: 3
@@ -7748,6 +7809,19 @@ components:
               distance_m: {type: number, exclusiveMinimum: 0}
               duration_s: {type: number, exclusiveMinimum: 0}
               graph_version: {type: string}
+    AiTripPreviewConfirmationRequest:
+      type: object
+      additionalProperties: false
+      required: [version_token]
+      properties:
+        version_token: {type: string, minLength: 1, maxLength: 200000}
+    AiTripPreviewConfirmation:
+      type: object
+      additionalProperties: false
+      required: [version_id, trip_id]
+      properties:
+        version_id: {$ref: '#/components/schemas/Uuid'}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
     RouteTrackPreviewRequest:
       type: object
       additionalProperties: false

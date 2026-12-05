@@ -1,6 +1,7 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { AccountTrips } from './account-trips.js';
+import { AiDraftImports } from './ai-draft-imports.js';
 import { DepartureSeries } from './departure-series.js';
 import {
   DEPARTURE_SERIES_WORKER_ENABLED,
@@ -56,6 +57,7 @@ export class TravelModule {
         { provide: TRIP_LIFECYCLE_WORKER_ENABLED, useValue: Boolean(databaseUrl) && options.tripLifecycleWorker !== false },
         TravelDatabase,
         AccountTrips,
+        AiDraftImports,
         DepartureSeries,
         DepartureSeriesWorker,
         EquipmentLibrary,
@@ -75,7 +77,7 @@ export class TravelModule {
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, AiDraftImports, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

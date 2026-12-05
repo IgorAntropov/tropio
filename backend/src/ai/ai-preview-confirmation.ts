@@ -1,0 +1,84 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import type { GeoProviders } from '../geo/providers/index.js';
+import type { AiRouteImports } from '../geo/routes/ai-route-imports.js';
+import { BffProblem } from '../http/bff-problem.js';
+import type { AiDraftImports } from '../travel/ai-draft-imports.js';
+import type { TravelEditor } from '../travel/travel.service.js';
+import type { AiPreviewVersions } from './ai-preview-versions.js';
+
+type Version = ReturnType<AiPreviewVersions['read']>;
+
+export class AiPreviewConfirmation {
+  private readonly active = new Map<string, Promise<string>>();
+
+  constructor(
+    private readonly versions: AiPreviewVersions,
+    private readonly drafts: AiDraftImports,
+    private readonly routes: AiRouteImports,
+    private readonly geo: Pick<GeoProviders, 'routingGraph'>,
+    private readonly routeIntervalMs = 1100,
+  ) {}
+
+  async confirm(editor: TravelEditor, token: string) {
+    const version = this.versions.read(token, editor.userId);
+    const existing = this.active.get(version.versionId);
+    if (existing) {
+      return { trip_id: await existing, version_id: version.versionId };
+    }
+    const pending = this.apply(editor, version);
+    this.active.set(version.versionId, pending);
+    try {
+      return { trip_id: await pending, version_id: version.versionId };
+    }
+    finally {
+      this.active.delete(version.versionId);
+    }
+  }
+
+  private async apply(editor: TravelEditor, version: Version): Promise<string> {
+    const { userId } = editor;
+    const { days, versionId, graphVersion } = version;
+    const existing = await this.drafts.find(userId, versionId);
+    if (existing?.ready) {
+      return existing.tripId;
+    }
+    if (!existing && Date.now() >= version.expiresAt) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const signal = AbortSignal.timeout(30_000);
+    if (await this.geo.routingGraph(signal) !== graphVersion) {
+      return this.readyOrStale(userId, versionId);
+    }
+    const reserved = existing ?? await this.drafts.reserve(editor, versionId);
+    if (reserved.ready) {
+      return reserved.tripId;
+    }
+    const confirmedDays = [];
+    for (const [index, day] of days.entries()) {
+      signal.throwIfAborted();
+      const { routeId } = reserved.days[index]!;
+      const routeRevisionId = await this.routes.write({
+        routeId,
+        ownerId: userId,
+        operationId: versionId,
+        graphVersion,
+        stops: day.stops,
+        segments: day.sections,
+      });
+      confirmedDays.push({ description: day.description, routeRevisionId });
+    }
+    await delay(this.routeIntervalMs, undefined, { signal });
+    if (await this.geo.routingGraph(signal) !== graphVersion) {
+      return this.readyOrStale(userId, versionId);
+    }
+    return this.drafts.finish(editor, versionId, 'Три пеших дня по Томску', confirmedDays);
+  }
+
+  private async readyOrStale(ownerId: string, versionId: string): Promise<string> {
+    const current = await this.drafts.find(ownerId, versionId);
+    if (current?.ready) {
+      return current.tripId;
+    }
+    throw new BffProblem('AI_PREVIEW_STALE');
+  }
+}

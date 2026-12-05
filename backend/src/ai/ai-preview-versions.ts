@@ -1,0 +1,82 @@
+import {
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
+import type {
+  GeoLine,
+  LonLat,
+} from '../geo/providers/index.js';
+import { BffProblem } from '../http/bff-problem.js';
+
+export interface AiPreviewSection {
+  geometry: GeoLine;
+  distance_m: number;
+  duration_s: number;
+}
+
+export interface AiImportDay {
+  description: string;
+  stops: readonly { name: string; sourceUrl: string; position: LonLat }[];
+  sections: readonly AiPreviewSection[];
+}
+
+interface AiPreviewSnapshot {
+  graphVersion: string;
+  days: readonly AiImportDay[];
+}
+
+interface AiPreviewVersion extends AiPreviewSnapshot {
+  versionId: string;
+  ownerId: string;
+  expiresAt: number;
+}
+
+export const maxAiPreviewTokenLength = 200_000;
+const lifetimeMs = 60 * 60 * 1000;
+const encoded = /^[A-Za-z0-9_-]+$/u;
+
+export class AiPreviewVersions {
+  constructor(private readonly signingKey: Buffer) {
+    if (signingKey.length !== 32) {
+      throw new Error('AI preview requires a 32-byte signing key');
+    }
+  }
+
+  issue(ownerId: string, snapshot: AiPreviewSnapshot) {
+    const version: AiPreviewVersion = {
+      ...snapshot,
+      versionId: randomUUID(),
+      ownerId,
+      expiresAt: Date.now() + lifetimeMs,
+    };
+    const payload = Buffer.from(JSON.stringify(version)).toString('base64url');
+    const token = `${payload}.${this.sign(payload).toString('base64url')}`;
+    if (token.length > maxAiPreviewTokenLength) {
+      throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+    }
+    return { version_id: version.versionId, version_token: token, expires_at: new Date(version.expiresAt).toISOString() };
+  }
+
+  read(token: string, ownerId: string): AiPreviewVersion {
+    const [payload, signature, extra] = token.split('.');
+    if (token.length > maxAiPreviewTokenLength || extra !== undefined
+      || !payload || !signature || !encoded.test(payload) || !encoded.test(signature)) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const received = Buffer.from(signature, 'base64url');
+    const expected = this.sign(payload);
+    if (received.length !== expected.length || received.toString('base64url') !== signature || !timingSafeEqual(received, expected)) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const version = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as AiPreviewVersion;
+    if (version.ownerId !== ownerId) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return version;
+  }
+
+  private sign(payload: string): Buffer {
+    return createHmac('sha256', this.signingKey).update('tropio-ai-preview-v1.').update(payload).digest();
+  }
+}

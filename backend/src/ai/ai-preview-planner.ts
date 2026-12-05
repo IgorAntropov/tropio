@@ -81,7 +81,7 @@ export class AiPreviewPlanner {
       for (const { day, area, stops } of plan) {
         const { order, ...route } = await optimizeWalkingOrder(stops.map(stop => stop.position), async (request) => {
           await delay(this.routeIntervalMs, undefined, { signal });
-          return this.geo.preview({ ...request, signal });
+          return this.geo.preview({ ...request, signal, graphVersion: graph });
         }, signal);
         if (route.graph_version !== graph) {
           throw new BffProblem('DEPENDENCY_UNAVAILABLE');

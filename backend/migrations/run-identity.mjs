@@ -71,10 +71,14 @@ async function testService(service) {
     if (service === 'travel') {
       args.push('test/equipment-library-http.test.ts');
     }
+    if (service === 'ai-import') {
+      args.push('test/ai-draft-imports-http.test.ts');
+    }
     if (service === 'messaging') {
       args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts', 'test/messaging-search-http.test.ts', 'test/messaging-media-http.test.ts', 'test/messaging-attachments-http.test.ts');
     }
-    const required = services.includes(service) ? services.slice(0, services.indexOf(service) + 1) : services;
+    const serviceForRoles = service === 'ai-import' ? 'geo' : service;
+    const required = services.includes(serviceForRoles) ? services.slice(0, services.indexOf(serviceForRoles) + 1) : services;
     return await withDatabaseRoles(database, required, true, async (env) => {
       if (service === 'notifications' || service === 'messaging') {
         const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
@@ -249,6 +253,7 @@ const testCommands = {
   'test-commerce-checkout': 'commerce-checkout',
   'test-relay': 'relay',
   'test-geo': 'geo',
+  'test-ai-import': 'ai-import',
   'test-publication': 'publication',
   'test-feed-moderation': 'feed-moderation',
   'test-trip-reviews': 'trip-reviews',

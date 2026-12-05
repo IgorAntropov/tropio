@@ -83,6 +83,10 @@ describe('three-stop walking order', () => {
       distance_m: 60,
       duration_s: 30,
       graph_version: 'test-graph',
+      sections: [
+        { geometry: [linePoint(positions[2]), linePoint(positions[0])], distance_m: 20, duration_s: 10 },
+        { geometry: [linePoint(positions[0]), linePoint(positions[1])], distance_m: 40, duration_s: 20 },
+      ],
     });
     expect(new Set(preview.mock.calls.map(([request]) => legId(request)))).toEqual(new Set(Object.keys(asymmetricTimes)));
     expect(preview.mock.calls.every(([request]) => request.transport_mode === 'foot' && request.build_mode === 'automatic')).toBe(true);
@@ -96,6 +100,10 @@ describe('three-stop walking order', () => {
       geometry: [linePoint(positions[2]), linePoint(shiftedStart), linePoint(positions[0]), linePoint(positions[1])],
       duration_s: 34,
       distance_m: 68,
+      sections: [
+        { geometry: [linePoint(positions[2]), linePoint(shiftedStart), linePoint(positions[0])], distance_m: 28, duration_s: 14 },
+        { geometry: [linePoint(positions[0]), linePoint(positions[1])], distance_m: 40, duration_s: 20 },
+      ],
     });
     expect(preview).toHaveBeenCalledWith({
       from: shiftedStart,

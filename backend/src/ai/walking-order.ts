@@ -9,6 +9,7 @@ import type {
   PreviewRequest,
 } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
+import type { AiPreviewSection } from './ai-preview-versions.js';
 
 type Walk = {
   from: LonLat;
@@ -19,7 +20,10 @@ type Walk = {
   graph_version: string;
 };
 
-type WalkingOrder = Pick<Walk, 'geometry' | 'distance_m' | 'duration_s' | 'graph_version'> & { order: number[] };
+type WalkingOrder = Pick<Walk, 'geometry' | 'distance_m' | 'duration_s' | 'graph_version'> & {
+  order: number[];
+  sections: [AiPreviewSection, AiPreviewSection];
+};
 
 const permutations = [
   [0, 1, 2],
@@ -120,12 +124,22 @@ export async function optimizeWalkingOrder(
     const duration_s = baseDuration + (connector?.duration_s ?? 0);
     const distance_m = first.distance_m + second.distance_m + (connector?.distance_m ?? 0);
     if (!best || duration_s < best.duration_s || (duration_s === best.duration_s && distance_m < best.distance_m)) {
+      const firstSection = {
+        geometry: [...first.geometry, ...(connector?.geometry.slice(1) ?? [])],
+        distance_m: first.distance_m + (connector?.distance_m ?? 0),
+        duration_s: first.duration_s + (connector?.duration_s ?? 0),
+      };
       best = {
         order: [...order],
-        geometry: [...first.geometry, ...(connector?.geometry.slice(1) ?? []), ...second.geometry.slice(1)],
+        geometry: [...firstSection.geometry, ...second.geometry.slice(1)],
         duration_s,
         distance_m,
         graph_version: first.graph_version,
+        sections: [firstSection, {
+          geometry: second.geometry,
+          distance_m: second.distance_m,
+          duration_s: second.duration_s,
+        }],
       };
     }
   }
