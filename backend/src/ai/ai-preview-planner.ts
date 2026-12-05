@@ -86,17 +86,24 @@ export class AiPreviewPlanner {
       }
       signal.throwIfAborted();
       const plan = selectedDays(await this.providers.assignDays([...byId.values()], interests, signal, city), byId);
+      const plannedIds = new Set(plan.flatMap(day => day.stops.map(stop => stop.id)));
       const graphVersion = await this.geo.routingGraph(signal);
       const days = [];
       for (const { area, stops } of plan) {
-        const route = await optimizeWalkingOrder(stops.map(stop => stop.position), this.walk(graphVersion, signal), signal);
+        const reserves = [...byId.values()].filter(candidate => candidate.area === area && !plannedIds.has(candidate.id));
+        const route = await optimizeWalkingOrder(
+          stops.map(stop => stop.position),
+          this.walk(graphVersion, signal),
+          signal,
+          reserves.map(stop => stop.position),
+        );
         if (route.graph_version !== graphVersion) {
           throw new BffProblem('DEPENDENCY_UNAVAILABLE');
         }
         days.push({
           description: area,
           sections: route.sections,
-          stops: route.order.map(index => stops[index]!),
+          stops: route.order.map(index => index < stops.length ? stops[index]! : reserves[index - stops.length]!),
           suggestions: [] as AiSuggestedPlace[],
         });
       }

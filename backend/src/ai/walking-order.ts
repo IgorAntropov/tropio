@@ -51,8 +51,13 @@ function readWalk(result: Preview, from: LonLat, to: LonLat, graphVersion: strin
     || !geometry.every(([lon, lat]) => validCoordinate({ lon, lat }))
     || geometry[0]![0] !== start.lon || geometry[0]![1] !== start.lat
     || geometry.at(-1)![0] !== finish.lon || geometry.at(-1)![1] !== finish.lat
-    || distanceBetween(from, start) > 50 || distanceBetween(to, finish) > 50
-    || distance_m === null || !Number.isFinite(distance_m) || distance_m <= 0
+    || distanceBetween(from, start) > 50 || distanceBetween(to, finish) > 50) {
+    throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+  }
+  if (distance_m === 0 && duration_s === 0 && geometry.every(([lon, lat]) => lon === start.lon && lat === start.lat)) {
+    return undefined;
+  }
+  if (distance_m === null || !Number.isFinite(distance_m) || distance_m <= 0
     || duration_s === null || !Number.isFinite(duration_s) || duration_s <= 0) {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
@@ -85,6 +90,20 @@ function walkFinder(
     }
     graphVersion = result.graph_version;
     return readWalk(result, from, to, graphVersion);
+  };
+}
+
+function cachedWalks(findWalk: FindWalk): FindWalk {
+  const cache = new Map<string, ReturnType<FindWalk>>();
+  return (from, to) => {
+    const key = `${from.lon},${from.lat}/${to.lon},${to.lat}`;
+    const previous = cache.get(key);
+    if (previous) {
+      return previous;
+    }
+    const walk = findWalk(from, to);
+    cache.set(key, walk);
+    return walk;
   };
 }
 
@@ -121,26 +140,19 @@ async function joinWalkingOrder(order: readonly number[], walks: readonly Walk[]
   };
 }
 
-export async function optimizeWalkingOrder(
-  positions: readonly LonLat[],
-  preview: (request: PreviewRequest) => Promise<Preview>,
-  signal: AbortSignal,
-): Promise<WalkingOrder> {
-  if (positions.length !== 3 || !positions.every(validCoordinate)
-    || new Set(positions.map(({ lon, lat }) => `${lon},${lat}`)).size !== 3) {
-    throw new BffProblem('INVALID_REQUEST');
-  }
-
-  const getWalk = walkFinder(preview, signal);
-  const walks: (Walk | undefined)[][] = positions.map(() => []);
-  for (const [fromIndex, from] of positions.entries()) {
-    for (const [toIndex, to] of positions.entries()) {
+async function walkingMatrix(positions: readonly LonLat[], indices: readonly number[], getWalk: FindWalk) {
+  const walks: (Walk | undefined)[][] = indices.map(() => []);
+  for (const [fromIndex, from] of indices.entries()) {
+    for (const [toIndex, to] of indices.entries()) {
       if (fromIndex !== toIndex) {
-        walks[fromIndex]![toIndex] = await getWalk(from, to);
+        walks[fromIndex]![toIndex] = await getWalk(positions[from]!, positions[to]!);
       }
     }
   }
+  return walks;
+}
 
+async function bestWalkingOrder(indices: readonly number[], walks: (Walk | undefined)[][], getWalk: FindWalk) {
   let best: WalkingOrder | undefined;
   for (const order of permutations) {
     const [start, middle, finish] = order;
@@ -154,17 +166,51 @@ export async function optimizeWalkingOrder(
       continue;
     }
 
-    const candidate = await joinWalkingOrder(order, [first, second], getWalk);
+    const candidate = await joinWalkingOrder(order.map(index => indices[index]!), [first, second], getWalk);
     if (candidate && (!best || candidate.duration_s < best.duration_s
       || (candidate.duration_s === best.duration_s && candidate.distance_m < best.distance_m))) {
       best = candidate;
     }
   }
 
-  if (!best) {
-    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
-  }
   return best;
+}
+
+export async function optimizeWalkingOrder(
+  positions: readonly LonLat[],
+  preview: (request: PreviewRequest) => Promise<Preview>,
+  signal: AbortSignal,
+  reserves: readonly LonLat[] = [],
+): Promise<WalkingOrder> {
+  if (positions.length !== 3 || !positions.every(validCoordinate)
+    || new Set(positions.map(({ lon, lat }) => `${lon},${lat}`)).size !== 3) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+
+  const getWalk = cachedWalks(walkFinder(preview, signal));
+  const planned = [0, 1, 2];
+  const walks = await walkingMatrix(positions, planned, getWalk);
+  const original = await bestWalkingOrder(planned, walks, getWalk);
+  if (original) {
+    return original;
+  }
+
+  const positionsWithReserves = [...positions, ...reserves];
+  const connected = walks.map((outbound, index) => outbound.filter(Boolean).length + walks.filter(row => row[index]).length);
+  for (const replaced of planned.toSorted((a, b) => connected[a]! - connected[b]!)) {
+    for (const [reserveIndex, reserve] of reserves.entries()) {
+      if (!validCoordinate(reserve) || positions.some(position => samePosition(position, reserve))) {
+        continue;
+      }
+      const indices = planned.map(index => index === replaced ? positions.length + reserveIndex : index);
+      const revisedWalks = await walkingMatrix(positionsWithReserves, indices, getWalk);
+      const revised = await bestWalkingOrder(indices, revisedWalks, getWalk);
+      if (revised) {
+        return revised;
+      }
+    }
+  }
+  throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
 }
 
 export async function addWalkingStop(
@@ -186,15 +232,7 @@ export async function addWalkingStop(
     return { index, detour };
   }).sort((a, b) => a.detour - b.detour);
   const positions = [...stops, place];
-  const findWalk = walkFinder(preview, signal);
-  const cache = new Map<string, Walk | undefined>();
-  const getWalk: FindWalk = async (from, to) => {
-    const key = `${from.lon},${from.lat}/${to.lon},${to.lat}`;
-    if (!cache.has(key)) {
-      cache.set(key, await findWalk(from, to));
-    }
-    return cache.get(key);
-  };
+  const getWalk = cachedWalks(walkFinder(preview, signal));
   for (const { index } of insertions) {
     const updated = [...order.slice(0, index), stops.length, ...order.slice(index)];
     const walks: Walk[] = [];

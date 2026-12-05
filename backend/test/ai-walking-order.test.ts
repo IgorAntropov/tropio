@@ -120,6 +120,18 @@ describe('three-stop walking order', () => {
     });
   });
 
+  it('tries another order when the router snaps both connector endpoints to one point', async () => {
+    const usual = shiftedPreview(true);
+    const preview = (request: PreviewRequest) => legId(request) === '-1:0'
+      ? Promise.resolve(route(request, 0, positions[0], positions[0]))
+      : usual(request);
+
+    await expect(optimizeWalkingOrder(positions, preview, new AbortController().signal)).resolves.toMatchObject({
+      order: [1, 2, 0],
+      duration_s: 110,
+    });
+  });
+
   it('chooses the shorter distance for equal time and preserves input order for equal routes', async () => {
     const equal = vi.fn(async (request: PreviewRequest) => route(request, 60));
     const shorter = vi.fn(async (request: PreviewRequest) => ({

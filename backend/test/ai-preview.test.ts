@@ -17,6 +17,8 @@ import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
 import type { AiCandidate } from '../src/ai/preview-providers.js';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import type {
+  GeoLine,
+  LonLat,
   Preview,
   PreviewRequest,
 } from '../src/geo/providers/index.js';
@@ -67,7 +69,7 @@ const find = vi.fn<AiDraftImports['find']>().mockResolvedValue(undefined);
 const reserve = vi.fn(async (): Promise<AiImportReservation> => reservation);
 const finish = vi.fn(async () => tripId);
 const write = vi.fn(async () => randomUUID());
-const preview = vi.fn(async ({ from, to }: PreviewRequest): Promise<Preview> => ({
+const availableWalk = async ({ from, to }: PreviewRequest): Promise<Preview> => ({
   status: 'available',
   from: { requested: from, snapped: from, distance_m: 0 },
   to: { requested: to, snapped: to, distance_m: 0 },
@@ -77,7 +79,72 @@ const preview = vi.fn(async ({ from, to }: PreviewRequest): Promise<Preview> => 
   provider: 'valhalla',
   graph_version: 'test-graph',
   alternatives: [],
-}));
+});
+const preview = vi.fn(availableWalk);
+
+function samePosition(a: LonLat, b: LonLat) {
+  return a.lon === b.lon && a.lat === b.lat;
+}
+
+function istanbulRouteFixture(hasDistrictReserve: boolean) {
+  const areas = [
+    { name: 'Султанахмет', lon: 28.974, lat: 41.007 },
+    { name: 'Галата', lon: 28.972, lat: 41.028 },
+    { name: 'Кадыкёй', lon: 29.026, lat: 40.988 },
+  ];
+  const [first, problem, last] = areas.map(({ name: area, lon, lat }, index) =>
+    [0, 1, 2, 3].map(point => ({
+      id: randomUUID(),
+      name: `Проверенное место ${area} ${point + 1}`,
+      category: 'museum',
+      area,
+      position: { lon: lon + point * 0.001, lat },
+      sourceUrl: `https://www.openstreetmap.org/node/${1000 + index * 10 + point}`,
+    })),
+  ) as [AiCandidate[], AiCandidate[], AiCandidate[]];
+  const [before, disconnected, after, replacement] = problem as [AiCandidate, AiCandidate, AiCandidate, AiCandidate];
+  const differentAreaReserve = first[3]!;
+  const planned = [first.slice(0, 3), problem.slice(0, 3), last.slice(0, 3)];
+  const found = [...first, ...(hasDistrictReserve ? problem : problem.slice(0, 3)), ...planned[2]!];
+  findCandidates.mockResolvedValueOnce(found);
+  assignDays.mockResolvedValueOnce({
+    days: planned.map((stops, index) => ({ day: index + 1, stop_ids: stops.map(stop => stop.id) })),
+  });
+  const disconnectedWalk = async (input: PreviewRequest): Promise<Preview> => {
+    const result = await availableWalk(input);
+    if ([input.from, input.to].some(position => samePosition(position, disconnected.position))) {
+      return {
+        ...result,
+        status: 'unavailable',
+        reason: 'disconnected',
+        from: { requested: input.from, snapped: null, distance_m: null },
+        to: { requested: input.to, snapped: null, distance_m: null },
+        geometry: null,
+        distance_m: null,
+        duration_s: null,
+      };
+    }
+    return result;
+  };
+  return {
+    before,
+    disconnected,
+    after,
+    replacement,
+    differentAreaReserve,
+    planned,
+    found,
+    disconnectedWalk,
+  };
+}
+
+type PreviewDay = {
+  day: number;
+  area: string;
+  stops: { id: string; source_url: string; position: LonLat }[];
+  geometry: GeoLine;
+  graph_version: string;
+};
 
 @Module({})
 class IdentityFixture {}
@@ -110,7 +177,7 @@ const travel: DynamicModule = {
   exports: [AiDraftImports],
 };
 
-describe('Tomsk AI preview BFF', () => {
+describe('AI walking preview BFF', () => {
   let app: NestNodeApplication;
   let url: string;
 
@@ -177,6 +244,65 @@ describe('Tomsk AI preview BFF', () => {
     expect(preview).toHaveBeenCalledTimes(18);
     expect(reserve).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('AT-12/51 repairs only the disconnected Istanbul day with one verified stop from its district', async () => {
+    const {
+      before,
+      disconnected,
+      after,
+      replacement,
+      differentAreaReserve,
+      planned,
+      found,
+      disconnectedWalk,
+    } = istanbulRouteFixture(true);
+    await preview.withImplementation(disconnectedWalk, async () => {
+      const response = await post({ ...request, city: 'Стамбул' });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      const result = await response.json() as { city: string; days: PreviewDay[] };
+      expect(result.city).toBe('Стамбул');
+      expect(result.days.map(day => day.day)).toEqual([1, 2, 3]);
+      const expectedDays = [planned[0]!, [before, after, replacement], planned[2]!];
+      for (const [index, day] of result.days.entries()) {
+        expect(day).toMatchObject({ area: expectedDays[index]![0]!.area, graph_version: 'test-graph' });
+        expect(day.stops.map(stop => [stop.id, stop.source_url]).sort())
+          .toEqual(expectedDays[index]!.map(stop => [stop.id, stop.sourceUrl]).sort());
+        expect(day.geometry).toEqual(day.stops.map(({ position: { lon, lat } }) => [lon, lat]));
+      }
+      const routeCalls = preview.mock.calls.map(([input]) => input);
+      for (const stops of [planned[0]!, planned[2]!]) {
+        const areaCalls = routeCalls.filter(({ from }) => from.lat === stops[0]!.position.lat);
+        const expectedPairs = stops.flatMap(from => stops.filter(to => to !== from)
+          .map(to => [from.position, to.position]));
+        expect(areaCalls).toHaveLength(6);
+        expect(areaCalls.map(({ from, to }) => [from, to])).toEqual(expect.arrayContaining(expectedPairs));
+      }
+      expect(routeCalls.some(({ from, to }) => [from, to].some(position => samePosition(position, disconnected.position)))).toBe(true);
+      expect(routeCalls.some(({ from, to }) => [from, to].some(position => samePosition(position, replacement.position)))).toBe(true);
+      expect(routeCalls.every(({ from, to }) => from.lat === to.lat
+        && ![from, to].some(position => samePosition(position, differentAreaReserve.position)))).toBe(true);
+      expect(findCandidates).toHaveBeenCalledExactlyOnceWith(['culture'], expect.any(AbortSignal), 'Стамбул');
+      expect(assignDays).toHaveBeenCalledExactlyOnceWith(found, ['culture'], expect.any(AbortSignal), 'Стамбул');
+      expect(find).not.toHaveBeenCalled();
+      expect(reserve).not.toHaveBeenCalled();
+      expect(finish).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+    });
+  });
+
+  it('AT-51 returns 422 when the only spare verified stop belongs to a different district', async () => {
+    const { disconnectedWalk } = istanbulRouteFixture(false);
+    await preview.withImplementation(disconnectedWalk, async () => {
+      const response = await post({ ...request, city: 'Стамбул' });
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ code: 'ROUTE_BUILD_UNAVAILABLE' });
+      expect(assignDays).toHaveBeenCalledTimes(1);
+      expect(reserve).not.toHaveBeenCalled();
+      expect(finish).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+    });
   });
 
   it('can confirm the exact signed plan once and replay the completed result without accessing Geo', async () => {
