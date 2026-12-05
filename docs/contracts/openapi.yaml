@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.21.0
+  version: 0.22.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4222,6 +4222,62 @@ paths:
           $ref: '#/components/responses/GeoSplitRejected'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /ai/preview:
+    post:
+      operationId: previewAiTrip
+      tags: [AI]
+      summary: Построить предпросмотр трёх пеших дней по Томску
+      description: Пилотная операция с действующей сессией. Возвращает источники, оптимизированный порядок и пешую геометрию каждого дня без записи поездки. Доступность задаётся конфигурацией сервера.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiTripPreviewRequest'
+      responses:
+        '200':
+          description: Проверенный план готов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiTripPreview'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '422':
+          description: Недостаточно проверенных мест либо отсутствует проходимый маршрут.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 422}
+                      code: {const: ROUTE_BUILD_UNAVAILABLE}
+        '429':
+          $ref: '#/components/responses/IdentityRateLimited'
+        '503':
+          description: Поставщик недоступен либо его ответ не прошёл проверку.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 503}
+                      code: {const: DEPENDENCY_UNAVAILABLE}
   /routing/calculate:
     post:
       operationId: previewRouteTrack
@@ -7641,6 +7697,57 @@ components:
             graph_version: {type: string, minLength: 1, maxLength: 256}
         name: {type: string, maxLength: 120}
         description: {type: string, maxLength: 4000}
+    AiTripPreviewRequest:
+      type: object
+      additionalProperties: false
+      required: [city, days, transport_mode]
+      properties:
+        city: {const: Томск}
+        days: {const: 3}
+        transport_mode: {const: foot}
+        interests:
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items: {type: string, enum: [culture, city_walks]}
+          default: [culture, city_walks]
+    AiTripPreview:
+      type: object
+      additionalProperties: false
+      required: [city, transport_mode, days]
+      properties:
+        city: {const: Томск}
+        transport_mode: {const: foot}
+        days:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [day, area, stops, geometry, distance_m, duration_s, graph_version]
+            properties:
+              day: {type: integer, minimum: 1, maximum: 3}
+              area: {type: string}
+              stops:
+                type: array
+                minItems: 3
+                maxItems: 3
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, name, category, position, source_url]
+                  properties:
+                    id: {$ref: '#/components/schemas/Uuid'}
+                    name: {type: string}
+                    category: {type: string}
+                    position: {$ref: '#/components/schemas/LonLat'}
+                    source_url: {type: string, format: uri}
+              geometry: {$ref: '#/components/schemas/GeoCoordinates'}
+              distance_m: {type: number, exclusiveMinimum: 0}
+              duration_s: {type: number, exclusiveMinimum: 0}
+              graph_version: {type: string}
     RouteTrackPreviewRequest:
       type: object
       additionalProperties: false

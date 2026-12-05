@@ -176,6 +176,7 @@ const editorOperations = [
   'getRouteDraftGeometry',
   'replaceRouteDraft',
   'updateRouteObjectText',
+  'previewAiTrip',
   'previewRouteTrack',
   'splitTrack',
   'restoreRouteDraft',

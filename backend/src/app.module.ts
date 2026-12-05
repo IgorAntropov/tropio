@@ -1,6 +1,7 @@
 import process from 'node:process';
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { AiPreviewModule } from './ai/ai-preview.module.js';
 import { CommerceModule } from './commerce/commerce.module.js';
 import type { GeoOptions } from './geo/geo.config.js';
 import { GeoModule } from './geo/geo.module.js';
@@ -65,6 +66,7 @@ export class AppModule {
       module: AppModule,
       imports: [
         commerceModule,
+        ...AiPreviewModule.configured(identityModule, geoModule),
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
         notifications,
         messaging,

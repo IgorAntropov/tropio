@@ -28,7 +28,7 @@ export class GeoModule {
         PoiAccess,
         PoiService,
       ],
-      exports: [GeoPublicationService],
+      exports: [GeoPublicationService, GeoProviders],
     };
   }
 }

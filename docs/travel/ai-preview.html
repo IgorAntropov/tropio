@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Предпросмотр пешего путешествия — справочник Тру-ла-ла</title>
+  <link rel="icon" href="../generated/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="../handbook.css">
+</head>
+<body>
+  <main>
+    <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Планирование</nav>
+    <h1>Предпросмотр пешего путешествия</h1>
+    <p class="document-note"><strong>Статус.</strong> Пилотная серверная операция для трёх пеших дней по Томску. Доступность задаётся конфигурацией сервера. Ответ содержит предпросмотр без сохранения поездки или истории диалога. Мини-чат и применение плана относятся к дальнейшим шагам.</p>
+
+    <nav class="document-links" aria-label="На этой странице">
+      <ul>
+        <li><a href="#flow">Как строится план</a></li>
+        <li><a href="#api">Запрос и ответ</a></li>
+        <li><a href="#errors">Ошибки</a></li>
+        <li><a href="#configuration">Конфигурация сервера</a></li>
+      </ul>
+    </nav>
+
+    <section aria-labelledby="flow">
+      <h2 id="flow">Как строится план</h2>
+      <ol>
+        <li>AI Planner подбирает места из Photon в трёх районах Томска, проверяет их типы и координаты, исключает дубликаты.</li>
+        <li>Groq распределяет допустимые остановки по трём дням. Сервер передаёт названия, категории, районы и идентификаторы кандидатов, сохраняя координаты на своей стороне. Ответ проверяется по списку допустимых остановок.</li>
+        <li>Geo рассчитывает направленные времена ходьбы и геометрию через Valhalla. Планировщик выбирает порядок остановок по времени ходьбы, проверяет стыки и совпадение версии дорожного графа. <a href="../route-editor/geo-routing.html">Расчёт маршрутов в Geo</a></li>
+      </ol>
+      <p>Внешние места и маршруты для предпросмотра подбираются без собственной геобазы мест и дорожного графа. Ответ выдаётся после проверки всех трёх маршрутов. Даты, время посещения мест, расписания и бюджет в эту операцию не входят.</p>
+    </section>
+
+    <section aria-labelledby="api">
+      <h2 id="api">Запрос и ответ</h2>
+      <p><code>POST /api/v1/ai/preview</code>, <code>operationId: previewAiTrip</code>. Нужны действующая cookie <code>tropio_session</code>, допустимый <code>Origin</code>, заголовок <code>X-CSRF-Token</code> текущей сессии и <code>Content-Type: application/json</code>. <a href="../contracts/openapi.yaml">OpenAPI 0.22.0</a></p>
+      <pre><code>{
+  "city": "Томск",
+  "days": 3,
+  "transport_mode": "foot",
+  "interests": ["culture", "city_walks"]
+}</code></pre>
+      <p>Обязательны <code>city</code>, <code>days</code> и <code>transport_mode</code> со значениями из примера. В <code>interests</code> можно указать одно или два уникальных значения. Если поле пропущено, применяются оба интереса. Дополнительные поля отклоняются.</p>
+      <p>Ответ <code>200</code> с <code>Cache-Control: private, no-store</code> содержит <code>city</code>, <code>transport_mode</code> и три элемента <code>days</code>.</p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Поля предпросмотра дня">
+        <table>
+          <thead><tr><th scope="col">Поле дня</th><th scope="col">Содержимое</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>day</code>, <code>area</code></th><td>Номер дня и район.</td></tr>
+            <tr><th scope="row"><code>stops</code></th><td>Три остановки в рассчитанном порядке. У каждой есть UUID кандидата, название, категория, позиция <code>lon</code> и <code>lat</code>, ссылка на источник <code>source_url</code>.</td></tr>
+            <tr><th scope="row"><code>geometry</code></th><td>Непрерывная линия из координат WGS 84 в порядке «долгота, широта».</td></tr>
+            <tr><th scope="row"><code>distance_m</code>, <code>duration_s</code>, <code>graph_version</code></th><td>Длина в метрах, время ходьбы в секундах и версия графа Valhalla.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="errors">
+      <h2 id="errors">Ошибки</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Ошибки предпросмотра">
+        <table>
+          <thead><tr><th scope="col">HTTP и код</th><th scope="col">Причина и реакция клиента</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>400 INVALID_REQUEST</code></th><td>Проверь формат JSON и параметры пилота перед повтором.</td></tr>
+            <tr><th scope="row"><code>401 SESSION_REQUIRED</code></th><td>Нужна действующая сессия. Выполни вход и повтори запрос.</td></tr>
+            <tr><th scope="row"><code>403 CSRF_REJECTED</code></th><td>Сервер отклонил <code>Origin</code> или CSRF-токен. Используй разрешённый адрес приложения и токен текущей сессии.</td></tr>
+            <tr><th scope="row"><code>404 NOT_FOUND</code></th><td>Пилотная операция отсутствует на этом сервере. Уточни доступность пилота.</td></tr>
+            <tr><th scope="row"><code>422 ROUTE_BUILD_UNAVAILABLE</code></th><td>Для плана недостаточно проверенных мест или отсутствует проходимый маршрут. Покажи причину и предложи уточнить запрос.</td></tr>
+            <tr><th scope="row"><code>429 RATE_LIMITED</code></th><td>Предпросмотр занят или достигнут лимит внешнего сервиса. Повтори позже с учётом <code>Retry-After</code>, если он передан.</td></tr>
+            <tr><th scope="row"><code>503 DEPENDENCY_UNAVAILABLE</code></th><td>Внешний сервис недоступен, его данные не прошли проверку или изменилась версия графа. Покажи состояние ошибки с возможностью повторить запрос.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="configuration">
+      <h2 id="configuration">Конфигурация сервера</h2>
+      <p>Для пилота нужны <code>TROPIO_AI_PREVIEW_ENABLED</code>, <code>TROPIO_AI_PHOTON_URL</code>, <code>TROPIO_VALHALLA_URL</code> и <code>TROPIO_VALHALLA_GRAPH_VERSION</code>. Версия графа задаётся в формате <code>&lt;version&gt;/&lt;tileset_last_modified&gt;</code> по ответу Valhalla на <code>/status</code>. Передай секрет <code>GROQ_API_KEY</code> отдельно и только процессу BFF. Общий корневой <code>.env</code> при <code>dev:all</code> передаётся также клиенту и фоновым процессам.</p>
+    </section>
+  </main>
+</body>
+</html>

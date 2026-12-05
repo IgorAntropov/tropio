@@ -33,6 +33,10 @@ export class GeoProviders {
     return this.valhalla.preview(request);
   }
 
+  routingGraph(signal: AbortSignal): Promise<string> {
+    return this.valhalla.routingGraph(signal);
+  }
+
   elevation(line: GeoLine) {
     return this.dem.elevation(line);
   }

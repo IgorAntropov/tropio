@@ -616,6 +616,31 @@ export interface components {
             name?: string;
             description?: string;
         };
+        AiTripPreviewRequest: {
+            city: "Томск";
+            days: 3;
+            transport_mode: "foot";
+            interests: ("culture" | "city_walks")[];
+        };
+        AiTripPreview: {
+            city: "Томск";
+            transport_mode: "foot";
+            days: {
+                day: number;
+                area: string;
+                stops: {
+                    id: components["schemas"]["Uuid"];
+                    name: string;
+                    category: string;
+                    position: components["schemas"]["LonLat"];
+                    source_url: string;
+                }[];
+                geometry: components["schemas"]["GeoCoordinates"];
+                distance_m: number;
+                duration_s: number;
+                graph_version: string;
+            }[];
+        };
         RouteTrackPreviewRequest: {
             from: components["schemas"]["LonLat"];
             to: components["schemas"]["LonLat"];
@@ -2308,6 +2333,18 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
                     code?: "FRIEND_REQUEST_ALREADY_HANDLED";
+                };
+            };
+        };
+        IdentityRateLimited: {
+            headers: {
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 429;
+                    code?: "RATE_LIMITED";
                 };
             };
         };
@@ -7030,6 +7067,58 @@ export interface operations {
             409: components["responses"]["GeoRouteConflict"];
             422: components["responses"]["GeoGeometryRestricted"];
             503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    previewAiTrip: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiTripPreviewRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripPreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 422;
+                        code?: "ROUTE_BUILD_UNAVAILABLE";
+                    };
+                };
+            };
+            429: components["responses"]["IdentityRateLimited"];
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 503;
+                        code?: "DEPENDENCY_UNAVAILABLE";
+                    };
+                };
+            };
         };
     };
     previewRouteTrack: {

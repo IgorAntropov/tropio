@@ -69,6 +69,20 @@ function adapter(fetcher: typeof fetch) {
 }
 
 describe('Valhalla preview', () => {
+  it('cancels the upstream HTTP request when the caller disconnects', async () => {
+    const client = new AbortController();
+    let upstreamAborted = false;
+    const fetcher = vi.fn<typeof fetch>(async (_, init) => {
+      client.abort();
+      upstreamAborted = init?.signal?.aborted === true;
+      return result([[from.lon, from.lat], [to.lon, to.lat]]);
+    });
+
+    await adapter(fetcher).preview({ ...request, signal: client.signal });
+
+    expect(upstreamAborted).toBe(true);
+  });
+
   it('uses actual polyline6 points to report a requested-to-network offset', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => result([[84.9501, 56.48], [84.97, 56.46]]));
     const preview = await adapter(fetcher).preview(request);

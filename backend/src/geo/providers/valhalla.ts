@@ -15,7 +15,7 @@ type BuildMode = 'automatic' | 'straight';
 type Reason = 'no_edge' | 'disconnected' | 'outside_coverage';
 type Endpoint = { requested: LonLat; snapped: LonLat | null; distance_m: number | null };
 
-export type PreviewRequest = { from: LonLat; to: LonLat; transport_mode: TransportMode; build_mode: BuildMode };
+export type PreviewRequest = { from: LonLat; to: LonLat; transport_mode: TransportMode; build_mode: BuildMode; signal?: AbortSignal };
 type Alternative = {
   build_mode: BuildMode;
   transport_mode: TransportMode;
@@ -151,6 +151,8 @@ async function responseData(response: Response): Promise<ValhallaResponse> {
 
 type ValhallaResponse = {
   error_code?: number;
+  version?: unknown;
+  tileset_last_modified?: unknown;
   trip?: {
     status: number;
     summary?: { time: number; has_ferry?: boolean };
@@ -165,6 +167,30 @@ export class Valhalla {
   constructor(private readonly options: ValhallaOptions) {
     this.fetcher = options.fetcher ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 5000;
+  }
+
+  async routingGraph(signal: AbortSignal): Promise<string> {
+    try {
+      const base = this.options.valhallaUrl ?? process.env.TROPIO_VALHALLA_URL;
+      if (!base) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      const url = new URL('status', `${base.replace(/\/+$/, '')}/`);
+      const response = await this.fetcher(url, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
+      });
+      const result = await responseData(response);
+      if (!response.ok || typeof result.version !== 'string' || !result.version.trim()
+        || !Number.isSafeInteger(result.tileset_last_modified)) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      return `${result.version}/${String(result.tileset_last_modified)}`;
+    }
+    catch {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    }
   }
 
   async preview(request: PreviewRequest): Promise<Preview> {
@@ -286,11 +312,12 @@ export class Valhalla {
 
   private async route(request: PreviewRequest, url: URL, snapLimit: number, unavailable: Preview): Promise<Preview> {
     const profile = costing[request.transport_mode];
+    const timeout = AbortSignal.timeout(this.timeoutMs);
     const response = await this.fetcher(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'accept': 'application/json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
       body: JSON.stringify({
         locations: [request.from, request.to].map(point => ({
           ...point,
