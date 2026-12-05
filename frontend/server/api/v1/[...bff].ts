@@ -465,7 +465,7 @@ export default defineEventHandler(async (event) => {
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const routeTimeout = aiRouting ? 90_000 : methodPath === aiConfirmationPost || reorder ? 45_000 : undefined;
+    const routeTimeout = methodPath === aiPreviewPost ? 155_000 : aiRouting ? 90_000 : methodPath === aiConfirmationPost || reorder ? 45_000 : undefined;
     const deadline = AbortSignal.timeout(routeTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,

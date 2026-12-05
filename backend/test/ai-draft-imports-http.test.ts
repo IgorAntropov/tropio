@@ -124,4 +124,62 @@ describe('Travel ledger for confirmed previews', () => {
       .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
     expect(await tripTitle(reserved.tripId)).toBeUndefined();
   });
+
+  it.each([4, 14])('reserves and imports %i days once, including retries after rejection', async (dayCount) => {
+    const versionId = randomUUID();
+    const editor = { userId: randomUUID(), confirmSession: async () => {} };
+    const [reserved, replayed] = await Promise.all([
+      imports.reserve(editor, versionId, dayCount),
+      imports.reserve(editor, versionId, dayCount),
+    ]);
+    expect(replayed).toEqual(reserved);
+    expect(reserved.days).toHaveLength(dayCount);
+    expect(new Set(reserved.days.map(({ dayId }) => dayId)).size).toBe(dayCount);
+    expect(new Set(reserved.days.map(({ routeId }) => routeId)).size).toBe(dayCount);
+    await expect(imports.reserve(editor, versionId, 3)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+    await expect(imports.reserve({ ...editor, userId: randomUUID() }, versionId, dayCount))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    const days = Array.from({ length: dayCount }, (_, index) => ({
+      description: `День ${index + 1}`,
+      routeRevisionId: randomUUID(),
+    }));
+    await expect(imports.finish(editor, versionId, 'Путешествие', days.slice(0, -1)))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    await expect(imports.finish(editor, versionId, 'Путешествие', [...days.slice(1), days[1]!]))
+      .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    const confirmSession = vi.fn(async () => {})
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new BffProblem('SESSION_REQUIRED'));
+    await expect(imports.finish({ ...editor, confirmSession }, versionId, 'Путешествие', days))
+      .rejects.toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await tripTitle(reserved.tripId)).toBeUndefined();
+    expect(await imports.find(editor.userId, versionId)).toEqual(reserved);
+
+    expect(await Promise.all([
+      imports.finish(editor, versionId, 'Путешествие', days),
+      imports.finish(editor, versionId, 'Путешествие', days),
+    ])).toEqual([reserved.tripId, reserved.tripId]);
+    expect(await imports.find(editor.userId, versionId)).toEqual({ ...reserved, ready: true });
+    await database.transaction(async (client) => {
+      const { rows } = await client.query(
+        `SELECT p.position, p.description, d.route_revision_id
+           FROM travel.ai_draft_import_days d JOIN travel.trip_days p ON p.id = d.day_id
+          WHERE p.trip_id = $1 ORDER BY p.position`,
+        [reserved.tripId],
+      );
+      expect(rows).toEqual(days.map(({ description, routeRevisionId }, index) => ({
+        position: index + 1,
+        description,
+        route_revision_id: routeRevisionId,
+      })));
+    });
+  });
+
+  it.each([2, 3.5, 15])('rejects invalid reservation size %s without creating a ledger row', async (dayCount) => {
+    const versionId = randomUUID();
+    const editor = { userId: randomUUID(), confirmSession: async () => {} };
+    await expect(imports.reserve(editor, versionId, dayCount)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await imports.find(editor.userId, versionId)).toBeUndefined();
+  });
 });

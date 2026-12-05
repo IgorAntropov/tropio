@@ -26,18 +26,19 @@ import {
   UiDialog,
   UiScrollArea,
   UiSegmented,
+  UiSelect,
   UiSkeleton,
   UiStatus,
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
-import {
-  plannerCities,
-  plannerPromptLimit,
-} from '../model/planner-prompt';
-import type { PlannerCity } from '../model/planner-prompt';
+import { plannerPromptLimit } from '../model/planner-prompt';
 import { useAiTripPlanner } from '../model/use-ai-trip-planner';
-import type { PlannedDraft } from '../model/use-ai-trip-planner';
+import type {
+  PlannerMessage as Message,
+  PlannedDraft,
+} from '../model/use-ai-trip-planner';
+import PlannerBorderNotice from './PlannerBorderNotice.vue';
 import PlannerMessage from './PlannerMessage.vue';
 import TrulyaAvatar from './TrulyaAvatar.vue';
 
@@ -49,27 +50,43 @@ const { t, locale } = useI18n({
     ru: {
       plannerName: 'Труля',
       traveler: 'Путешественник',
-      welcome: 'Напиши, куда хочешь поехать и что посмотреть. Составлю пеший маршрут на три дня.',
-      cityPicker: 'Город маршрута',
+      welcome: 'Напиши название города. Составлю три пеших дня и подберу кафе и отели рядом с маршрутом.',
       destinations: {
         Томск: 'Томску',
         Казань: 'Казани',
         Стамбул: 'Стамбулу',
       },
-      clarify: 'Могу построить три пеших дня в Томске, Казани и Стамбуле. Укажи город и свои пожелания к прогулкам.',
+      clarify: 'Напиши название города. Могу построить маршрут на три пеших дня и учесть пожелания к прогулкам.',
+      destinationAmbiguous: 'Есть несколько городов с таким названием. Напиши город и страну или область через запятую.',
+      destinationAmbiguousWithOptions: 'Есть несколько городов с таким названием:\n{options}\nНапиши город и страну или область через запятую.',
+      locationUnavailable: 'Не получилось определить, где ты сейчас. Разреши геопозицию и напиши «рядом» ещё раз, или укажи город.',
+      destinationNotFound: 'Не удалось найти этот город. Проверь название или напиши город и страну через запятую.',
       input: 'Сообщение',
       inputRequired: 'Напиши сообщение.',
       inputTooLong: 'Сообщение должно быть не длиннее {limit} символов.',
       send: 'Отправить',
       transcript: 'Текущий диалог',
-      tripPlan: 'Три пеших дня по {city}',
-      programReady: 'План трёх дней готов. Можно посмотреть маршруты и сохранить черновик.',
+      tripPlan: 'Три пеших дня · {city}',
+      pilotTripPlan: 'Три пеших дня по {city}',
+      roadPlanReady: 'Составила маршрут {from} → {to}. Ниже переезды, прогулки и места для остановок.',
+      programReady: 'Составила три пеших дня · {city}. Ниже план с остановками и местами рядом.',
       estimate: 'Время указано для ходьбы между остановками.',
+      estimatedDrive: 'Время за рулём не включает остановки и пограничный контроль.',
+      overnightBaseUnavailable: 'Не удалось подтвердить гостиницу в городе назначения.',
+      drivingTime: 'За рулём {time}',
+      walkingTime: 'Пешком {time}',
       source: 'Источник в OpenStreetMap',
       suggestions: 'Места рядом',
       emptySuggestions: 'Рядом с маршрутом пока нет подходящих мест.',
       category: { cafe: 'Кафе', coffee_shop: 'Кофейня', hotel: 'Отель' },
       addPlace: 'Добавить {name}',
+      movePlace: 'Переместить {name}',
+      add: 'Добавить',
+      move: 'Переместить',
+      afterStop: 'После какой остановки',
+      chooseStop: 'Выбери остановку',
+      dismissPlacement: 'Отмена',
+      numberedStop: '{number}. {name}',
       showPlace: 'Показать на карте {name}',
       recalculated: 'Маршрут дня {day} обновлён.',
       day: 'День {day}',
@@ -85,9 +102,10 @@ const { t, locale } = useI18n({
       viewPicker: 'План или карта',
       dayPicker: 'День на карте',
       allDays: 'Все дни',
-      mapRegion: 'Карта маршрутов по {city}',
-      loading: 'Подбираем места и рассчитываем маршруты',
-      recalculating: 'Пересчитываем день с новым местом',
+      mapRegion: 'Карта маршрутов',
+      cityMapRegion: 'Карта маршрутов · {city}',
+      loading: 'Подбираю места и рассчитываю маршруты…',
+      recalculating: 'Пересчитываем маршрут',
       saving: 'Сохраняем черновик',
       opening: 'Открываем редактор',
       stop: 'Отменить расчёт',
@@ -99,13 +117,14 @@ const { t, locale } = useI18n({
       feedback: {
         cancelled: 'Расчёт отменён.',
         recalculateCancelled: 'Пересчёт отменён.',
-        recalculateFailed: 'Не удалось добавить место. Можно попробовать ещё раз.',
-        recalculateRateLimited: 'Попробуй добавить место через несколько секунд.',
+        recalculateFailed: 'Не удалось изменить маршрут. Попробуй выбрать другую остановку.',
+        recalculateRateLimited: 'Попробуй изменить маршрут через несколько секунд.',
         expired: 'Этот вариант устарел. Обнови маршрут перед сохранением.',
         session: 'Сессия изменилась. Войди в аккаунт и открой ассистента снова.',
         previewUnavailable: 'Сейчас ассистент недоступен.',
         previewFailed: 'Не удалось рассчитать маршрут. Попробуй ещё раз.',
         routeUnavailable: 'Не удалось построить все три пеших дня. Попробуй изменить интересы.',
+        intercityUnavailable: 'Не удалось проложить весь маршрут между городами. Можно повторить расчёт.',
         rateLimited: 'Расчёт пока недоступен. Попробуй через несколько секунд.',
         saveFailed: 'Не удалось подтвердить сохранение. Можно повторить с тем же планом.',
         editorFailed: 'Черновик сохранён. Попробуй ещё раз открыть редактор.',
@@ -115,22 +134,29 @@ const { t, locale } = useI18n({
 });
 
 const {
-  prompt, messages, city, intent, preview, recalculatedDay, operation, feedback, touched, sessionBlocked, confirmation,
-  canSend, canSave, canAdd, canChooseCity, chooseCity, build, addPlace, send, save, cancel, reset,
+  prompt, messages, preview, recalculatedDay, operation, feedback, touched, sessionBlocked, confirmation,
+  canSend, canSave, canAdd, build, placeAfter, send, save, cancel, reset,
 } = useAiTripPlanner(() => open.value, props.openDraft);
 const { public: { routeMapStyle } } = useRuntimeConfig();
 const workspaceMember = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const member = computed(() => browserSession?.profile.value ?? workspaceMember.value);
 
-const centers = {
-  Томск: { lon: 84.9745, lat: 56.4894 },
-  Казань: { lon: 49.1099, lat: 55.7909 },
-  Стамбул: { lon: 28.9784, lat: 41.0082 },
-} satisfies Record<PlannerCity, { lon: number; lat: number }>;
-const activeCity = computed(() => preview.value?.city ?? city.value);
-const mapCenter = computed(() => centers[activeCity.value]);
-const cityOptions = plannerCities.map(value => ({ value, label: value }));
-const showSuggestions = computed(() => activeCity.value !== 'Томск' || Boolean(intent.value?.placeTypes.length));
+const mapCenter = computed(() => preview.value?.center ?? preview.value?.days[0]?.stops[0]?.position);
+const planTitle = computed(() => {
+  const city = preview.value?.city;
+  if (!city) {
+    return '';
+  }
+  if (preview.value?.origin_city) {
+    return `${preview.value.origin_city} → ${city}`;
+  }
+  return ['Томск', 'Казань', 'Стамбул'].includes(city)
+    ? t('pilotTripPlan', { city: t('destinations.' + city) })
+    : t('tripPlan', { city });
+});
+const mapLabel = computed(() => preview.value
+  ? t('cityMapRegion', { city: [preview.value.city, preview.value.country].filter(Boolean).join(', ') })
+  : t('mapRegion'));
 const narrower = ref(false);
 const view = ref('plan');
 const selectedDay = ref('all');
@@ -138,7 +164,11 @@ const mapSelection = ref<MapSelection>();
 const mapFocus = ref<MapFocus>();
 const mapPanel = useTemplateRef<HTMLElement>('mapPanel');
 const scroll = useTemplateRef('scroll');
-const program = useTemplateRef('program');
+const transcript = useTemplateRef<HTMLElement>('transcript');
+const placement = ref<{ day: number; placeId: string; name: string; moving: boolean }>();
+const placementForm = useTemplateRef<HTMLElement[]>('placementForm');
+const afterStop = ref<readonly string[]>([]);
+let placementTrigger: HTMLElement | undefined;
 const composer = useTemplateRef<HTMLFormElement>('composer');
 let narrowScreen: MediaQueryList | undefined;
 
@@ -152,40 +182,38 @@ const dayOptions = computed(() => [
 ]);
 const shownDays = computed(() => (preview.value?.days ?? []).filter(({ day }) => selectedDay.value === 'all' || selectedDay.value === String(day)));
 const points = computed<MapPoint[]>(() => shownDays.value.flatMap(({ day, stops }) => stops.map((stop, index) => ({
-  id: stop.id,
+  id: `${day}:${stop.id}`,
   position: stop.position,
   number: index + 1,
   label: t('mapPoint', { day, order: index + 1, name: stop.name }),
   routeGroup: day,
 }))));
-const tracks = computed<MapTrack[]>(() => shownDays.value.map(({ day, geometry }) => ({
-  id: String(day),
-  coordinates: geometry,
+const tracks = computed<MapTrack[]>(() => shownDays.value.flatMap(({ day, geometry, segments }) => (segments ?? [{ transport_mode: 'foot', geometry }]).map(segment => ({
+  id: `${day}:${segment.transport_mode}`,
+  coordinates: segment.geometry,
   routeGroup: day,
-  transportMode: 'foot',
+  transportMode: segment.transport_mode,
   interactive: false,
-})));
+}))));
 const pois = computed<MapPoi[]>(() => selectedDay.value === 'all'
   ? []
   : shownDays.value.flatMap(({ suggestions }) =>
       (suggestions ?? []).map(({ id, position, name }) => ({ id, position, label: name }))));
 const routeKey = computed(() => [preview.value?.version_id, selectedDay.value].join(':'));
 const calculating = computed(() => operation.value === 'preview' || operation.value === 'recalculate');
+const canRetryPreview = computed(() => feedback.value && ['cancelled', 'expired', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'intercityUnavailable', 'rateLimited'].includes(feedback.value));
 const status = computed(() => {
-  if (operation.value === 'preview') {
-    return t('loading');
-  }
   if (operation.value === 'save') {
     return t(confirmation.value ? 'opening' : 'saving');
   }
   if (operation.value === 'recalculate') {
     return t('recalculating');
   }
-  return feedback.value ? t('feedback.' + feedback.value) : '';
+  return feedback.value && (!canRetryPreview.value || feedback.value === 'expired') ? t('feedback.' + feedback.value) : '';
 });
 const statusTone = computed(() => operation.value
   ? 'pending'
-  : feedback.value === 'cancelled' || feedback.value === 'recalculateCancelled' ? 'muted' : 'warning');
+  : feedback.value === 'recalculateCancelled' ? 'muted' : 'warning');
 const promptError = computed(() => {
   if (!touched.value) {
     return undefined;
@@ -195,8 +223,6 @@ const promptError = computed(() => {
   }
   return prompt.value.length > plannerPromptLimit ? t('inputTooLong', { limit: plannerPromptLimit }) : undefined;
 });
-const canRetryPreview = computed(() => feedback.value && ['cancelled', 'expired', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'rateLimited'].includes(feedback.value));
-
 function trackNarrowScreen() {
   narrower.value = narrowScreen?.matches ?? false;
 }
@@ -212,6 +238,7 @@ onBeforeUnmount(() => narrowScreen?.removeEventListener('change', trackNarrowScr
 watch(preview, (result, previous) => {
   if (!result || !previous) {
     selectedDay.value = 'all';
+    clearPlacement();
   }
   mapSelection.value = undefined;
   mapFocus.value = undefined;
@@ -230,17 +257,36 @@ watch(open, (opening) => {
 
 watch([() => messages.value.length, () => operation.value === 'preview'], () => {
   const viewport = scroll.value?.viewport;
-  if (viewport && !preview.value) {
+  if (!viewport || (narrower.value && view.value !== 'plan')) {
+    return;
+  }
+  const latest = transcript.value?.lastElementChild;
+  if (preview.value && latest) {
+    viewport.scrollTop += latest.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  }
+  else {
     viewport.scrollTop = viewport.scrollHeight;
   }
 }, { flush: 'post' });
 
-watch(preview, (result, previous) => {
-  const viewport = scroll.value?.viewport;
-  if (result && !previous && viewport && program.value && (!narrower.value || view.value === 'plan')) {
-    viewport.scrollTop += program.value.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+function replyText(message: Extract<Message, { author: 'trulya' }>) {
+  switch (message.reply) {
+    case 'destinationAmbiguous':
+      return message.options.length
+        ? t('destinationAmbiguousWithOptions', { options: message.options.join('\n') })
+        : t('destinationAmbiguous');
+    case 'programReady':
+      return message.originCity
+        ? t('roadPlanReady', { from: message.originCity, to: message.city })
+        : t('programReady', { city: message.city });
+    case 'clarify':
+    case 'destinationNotFound':
+    case 'locationUnavailable':
+      return t(message.reply);
+    default:
+      return t('feedback.' + message.reply);
   }
-}, { flush: 'post' });
+}
 
 async function showDay(day: number) {
   selectedDay.value = String(day);
@@ -258,13 +304,50 @@ function showPlace(day: number, place: AiTripSuggestedPlace) {
   mapFocus.value = { ...mapSelection.value, position: place.position };
 }
 
-async function submitPlace(day: number, placeId: string, event: MouseEvent) {
-  const control = event.currentTarget;
-  const section = control instanceof HTMLElement ? control.closest('.planner-day') : null;
-  await addPlace(day, placeId);
-  if (recalculatedDay.value === day && document.activeElement === document.body) {
+function stopOptions(day: NonNullable<typeof preview.value>['days'][number]) {
+  return day.stops.flatMap((stop, index) => stop.can_insert_after === false || (day.driving_duration_s && index === 0) || stop.id === placement.value?.placeId
+    ? []
+    : [{
+        value: stop.id,
+        label: t('numberedStop', { number: index + 1, name: stop.name }),
+      }]);
+}
+
+async function choosePosition(day: number, place: { id: string; name: string }, moving: boolean, event: MouseEvent) {
+  placementTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
+  placement.value = {
+    day,
+    placeId: place.id,
+    name: place.name,
+    moving,
+  };
+  afterStop.value = [];
+  await nextTick();
+  const form = placementForm.value?.[0];
+  form?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  form?.querySelector('button')?.focus({ preventScroll: true });
+}
+
+function clearPlacement(restoreFocus = false) {
+  if (restoreFocus) {
+    placementTrigger?.focus({ preventScroll: true });
+  }
+  placementTrigger = undefined;
+  placement.value = undefined;
+  afterStop.value = [];
+}
+
+async function submitPlacement(event: SubmitEvent) {
+  const selection = placement.value;
+  const anchor = afterStop.value[0];
+  if (!selection || !anchor) {
+    return;
+  }
+  const day = event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('.planner-day') : null;
+  if (await placeAfter(selection.day, selection.placeId, anchor)) {
+    clearPlacement();
     await nextTick();
-    section?.querySelector<HTMLElement>('h4')?.focus({ preventScroll: true });
+    day?.querySelector<HTMLElement>('h4')?.focus({ preventScroll: true });
   }
 }
 
@@ -274,12 +357,9 @@ function selectPoint(selection: MapSelection) {
   }
 }
 
-function destination(value: PlannerCity) {
-  return t('destinations.' + value);
-}
-
 async function restart() {
   reset();
+  clearPlacement();
   view.value = 'plan';
   await nextTick();
   composer.value?.querySelector('input')?.focus({ preventScroll: true });
@@ -301,8 +381,8 @@ function duration(seconds: number) {
     : t('duration', { minutes });
 }
 
-function sourceHref(source: string) {
-  if (!URL.canParse(source)) {
+function sourceHref(source?: string) {
+  if (!source || !URL.canParse(source)) {
     return undefined;
   }
   const url = new URL(source);
@@ -339,41 +419,53 @@ function sourceHref(source: string) {
         >
           <UiScrollArea ref="scroll" class="planner-scroll">
             <div class="planner-conversation">
-              <UiSegmented
-                class="planner-city"
-                :disabled="!canChooseCity"
-                :label="t('cityPicker')"
-                :model-value="city"
-                :options="cityOptions"
-                @update:model-value="chooseCity"
-              />
-              <div :aria-label="t('transcript')" class="planner-messages" role="log">
+              <div
+                ref="transcript"
+                :aria-label="t('transcript')"
+                class="planner-messages"
+                role="log"
+              >
                 <PlannerMessage :author="t('plannerName')">{{ t('welcome') }}</PlannerMessage>
                 <template v-for="(message, index) in messages" :key="index">
-                  <PlannerMessage :author="member?.display_name || t('traveler')" :avatar-url="member?.avatar?.url" own>
+                  <PlannerMessage
+                    v-if="message.author === 'user'"
+                    :author="member?.display_name || t('traveler')"
+                    :avatar-url="member?.avatar?.url"
+                    own
+                  >
                     {{ message.text }}
                   </PlannerMessage>
-                  <PlannerMessage v-if="message.needsClarification" :author="t('plannerName')">
-                    {{ t('clarify') }}
+                  <PlannerMessage v-else :author="t('plannerName')">
+                    {{ replyText(message) }}
                   </PlannerMessage>
                 </template>
+                <PlannerMessage
+                  v-if="operation === 'preview'"
+                  :key="'pending'"
+                  :author="t('plannerName')"
+                  class="planner-typing"
+                >
+                  {{ t('loading') }}
+                </PlannerMessage>
               </div>
 
-              <div v-if="operation === 'preview'" aria-hidden="true" class="planner-loading">
-                <UiSkeleton />
-                <UiSkeleton />
-                <UiSkeleton />
-              </div>
-
-              <article v-if="preview" ref="program" class="planner-program">
+              <article v-if="preview" class="planner-program">
                 <header>
                   <div class="planner-program-author">
                     <TrulyaAvatar />
                     <strong>{{ t('plannerName') }}</strong>
                   </div>
-                  <h3>{{ t('tripPlan', { city: destination(activeCity) }) }}</h3>
-                  <p class="tk-muted">{{ t('estimate') }}</p>
+                  <h3>{{ planTitle }}</h3>
+                  <p v-if="preview.country" class="tk-muted">{{ preview.country }}</p>
+                  <p class="tk-muted">{{ t(preview.origin_city ? 'estimatedDrive' : 'estimate') }}</p>
+                  <p v-if="preview.overnight_base_unavailable" class="tk-muted">{{ t('overnightBaseUnavailable') }}</p>
                 </header>
+                <PlannerBorderNotice
+                  v-if="preview.borders?.length || preview.border_data === 'incomplete'"
+                  :key="preview.version_id"
+                  :borders="preview.borders ?? []"
+                  :incomplete="preview.border_data === 'incomplete'"
+                />
                 <section
                   v-for="day in preview.days"
                   :key="day.day"
@@ -384,7 +476,10 @@ function sourceHref(source: string) {
                   <header class="planner-day-header">
                     <div class="planner-day-copy">
                       <h4 tabindex="-1">{{ t('day', { day: day.day }) }} · {{ day.area }}</h4>
-                      <p class="tk-muted">{{ distance(day.distance_m) }} · {{ duration(day.duration_s) }}</p>
+                      <p class="tk-muted">
+                        {{ distance(day.distance_m) }} · {{ day.driving_duration_s ? t('drivingTime', { time: duration(day.driving_duration_s) }) : duration(day.duration_s) }}
+                        <template v-if="day.walking_duration_s"> · {{ t('walkingTime', { time: duration(day.walking_duration_s) }) }}</template>
+                      </p>
                     </div>
                     <UiButton
                       :aria-label="t('dayMap', { day: day.day })"
@@ -405,9 +500,19 @@ function sourceHref(source: string) {
                         {{ stop.name }}<span class="tk-sr-only"> · {{ t('source') }}</span>
                       </a>
                       <span v-else>{{ stop.name }}</span>
+                      <UiButton
+                        v-if="stop.can_reposition"
+                        :aria-label="t('movePlace', { name: stop.name })"
+                        :disabled="!canAdd"
+                        size="sm"
+                        variant="ghost"
+                        @click="choosePosition(day.day, stop, true, $event)"
+                      >
+                        {{ t('move') }}
+                      </UiButton>
                     </li>
                   </ol>
-                  <div v-if="showSuggestions" class="planner-nearby">
+                  <div v-if="day.walking_duration_s !== 0" class="planner-nearby">
                     <h5>{{ t('suggestions') }}</h5>
                     <ul v-if="day.suggestions?.length" :aria-label="t('suggestions')" class="planner-suggestions">
                       <li v-for="place in day.suggestions" :key="place.id" class="planner-suggestion">
@@ -437,7 +542,7 @@ function sourceHref(source: string) {
                           :disabled="!canAdd"
                           icon-only
                           :title="t('addPlace', { name: place.name })"
-                          @click="submitPlace(day.day, place.id, $event)"
+                          @click="choosePosition(day.day, place, false, $event)"
                         >
                           <UiIcon name="plus" />
                         </UiButton>
@@ -445,6 +550,29 @@ function sourceHref(source: string) {
                     </ul>
                     <p v-else class="tk-muted">{{ t('emptySuggestions') }}</p>
                   </div>
+                  <form
+                    v-if="placement?.day === day.day"
+                    ref="placementForm"
+                    class="planner-placement"
+                    @submit.prevent="submitPlacement"
+                  >
+                    <strong>{{ placement.name }}</strong>
+                    <UiSelect
+                      v-model="afterStop"
+                      :disabled="Boolean(operation)"
+                      :label="t('afterStop')"
+                      :options="stopOptions(day)"
+                      :placeholder="t('chooseStop')"
+                    />
+                    <div class="planner-placement-actions">
+                      <UiButton :disabled="Boolean(operation)" variant="ghost" @click="clearPlacement(true)">
+                        {{ t('dismissPlacement') }}
+                      </UiButton>
+                      <UiButton :disabled="!canAdd || !afterStop.length" type="submit" variant="primary">
+                        {{ t(placement.moving ? 'move' : 'add') }}
+                      </UiButton>
+                    </div>
+                  </form>
                   <p aria-live="polite" class="planner-recalculated tk-muted">
                     {{ recalculatedDay === day.day ? t('recalculated', { day: day.day }) : '' }}
                   </p>
@@ -486,7 +614,7 @@ function sourceHref(source: string) {
         <section
           v-if="!narrower || view === 'map'"
           ref="mapPanel"
-          :aria-label="t('mapRegion', { city: destination(activeCity) })"
+          :aria-label="mapLabel"
           class="planner-map"
         >
           <UiSegmented
@@ -499,6 +627,7 @@ function sourceHref(source: string) {
           />
           <div class="planner-map-body">
             <RouteMap
+              v-if="preview"
               :center="mapCenter"
               :focus="mapFocus"
               kit-zoom
@@ -512,14 +641,14 @@ function sourceHref(source: string) {
               :unavailable-text="t('unavailableMap')"
               @select="selectPoint"
             />
-            <p v-if="!preview && !operation" class="planner-map-note">{{ t('mapEmpty') }}</p>
+            <UiSkeleton v-else-if="operation === 'preview'" class="planner-map-skeleton" />
+            <p v-else class="planner-map-note">{{ t('mapEmpty') }}</p>
           </div>
         </section>
       </div>
 
-      <p aria-live="polite" class="tk-sr-only">{{ preview ? t('programReady') : '' }}</p>
-      <div v-if="status" class="planner-actions-context">
-        <UiStatus :tone="statusTone">
+      <div v-if="status || calculating || canRetryPreview" class="planner-actions-context">
+        <UiStatus v-if="status" :tone="statusTone">
           {{ status }}
         </UiStatus>
         <UiButton v-if="calculating" variant="ghost" @click="cancel">{{ t('stop') }}</UiButton>

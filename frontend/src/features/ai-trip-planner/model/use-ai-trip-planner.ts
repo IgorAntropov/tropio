@@ -14,29 +14,28 @@ import {
   IdentityResponseError,
 } from '@fsd/shared/api';
 import type { AiTripPreview } from '@fsd/shared/api';
+import { readPlannerLocation } from './planner-location';
 import {
-  plannerCities,
   plannerPlaceTypes,
   plannerPromptLimit,
   resolvePlannerPrompt,
 } from './planner-prompt';
-import type {
-  PlannerCity,
-  PlannerIntent,
-} from './planner-prompt';
+import type { PlannerIntent } from './planner-prompt';
 
 export type PlannedDraft = { tripId: string; dayId: string };
 
-type Message = { text: string; needsClarification: boolean };
+type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'rateLimited' | 'cancelled';
+type PlannerReply = { reply: PreviewFailure | 'clarify' | 'destinationNotFound' | 'locationUnavailable' }
+  | { reply: 'destinationAmbiguous'; options: string[] }
+  | { reply: 'programReady'; city: string; originCity?: string };
+export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
 type Operation = 'preview' | 'recalculate' | 'save';
-type Feedback = 'expired' | 'session' | 'previewUnavailable' | 'previewFailed' | 'routeUnavailable'
-  | 'rateLimited' | 'saveFailed' | 'editorFailed' | 'cancelled'
+type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
   | 'recalculateFailed' | 'recalculateRateLimited' | 'recalculateCancelled';
 
 export function useAiTripPlanner(open: () => boolean, openDraft: (result: PlannedDraft) => Promise<void>) {
   const prompt = ref('');
-  const messages = ref<Message[]>([]);
-  const city = ref<PlannerCity>('Томск');
+  const messages = ref<PlannerMessage[]>([]);
   const intent = shallowRef<PlannerIntent | null>(null);
   const preview = shallowRef<AiTripPreview | null>(null);
   const recalculatedDay = ref<number>();
@@ -49,15 +48,24 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     && !operation.value && !confirmation.value && !sessionBlocked.value);
   const canSave = computed(() => Boolean(preview.value) && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
   const canAdd = computed(() => canSave.value && !confirmation.value);
-  const canChooseCity = computed(() => !operation.value && !confirmation.value && !sessionBlocked.value);
   let owner: string | undefined;
   let request: AbortController | undefined;
+  let locationLookup: AbortController | undefined;
 
   function finish(controller: AbortController) {
     if (request === controller) {
       request = undefined;
       operation.value = undefined;
     }
+  }
+
+  function reply(message: PlannerReply) {
+    messages.value.push({ author: 'trulya', ...message });
+  }
+
+  function previewFailed(reason: PreviewFailure) {
+    feedback.value = reason;
+    reply({ reply: reason });
   }
 
   function cancel() {
@@ -68,7 +76,7 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     request.abort();
     finish(request);
     if (pending === 'preview') {
-      feedback.value = 'cancelled';
+      previewFailed('cancelled');
     }
     if (pending === 'recalculate') {
       feedback.value = 'recalculateCancelled';
@@ -79,7 +87,6 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     cancel();
     prompt.value = '';
     messages.value = [];
-    city.value = 'Томск';
     intent.value = null;
     preview.value = null;
     recalculatedDay.value = undefined;
@@ -89,13 +96,35 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
   }
 
   function sessionChanged() {
+    clearLocation();
     reset();
     sessionBlocked.value = true;
     feedback.value = 'session';
   }
 
+  function clearLocation() {
+    locationLookup?.abort();
+    locationLookup = undefined;
+  }
+
+  function prepareLocation() {
+    const permissions = globalThis.navigator?.permissions;
+    if (!permissions) {
+      return;
+    }
+    const controller = new AbortController();
+    locationLookup = controller;
+    void permissions.query({ name: 'geolocation' }).then(permission => permission.state === 'granted'
+      ? readPlannerLocation(controller.signal)
+      : undefined).catch(() => undefined);
+  }
+
   watch(open, (opening) => {
+    clearLocation();
     reset();
+    if (opening) {
+      prepareLocation();
+    }
     sessionBlocked.value = false;
     owner = opening ? browserSession?.profile.value?.id : undefined;
   }, { flush: 'sync', immediate: true });
@@ -106,7 +135,10 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     }
   }, { flush: 'sync' });
 
-  onScopeDispose(cancel);
+  onScopeDispose(() => {
+    cancel();
+    clearLocation();
+  });
 
   async function csrfForOwner(signal: AbortSignal) {
     const session = await identityApi.me(signal);
@@ -141,22 +173,38 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
       return;
     }
     const plan = intent.value;
-    const placeTypes = plan.city === 'Томск' ? plan.placeTypes : plannerPlaceTypes;
+    const placeTypes = plan.placeTypes.length ? plan.placeTypes : plannerPlaceTypes;
     preview.value = null;
     recalculatedDay.value = undefined;
     const controller = begin('preview');
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(plan.origin?.kind === 'city' ? 160_000 : 90_000)]);
     try {
+      const nearby = plan.origin?.kind === 'nearby';
+      const position = nearby ? await readPlannerLocation(signal) : undefined;
+      signal.throwIfAborted();
+      if (nearby && !position) {
+        reply({ reply: 'locationUnavailable' });
+        return;
+      }
       const csrf = await csrfForOwner(signal);
       const result = await aiTripApi.preview({
-        city: plan.city,
+        ...(!nearby && plan.city ? { city: plan.city } : {}),
+        ...(!nearby && plan.country ? { country: plan.country } : {}),
+        ...(position ? { origin: { position } } : {}),
+        ...(plan.origin?.kind === 'city' ? { origin: { city: plan.origin.city, country: plan.origin.country } } : {}),
         days: 3,
         transport_mode: 'foot',
         interests: plan.interests,
         place_types: placeTypes,
       }, { csrf, signal });
       signal.throwIfAborted();
+      intent.value = {
+        ...plan,
+        city: result.city,
+        ...(plan.country || result.country ? { country: plan.country ?? result.country } : {}),
+      };
       preview.value = result;
+      reply({ reply: 'programReady', city: result.city, ...(result.origin_city ? { originCity: result.origin_city } : {}) });
     }
     catch (error) {
       if (request !== controller) {
@@ -166,16 +214,22 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
         sessionChanged();
       }
       else if (error instanceof EditorResponseError && error.status === 404) {
-        feedback.value = 'previewUnavailable';
+        previewFailed('previewUnavailable');
       }
       else if (error instanceof EditorResponseError && error.status === 429) {
-        feedback.value = 'rateLimited';
+        previewFailed('rateLimited');
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_DESTINATION_AMBIGUOUS') {
+        reply({ reply: 'destinationAmbiguous', options: error.destinationOptions });
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_DESTINATION_NOT_FOUND') {
+        reply({ reply: 'destinationNotFound' });
       }
       else if (error instanceof EditorResponseError && error.code === 'ROUTE_BUILD_UNAVAILABLE') {
-        feedback.value = 'routeUnavailable';
+        previewFailed(plan.origin?.kind === 'city' ? 'intercityUnavailable' : 'routeUnavailable');
       }
       else {
-        feedback.value = 'previewFailed';
+        previewFailed('previewFailed');
       }
     }
     finally {
@@ -183,40 +237,37 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     }
   }
 
-  function chooseCity(value: string) {
-    const selected = plannerCities.find(item => item === value);
-    if (!open() || !canChooseCity.value || !selected || selected === city.value) {
-      return;
-    }
-    city.value = selected;
-    intent.value = null;
-    preview.value = null;
-    recalculatedDay.value = undefined;
-    feedback.value = undefined;
-  }
-
   async function send(text: string) {
     const message = text.trim();
     if (!open() || !message || text.length > plannerPromptLimit || operation.value || confirmation.value || sessionBlocked.value) {
       return;
     }
-    const requested = resolvePlannerPrompt(message, intent.value, city.value);
-    messages.value.push({ text: message, needsClarification: requested === null });
+    const requested = resolvePlannerPrompt(message, intent.value);
+    messages.value.push({ author: 'user', text: message });
     prompt.value = '';
     touched.value = false;
-    if (requested) {
-      city.value = requested.city;
-      intent.value = requested;
-      await build();
-    }
-  }
-
-  async function addPlace(day: number, placeId: string) {
-    const shown = preview.value;
-    const chosenDay = shown?.days.find(item => item.day === day);
-    if (!open() || !canAdd.value || !shown || !chosenDay?.suggestions?.some(place => place.id === placeId)) {
+    if (!requested) {
+      feedback.value = undefined;
+      reply({ reply: 'clarify' });
       return;
     }
+    intent.value = requested;
+    await build();
+  }
+
+  async function placeAfter(day: number, placeId: string, afterStopId: string) {
+    const shown = preview.value;
+    const chosenDay = shown?.days.find(item => item.day === day);
+    if (!open() || !canAdd.value || !shown || !chosenDay || !(chosenDay.suggestions?.some(place => place.id === placeId)
+      || chosenDay.stops.some(stop => stop.id === placeId && stop.can_reposition))) {
+      return false;
+    }
+    const expectedOrder = chosenDay.stops.map(stop => stop.id).filter(id => id !== placeId);
+    const afterIndex = expectedOrder.indexOf(afterStopId);
+    if (afterIndex < 0) {
+      return false;
+    }
+    expectedOrder.splice(afterIndex + 1, 0, placeId);
     const controller = begin('recalculate');
     recalculatedDay.value = undefined;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
@@ -226,18 +277,21 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
         version_token: shown.version_token,
         day,
         place_id: placeId,
+        after_stop_id: afterStopId,
       }, { csrf, signal });
       signal.throwIfAborted();
-      if (result.version_id === shown.version_id || result.city !== shown.city
-        || !result.days.find(item => item.day === day)?.stops.some(stop => stop.id === placeId)) {
+      const stops = result.days.find(item => item.day === day)?.stops;
+      if (result.version_id === shown.version_id || result.city !== shown.city || result.country !== shown.country
+        || stops?.length !== expectedOrder.length || stops.some((stop, index) => stop.id !== expectedOrder[index])) {
         throw new Error('Recalculated preview mismatch');
       }
       preview.value = result;
       recalculatedDay.value = day;
+      return true;
     }
     catch (error) {
       if (request !== controller) {
-        return;
+        return false;
       }
       if (isSessionFailure(error)) {
         sessionChanged();
@@ -251,6 +305,7 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
       else {
         feedback.value = 'recalculateFailed';
       }
+      return false;
     }
     finally {
       finish(controller);
@@ -314,8 +369,6 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
   return {
     prompt,
     messages,
-    city,
-    intent,
     preview,
     recalculatedDay,
     operation,
@@ -326,11 +379,9 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     canSend,
     canSave,
     canAdd,
-    canChooseCity,
-    chooseCity,
     send,
     build,
-    addPlace,
+    placeAfter,
     save,
     cancel,
     reset,

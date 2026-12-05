@@ -3,29 +3,40 @@ import {
   randomUUID,
   timingSafeEqual,
 } from 'node:crypto';
+import {
+  deflateRawSync,
+  inflateRawSync,
+} from 'node:zlib';
 import type {
   GeoLine,
   LonLat,
 } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
-import type { AiCity } from './ai-destinations.js';
 import type { AiSuggestedPlace } from './preview-providers.js';
 
 export interface AiPreviewSection {
   geometry: GeoLine;
   distance_m: number;
   duration_s: number;
+  transportMode?: 'car';
+  borders?: readonly { from: string; to: string }[];
 }
 
 export interface AiImportDay {
   description: string;
-  stops: readonly { name: string; sourceUrl: string; position: LonLat; id?: string; category?: string }[];
+  endsAtHotel?: true;
+  stops: readonly { name: string; sourceUrl?: string; position: LonLat; id?: string; category?: string }[];
   sections: readonly AiPreviewSection[];
   suggestions?: readonly AiSuggestedPlace[];
 }
 
 export interface AiPreviewSnapshot {
-  city?: AiCity;
+  city?: string;
+  country?: string;
+  center?: LonLat;
+  linkedDays?: true;
+  originCity?: string;
+  overnightBaseUnavailable?: true;
   graphVersion: string;
   days: readonly AiImportDay[];
 }
@@ -37,6 +48,7 @@ interface AiPreviewVersion extends AiPreviewSnapshot {
 }
 
 export const maxAiPreviewTokenLength = 200_000;
+const maxSnapshotBytes = 2_000_000;
 const lifetimeMs = 60 * 60 * 1000;
 const encoded = /^[A-Za-z0-9_-]+$/u;
 
@@ -54,7 +66,12 @@ export class AiPreviewVersions {
       ownerId,
       expiresAt: Date.now() + lifetimeMs,
     };
-    const payload = Buffer.from(JSON.stringify(version)).toString('base64url');
+    const data = Buffer.from(JSON.stringify(version));
+    if (data.length > maxSnapshotBytes) {
+      throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+    }
+    const raw = data.toString('base64url');
+    const payload = raw.length < maxAiPreviewTokenLength - 44 ? raw : `z-${deflateRawSync(data).toString('base64url')}`;
     const token = `${payload}.${this.sign(payload).toString('base64url')}`;
     if (token.length > maxAiPreviewTokenLength) {
       throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
@@ -73,7 +90,10 @@ export class AiPreviewVersions {
     if (received.length !== expected.length || received.toString('base64url') !== signature || !timingSafeEqual(received, expected)) {
       throw new BffProblem('INVALID_REQUEST');
     }
-    const version = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as AiPreviewVersion;
+    const data = payload.startsWith('z-')
+      ? inflateRawSync(Buffer.from(payload.slice(2), 'base64url'), { maxOutputLength: maxSnapshotBytes })
+      : Buffer.from(payload, 'base64url');
+    const version = JSON.parse(data.toString('utf8')) as AiPreviewVersion;
     if (version.ownerId !== ownerId) {
       throw new BffProblem('NOT_FOUND');
     }

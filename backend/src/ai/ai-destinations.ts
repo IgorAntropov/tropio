@@ -7,13 +7,23 @@ export interface AiArea {
   center: { lon: number; lat: number };
 }
 
-interface AiDestination {
+export interface AiDestination {
+  name: string;
+  country: string;
+  countryCode: string;
+  center: AiArea['center'];
+  areas: readonly AiArea[];
+  sourceName?: string;
+  language?: 'default' | 'en';
+}
+
+interface PilotDestination {
   dative: string;
   countryCode: string;
   areas: readonly AiArea[];
 }
 
-export const aiDestinations: Readonly<Record<AiCity, AiDestination>> = {
+export const aiDestinations: Readonly<Record<AiCity, PilotDestination>> = {
   Томск: {
     dative: 'Томску',
     countryCode: 'RU',

@@ -102,6 +102,32 @@ it('sends place categories and recalculates only the selected day of the shown p
   ]);
 });
 
+it('sends the destination qualifier and exposes typed ambiguity options', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+    code: 'AI_DESTINATION_AMBIGUOUS',
+    destination_options: ['Париж, Франция', 'Париж, Техас, США', 0, 'Париж, Франция'],
+  }, { status: 422 }));
+  vi.stubGlobal('fetch', request);
+  await expect(aiTripApi.preview({
+    city: 'Париж',
+    country: 'Техас, США',
+    days: 3,
+    transport_mode: 'foot',
+    interests: ['culture'],
+  }, { csrf: 'csrf' })).rejects.toMatchObject({
+    status: 422,
+    code: 'AI_DESTINATION_AMBIGUOUS',
+    destinationOptions: ['Париж, Франция', 'Париж, Техас, США'],
+  });
+  expect(JSON.parse(request.mock.calls[0]?.[1]?.body as string)).toEqual({
+    city: 'Париж',
+    country: 'Техас, США',
+    days: 3,
+    transport_mode: 'foot',
+    interests: ['culture'],
+  });
+});
+
 it('preserves stale-version errors and rejects malformed success without invalidating the overview', async () => {
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ code: 'AI_PREVIEW_STALE' }, { status: 409 }))

@@ -13,6 +13,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { AiPreviewVersions } from '../src/ai/ai-preview-versions.js';
 import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
 import type {
   AiCandidate,
@@ -34,7 +35,7 @@ import { TravelModule } from '../src/travel/travel.module.js';
 
 type Actor = { id: string; cookie: string; csrf: string };
 type Confirmation = { trip_id: string; version_id: string };
-type PreviewPlace = { id: string; name: string; category: string; position: LonLat; source_url: string };
+type PreviewPlace = { id: string; name: string; category: string; position: LonLat; source_url: string; can_reposition?: true };
 type Preview = {
   city: string;
   transport_mode: string;
@@ -106,7 +107,7 @@ const otherCities = {
 } as const;
 const placeTypes = ['cafe', 'coffee_shop', 'hotel'] as const;
 const findSuggestions = vi.fn<NonNullable<AiPreviewProviders['findSuggestions']>>(async (search) => {
-  if (search.city === 'Томск') {
+  if (search.city !== 'Казань' && search.city !== 'Стамбул') {
     return [];
   }
   const { areas } = otherCities[search.city];
@@ -378,7 +379,7 @@ describe('AI preview import through the BFF', () => {
       for (const [i, stop] of expected.stops.entries()) {
         expect(route.points[i]?.description).toContain(stop.source_url);
       }
-      expect(route.tracks).toHaveLength(2);
+      expect(route.tracks).toHaveLength(expected.stops.length - 1);
       for (const track of route.tracks) {
         expect(track).toMatchObject({ build_mode: 'automatic', transport_mode: 'foot', status: 'ready' });
       }
@@ -431,8 +432,8 @@ describe('AI preview import through the BFF', () => {
     const input = { ...previewInput, city, place_types: placeTypes };
     const initialTrips = await tripIds(visitor);
     const initialRevisions = await geoRevisions();
-    expect(await json(await send('POST', '/ai/preview', visitor, { ...input, city: 'Другой город' }), 400))
-      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await send('POST', '/ai/preview', visitor, { ...input, city: 'Другой город' }), 422))
+      .toMatchObject({ code: 'AI_DESTINATION_NOT_FOUND' });
     expect(await json(await send('POST', '/ai/preview', visitor, { ...input, place_types: ['cafe', 'cafe'] }), 400))
       .toMatchObject({ code: 'INVALID_REQUEST' });
     expect(await json(await send('POST', '/ai/preview', visitor, { ...input, publish: true }), 400))
@@ -442,7 +443,11 @@ describe('AI preview import through the BFF', () => {
     expect(initial.days.map(day => day.day)).toEqual([1, 2, 3]);
     expect(findSuggestions).toHaveBeenCalledTimes(3);
     for (const [index, day] of initial.days.entries()) {
-      expect(day.stops).toHaveLength(3);
+      expect(day.stops).toHaveLength(index ? 4 : 3);
+      if (index) {
+        expect(day.stops[0]).toEqual(initial.days[index - 1]!.stops.at(-1));
+        expect(day.geometry[0]).toEqual(initial.days[index - 1]!.geometry.at(-1));
+      }
       expect(day.graph_version).toBe('http-test-osm/1');
       expect(day.suggestions.map(place => place.category).sort()).toEqual([...placeTypes].sort());
       expect(day.suggestions.every(place => place.source_url.startsWith('https://www.openstreetmap.org/node/'))).toBe(true);
@@ -450,7 +455,7 @@ describe('AI preview import through the BFF', () => {
         expect.objectContaining({
           city,
           area: config.areas[index]!.name,
-          geometry: day.geometry,
+          geometry: day.geometry.slice(index ? 2 : 0),
           placeTypes,
         }),
         expect.any(AbortSignal),
@@ -459,7 +464,12 @@ describe('AI preview import through the BFF', () => {
 
     const originalDay = initial.days[1]!;
     const selected = originalDay.suggestions.find(place => place.category === selectedCategory)!;
-    const request = { version_token: initial.version_token, day: originalDay.day, place_id: selected.id };
+    const request = {
+      version_token: initial.version_token,
+      day: originalDay.day,
+      place_id: selected.id,
+      ...(city === 'Стамбул' ? { after_stop_id: originalDay.stops[0]!.id } : {}),
+    };
     expect(await json(await recalculate(request), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
     expect(await json(await recalculate(request, { ...visitor, csrf: owner.csrf }), 403))
       .toMatchObject({ code: 'CSRF_REJECTED' });
@@ -470,6 +480,8 @@ describe('AI preview import through the BFF', () => {
     expect(await json(await recalculate({ ...request, day: 1 }, visitor), 404)).toMatchObject({ code: 'NOT_FOUND' });
     expect(await json(await recalculate({ ...request, place_id: randomUUID() }, visitor), 404))
       .toMatchObject({ code: 'NOT_FOUND' });
+    expect(await json(await recalculate({ ...request, after_stop_id: initial.days[0]!.stops[0]!.id }, visitor), 404))
+      .toMatchObject({ code: 'NOT_FOUND' });
     graph = 2;
     expect(await json(await recalculate(request, visitor), 409)).toMatchObject({ code: 'AI_PREVIEW_STALE' });
     graph = 1;
@@ -478,26 +490,42 @@ describe('AI preview import through the BFF', () => {
     expect(updated.version_token).not.toBe(initial.version_token);
     expect(updated).toMatchObject({ city, transport_mode: 'foot' });
     expect(updated.days[0]).toEqual(initial.days[0]);
-    expect(updated.days[2]).toEqual(initial.days[2]);
+    expect(updated.days[2]!.stops.slice(1)).toEqual(initial.days[2]!.stops.slice(1));
     const updatedDay = updated.days[1]!;
-    expect(updatedDay.stops).toHaveLength(4);
-    expect(updatedDay.stops).toContainEqual(selected);
+    expect(updatedDay.stops).toHaveLength(5);
+    expect(updatedDay.stops).toContainEqual({ ...selected, can_reposition: true });
     expect(updatedDay.stops).toEqual(expect.arrayContaining(originalDay.stops));
     expect(updatedDay.geometry).not.toEqual(originalDay.geometry);
     expect(updatedDay.suggestions.map(place => place.source_url)).not.toContain(selected.source_url);
-    expect(await json(await recalculate({ ...request, version_token: updated.version_token }, visitor), 404))
+    expect(await json(await recalculate({
+      version_token: updated.version_token,
+      day: originalDay.day,
+      place_id: selected.id,
+    }, visitor), 404))
       .toMatchObject({ code: 'NOT_FOUND' });
     let reviewed = updated;
     if (city === 'Стамбул') {
+      const priorIds = originalDay.stops.map(stop => stop.id);
+      expect(updatedDay.stops.map(stop => stop.id)).toEqual([priorIds[0], selected.id, ...priorIds.slice(1)]);
       for (const [index, place] of updatedDay.suggestions.entries()) {
         const change = { ...request, version_token: reviewed.version_token, place_id: place.id };
         reviewed = await json<Preview>(await recalculate(change, visitor), 200);
-        expect(reviewed.days[1]?.stops).toHaveLength(5 + index);
-        expect(reviewed.days[1]?.stops).toContainEqual(place);
+        expect(reviewed.days[1]?.stops).toHaveLength(6 + index);
+        expect(reviewed.days[1]?.stops).toContainEqual({ ...place, can_reposition: true });
       }
+      const orderedBeforeMove = reviewed.days[1]!.stops.filter(stop => stop.id !== selected.id).map(stop => stop.id);
+      reviewed = await json<Preview>(await recalculate({
+        ...request,
+        version_token: reviewed.version_token,
+        after_stop_id: priorIds.at(-1)!,
+      }, visitor), 200);
+      expect(reviewed.days[1]!.stops.map(stop => stop.id)).toEqual([...orderedBeforeMove, selected.id]);
       expect(reviewed.days[1]?.suggestions).toEqual([]);
       expect(reviewed.days[0]).toEqual(initial.days[0]);
-      expect(reviewed.days[2]).toEqual(initial.days[2]);
+      expect(reviewed.days[2]!.stops[0]).toEqual(selected);
+      expect(reviewed.days[2]!.stops.slice(1)).toEqual(initial.days[2]!.stops.slice(1));
+      expect(reviewed.days[2]!.geometry[0]).toEqual(reviewed.days[1]!.geometry.at(-1));
+      expect(reviewed.days[2]!.geometry.slice(2)).toEqual(initial.days[2]!.geometry.slice(2));
     }
     expect(await tripIds(visitor)).toEqual(initialTrips);
     expect(await geoRevisions()).toEqual(initialRevisions);
@@ -548,9 +576,53 @@ describe('AI preview import through the BFF', () => {
     const previousRevisions = await geoRevisions();
     const response = await send('POST', '/ai/preview', visitor, { ...previewInput, city: 'Казань', place_types: ['hotel'] });
     const plan = await json<Preview>(response, 200);
-    expect(plan.days.map(day => day.stops.length)).toEqual([3, 3, 3]);
+    expect(plan.days.map(day => day.stops.length)).toEqual([3, 4, 4]);
     expect(plan.days.map(day => day.suggestions.map(place => place.category))).toEqual([[], ['hotel'], ['hotel']]);
     expect(await tripIds(visitor)).toEqual(previousTrips);
     expect(await geoRevisions()).toEqual(previousRevisions);
+  });
+
+  it('imports all four signed days with repeated hotel visits and preserves each track mode on retry', async () => {
+    graph = 1;
+    const stops = Array.from({ length: 8 }, (_, index) => ({
+      id: randomUUID(),
+      name: index === 1 ? 'Отель в дороге' : `Остановка ${index + 1}`,
+      position: { lon: 84.95 + index * 0.001, lat: 56.48 },
+      sourceUrl: `https://www.openstreetmap.org/node/${6000 + index}`,
+    }));
+    const hotel = { ...stops[2]!, name: 'Отель в городе' };
+    const firstReturn = { ...hotel, id: randomUUID() };
+    const secondReturn = { ...hotel, id: randomUUID() };
+    const stopsByDay = [
+      [stops[0]!, stops[1]!],
+      [stops[1]!, hotel, stops[3]!, firstReturn],
+      [firstReturn, stops[4]!, secondReturn],
+      [secondReturn, stops[5]!, stops[6]!],
+    ];
+    const days = stopsByDay.map((points, index) => {
+      const sections = points.slice(1).map((stop, step) => ({
+        geometry: [[points[step]!.position.lon, points[step]!.position.lat], [stop.position.lon, stop.position.lat]] as GeoLine,
+        distance_m: 60,
+        duration_s: 80,
+        ...(index === 0 || (index === 1 && step === 0) ? { transportMode: 'car' as const } : {}),
+      }));
+      return { description: `День ${index + 1}`, stops: points, sections };
+    });
+    const initialTrips = await tripIds(visitor);
+    const signed = app.get(AiPreviewVersions).issue(visitor.id, {
+      city: 'Кемерово',
+      originCity: 'Томск',
+      linkedDays: true,
+      graphVersion: 'http-test-osm/1',
+      days,
+    });
+    const saved = await json<Confirmation>(await confirm(signed.version_token, visitor), 200);
+    expect(await json<Confirmation>(await confirm(signed.version_token, visitor), 200)).toEqual(saved);
+    expect(await tripIds(visitor)).toHaveLength(initialTrips.length + 1);
+    const draft = await json<Draft>(await send('GET', `/trips/${saved.trip_id}/draft`, visitor), 200);
+    expect(draft.title).toBe('Томск → Кемерово');
+    const routes = await Promise.all(draft.days.map(day => send('GET', `/routes/${day.route_id}`, visitor).then(response => json<Route>(response, 200))));
+    expect(routes.map(route => route.tracks.map(track => track.transport_mode))).toEqual([['car'], ['car', 'foot', 'foot'], ['foot', 'foot'], ['foot', 'foot']]);
+    expect(routes.map(route => route.points.map(point => point.name))).toEqual(days.map(day => day.stops.map(stop => stop.name)));
   });
 });

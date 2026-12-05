@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.25.0
+  version: 0.28.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4311,8 +4311,8 @@ paths:
     post:
       operationId: previewAiTrip
       tags: [AI]
-      summary: Построить предпросмотр трёх пеших дней в выбранном городе
-      description: Пилотная операция с действующей сессией. Возвращает источники, оптимизированный порядок, пешую геометрию каждого дня и подписанную версию без записи поездки. Доступность задаётся конфигурацией сервера.
+      summary: Построить предпросмотр прогулок и переезда
+      description: Возвращает три связанных пеших дня, а по запросу также автомобильные перегоны с ночёвками. Подписанная версия доступна без записи поездки.
       security:
         - session: []
           csrf: []
@@ -4340,7 +4340,7 @@ paths:
         '404':
           $ref: '#/components/responses/GeoNotFound'
         '422':
-          description: Недостаточно проверенных мест либо отсутствует проходимый маршрут.
+          description: Город не подтверждён, требуется уточнение направления, недостаточно проверенных мест или отсутствует проходимый маршрут.
           content:
             application/problem+json:
               schema:
@@ -4349,7 +4349,7 @@ paths:
                   - type: object
                     properties:
                       status: {const: 422}
-                      code: {const: ROUTE_BUILD_UNAVAILABLE}
+                      code: {enum: [AI_DESTINATION_NOT_FOUND, AI_DESTINATION_AMBIGUOUS, ROUTE_BUILD_UNAVAILABLE]}
         '429':
           $ref: '#/components/responses/IdentityRateLimited'
         '503':
@@ -4367,8 +4367,8 @@ paths:
     post:
       operationId: recalculateAiTripPreview
       tags: [AI]
-      summary: Добавить предложенное место и пересчитать пеший день
-      description: Принимает идентификатор места из предложений подписанной версии для выбранного дня. Возвращает новый предпросмотр с пересчитанным днём. Черновик создаётся при отдельном подтверждении.
+      summary: Выбрать позицию предложенного места и пересчитать пеший день
+      description: Добавляет предложение или перемещает ранее добавленное место сразу после указанной остановки этого дня в подписанной версии. Без указания остановки добавление использует автоматический подбор позиции. При изменении финиша обновляет начало и соединительный участок следующего дня. Черновик создаётся при отдельном подтверждении.
       security:
         - session: []
           csrf: []
@@ -4401,7 +4401,7 @@ paths:
                       status: {const: 409}
                       code: {const: AI_PREVIEW_STALE}
         '422':
-          description: Точка недоступна на непрерывном пешем маршруте.
+          description: Не удалось проложить непрерывный пеший маршрут между остановками в заданном порядке.
           content:
             application/problem+json:
               schema:
@@ -4418,7 +4418,7 @@ paths:
       operationId: confirmAiTripPreview
       tags: [AI]
       summary: Подтвердить версию пешего плана и создать личный черновик
-      description: Принимает подписанную версию от предпросмотра в действующей сессии того же владельца. Возвращает UUID готового личного черновика после записи всех трёх дней с маршрутами. Повтор завершённого подтверждения возвращает тот же UUID. После частичного сбоя повтор продолжает тот же импорт.
+      description: Принимает подписанную версию от предпросмотра в действующей сессии того же владельца. Возвращает UUID готового личного черновика после записи всех дней показанной версии с маршрутами. Повтор завершённого подтверждения возвращает тот же UUID. После частичного сбоя повтор продолжает тот же импорт.
       security:
         - session: []
           csrf: []
@@ -7960,9 +7960,24 @@ components:
     AiTripPreviewRequest:
       type: object
       additionalProperties: false
-      required: [city, days, transport_mode]
+      required: [days, transport_mode]
+      description: Для запроса рядом передаётся только origin.position. Для города нужен city, при переезде дополнительно origin.city.
       properties:
-        city: {type: string, enum: [Томск, Казань, Стамбул]}
+        origin:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [city]
+              properties:
+                city: {type: string, minLength: 1, maxLength: 80}
+                country: {type: string, minLength: 1, maxLength: 80}
+            - type: object
+              additionalProperties: false
+              required: [position]
+              properties:
+                position: {$ref: '#/components/schemas/LonLat'}
+        city: {type: string, minLength: 1, maxLength: 80, description: Название населённого пункта для проверки источником.}
+        country: {type: string, minLength: 1, maxLength: 80, description: Страна или регион для уточнения одноимённого города.}
         days: {const: 3}
         transport_mode: {const: foot}
         interests:
@@ -7995,8 +8010,25 @@ components:
       additionalProperties: false
       required: [city, transport_mode, days, version_id, version_token, expires_at]
       properties:
-        city: {type: string, enum: [Томск, Казань, Стамбул]}
-        transport_mode: {const: foot}
+        city: {type: string, minLength: 1, maxLength: 80}
+        country: {type: string, minLength: 1, maxLength: 80}
+        center: {$ref: '#/components/schemas/LonLat'}
+        transport_mode: {const: foot, description: Профиль прогулок в городе назначения.}
+        origin_city: {type: string, description: Подтверждённое название города старта.}
+        overnight_base_unavailable: {const: true, description: Короткий переезд и прогулки построены без подтверждённой гостиницы назначения.}
+        border_data:
+          type: string
+          enum: [available, incomplete]
+          description: Наличие подтверждённых данных о пересечениях на участках плана.
+        borders:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to]
+            properties:
+              from: {type: string, pattern: '^[A-Z]{2}$'}
+              to: {type: string, pattern: '^[A-Z]{2}$'}
         version_id: {$ref: '#/components/schemas/Uuid'}
         version_token:
           type: string
@@ -8007,28 +8039,31 @@ components:
         days:
           type: array
           minItems: 3
-          maxItems: 3
+          maxItems: 14
           items:
             type: object
             additionalProperties: false
             required: [day, area, stops, geometry, distance_m, duration_s, graph_version]
             properties:
-              day: {type: integer, minimum: 1, maximum: 3}
+              day: {type: integer, minimum: 1, maximum: 14}
               area: {type: string}
               stops:
                 type: array
-                minItems: 3
-                maxItems: 6
+                minItems: 2
+                maxItems: 9
+                description: В новом связанном плане первая остановка следующего дня повторяет идентификатор последней остановки предыдущего дня.
                 items:
                   type: object
                   additionalProperties: false
-                  required: [id, name, category, position, source_url]
+                  required: [id, name, category, position]
                   properties:
                     id: {$ref: '#/components/schemas/Uuid'}
                     name: {type: string}
                     category: {type: string}
                     position: {$ref: '#/components/schemas/LonLat'}
-                    source_url: {type: string, format: uri}
+                    source_url: {type: string, format: uri, description: Ссылка на OSM есть у найденного места. Точка старта из геопозиции не имеет ссылки.}
+                    can_reposition: {const: true, description: Место добавлено из предложений и допускает перемещение внутри дня.}
+                    can_insert_after: {const: false, description: После зафиксированного финиша дня нельзя добавлять или перемещать место.}
               suggestions:
                 type: array
                 maxItems: 3
@@ -8037,14 +8072,29 @@ components:
               distance_m: {type: number, exclusiveMinimum: 0}
               duration_s: {type: number, exclusiveMinimum: 0}
               graph_version: {type: string}
+              driving_duration_s: {type: number, exclusiveMinimum: 0, maximum: 36000}
+              walking_duration_s: {type: number, minimum: 0}
+              segments:
+                type: array
+                minItems: 1
+                maxItems: 2
+                items:
+                  type: object
+                  required: [transport_mode, geometry]
+                  properties:
+                    transport_mode: {type: string, enum: [car, foot]}
+                    geometry: {$ref: '#/components/schemas/GeoCoordinates'}
     AiTripPreviewRecalculationRequest:
       type: object
       additionalProperties: false
       required: [version_token, day, place_id]
       properties:
         version_token: {type: string, minLength: 1, maxLength: 200000}
-        day: {type: integer, minimum: 1, maximum: 3}
+        day: {type: integer, minimum: 1, maximum: 14}
         place_id: {$ref: '#/components/schemas/Uuid'}
+        after_stop_id:
+          $ref: '#/components/schemas/Uuid'
+          description: Остановка перед добавляемым или перемещаемым местом. Должна быть другой остановкой этого же дня в подписанной версии.
     AiTripPreviewConfirmationRequest:
       type: object
       additionalProperties: false
@@ -10011,6 +10061,11 @@ components:
         current_trip_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_route_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_poi_revision_id: {$ref: '#/components/schemas/Uuid'}
+        destination_options:
+          type: array
+          maxItems: 5
+          items: {type: string, minLength: 1, maxLength: 162}
+          description: Проверенные варианты при неоднозначном названии города.
         route_connection: {$ref: '#/components/schemas/RouteConnectionProblemDetails'}
     RouteConnectionProblemDetails:
       description: Пара точек, для которой Geo не смог сохранить новое соединение.

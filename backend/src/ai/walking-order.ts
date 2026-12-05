@@ -18,6 +18,7 @@ type Walk = {
   distance_m: number;
   duration_s: number;
   graph_version: string;
+  borders?: AiPreviewSection['borders'];
 };
 
 type WalkingOrder = Pick<Walk, 'geometry' | 'distance_m' | 'duration_s' | 'graph_version'> & {
@@ -26,6 +27,8 @@ type WalkingOrder = Pick<Walk, 'geometry' | 'distance_m' | 'duration_s' | 'graph
 };
 
 type FindWalk = (from: LonLat, to: LonLat) => Promise<Walk | undefined>;
+
+export const walkingSnapToleranceM = 5;
 
 const permutations = [
   [0, 1, 2],
@@ -68,6 +71,7 @@ function readWalk(result: Preview, from: LonLat, to: LonLat, graphVersion: strin
     distance_m,
     duration_s,
     graph_version: graphVersion,
+    borders: result.borders,
   };
 }
 
@@ -83,6 +87,7 @@ function walkFinder(
       to,
       transport_mode: 'foot',
       build_mode: 'automatic',
+      includeBorders: true,
     });
     signal.throwIfAborted();
     if (!result.graph_version?.trim() || (graphVersion && result.graph_version !== graphVersion)) {
@@ -130,6 +135,7 @@ async function joinWalkingOrder(order: readonly number[], walks: readonly Walk[]
       geometry: connector ? [...walk.geometry, ...connector.geometry.slice(1)] : walk.geometry,
       distance_m: walk.distance_m + (connector?.distance_m ?? 0),
       duration_s: walk.duration_s + (connector?.duration_s ?? 0),
+      borders: walk.borders && (!connector || connector.borders) ? [...walk.borders, ...(connector?.borders ?? [])] : undefined,
     });
   }
   return {
@@ -235,20 +241,67 @@ export async function addWalkingStop(
   const getWalk = cachedWalks(walkFinder(preview, signal));
   for (const { index } of insertions) {
     const updated = [...order.slice(0, index), stops.length, ...order.slice(index)];
-    const walks: Walk[] = [];
-    for (let leg = 0; leg < updated.length - 1; leg++) {
-      const walk = await getWalk(positions[updated[leg]!]!, positions[updated[leg + 1]!]!);
-      if (!walk) {
-        break;
-      }
-      walks.push(walk);
-    }
-    if (walks.length === updated.length - 1) {
-      const route = await joinWalkingOrder(updated, walks, getWalk);
-      if (route) {
-        return route;
-      }
+    const route = await buildOrderedWalk(positions, updated, getWalk);
+    if (route) {
+      return route;
     }
   }
   throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+}
+
+async function buildOrderedWalk(positions: readonly LonLat[], order: readonly number[], getWalk: FindWalk) {
+  const walks: Walk[] = [];
+  for (let leg = 0; leg < order.length - 1; leg++) {
+    const walk = await getWalk(positions[order[leg]!]!, positions[order[leg + 1]!]!);
+    if (!walk) {
+      return undefined;
+    }
+    walks.push(walk);
+  }
+  return joinWalkingOrder(order, walks, getWalk);
+}
+
+export async function buildWalkingOrder(
+  positions: readonly LonLat[],
+  preview: (request: PreviewRequest) => Promise<Preview>,
+  signal: AbortSignal,
+): Promise<WalkingOrder> {
+  if (new Set(positions.map(({ lon, lat }) => `${lon},${lat}`)).size !== positions.length) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  const route = await buildOrderedWalk(positions, positions.map((_, index) => index), cachedWalks(walkFinder(preview, signal)));
+  if (!route) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  return route;
+}
+
+export async function connectWalkingSections(
+  from: AiPreviewSection,
+  to: AiPreviewSection,
+  preview: (request: PreviewRequest) => Promise<Preview>,
+  signal: AbortSignal,
+) {
+  const [fromLon, fromLat] = from.geometry.at(-1)!;
+  const [toLon, toLat] = to.geometry[0]!;
+  return connectWalkingPositions({ lon: fromLon, lat: fromLat }, { lon: toLon, lat: toLat }, preview, signal);
+}
+
+export async function connectWalkingPositions(
+  start: LonLat,
+  finish: LonLat,
+  preview: (request: PreviewRequest) => Promise<Preview>,
+  signal: AbortSignal,
+): Promise<AiPreviewSection> {
+  const connector = await walkFinder(preview, signal)(start, finish);
+  if (!connector || distanceBetween(connector.from, start) > walkingSnapToleranceM || distanceBetween(connector.to, finish) > walkingSnapToleranceM) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  const { geometry, distance_m, duration_s } = connector;
+  return {
+    geometry: [[start.lon, start.lat], ...geometry.slice(1, -1), [finish.lon, finish.lat]] as GeoLine,
+    distance_m,
+    duration_s,
+    borders: connector.borders,
+  };
 }

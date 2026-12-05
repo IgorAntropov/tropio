@@ -4,6 +4,10 @@ import {
   it,
   vi,
 } from 'vitest';
+import {
+  resolvePhotonCity,
+  walkingGroups,
+} from '../src/ai/open-destination.js';
 import { ConfiguredAiPreviewProviders } from '../src/ai/preview-providers.js';
 
 const signal = new AbortController().signal;
@@ -24,7 +28,260 @@ function feature(lon: number, lat: number, values: Record<string, unknown> = {})
   };
 }
 
+function destination(name: string, country: string, countrycode: string, region: string, lon: number, lat: number) {
+  return feature(lon, lat, {
+    name,
+    country,
+    countrycode,
+    state: region,
+    city: undefined,
+    type: 'city',
+    osm_key: 'place',
+    osm_value: 'city',
+    osm_id: Math.round((lon + 180) * 100_000) * 10_000_000 + Math.round((lat + 90) * 100_000),
+  });
+}
+
 describe('AI preview provider adapters', () => {
+  it('looks for named hotels and motels in the wider overnight corridor and rejects results beyond it', async () => {
+    const center = { lon: 80, lat: 55 };
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ features: [
+      feature(80.30, 55.2, {
+        name: 'Roadside motel',
+        osm_key: 'tourism',
+        osm_value: 'motel',
+        osm_id: 203,
+        countrycode: 'RU',
+      }),
+      feature(80.54, 55.28, {
+        name: 'Outside circle',
+        osm_key: 'tourism',
+        osm_value: 'hotel',
+        osm_id: 204,
+        countrycode: 'RU',
+      }),
+      feature(80.02, 55, {
+        name: 'No lodging',
+        osm_key: 'tourism',
+        osm_value: 'attraction',
+        osm_id: 205,
+        countrycode: 'RU',
+      }),
+    ] }));
+    const providers = new ConfiguredAiPreviewProviders({
+      photonUrl,
+      groqApiKey: 'test-secret',
+      requestIntervalMs: 0,
+      fetcher,
+    });
+    const lodging = await providers.findOvernightHotels(center, signal, 35);
+    const request = new URL(String(fetcher.mock.calls[0]?.[0]));
+    expect(request.searchParams.get('radius')).toBe('35');
+    expect(request.searchParams.getAll('osm_tag')).toEqual(['tourism:hotel', 'tourism:motel']);
+    expect(lodging).toMatchObject([{ name: 'Roadside motel', category: 'hotel', sourceUrl: 'https://www.openstreetmap.org/node/203' }]);
+  });
+
+  it('resolves a localized city, clusters only its verified landmarks and searches nearby places', async () => {
+    const lon = 14.42;
+    const lat = 50.09;
+    const identity = destination('Prague', 'Czechia', 'CZ', 'Prague', lon, lat);
+    const local = { city: 'Prague', countrycode: 'CZ' };
+    const clustered = Array.from({ length: 3 }, (_, district) =>
+      Array.from({ length: 4 }, (_, index) => feature(lon + 0.014 * district + 0.0007 * index, lat, {
+        ...local,
+        name: `Landmark ${district + 1}-${index + 1}`,
+        osm_id: district * 100 + index + 10,
+      }))).flat();
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/') {
+        expect(url.searchParams.getAll('layer')).toEqual(['city', 'locality']);
+        expect(url.searchParams.get('countrycode')).toBe('CZ');
+        return Response.json({ features: [identity, destination('Prague', 'United States', 'US', 'Oklahoma', -96.7, 35.5)] });
+      }
+      const tags = url.searchParams.getAll('osm_tag');
+      if (tags.includes('amenity:cafe') || tags.includes('tourism:hotel')) {
+        const [osm_key, osm_value] = tags[0]!.split(':');
+        return Response.json({ features: [feature(Number(url.searchParams.get('lon')), Number(url.searchParams.get('lat')), {
+          ...local,
+          name: osm_value === 'hotel' ? 'Hotel' : 'Coffee Prague',
+          osm_key,
+          osm_value,
+          osm_id: osm_value === 'hotel' ? 1003 : 1002,
+        })] });
+      }
+      expect(url.searchParams.get('radius')).toBe('4');
+      return Response.json({ features: [
+        ...clustered,
+        feature(lon, lat, {
+          ...local,
+          name: 'Another City',
+          city: 'Other',
+          osm_id: 1000,
+        }),
+        feature(lon + 0.08, lat, { ...local, name: 'Beyond City Bounds', osm_id: 1001 }),
+        feature(lon, lat, {
+          ...local,
+          name: 'Another Country',
+          countrycode: 'US',
+          osm_id: 1004,
+        }),
+      ] });
+    });
+    const providers = new ConfiguredAiPreviewProviders({
+      photonUrl,
+      groqApiKey: 'test-secret',
+      requestIntervalMs: 0,
+      fetcher,
+    });
+
+    const result = await providers.resolveDestination('прага', 'Чехия', ['culture'], signal);
+
+    expect(result.destination).toMatchObject({
+      name: 'Прага',
+      country: 'Чехия',
+      countryCode: 'CZ',
+      center: { lon, lat },
+    });
+    expect(result.destination.areas).toHaveLength(3);
+    expect(new Set(result.destination.areas.map(area => area.name)).size).toBe(3);
+    expect(new Set(result.candidates.map(candidate => candidate.id)).size).toBe(result.candidates.length);
+    expect(result.candidates.every(candidate => candidate.name.startsWith('Landmark ') && candidate.sourceUrl.startsWith('https://www.openstreetmap.org/node/'))).toBe(true);
+    for (const area of result.destination.areas) {
+      expect(result.candidates.filter(candidate => candidate.area === area.name).length).toBeGreaterThanOrEqual(3);
+      expect(result.candidates.filter(candidate => candidate.area === area.name).length).toBeLessThanOrEqual(5);
+    }
+    const area = result.destination.areas[0]!;
+    const suggestions = await providers.findSuggestions({
+      city: result.destination,
+      area: area.name,
+      geometry: [[area.center.lon - 0.0001, area.center.lat], [area.center.lon, area.center.lat]],
+      placeTypes: ['cafe', 'coffee_shop', 'hotel'],
+      excludedSources: [],
+    }, signal);
+    expect(suggestions.map(place => place.category)).toEqual(['coffee_shop', 'hotel']);
+  });
+
+  it('sends the current country code when finding a named starting city', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      expect(url.searchParams.get('countrycode')).toBe('DE');
+      return Response.json({ features: [destination('Dresden', 'Germany', 'DE', 'Saxony', 13.74, 51.05)] });
+    });
+    const providers = new ConfiguredAiPreviewProviders({
+      photonUrl,
+      groqApiKey: 'test-secret',
+      requestIntervalMs: 0,
+      fetcher,
+    });
+    await expect(providers.resolveOrigin('Dresden', 'Germany', signal)).resolves.toMatchObject({ name: 'Dresden' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes real same-named cities and rejects addresses and unmatched countries', async () => {
+    const paris = destination('Paris', 'France', 'FR', 'Île-de-France', 2.34, 48.85);
+    const texas = destination('Paris', 'United States', 'US', 'Texas', -95.55, 33.66);
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe('/api/');
+      return Response.json({ features: [
+        paris, texas,
+        feature(0, 0, {
+          name: 'Paris',
+          country: 'Ghana',
+          countrycode: 'GH',
+          type: 'locality',
+          osm_key: 'place',
+          osm_value: 'neighbourhood',
+        }),
+        feature(1, 1, {
+          name: 'Not a City',
+          country: 'France',
+          countrycode: 'FR',
+          type: 'house',
+        }),
+      ] });
+    });
+    const providers = new ConfiguredAiPreviewProviders({
+      photonUrl,
+      groqApiKey: 'test-secret',
+      requestIntervalMs: 0,
+      fetcher,
+    });
+
+    await expect(providers.resolveDestination('Paris', undefined, [], signal)).rejects.toMatchObject({
+      code: 'AI_DESTINATION_AMBIGUOUS',
+      details: { destinationOptions: ['Paris, Франция', 'Paris, Соединенные Штаты'] },
+    });
+    await expect(providers.resolveDestination('Paris', 'Ghana', [], signal)).rejects.toMatchObject({ code: 'AI_DESTINATION_NOT_FOUND' });
+    await expect(providers.resolveDestination('Not a City', undefined, [], signal)).rejects.toMatchObject({ code: 'AI_DESTINATION_NOT_FOUND' });
+  });
+
+  it('distinguishes neighboring same-named settlements using the shortest unique set of regions', async () => {
+    const springfield = (state: string, county: string, lon: number) => {
+      const location = destination('Springfield', 'United States', 'US', state, lon, 39.8);
+      return { ...location, properties: { ...location.properties, county } };
+    };
+    const original = springfield('Illinois', 'First County', -89.65);
+    const nearbyDuplicate = springfield('Illinois', 'First County', -89.6499);
+    const differentCounty = springfield('Illinois', 'Second County', -89.6498);
+    const differentState = springfield('Ohio', 'First County', -89.6497);
+    const lookup = async () => [original, nearbyDuplicate, differentCounty, differentState];
+    const endpoint = new URL(photonUrl);
+
+    await expect(resolvePhotonCity(endpoint, 'Springfield', undefined, lookup)).rejects.toMatchObject({
+      code: 'AI_DESTINATION_AMBIGUOUS',
+      details: { destinationOptions: [
+        'Springfield, First County, Illinois, Соединенные Штаты',
+        'Springfield, Second County, Соединенные Штаты',
+        'Springfield, Ohio, Соединенные Штаты',
+      ] },
+    });
+    await expect(resolvePhotonCity(endpoint, 'Springfield', 'First County, Illinois, Соединенные Штаты', lookup))
+      .resolves.toMatchObject({ center: { lon: -89.65, lat: 39.8 } });
+  });
+
+  it('omits a lone destination suggestion when other genuine matches cannot be distinguished', async () => {
+    const first = destination('Springfield', 'United States', 'US', 'Illinois', -89.65, 39.8);
+    const second = destination('Springfield', 'United States', 'US', 'Illinois', -89.63, 39.8);
+    const australian = destination('Springfield', 'Australia', 'AU', 'Queensland', 152.9, -27.6);
+    const lookup = async () => [first, second, australian];
+
+    await expect(resolvePhotonCity(new URL(photonUrl), 'Springfield', undefined, lookup)).rejects.toMatchObject({
+      code: 'AI_DESTINATION_AMBIGUOUS',
+      details: { destinationOptions: [] },
+    });
+  });
+
+  it('tries the local response language when an exact name is only available in that language', async () => {
+    const fetch = vi.fn(async (url: URL) => [destination(
+      url.searchParams.get('lang') === 'en' ? 'Prague' : 'Praha', 'Czechia', 'CZ', 'Prague', 14.42, 50.09,
+    )]);
+
+    await expect(resolvePhotonCity(new URL(photonUrl), 'Praha', 'Чехия', fetch)).resolves.toMatchObject({ name: 'Praha', language: 'default' });
+    expect(fetch.mock.calls.map(([url]) => url.searchParams.get('countrycode'))).toEqual(['CZ', 'CZ']);
+  });
+
+  it('keeps three nearby triples in a sparse city when a preferred landmark leaves a group incomplete', async () => {
+    const city = await resolvePhotonCity(new URL(photonUrl), 'Sample', undefined,
+      async () => [destination('Sample', 'Kenya', 'KE', 'Example', 36, 0)]);
+    const places = [0, 20, 40, 1000, 1950, 1960, 3100, 3120, 3140].map((distance, index) => ({
+      id: String(index),
+      name: `Stop ${index}`,
+      sourceUrl: `https://www.openstreetmap.org/node/${index + 1}`,
+      area: 'Sample',
+      category: index === 3 ? 'museum' : 'monument',
+      position: { lon: 36 + distance / 111_319, lat: 0 },
+    }));
+
+    const result = walkingGroups(city, places, neighbors => neighbors.sort((a, b) => Number(b.category === 'museum') - Number(a.category === 'museum')));
+
+    expect(result.areas).toHaveLength(3);
+    expect(new Set(result.candidates.map(candidate => candidate.id)).size).toBe(9);
+    expect(result.areas.map(area => result.candidates.filter(stop => stop.area === area.name).map(stop => stop.id).sort()))
+      .toEqual([['0', '1', '2'], ['3', '4', '5'], ['6', '7', '8']]);
+  });
+
   it('keeps bounded, typed Photon candidates with verified source identifiers', async () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input));
@@ -268,10 +525,13 @@ describe('AI preview provider adapters', () => {
     expect(String(options?.body)).not.toContain(candidate.sourceUrl);
   });
 
-  it.each([
-    { city: 'Казань', promptCity: 'Казани' },
-    { city: 'Стамбул', promptCity: 'Стамбулу' },
-  ] as const)('passes the destination $city to the Groq prompt', async ({ city, promptCity }) => {
+  it.each(['Казань', 'Стамбул', {
+    name: 'Тбилиси',
+    country: 'Грузия',
+    countryCode: 'GE',
+    center: { lon: 44.80, lat: 41.69 },
+    areas: [],
+  }] as const)('passes the destination %s only in structured user data', async (city) => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       choices: [{ finish_reason: 'stop', message: { content: '{"days":[]}' } }],
     }));
@@ -280,8 +540,15 @@ describe('AI preview provider adapters', () => {
     await providers.assignDays([], ['city_walks'], signal, city);
 
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
-    expect(body.messages[0].content).toContain(`по ${promptCity}`);
-    expect(JSON.parse(body.messages[1].content).city).toBe(city);
+    const cityName = typeof city === 'string' ? city : city.name;
+    const data = JSON.parse(body.messages[1].content);
+    expect(body.messages[0].content).not.toContain(cityName);
+    expect(data.city).toBe(cityName);
+    if (typeof city !== 'string') {
+      expect(body.messages[0].content).not.toContain(city.country);
+      expect(data.country).toBe(city.country);
+      expect(data.center).toBeUndefined();
+    }
   });
 
   it('preserves a bounded upstream retry hint without exposing provider messages', async () => {

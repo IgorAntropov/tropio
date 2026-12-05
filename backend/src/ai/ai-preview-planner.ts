@@ -1,25 +1,45 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { GeoProviders } from '../geo/providers/index.js';
+import { distanceBetween } from '../geo/providers/geometry.js';
+import type {
+  GeoProviders,
+  LonLat,
+} from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
-import type { AiCity } from './ai-destinations.js';
-import type { AiPreviewSnapshot } from './ai-preview-versions.js';
+import { aiCities } from './ai-destinations.js';
+import type {
+  AiImportDay,
+  AiPreviewSnapshot,
+} from './ai-preview-versions.js';
+import {
+  connectHotelWalk,
+  planIntercityDays,
+} from './intercity-preview.js';
 import type {
   AiCandidate,
   AiInterest,
   AiPlaceType,
   AiPreviewProviders,
-  AiSuggestedPlace,
+} from './preview-providers.js';
+import {
+  aiPlaceTypes,
+  isNearbyPlaceCategory,
 } from './preview-providers.js';
 import {
   addWalkingStop,
+  buildWalkingOrder,
+  connectWalkingSections,
   optimizeWalkingOrder,
   summarizeWalkingSections,
+  walkingSnapToleranceM,
 } from './walking-order.js';
 
 export interface AiPreviewQuery {
-  city: AiCity;
+  city?: string;
+  country?: string;
+  origin?: { position: LonLat } | { city: string; country?: string };
   interests: readonly AiInterest[];
-  placeTypes: readonly AiPlaceType[];
+  placeTypes?: readonly AiPlaceType[];
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -61,6 +81,93 @@ function selectedDays(raw: unknown, candidates: ReadonlyMap<string, AiCandidate>
   });
 }
 
+async function linkWalkingDays(previous: AiImportDay, day: AiImportDay, walk: GeoProviders['preview'], signal: AbortSignal) {
+  const connector = await connectWalkingSections(previous.sections.at(-1)!, day.sections[0]!, walk, signal);
+  return {
+    ...day,
+    stops: [previous.stops.at(-1)!, ...day.stops],
+    sections: [connector, ...day.sections],
+  };
+}
+
+async function linkInitialWalkingDay(previous: AiImportDay, day: AiImportDay, walk: GeoProviders['preview'], signal: AbortSignal) {
+  for (const [index] of day.stops.entries()) {
+    try {
+      if (index === 0) {
+        return await linkWalkingDays(previous, day, walk, signal);
+      }
+      const stops = [...day.stops.slice(index), ...day.stops.slice(0, index)];
+      const route = await buildWalkingOrder(stops.map(stop => stop.position), walk, signal);
+      return await linkWalkingDays(previous, { ...day, stops, sections: route.sections }, walk, signal);
+    }
+    catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+        throw error;
+      }
+    }
+  }
+  throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+}
+
+async function startWalkingDay(stop: AiImportDay['stops'][number], day: AiImportDay, walk: GeoProviders['preview'], signal: AbortSignal) {
+  const [lon, lat] = day.sections[0]!.geometry[0]!;
+  try {
+    const connector = await buildWalkingOrder([stop.position, { lon, lat }], walk, signal);
+    const [endLon, endLat] = connector.geometry.at(-1)!;
+    if (distanceBetween({ lon: endLon, lat: endLat }, { lon, lat }) <= walkingSnapToleranceM) {
+      const section = connector.sections[0]!;
+      section.geometry = [...section.geometry.slice(0, -1), [lon, lat]];
+      return { ...day, stops: [stop, ...day.stops], sections: [section, ...day.sections] };
+    }
+  }
+  catch (error) {
+    signal.throwIfAborted();
+    if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+      throw error;
+    }
+  }
+  const stops = [stop, ...day.stops];
+  const route = await buildWalkingOrder(stops.map(item => item.position), walk, signal);
+  return { ...day, stops, sections: route.sections };
+}
+
+async function startInitialWalkingDay(stop: AiImportDay['stops'][number], day: AiImportDay, walk: GeoProviders['preview'], signal: AbortSignal) {
+  try {
+    return await startWalkingDay(stop, day, walk, signal);
+  }
+  catch (error) {
+    if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+      throw error;
+    }
+  }
+  const original = day.stops;
+  const alternatives = original.flatMap((first, index) => {
+    const following = original.filter(item => item !== first);
+    return index === 0 ? [[first, ...following.toReversed()]] : [[first, ...following], [first, ...following.toReversed()]];
+  });
+  for (const order of alternatives) {
+    try {
+      const stops = [stop, ...order];
+      const route = await buildWalkingOrder(stops.map(item => item.position), walk, signal);
+      return { ...day, stops, sections: route.sections };
+    }
+    catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+        throw error;
+      }
+    }
+  }
+  throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+}
+
+function sameDayFinish(previous: AiImportDay, next: AiImportDay) {
+  const [previousLon, previousLat] = previous.sections.at(-1)!.geometry.at(-1)!;
+  const [nextLon, nextLat] = next.sections.at(-1)!.geometry.at(-1)!;
+  return previous.stops.at(-1)?.id === next.stops.at(-1)?.id && previousLon === nextLon && previousLat === nextLat;
+}
+
 export class AiPreviewPlanner {
   private active = false;
 
@@ -72,10 +179,21 @@ export class AiPreviewPlanner {
   ) {}
 
   preview(query: AiPreviewQuery, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
-    const { city, interests, placeTypes } = query;
-    return this.run(clientSignal, this.timeoutMs, async (signal) => {
+    const { city, country, interests, origin } = query;
+    return this.run(clientSignal, origin && 'city' in origin ? Math.max(this.timeoutMs, 150_000) : this.timeoutMs, async (signal) => {
       signal.throwIfAborted();
-      const found = await this.providers.findCandidates(interests, signal, city);
+      const nearby = origin && 'position' in origin ? origin.position : undefined;
+      const intercity = origin && 'city' in origin ? origin : undefined;
+      const pilot = country || !city ? undefined : aiCities.find(name => name.toLowerCase() === city.toLowerCase());
+      const resolved = nearby
+        ? await this.providers.resolveNearby?.(nearby, interests, signal)
+        : !pilot && city ? await this.providers.resolveDestination?.(city, country, interests, signal) : undefined;
+      const destination = resolved?.destination ?? pilot;
+      if (!destination) {
+        throw new BffProblem('AI_DESTINATION_NOT_FOUND');
+      }
+      const placeTypes = query.placeTypes ?? (resolved ? aiPlaceTypes : []);
+      const found = resolved?.candidates ?? await this.providers.findCandidates(interests, signal, pilot);
       const byId = new Map(found.map(place => [place.id, place]));
       const counts = new Map<string, number>();
       for (const place of byId.values()) {
@@ -85,27 +203,53 @@ export class AiPreviewPlanner {
         throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
       }
       signal.throwIfAborted();
-      const plan = selectedDays(await this.providers.assignDays([...byId.values()], interests, signal, city), byId);
+      const plan = selectedDays(await this.providers.assignDays([...byId.values()], interests, signal, destination), byId);
       const plannedIds = new Set(plan.flatMap(day => day.stops.map(stop => stop.id)));
+      const usedPlannedSources = new Set(plan.flatMap(day => day.stops.map(stop => stop.sourceUrl)));
       const graphVersion = await this.geo.routingGraph(signal);
-      const days = [];
+      const walk = this.walk(graphVersion, signal);
+      const days: AiImportDay[] = [];
       for (const { area, stops } of plan) {
         const reserves = [...byId.values()].filter(candidate => candidate.area === area && !plannedIds.has(candidate.id));
-        const route = await optimizeWalkingOrder(
-          stops.map(stop => stop.position),
-          this.walk(graphVersion, signal),
-          signal,
-          reserves.map(stop => stop.position),
-        );
+        const optimize = () => optimizeWalkingOrder(stops.map(stop => stop.position), walk, signal, reserves.map(stop => stop.position));
+        const route = await optimize().catch(async (error: unknown) => {
+          if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE' || !resolved || !this.providers.findDistrictAlternatives) {
+            throw error;
+          }
+          const reservedSources = new Set([...reserves.map(stop => stop.sourceUrl), ...usedPlannedSources]);
+          const extra = await this.providers.findDistrictAlternatives(resolved.destination, area, reservedSources, signal);
+          if (!extra.length) {
+            throw error;
+          }
+          reserves.push(...extra);
+          return optimize();
+        });
         if (route.graph_version !== graphVersion) {
           throw new BffProblem('DEPENDENCY_UNAVAILABLE');
         }
-        days.push({
+        const day = {
           description: area,
           sections: route.sections,
           stops: route.order.map(index => index < stops.length ? stops[index]! : reserves[index - stops.length]!),
-          suggestions: [] as AiSuggestedPlace[],
-        });
+          suggestions: [],
+        };
+        day.stops.forEach(stop => usedPlannedSources.add(stop.sourceUrl));
+        const previous = days.at(-1);
+        if (previous && !intercity) {
+          days.push(await linkInitialWalkingDay(previous, day, walk, signal));
+        }
+        else if (nearby) {
+          const stop = {
+            id: randomUUID(),
+            category: 'current_location',
+            name: 'Твоя геопозиция',
+            position: nearby,
+          };
+          days.push(await startInitialWalkingDay(stop, day, walk, signal));
+        }
+        else {
+          days.push(day);
+        }
       }
       await delay(this.routeIntervalMs, undefined, { signal });
       if (await this.geo.routingGraph(signal) !== graphVersion) {
@@ -113,17 +257,17 @@ export class AiPreviewPlanner {
       }
 
       if (placeTypes.length && this.providers.findSuggestions) {
-        const excludedSources = days.flatMap(day => day.stops.map(stop => stop.sourceUrl));
+        const excludedSources = days.flatMap(day => day.stops.flatMap(stop => stop.sourceUrl ?? []));
         const suggestionSignal = AbortSignal.any([signal, AbortSignal.timeout(18_000)]);
-        for (const day of days) {
+        for (const [index, day] of days.entries()) {
           if (suggestionSignal.aborted) {
             break;
           }
           try {
             day.suggestions = await this.providers.findSuggestions({
-              city,
+              city: destination,
               area: day.description,
-              geometry: summarizeWalkingSections(day.sections).geometry,
+              geometry: summarizeWalkingSections(day.sections.slice(index > 0 && !intercity ? 1 : 0)).geometry,
               placeTypes,
               excludedSources,
             }, suggestionSignal);
@@ -134,42 +278,127 @@ export class AiPreviewPlanner {
           }
         }
       }
+      const start = intercity ? await this.providers.resolveOrigin?.(intercity.city, intercity.country, signal) : undefined;
+      if (intercity && !start) {
+        throw new BffProblem('AI_DESTINATION_NOT_FOUND');
+      }
+      const intercityPlan = start
+        ? await planIntercityDays(
+            start,
+            days,
+            graphVersion,
+            request => this.geo.preview(request),
+            (position, lookupSignal, radiusKm) => this.providers.findOvernightHotels?.(position, lookupSignal, radiusKm) ?? Promise.resolve([]),
+            walk,
+            (prior, next) => linkInitialWalkingDay(prior, next, walk, signal),
+            signal,
+          )
+        : undefined;
+      const completed = intercityPlan?.days ?? days;
+      if (origin && await this.geo.routingGraph(signal) !== graphVersion) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      const usedSources = new Set(completed.flatMap(day => day.stops.map(stop => stop.sourceUrl)));
       clientSignal.throwIfAborted();
-      return { city, graphVersion, days };
+      return {
+        city: resolved?.destination.name ?? pilot,
+        country: resolved?.destination.country,
+        center: resolved?.destination.center,
+        linkedDays: true,
+        originCity: start?.name,
+        overnightBaseUnavailable: intercityPlan?.overnightBaseUnavailable,
+        graphVersion,
+        days: completed.map(day => ({
+          ...day,
+          suggestions: day.suggestions?.filter(place => !usedSources.has(place.sourceUrl)),
+        })),
+      };
     });
   }
 
-  recalculate(snapshot: AiPreviewSnapshot, dayNumber: number, placeId: string, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
+  recalculate(
+    snapshot: AiPreviewSnapshot,
+    dayNumber: number,
+    placeId: string,
+    clientSignal: AbortSignal,
+    afterStopId?: string,
+  ): Promise<AiPreviewSnapshot> {
     const dayIndex = dayNumber - 1;
     const day = snapshot.days[dayIndex];
-    const place = day?.suggestions?.find(suggestion => suggestion.id === placeId);
-    if (!snapshot.city || !day || !place || snapshot.days.some(item => item.stops.some(stop => stop.sourceUrl === place.sourceUrl))) {
+    const previous = snapshot.linkedDays ? snapshot.days[dayIndex - 1] : undefined;
+    const drive = day?.sections[0]?.transportMode === 'car';
+    const located = day?.stops[0]?.category === 'current_location';
+    const prefixLength = drive ? 2 : previous || located ? 1 : 0;
+    const fixedStart = day?.stops[prefixLength - 1];
+    const fixedEnd = day?.endsAtHotel ? day.stops.at(-1) : undefined;
+    const ownStops = day?.stops.slice(prefixLength, fixedEnd ? -1 : undefined);
+    const suggestion = day?.suggestions?.find(place => place.id === placeId);
+    const inserted = afterStopId === undefined
+      ? undefined
+      : ownStops?.find(stop => stop.id === placeId && isNearbyPlaceCategory(stop.category));
+    const place = inserted ?? suggestion;
+    if (!snapshot.city || !day || !ownStops || !place || (!inserted
+      && snapshot.days.some(item => item.stops.some(stop => stop.sourceUrl === place.sourceUrl)))) {
       throw new BffProblem('NOT_FOUND');
     }
+
+    const priorStops = inserted ? ownStops.filter(stop => stop.id !== placeId) : ownStops;
+    const anchorIndex = afterStopId === undefined ? -1 : priorStops.findIndex(stop => stop.id === afterStopId);
+    if (afterStopId !== undefined && (afterStopId === placeId || (anchorIndex === -1 && afterStopId !== fixedStart?.id))) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const stops = afterStopId === undefined
+      ? [...priorStops, place]
+      : [...priorStops.slice(0, anchorIndex + 1), place, ...priorStops.slice(anchorIndex + 1)];
+
     return this.run(clientSignal, 45_000, async (signal) => {
       const { graphVersion } = snapshot;
       if (await this.geo.routingGraph(signal) !== graphVersion) {
         throw new BffProblem('AI_PREVIEW_STALE');
       }
-      const route = await addWalkingStop(day.stops.map(stop => stop.position), place.position, this.walk(graphVersion, signal), signal);
+      const walk = this.walk(graphVersion, signal);
+      const route = afterStopId === undefined
+        ? await addWalkingStop(priorStops.map(stop => stop.position), place.position, walk, signal)
+        : await buildWalkingOrder(stops.map(stop => stop.position), walk, signal);
+      const ownDay = {
+        ...day,
+        stops: route.order.map(position => stops[position]!),
+        sections: route.sections,
+        suggestions: day.suggestions?.filter(suggestion => suggestion.sourceUrl !== place.sourceUrl),
+      };
+      let updated: AiImportDay = ownDay;
+      if (fixedEnd && fixedStart) {
+        const [lon, lat] = day.sections.at(-1)!.geometry.at(-1)!;
+        const linked = await connectHotelWalk(ownDay, fixedStart, fixedEnd, { lon, lat }, walk, signal);
+        updated = drive
+          ? { ...linked, stops: [day.stops[0]!, ...linked.stops], sections: [day.sections[0]!, ...linked.sections] }
+          : linked;
+      }
+      else if (drive) {
+        const prefix = { ...day, stops: day.stops.slice(0, 2), sections: day.sections.slice(0, 1) };
+        const linked = await linkWalkingDays(prefix, ownDay, walk, signal);
+        updated = { ...linked, stops: [prefix.stops[0]!, ...linked.stops], sections: [...prefix.sections, ...linked.sections] };
+      }
+      else if (located && fixedStart) {
+        updated = await startWalkingDay(fixedStart, ownDay, walk, signal);
+      }
+      else if (previous) {
+        updated = await linkWalkingDays(previous, ownDay, walk, signal);
+      }
+      const next = snapshot.linkedDays ? snapshot.days[dayIndex + 1] : undefined;
+      const updatedNext = next && !sameDayFinish(day, updated)
+        ? await linkWalkingDays(updated, { ...next, stops: next.stops.slice(1), sections: next.sections.slice(1) }, walk, signal)
+        : next;
       await delay(this.routeIntervalMs, undefined, { signal });
-      if (await this.geo.routingGraph(signal) !== graphVersion) {
+      if (route.graph_version !== graphVersion || await this.geo.routingGraph(signal) !== graphVersion) {
         throw new BffProblem('AI_PREVIEW_STALE');
       }
-      const stops = [...day.stops, place];
-      const days = snapshot.days.map((item, index) => {
-        const suggestions = item.suggestions?.filter(suggestion => suggestion.sourceUrl !== place.sourceUrl);
-        if (index !== dayIndex) {
-          return { ...item, suggestions };
-        }
-        return {
-          ...item,
-          stops: route.order.map(position => stops[position]!),
-          sections: route.sections,
-          suggestions,
-        };
-      });
-      return { city: snapshot.city, graphVersion, days };
+      const days = [...snapshot.days];
+      days[dayIndex] = updated;
+      if (updatedNext) {
+        days[dayIndex + 1] = updatedNext;
+      }
+      return { ...snapshot, days };
     });
   }
 

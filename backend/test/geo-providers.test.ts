@@ -60,6 +60,16 @@ function result(line: GeoLine, ferry = false) {
   });
 }
 
+function boundaryResult(line: GeoLine, legSummary: unknown, tripSummary = {}) {
+  return Response.json({
+    trip: {
+      status: 0,
+      summary: { time: 170, ...tripSummary },
+      legs: [{ shape: polyline(line), summary: legSummary }],
+    },
+  });
+}
+
 function adapter(fetcher: typeof fetch) {
   return new GeoProviders({
     valhallaUrl: 'http://localhost:8002',
@@ -70,6 +80,67 @@ function adapter(fetcher: typeof fetch) {
 }
 
 describe('Valhalla preview', () => {
+  it('requests administrative data and reports countries in route order across transit and same-country regions', async () => {
+    const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => boundaryResult(line, {
+      admins: [{ country_code: 'DE' }, { country_code: 'at' }, { country_code: 'AT' }, { country_code: 'DE' }],
+      admin_crossings: [
+        { from_admin_index: 0, to_admin_index: 1 },
+        { from_admin_index: 1, to_admin_index: 2 },
+        { from_admin_index: 2, to_admin_index: 3 },
+      ],
+    }));
+    const provider = adapter(fetcher);
+
+    const preview = await provider.preview({ ...request, includeBorders: true });
+    expect(preview.borders).toEqual([{ from: 'DE', to: 'AT' }, { from: 'AT', to: 'DE' }]);
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toHaveProperty('admin_crossings', true);
+
+    const ordinary = await provider.preview(request);
+    expect(ordinary).not.toHaveProperty('borders');
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).not.toHaveProperty('admin_crossings');
+  });
+
+  it.each([
+    [{ admins: [{ country_code: 'FR' }] }, []],
+    [{
+      admins: [{ country_code: 'FR' }, { country_code: 'FR' }],
+      admin_crossings: [{ from_admin_index: 0, to_admin_index: 1 }],
+    }, []],
+    [{}, undefined],
+    [{ admins: [], admin_crossings: [] }, undefined],
+    [{ admins: [{ country_code: 'FR' }, { country_code: 'DE' }] }, undefined],
+    [{ admins: [{ country_code: 'FR' }, { country_code: 'DE' }], admin_crossings: [] }, undefined],
+    [{
+      admins: [{ country_code: 'FR' }, { country_code: 'DE' }],
+      admin_crossings: [{ from_admin_index: 0, to_admin_index: 4 }],
+    }, undefined],
+    [{
+      admins: [{ country_code: 'FR' }, { country_code: 'ZZ' }],
+      admin_crossings: [{ from_admin_index: 0, to_admin_index: 1 }],
+    }, undefined],
+    [{
+      admins: [{ country_code: 'FR' }, { country_code: 'DE' }, { country_code: 'AT' }],
+      admin_crossings: [{ from_admin_index: 0, to_admin_index: 1 }],
+    }, undefined],
+  ])('distinguishes confirmed absence from missing or malformed administrative data %j', async (summary, borders) => {
+    const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => boundaryResult(line, summary));
+    const preview = await adapter(fetcher).preview({ ...request, includeBorders: true });
+    expect(preview.status).toBe('available');
+    expect(preview.borders).toEqual(borders);
+  });
+
+  it('accepts administrative fields in the documented trip summary when the leg has none', async () => {
+    const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => boundaryResult(line, {}, {
+      admins: [{ country_code: 'FR' }, { country_code: 'DE' }],
+      admin_crossings: [{ from_admin_index: 0, to_admin_index: 1 }],
+    }));
+    const preview = await adapter(fetcher).preview({ ...request, includeBorders: true });
+    expect(preview.borders).toEqual([{ from: 'FR', to: 'DE' }]);
+  });
+
   it('uses a live graph outside local coverage and paces both ordinary and AI requests', async () => {
     const kazanskyKremlin = { lon: 49.105, lat: 55.798 };
     const baumanStreet = { lon: 49.112, lat: 55.792 };

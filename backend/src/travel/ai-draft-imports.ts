@@ -20,6 +20,7 @@ export interface AiImportReservation {
 interface ImportRow {
   owner_user_id: string;
   trip_id: string;
+  day_count: number;
   ready: boolean;
 }
 
@@ -30,7 +31,7 @@ interface AiImportDay {
 
 async function reservation(client: PoolClient, ownerId: string, versionId: string, lock = false): Promise<AiImportReservation | undefined> {
   const { rows: [found] } = await client.query<ImportRow>(
-    `SELECT owner_user_id, trip_id, ready_at IS NOT NULL AS ready
+    `SELECT owner_user_id, trip_id, day_count, ready_at IS NOT NULL AS ready
        FROM travel.ai_draft_imports WHERE version_id = $1 ${lock ? 'FOR UPDATE' : ''}`,
     [versionId],
   );
@@ -40,14 +41,15 @@ async function reservation(client: PoolClient, ownerId: string, versionId: strin
   if (found.owner_user_id !== ownerId) {
     throw new BffProblem('NOT_FOUND');
   }
-  const { rows: days } = await client.query<{ dayId: string; routeId: string }>(
-    `SELECT day_id AS "dayId", route_id AS "routeId"
+  const { rows } = await client.query<{ dayId: string; routeId: string; position: number }>(
+    `SELECT day_id AS "dayId", route_id AS "routeId", day_position AS position
        FROM travel.ai_draft_import_days WHERE version_id = $1 ORDER BY day_position`,
     [versionId],
   );
-  if (days.length !== 3) {
+  if (rows.length !== found.day_count || rows.some(({ position }, index) => position !== index + 1)) {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
+  const days = rows.map(({ dayId, routeId }) => ({ dayId, routeId }));
   return { tripId: found.trip_id, days, ready: found.ready };
 }
 
@@ -59,25 +61,31 @@ export class AiDraftImports {
     return this.database.transaction(client => reservation(client, ownerId, travelUuid(versionId)));
   }
 
-  async reserve(editor: TravelEditor, versionId: string): Promise<AiImportReservation> {
+  async reserve(editor: TravelEditor, versionId: string, dayCount = 3): Promise<AiImportReservation> {
     const id = travelUuid(versionId);
+    if (!Number.isInteger(dayCount) || dayCount < 3 || dayCount > 14) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
     return this.database.transaction(async (client) => {
       await editor.confirmSession();
       const { rowCount } = await client.query(
-        `INSERT INTO travel.ai_draft_imports (version_id, owner_user_id) VALUES ($1, $2)
+        `INSERT INTO travel.ai_draft_imports (version_id, owner_user_id, day_count) VALUES ($1, $2, $3)
          ON CONFLICT (version_id) DO NOTHING`,
-        [id, editor.userId],
+        [id, editor.userId, dayCount],
       );
       if (rowCount === 1) {
         await client.query(
           `INSERT INTO travel.ai_draft_import_days (version_id, day_position)
-           VALUES ($1, 1), ($1, 2), ($1, 3)`,
-          [id],
+           SELECT $1, position FROM generate_series(1, $2::integer) AS days(position)`,
+          [id, dayCount],
         );
       }
       const result = await reservation(client, editor.userId, id, true);
       if (!result) {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      if (result.days.length !== dayCount) {
+        throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
       }
       return result;
     });
@@ -94,12 +102,12 @@ export class AiDraftImports {
       if (reserved.ready) {
         return reserved.tripId;
       }
-      if (days.length !== 3) {
+      if (days.length !== reserved.days.length) {
         throw new BffProblem('INVALID_REQUEST');
       }
       const descriptions = days.map(day => requiredText(day.description, 4000));
       const routeRevisionIds = days.map(day => travelUuid(day.routeRevisionId));
-      if (new Set(routeRevisionIds).size !== 3) {
+      if (new Set(routeRevisionIds).size !== reserved.days.length) {
         throw new BffProblem('INVALID_REQUEST');
       }
       await client.query(

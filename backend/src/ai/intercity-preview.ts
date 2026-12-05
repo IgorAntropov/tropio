@@ -1,0 +1,186 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  GeoProviders,
+  LonLat,
+} from '../geo/providers/index.js';
+import { BffProblem } from '../http/bff-problem.js';
+import type { AiImportDay } from './ai-preview-versions.js';
+import { buildDrivingItinerary } from './driving-itinerary.js';
+import type {
+  AiCandidate,
+  AiPreviewProviders,
+} from './preview-providers.js';
+import {
+  buildWalkingOrder,
+  connectWalkingPositions,
+} from './walking-order.js';
+
+const maximumCombinedDrivingSeconds = 4 * 60 * 60;
+
+export async function planIntercityDays(
+  start: AiCandidate,
+  walkingDays: readonly AiImportDay[],
+  graphVersion: string,
+  preview: GeoProviders['preview'],
+  findHotels: NonNullable<AiPreviewProviders['findOvernightHotels']>,
+  walk: GeoProviders['preview'],
+  linkDays: (previous: AiImportDay, day: AiImportDay) => Promise<AiImportDay>,
+  signal: AbortSignal,
+): Promise<{ days: readonly AiImportDay[]; overnightBaseUnavailable?: true }> {
+  const first = walkingDays[0]!;
+  const walkingStart = first.stops[0]!;
+  const hotels = await findHotels(walkingStart.position, signal);
+  for (const target of hotels.slice(0, 3)) {
+    try {
+      const legs = await buildDrivingItinerary<AiImportDay['stops'][number], NonNullable<Awaited<ReturnType<typeof drive>>>>(
+        start, target, drive, findHotels, signal,
+      );
+      const finalLeg = legs.at(-1)!;
+      const transferDays = legs.map(({ from, to, route }) => ({
+        description: `Переезд · ${to.name}`,
+        stops: [from, to],
+        sections: [{ ...route, transportMode: 'car' as const }],
+      }));
+      const arrival = transferDays.at(-1)!;
+      const [lon, lat] = finalLeg.route.geometry.at(-1)!;
+      const walks: AiImportDay[] = [];
+      let departure: AiImportDay['stops'][number] = target;
+      for (const [index, day] of walkingDays.entries()) {
+        const last = index === walkingDays.length - 1;
+        const returnStop = last ? undefined : { ...target, id: randomUUID() };
+        walks.push(await connectInitialHotelWalk(day, departure, returnStop, { lon, lat }, walk, signal));
+        if (returnStop) {
+          departure = returnStop;
+        }
+      }
+      const [firstWalk, ...rest] = walks;
+      if (finalLeg.route.duration_s <= maximumCombinedDrivingSeconds) {
+        return { days: checkedDays([...transferDays.slice(0, -1), {
+          ...firstWalk!,
+          stops: [arrival.stops[0]!, ...firstWalk!.stops],
+          sections: [...arrival.sections, ...firstWalk!.sections],
+        }, ...rest]) };
+      }
+      return { days: checkedDays([...transferDays, ...walks]) };
+    }
+    catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+        throw error;
+      }
+    }
+  }
+  const direct = await drive(start.position, walkingStart.position);
+  if (!direct || !Number.isFinite(direct.duration_s) || direct.duration_s <= 0 || direct.duration_s > maximumCombinedDrivingSeconds
+    || !Number.isFinite(direct.distance_m) || direct.distance_m <= 0) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  const [lon, lat] = direct.geometry.at(-1)!;
+  const [firstWalkingSection, ...followingSections] = first.sections;
+  const [walkLon, walkLat] = firstWalkingSection!.geometry[0]!;
+  const firstSection = lon === walkLon && lat === walkLat
+    ? firstWalkingSection!
+    : await connectWalkingPositions({ lon, lat }, { lon: walkLon, lat: walkLat }, walk, signal).then(approach => ({
+        geometry: [...approach.geometry, ...firstWalkingSection!.geometry.slice(1)],
+        distance_m: approach.distance_m + firstWalkingSection!.distance_m,
+        duration_s: approach.duration_s + firstWalkingSection!.duration_s,
+        borders: approach.borders && firstWalkingSection!.borders && [...approach.borders, ...firstWalkingSection!.borders],
+      }));
+  const linked: AiImportDay[] = [{
+    ...first,
+    stops: [start, ...first.stops],
+    sections: [{ ...direct, transportMode: 'car' }, firstSection, ...followingSections],
+  }];
+  for (const day of walkingDays.slice(1)) {
+    linked.push(await linkDays(linked.at(-1)!, day));
+  }
+  return { days: linked, overnightBaseUnavailable: true };
+
+  async function drive(from: AiCandidate['position'], to: AiCandidate['position']) {
+    const route = await preview({
+      from,
+      to,
+      transport_mode: 'car',
+      build_mode: 'automatic',
+      graphVersion,
+      includeBorders: true,
+      signal,
+    });
+    if (route.status !== 'available' || !route.geometry || route.distance_m === null || route.duration_s === null) {
+      return;
+    }
+    if (route.graph_version !== graphVersion) {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    }
+    return {
+      geometry: route.geometry,
+      distance_m: route.distance_m,
+      duration_s: route.duration_s,
+      graph_version: graphVersion,
+      borders: route.borders,
+    };
+  }
+}
+
+export async function connectHotelWalk(
+  day: AiImportDay,
+  departure: AiImportDay['stops'][number],
+  returnStop: AiImportDay['stops'][number] | undefined,
+  hotelPosition: LonLat,
+  walk: GeoProviders['preview'],
+  signal: AbortSignal,
+): Promise<AiImportDay> {
+  const [lon, lat] = day.sections[0]!.geometry[0]!;
+  const outbound = await connectWalkingPositions(hotelPosition, { lon, lat }, walk, signal);
+  const stops = [departure, ...day.stops];
+  const sections = [outbound, ...day.sections];
+  if (!returnStop) {
+    return { ...day, stops, sections };
+  }
+  const [finishLon, finishLat] = day.sections.at(-1)!.geometry.at(-1)!;
+  const inbound = await connectWalkingPositions({ lon: finishLon, lat: finishLat }, hotelPosition, walk, signal);
+  return {
+    ...day,
+    endsAtHotel: true,
+    stops: [...stops, returnStop],
+    sections: [...sections, inbound],
+  };
+}
+
+async function connectInitialHotelWalk(
+  day: AiImportDay,
+  departure: AiImportDay['stops'][number],
+  returnStop: AiImportDay['stops'][number] | undefined,
+  hotelPosition: LonLat,
+  walk: GeoProviders['preview'],
+  signal: AbortSignal,
+): Promise<AiImportDay> {
+  const reorderable = returnStop ? day.stops : day.stops.slice(0, -1);
+  for (const [index] of reorderable.entries()) {
+    try {
+      if (index === 0) {
+        return await connectHotelWalk(day, departure, returnStop, hotelPosition, walk, signal);
+      }
+      const stops = [...reorderable.slice(index), ...reorderable.slice(0, index)];
+      if (!returnStop) {
+        stops.push(day.stops.at(-1)!);
+      }
+      const route = await buildWalkingOrder(stops.map(stop => stop.position), walk, signal);
+      return await connectHotelWalk({ ...day, stops, sections: route.sections }, departure, returnStop, hotelPosition, walk, signal);
+    }
+    catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+        throw error;
+      }
+    }
+  }
+  throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+}
+
+function checkedDays(days: readonly AiImportDay[]) {
+  if (days.length > 14) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  return days;
+}

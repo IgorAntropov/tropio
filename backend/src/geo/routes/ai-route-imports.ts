@@ -29,7 +29,8 @@ import type {
 
 interface ImportStop {
   name: string;
-  sourceUrl: string;
+  sourceUrl?: string;
+  category?: string;
   position: LonLat;
 }
 
@@ -37,6 +38,7 @@ interface ImportSegment {
   geometry: GeoLine;
   distance_m: number;
   duration_s: number;
+  transportMode?: 'car';
 }
 
 export interface AiRouteImport {
@@ -62,7 +64,7 @@ function readSegment(segment: ImportSegment): ImportSegment {
 }
 
 function snapshotFor(input: AiRouteImport): Snapshot {
-  if (!Array.isArray(input.stops) || input.stops.length < 3 || input.stops.length > 6
+  if (!Array.isArray(input.stops) || input.stops.length < 2 || input.stops.length > 9
     || !Array.isArray(input.segments) || input.segments.length !== input.stops.length - 1 || typeof input.graphVersion !== 'string'
     || !input.graphVersion.trim() || input.graphVersion.length > 256 || /\p{C}/u.test(input.graphVersion)) {
     throw new BffProblem('INVALID_REQUEST');
@@ -78,8 +80,10 @@ function snapshotFor(input: AiRouteImport): Snapshot {
     vertices.push(segment.geometry.at(-1)!);
   }
   const points = input.stops.map((stop, index) => {
-    if (!stop || typeof stop.sourceUrl !== 'string' || !sourceUrlPattern.test(stop.sourceUrl)
-      || typeof stop.name !== 'string' || !stop.name.trim() || stop.name.length > 120 || /[<>\p{C}]/u.test(stop.name)) {
+    if (!stop || (stop.category === 'current_location'
+      ? index !== 0 || stop.sourceUrl !== undefined
+      : typeof stop.sourceUrl !== 'string' || !sourceUrlPattern.test(stop.sourceUrl))
+    || typeof stop.name !== 'string' || !stop.name.trim() || stop.name.length > 120 || /[<>\p{C}]/u.test(stop.name)) {
       throw new BffProblem('INVALID_REQUEST');
     }
     const [lon, lat] = vertices[index]!;
@@ -93,7 +97,7 @@ function snapshotFor(input: AiRouteImport): Snapshot {
       requested_position: stop.position,
       snapped_position: snapped,
       name: stop.name,
-      description: stop.sourceUrl,
+      description: stop.sourceUrl ?? null,
     };
   });
   return {
@@ -104,7 +108,7 @@ function snapshotFor(input: AiRouteImport): Snapshot {
       end_point_id: points[index + 1]!.point_id,
       geometry: { type: 'LineString', coordinates: segment.geometry },
       build_mode: 'automatic',
-      transport_mode: 'foot',
+      transport_mode: segment.transportMode ?? 'foot',
       status: 'ready',
       distance_m: segment.distance_m,
       estimated_duration_s: Math.round(segment.duration_s),
@@ -126,7 +130,7 @@ function importFingerprint(input: AiRouteImport): string {
     'ai-preview-import',
     input.graphVersion,
     input.stops.map(({ name, sourceUrl, position }) => [name, sourceUrl, position.lon, position.lat]),
-    input.segments.map(({ geometry, distance_m, duration_s }) => [geometry, distance_m, duration_s]),
+    input.segments.map(({ geometry, distance_m, duration_s, transportMode }) => transportMode ? [geometry, distance_m, duration_s, transportMode] : [geometry, distance_m, duration_s]),
   ])).digest('hex');
 }
 

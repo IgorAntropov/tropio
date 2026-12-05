@@ -4,7 +4,10 @@ import type { AiRouteImports } from '../geo/routes/ai-route-imports.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type { AiDraftImports } from '../travel/ai-draft-imports.js';
 import type { TravelEditor } from '../travel/travel.service.js';
-import { tripTitle } from './ai-destinations.js';
+import {
+  aiCities,
+  tripTitle,
+} from './ai-destinations.js';
 import type { AiPreviewVersions } from './ai-preview-versions.js';
 
 type Version = ReturnType<AiPreviewVersions['read']>;
@@ -50,7 +53,7 @@ export class AiPreviewConfirmation {
     if (await this.geo.routingGraph(signal) !== graphVersion) {
       return this.readyOrStale(userId, versionId);
     }
-    const reserved = existing ?? await this.drafts.reserve(editor, versionId);
+    const reserved = existing ?? await this.drafts.reserve(editor, versionId, days.length);
     if (reserved.ready) {
       return reserved.tripId;
     }
@@ -72,7 +75,10 @@ export class AiPreviewConfirmation {
     if (await this.geo.routingGraph(signal) !== graphVersion) {
       return this.readyOrStale(userId, versionId);
     }
-    return this.drafts.finish(editor, versionId, tripTitle(version.city ?? 'Томск'), confirmedDays);
+    const city = version.city ?? 'Томск';
+    const pilot = aiCities.find(item => item === city);
+    const title = version.originCity ? `${version.originCity} → ${city}` : pilot ? tripTitle(pilot) : `Три пеших дня · ${city}`;
+    return this.drafts.finish(editor, versionId, title.slice(0, 120), confirmedDays);
   }
 
   private async readyOrStale(ownerId: string, versionId: string): Promise<string> {

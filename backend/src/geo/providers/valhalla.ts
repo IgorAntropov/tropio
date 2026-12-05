@@ -22,6 +22,7 @@ export type PreviewRequest = {
   build_mode: BuildMode;
   signal?: AbortSignal;
   graphVersion?: string;
+  includeBorders?: boolean;
 };
 type Alternative = {
   build_mode: BuildMode;
@@ -32,6 +33,8 @@ type Alternative = {
   connection?: 'snapped_finish';
   warning?: 'unverified_passability';
 };
+type BorderCrossing = { from: string; to: string };
+
 export type Preview = {
   status: 'available' | 'unavailable';
   reason?: Reason;
@@ -43,6 +46,7 @@ export type Preview = {
   provider: string | null;
   graph_version: string | null;
   alternatives: Alternative[];
+  borders?: readonly BorderCrossing[];
 };
 
 export type ValhallaOptions = {
@@ -157,14 +161,75 @@ async function responseData(response: Response): Promise<ValhallaResponse> {
   }
 }
 
+type ValhallaAdminSummary = {
+  admins?: unknown;
+  admin_crossings?: unknown;
+};
+
+const regionName = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
+
+function countryCode(admin: { country_code?: unknown } | null): string | undefined {
+  const value = admin?.country_code;
+  if (typeof value !== 'string' || !/^[a-zA-Z]{2}$/u.test(value)) {
+    return;
+  }
+  const code = value.toUpperCase();
+  if (!['EU', 'EZ', 'QO', 'UN', 'ZZ'].includes(code) && regionName.of(code)) {
+    return code;
+  }
+}
+
+function adminIndex(value: unknown, length: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < length;
+}
+
+function readBorders({ admins, admin_crossings: crossings }: ValhallaAdminSummary): BorderCrossing[] | undefined {
+  if (!Array.isArray(admins) || !admins.length) {
+    return;
+  }
+  const codes = admins.map(countryCode);
+  if (codes.some(code => !code)) {
+    return;
+  }
+  if (codes.length === 1 && crossings === undefined) {
+    return [];
+  }
+  if (!Array.isArray(crossings)) {
+    return;
+  }
+  const borders: BorderCrossing[] = [];
+  const seenCountries = new Set<string>();
+  let previousTarget: number | undefined;
+  for (const crossing of crossings) {
+    const from = crossing?.from_admin_index;
+    const to = crossing?.to_admin_index;
+    if (!adminIndex(from, codes.length) || !adminIndex(to, codes.length) || from === to
+      || (previousTarget !== undefined && from !== previousTarget)) {
+      return;
+    }
+    const fromCountry = codes[from]!;
+    const toCountry = codes[to]!;
+    seenCountries.add(fromCountry);
+    seenCountries.add(toCountry);
+    if (fromCountry !== toCountry) {
+      borders.push({ from: fromCountry, to: toCountry });
+    }
+    previousTarget = to;
+  }
+  const countryCount = new Set(codes).size;
+  if (countryCount === 1 || seenCountries.size === countryCount) {
+    return borders;
+  }
+}
+
 type ValhallaResponse = {
   error_code?: number;
   version?: unknown;
   tileset_last_modified?: unknown;
   trip?: {
     status: number;
-    summary?: { time: number; has_ferry?: boolean };
-    legs?: { shape: string; summary?: { has_ferry?: boolean } }[];
+    summary?: ValhallaAdminSummary & { time: number; has_ferry?: boolean };
+    legs?: { shape: string; summary?: ValhallaAdminSummary & { has_ferry?: boolean } }[];
   };
 };
 
@@ -269,7 +334,7 @@ export class Valhalla {
         }
       }
       else if (transportMode !== 'foot') {
-        const foot = await this.route({ ...request, transport_mode: 'foot' }, routeUrl, snapLimit, unavailable).catch(() => null);
+        const foot = await this.route({ ...request, transport_mode: 'foot', includeBorders: false }, routeUrl, snapLimit, unavailable).catch(() => null);
         if (foot?.status === 'available' && foot.geometry !== null && foot.distance_m !== null) {
           route.alternatives = [...fallback, {
             build_mode: 'automatic',
@@ -307,7 +372,12 @@ export class Valhalla {
       return alternatives;
     }
 
-    const foot = await this.route({ ...request, from, transport_mode: 'foot' }, url, 1, unavailable).catch(() => null);
+    const foot = await this.route({
+      ...request,
+      from,
+      transport_mode: 'foot',
+      includeBorders: false,
+    }, url, 1, unavailable).catch(() => null);
     if (foot?.status === 'available' && foot.geometry) {
       const geometry: GeoLine = [first, ...foot.geometry.slice(1, -1), last];
       alternatives.push({
@@ -340,6 +410,7 @@ export class Valhalla {
         costing: profile,
         costing_options: { [profile]: { use_ferry: 0, exclude_ferries: true } },
         shape_format: 'polyline6',
+        ...(request.includeBorders ? { admin_crossings: true } : {}),
       }),
     });
     const data = await responseData(response);
@@ -370,10 +441,16 @@ export class Valhalla {
     if (trip.summary.has_ferry || leg.summary?.has_ferry) {
       return { ...result, reason: 'disconnected' };
     }
+    const legSummary = leg.summary;
+    const adminSummary = legSummary && (Object.hasOwn(legSummary, 'admins') || Object.hasOwn(legSummary, 'admin_crossings'))
+      ? legSummary
+      : trip.summary;
+    const borders = request.includeBorders ? readBorders(adminSummary) : undefined;
     return {
       ...result,
       status: 'available',
       geometry,
+      ...(borders ? { borders } : {}),
       distance_m: lineDistance(geometry),
       duration_s: trip.summary.time,
       alternatives: [],

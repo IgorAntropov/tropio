@@ -56,22 +56,23 @@
 }
 
 .planner-map-note {
-  position: absolute;
-  inset-block-end: var(--tk-space-5);
-  inset-inline-start: var(--tk-space-3);
-  max-inline-size: calc(100% - var(--tk-space-5));
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  block-size: 100%;
   margin: 0;
-  padding: var(--tk-space-2) var(--tk-space-3);
-  border-radius: var(--tk-radius);
-  background: var(--tk-surface);
+  padding: var(--tk-space-3);
   color: var(--tk-muted);
   font-size: var(--tk-text-sm);
-  pointer-events: none;
+  text-align: center;
+}
+
+.planner-map-skeleton.tk-skeleton {
+  block-size: 100%;
 }
 
 .planner-conversation,
 .planner-messages,
-.planner-loading,
 .planner-program {
   display: grid;
   gap: var(--tk-space-3);
@@ -79,11 +80,6 @@
 
 .planner-scroll {
   padding-inline-end: var(--tk-space-2);
-}
-
-.planner-city {
-  justify-self: start;
-  max-inline-size: 100%;
 }
 
 .planner-conversation,
@@ -261,16 +257,34 @@
   line-height: 1.45;
 }
 
-.planner-loading {
-  inline-size: min(80%, 19rem);
+.planner-typing {
+  color: var(--tk-muted);
 }
 
-.planner-loading > :nth-child(2) {
-  inline-size: 90%;
+.planner-stops .tk-ui-button {
+  inline-size: auto;
+  margin-inline-start: var(--tk-space-2);
 }
 
-.planner-loading > :nth-child(3) {
-  inline-size: 65%;
+.planner-placement {
+  display: grid;
+  gap: var(--tk-space-2);
+  margin-block-start: var(--tk-space-3);
+  padding: var(--tk-space-3);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: var(--tk-raised);
+}
+
+.planner-placement-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--tk-space-2);
+}
+
+.planner-placement-actions > .tk-ui-button {
+  inline-size: auto;
 }
 
 @media (max-width: 639px) {

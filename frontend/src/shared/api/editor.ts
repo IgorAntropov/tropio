@@ -89,6 +89,7 @@ export class EditorResponseError extends Error {
   readonly currentRouteRevisionId: string | undefined;
   readonly currentTripRevisionId: string | undefined;
   readonly currentPoiRevisionId: string | undefined;
+  readonly destinationOptions: string[];
 
   constructor(readonly status: number, problem: unknown, headerRequestId?: string) {
     const code = problemField(problem, 'code') ?? '';
@@ -99,6 +100,10 @@ export class EditorResponseError extends Error {
     this.currentRouteRevisionId = problemField(problem, 'current_route_revision_id');
     this.currentTripRevisionId = problemField(problem, 'current_trip_revision_id');
     this.currentPoiRevisionId = problemField(problem, 'current_poi_revision_id');
+    const options = code === 'AI_DESTINATION_AMBIGUOUS' && responseObject(problem) ? problem.destination_options : undefined;
+    this.destinationOptions = Array.isArray(options)
+      ? [...new Set(options.filter((value): value is string => typeof value === 'string').map(value => value.trim()).filter(Boolean))]
+      : [];
   }
 }
 
@@ -225,23 +230,30 @@ function isTextConfirmation(value: unknown, routeId: string, request: UpdateRout
 }
 
 export const aiTripApi = {
-  preview: ({ city, days, transport_mode, interests, place_types }: AiTripPreviewRequest, options: EditorRequest) =>
+  preview: ({ city, country, origin, days, transport_mode, interests, place_types }: AiTripPreviewRequest, options: EditorRequest) =>
     call<AiTripPreview>('/ai/preview', {
       ...options,
       method: 'POST',
       body: {
-        city,
+        ...(city ? { city } : {}),
+        ...(origin ? { origin } : {}),
+        ...(country ? { country } : {}),
         days,
         transport_mode,
         interests: interests.length ? interests : ['culture', 'city_walks'],
         ...(place_types?.length ? { place_types } : {}),
       },
     }),
-  recalculate: ({ version_token, day, place_id }: Input<'recalculateAiTripPreview'>, options: EditorRequest) =>
+  recalculate: ({ version_token, day, place_id, after_stop_id }: Input<'recalculateAiTripPreview'>, options: EditorRequest) =>
     call<Output<'recalculateAiTripPreview'>>('/ai/preview/recalculate', {
       ...options,
       method: 'POST',
-      body: { version_token, day, place_id },
+      body: {
+        version_token,
+        day,
+        place_id,
+        ...(after_stop_id === undefined ? {} : { after_stop_id }),
+      },
     }),
   confirm: ({ version_token }: Input<'confirmAiTripPreview'>, options: EditorRequest) =>
     call<Output<'confirmAiTripPreview'>>('/ai/preview/confirm', {

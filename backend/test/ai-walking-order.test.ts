@@ -110,6 +110,7 @@ describe('three-stop walking order', () => {
       to: positions[0],
       transport_mode: 'foot',
       build_mode: 'automatic',
+      includeBorders: true,
     });
   });
 

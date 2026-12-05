@@ -13,8 +13,12 @@ import {
   it,
   vi,
 } from 'vitest';
+import { AiPreviewVersions } from '../src/ai/ai-preview-versions.js';
 import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
-import type { AiCandidate } from '../src/ai/preview-providers.js';
+import type {
+  AiCandidate,
+  AiPreviewProviders,
+} from '../src/ai/preview-providers.js';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import type {
   GeoLine,
@@ -58,6 +62,11 @@ const validDays = [3, 0, 6].map((first, index) => ({
 const authenticate = vi.fn(async () => 'user');
 const findCandidates = vi.fn(async () => candidates);
 const assignDays = vi.fn(async (): Promise<unknown> => ({ days: validDays }));
+const resolveDestination = vi.fn<NonNullable<AiPreviewProviders['resolveDestination']>>();
+const resolveNearby = vi.fn<NonNullable<AiPreviewProviders['resolveNearby']>>();
+const resolveOrigin = vi.fn<NonNullable<AiPreviewProviders['resolveOrigin']>>();
+const findOvernightHotels = vi.fn<NonNullable<AiPreviewProviders['findOvernightHotels']>>();
+const findSuggestions = vi.fn<NonNullable<AiPreviewProviders['findSuggestions']>>().mockResolvedValue([]);
 const routingGraph = vi.fn(async () => 'test-graph');
 const tripId = randomUUID();
 const reservation = {
@@ -141,10 +150,69 @@ function istanbulRouteFixture(hasDistrictReserve: boolean) {
 type PreviewDay = {
   day: number;
   area: string;
-  stops: { id: string; source_url: string; position: LonLat }[];
+  stops: { id: string; source_url: string; position: LonLat; can_reposition?: boolean }[];
+  suggestions: { id: string; category: string; source_url: string; position: LonLat }[];
   geometry: GeoLine;
   graph_version: string;
 };
+type OpenPreview = { city: string; country: string; center: LonLat; version_id: string; version_token: string; days: PreviewDay[] };
+
+function expectLinkedDays(days: readonly PreviewDay[]) {
+  for (const [index, day] of days.slice(1).entries()) {
+    const previous = days[index]!;
+    expect(day.stops[0]).toEqual(expect.objectContaining({ id: previous.stops.at(-1)!.id }));
+    expect(day.stops[0]?.can_reposition).toBeUndefined();
+    expect(day.geometry[0]).toEqual(previous.geometry.at(-1));
+  }
+}
+
+function pragueRouteFixture() {
+  const areas = [
+    { name: 'Старе-Место', center: { lon: 14.421, lat: 50.087 } },
+    { name: 'Мала-Страна', center: { lon: 14.402, lat: 50.087 } },
+    { name: 'Вышеград', center: { lon: 14.417, lat: 50.064 } },
+  ].map(({ name, center }) => ({
+    name,
+    center,
+    bounds: [center.lon - 0.006, center.lat - 0.006, center.lon + 0.006, center.lat + 0.006] as const,
+  }));
+  const destination = {
+    name: 'Прага',
+    country: 'Чехия',
+    countryCode: 'CZ',
+    center: areas[0]!.center,
+    areas,
+  };
+  const planned = areas.map(({ name: area, center }, index): AiCandidate[] => [0, 1, 2].map(point => ({
+    id: randomUUID(),
+    name: `${area}, остановка ${point + 1}`,
+    category: 'museum',
+    area,
+    position: { lon: center.lon + point * 0.001, lat: center.lat },
+    sourceUrl: `https://www.openstreetmap.org/node/${3000 + index * 10 + point}`,
+  })));
+  const nearby = areas.map(({ name, center }, index) => (['cafe', 'hotel'] as const).map((category, place) => ({
+    id: randomUUID(),
+    name: `${name}, ${category}`,
+    category,
+    position: { lon: center.lon + (place + 1) * 0.0004, lat: center.lat + 0.0002 },
+    sourceUrl: `https://www.openstreetmap.org/node/${4000 + index * 10 + place}`,
+  })));
+  const found = planned.flat();
+  resolveDestination.mockResolvedValueOnce({ destination, candidates: found });
+  assignDays.mockResolvedValueOnce({
+    days: planned.map((stops, index) => ({ day: index + 1, stop_ids: stops.map(stop => stop.id) })),
+  });
+  for (const places of nearby) {
+    findSuggestions.mockResolvedValueOnce(places);
+  }
+  return {
+    destination,
+    planned,
+    found,
+    nearby,
+  };
+}
 
 @Module({})
 class IdentityFixture {}
@@ -177,13 +245,42 @@ const travel: DynamicModule = {
   exports: [AiDraftImports],
 };
 
+it('round-trips compressed preview geometry and refuses to sign a snapshot beyond the read limit', () => {
+  const versions = new AiPreviewVersions(Buffer.alloc(32, 1));
+  const snapshot = (count: number) => ({
+    graphVersion: 'test-graph',
+    days: [{
+      description: 'Переезд',
+      stops: [],
+      sections: [{
+        geometry: Array.from({ length: count }, () => [84.945123, 56.489123] as [number, number]),
+        distance_m: 3000000,
+        duration_s: 32400,
+      }],
+    }],
+  });
+  const fit = snapshot(20_000);
+  const { version_token } = versions.issue('owner', fit);
+  expect(version_token).toMatch(/^z-/u);
+  expect(versions.read(version_token, 'owner')).toMatchObject(fit);
+  expect(() => versions.issue('owner', snapshot(100_000))).toThrow('ROUTE_BUILD_UNAVAILABLE');
+});
+
 describe('AI walking preview BFF', () => {
   let app: NestNodeApplication;
   let url: string;
 
   beforeAll(async () => {
     app = await NestFactory.create<NestNodeApplication>(AiPreviewModule.configure(identity, geo, travel, {
-      providers: { findCandidates, assignDays },
+      providers: {
+        findCandidates,
+        assignDays,
+        resolveDestination,
+        resolveNearby,
+        resolveOrigin,
+        findOvernightHotels,
+        findSuggestions,
+      },
       routeIntervalMs: 0,
       signingKey: Buffer.alloc(32, 1),
     }), new NodeAdapter(), { logger: false, abortOnError: false, bodyParser: false });
@@ -218,7 +315,7 @@ describe('AI walking preview BFF', () => {
     const response = await post();
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
-    const result = await response.json() as { days: unknown[] };
+    const result = await response.json() as { days: PreviewDay[] };
     expect(result).toMatchObject({
       city: 'Томск',
       transport_mode: 'foot',
@@ -241,9 +338,185 @@ describe('AI walking preview BFF', () => {
         [candidates[3]!.position.lon, candidates[3]!.position.lat]],
     });
     expect(authenticate).toHaveBeenCalledWith(cookie);
-    expect(preview).toHaveBeenCalledTimes(18);
+    expect(preview).toHaveBeenCalledTimes(20);
+    expectLinkedDays(result.days);
     expect(reserve).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('starts a nearby plan at the provided position and keeps it out of the model input', async () => {
+    const position = { lon: 84.946, lat: 56.465 };
+    const destination = {
+      name: 'Томск',
+      country: 'Россия',
+      countryCode: 'RU',
+      center: position,
+      areas: [],
+    };
+    resolveNearby.mockResolvedValueOnce({ destination, candidates });
+    const response = await post({ ...request, city: undefined, origin: { position } });
+    expect(response.status).toBe(200);
+    const result = await response.json() as { days: PreviewDay[] };
+    expect(result.days[0]?.stops[0]).toMatchObject({ name: 'Твоя геопозиция', position });
+    expect(result.days[0]?.stops[0]?.source_url).toBeUndefined();
+    expect(assignDays).toHaveBeenCalledWith(candidates, ['culture'], expect.any(AbortSignal), destination);
+    expectLinkedDays(result.days);
+    expect((await post({ ...request, origin: { position } })).status).toBe(400);
+    expect((await post({ ...request, city: undefined, origin: { position: { ...position, accuracy: 10 } } })).status).toBe(400);
+  });
+
+  it('uses the arrival hotel for both overnight stops and preserves the hotel when adding a place', async () => {
+    const start = {
+      ...candidates[0]!,
+      id: randomUUID(),
+      name: 'Кемерово',
+      category: 'city',
+      position: { lon: 86.06, lat: 55.35 },
+    };
+    const hotel = {
+      ...candidates[0]!,
+      id: randomUUID(),
+      name: 'Гостиница',
+      sourceUrl: 'https://www.openstreetmap.org/node/11345',
+      category: 'hotel',
+      position: { lon: 84.951, lat: 56.48 },
+    };
+    const cafe = {
+      id: randomUUID(),
+      name: 'Кафе у гостиницы',
+      category: 'cafe' as const,
+      position: { lon: 84.952, lat: 56.48 },
+      sourceUrl: 'https://www.openstreetmap.org/node/12345',
+    };
+    findSuggestions.mockResolvedValueOnce([cafe]);
+    const borders = [{ from: 'DE', to: 'FR' }];
+    resolveOrigin.mockResolvedValueOnce(start);
+    findOvernightHotels.mockResolvedValueOnce([hotel]);
+    preview.mockImplementation(async (route) => {
+      const available = await availableWalk(route);
+      return route.transport_mode === 'car'
+        ? {
+            ...available,
+            duration_s: 9_000,
+            distance_m: 200_000,
+            borders,
+          }
+        : { ...available, borders: [] };
+    });
+    try {
+      const response = await post({ ...request, origin: { city: start.name }, place_types: ['cafe'] });
+      expect(response.status).toBe(200);
+      const result = await response.json() as OpenPreview;
+      expect(result).toMatchObject({ origin_city: start.name, border_data: 'available', borders });
+      expect(result.days).toHaveLength(3);
+      const [first, second, third] = result.days;
+      expect(first).toMatchObject({ driving_duration_s: 9_000, segments: [
+        { transport_mode: 'car' }, { transport_mode: 'foot' },
+      ] });
+      expect(first!.stops.slice(0, 2).map(stop => stop.id)).toEqual([start.id, hotel.id]);
+      const returnFirst = first!.stops.at(-1)!;
+      const returnSecond = second!.stops.at(-1)!;
+      expect(returnFirst).toMatchObject({ source_url: hotel.sourceUrl, can_insert_after: false });
+      expect(returnSecond).toMatchObject({ source_url: hotel.sourceUrl, can_insert_after: false });
+      expect(new Set([hotel.id, returnFirst.id, returnSecond.id]).size).toBe(3);
+      expect(returnFirst.can_reposition).toBeUndefined();
+      expect(returnSecond.can_reposition).toBeUndefined();
+      expect(third!.stops.at(-1)!.source_url).not.toBe(hotel.sourceUrl);
+      expect(first!.geometry.at(-1)).toEqual([hotel.position.lon, hotel.position.lat]);
+      expect(second!.geometry.at(-1)).toEqual(first!.geometry.at(-1));
+      expectLinkedDays(result.days);
+      expect(preview).toHaveBeenCalledWith(expect.objectContaining({
+        transport_mode: 'foot',
+        from: first!.stops.at(-2)!.position,
+        to: hotel.position,
+      }));
+
+      const update = { version_token: result.version_token, day: 1, place_id: cafe.id };
+      const afterReturn = await post({ ...update, after_stop_id: returnFirst.id }, undefined, 'preview/recalculate');
+      expect(afterReturn.status).toBe(404);
+      const moveReturn = await post({ ...update, place_id: returnFirst.id, after_stop_id: hotel.id }, undefined, 'preview/recalculate');
+      expect(moveReturn.status).toBe(404);
+      const revised = await post({ ...update, after_stop_id: first!.stops.at(-2)!.id }, undefined, 'preview/recalculate');
+      expect(revised.status).toBe(200);
+      const updated = await revised.json() as OpenPreview;
+      expect(updated.days[0]!.stops.slice(-2).map(stop => stop.id)).toEqual([cafe.id, returnFirst.id]);
+      expect(updated.days.slice(1)).toEqual([second, third]);
+      expectLinkedDays(updated.days);
+    }
+    finally {
+      preview.mockImplementation(availableWalk);
+    }
+  });
+
+  it('preserves a short linked trip when the destination has no verified hotel', async () => {
+    const start = {
+      ...candidates[0]!,
+      id: randomUUID(),
+      name: 'Кемерово',
+      category: 'city',
+      position: { lon: 86.06, lat: 55.35 },
+    };
+    resolveOrigin.mockResolvedValueOnce(start);
+    findOvernightHotels.mockResolvedValueOnce([]);
+    const response = await post({ ...request, origin: { city: start.name } });
+    expect(response.status).toBe(200);
+    const result = await response.json() as OpenPreview;
+    expect(result).toMatchObject({ overnight_base_unavailable: true });
+    expect(result.days).toHaveLength(3);
+    expect(result.days[0]!.stops[0]!.id).toBe(start.id);
+    expect(result.days.flatMap(day => day.stops.map(stop => stop.source_url)).every(url => url !== undefined)).toBe(true);
+    expectLinkedDays(result.days);
+  });
+
+  it('keeps verified en-route night stops and uses one hotel for the three destination days after a long transfer', async () => {
+    const start = {
+      ...candidates[0]!,
+      id: randomUUID(),
+      name: 'Челябинск',
+      category: 'city',
+      position: { lon: 86.06, lat: 55.35 },
+    };
+    const hotel = {
+      ...candidates[0]!,
+      id: randomUUID(),
+      name: 'Гостиница в городе',
+      sourceUrl: 'https://www.openstreetmap.org/node/11345',
+      category: 'hotel',
+      position: { lon: 84.951, lat: 56.48 },
+    };
+    const overnight = {
+      ...hotel,
+      id: randomUUID(),
+      name: 'Гостиница в дороге',
+      sourceUrl: 'https://www.openstreetmap.org/node/11346',
+      position: { lon: 85.5, lat: 56.0 },
+    };
+    resolveOrigin.mockResolvedValueOnce(start);
+    findOvernightHotels.mockResolvedValueOnce([hotel]).mockResolvedValueOnce([overnight]);
+    await preview.withImplementation(async (route) => {
+      const available = await availableWalk(route);
+      if (route.transport_mode === 'foot') {
+        return available;
+      }
+      const initial = samePosition(route.from, start.position);
+      const complete = initial && samePosition(route.to, hotel.position);
+      return {
+        ...available,
+        duration_s: complete ? 39_600 : initial ? 21_600 : 18_000,
+        distance_m: complete ? 660_000 : initial ? 360_000 : 300_000,
+      };
+    }, async () => {
+      const response = await post({ ...request, origin: { city: start.name } });
+      expect(response.status).toBe(200);
+      const { days } = await response.json() as OpenPreview;
+      expect(days).toHaveLength(5);
+      expect(days[0]!.stops.map(stop => stop.id)).toEqual([start.id, overnight.id]);
+      expect(days[1]!.stops.map(stop => stop.id)).toEqual([overnight.id, hotel.id]);
+      expect(days.slice(2).map(day => day.stops[0]!.source_url)).toEqual([hotel.sourceUrl, hotel.sourceUrl, hotel.sourceUrl]);
+      expect(days.slice(2, 4).map(day => day.stops.at(-1)!.source_url)).toEqual([hotel.sourceUrl, hotel.sourceUrl]);
+      expect(days[4]!.stops.at(-1)!.source_url).not.toBe(hotel.sourceUrl);
+      expectLinkedDays(days);
+    });
   });
 
   it('AT-12/51 repairs only the disconnected Istanbul day with one verified stop from its district', async () => {
@@ -265,15 +538,16 @@ describe('AI walking preview BFF', () => {
       expect(result.city).toBe('Стамбул');
       expect(result.days.map(day => day.day)).toEqual([1, 2, 3]);
       const expectedDays = [planned[0]!, [before, after, replacement], planned[2]!];
+      expectLinkedDays(result.days);
       for (const [index, day] of result.days.entries()) {
         expect(day).toMatchObject({ area: expectedDays[index]![0]!.area, graph_version: 'test-graph' });
-        expect(day.stops.map(stop => [stop.id, stop.source_url]).sort())
+        expect(day.stops.slice(index ? 1 : 0).map(stop => [stop.id, stop.source_url]).sort())
           .toEqual(expectedDays[index]!.map(stop => [stop.id, stop.sourceUrl]).sort());
         expect(day.geometry).toEqual(day.stops.map(({ position: { lon, lat } }) => [lon, lat]));
       }
       const routeCalls = preview.mock.calls.map(([input]) => input);
       for (const stops of [planned[0]!, planned[2]!]) {
-        const areaCalls = routeCalls.filter(({ from }) => from.lat === stops[0]!.position.lat);
+        const areaCalls = routeCalls.filter(({ from, to }) => from.lat === stops[0]!.position.lat && from.lat === to.lat);
         const expectedPairs = stops.flatMap(from => stops.filter(to => to !== from)
           .map(to => [from.position, to.position]));
         expect(areaCalls).toHaveLength(6);
@@ -281,8 +555,9 @@ describe('AI walking preview BFF', () => {
       }
       expect(routeCalls.some(({ from, to }) => [from, to].some(position => samePosition(position, disconnected.position)))).toBe(true);
       expect(routeCalls.some(({ from, to }) => [from, to].some(position => samePosition(position, replacement.position)))).toBe(true);
-      expect(routeCalls.every(({ from, to }) => from.lat === to.lat
-        && ![from, to].some(position => samePosition(position, differentAreaReserve.position)))).toBe(true);
+      expect(routeCalls.filter(({ from, to }) => from.lat !== to.lat)).toHaveLength(2);
+      expect(routeCalls.every(({ from, to }) => ![from, to].some(position => samePosition(position, differentAreaReserve.position))))
+        .toBe(true);
       expect(findCandidates).toHaveBeenCalledExactlyOnceWith(['culture'], expect.any(AbortSignal), 'Стамбул');
       expect(assignDays).toHaveBeenCalledExactlyOnceWith(found, ['culture'], expect.any(AbortSignal), 'Стамбул');
       expect(find).not.toHaveBeenCalled();
@@ -303,6 +578,270 @@ describe('AI walking preview BFF', () => {
       expect(finish).not.toHaveBeenCalled();
       expect(write).not.toHaveBeenCalled();
     });
+  });
+
+  it('AT-12/51 plans a resolved city with nearby places and carries that destination through recalculate and confirm', async () => {
+    const { destination, planned, found, nearby } = pragueRouteFixture();
+    const placeTypes = ['cafe', 'hotel'];
+    const response = await post({
+      ...request,
+      city: 'Prague',
+      country: 'Чехия',
+      place_types: placeTypes,
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    const result = await response.json() as OpenPreview;
+    expect(result).toMatchObject({ city: 'Прага', country: 'Чехия', center: destination.center });
+    expect(result.days.map(day => day.day)).toEqual([1, 2, 3]);
+    expectLinkedDays(result.days);
+    for (const [index, day] of result.days.entries()) {
+      expect(day).toMatchObject({ area: destination.areas[index]!.name, graph_version: 'test-graph' });
+      expect(day.stops.slice(index ? 1 : 0).map(stop => [stop.id, stop.source_url]).sort())
+        .toEqual(planned[index]!.map(stop => [stop.id, stop.sourceUrl]).sort());
+      expect(day.geometry).toEqual(day.stops.map(({ position: { lon, lat } }) => [lon, lat]));
+      expect(day.suggestions.map(place => [place.id, place.category, place.source_url]))
+        .toEqual(nearby[index]!.map(place => [place.id, place.category, place.sourceUrl]));
+      expect(findSuggestions).toHaveBeenNthCalledWith(index + 1, expect.objectContaining({
+        city: destination,
+        area: day.area,
+        geometry: day.geometry.slice(index ? 1 : 0),
+        placeTypes,
+      }), expect.any(AbortSignal));
+    }
+    expect(findCandidates).not.toHaveBeenCalled();
+    expect(resolveDestination).toHaveBeenCalledExactlyOnceWith('Prague', 'Чехия', ['culture'], expect.any(AbortSignal));
+    expect(assignDays).toHaveBeenCalledExactlyOnceWith(found, ['culture'], expect.any(AbortSignal), destination);
+    expect(preview).toHaveBeenCalledTimes(20);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+
+    const selected = nearby[1]![0]!;
+    const recalculate = { version_token: result.version_token, day: 2, place_id: selected.id };
+    expect((await post({ ...recalculate, city: 'Томск' }, undefined, 'preview/recalculate')).status).toBe(400);
+    const recalculated = await post(recalculate, undefined, 'preview/recalculate');
+    expect(recalculated.status).toBe(200);
+    const updated = await recalculated.json() as OpenPreview;
+    expect(updated).toMatchObject({ city: result.city, country: result.country, center: result.center });
+    expect(updated.version_id).not.toBe(result.version_id);
+    expect(updated.days[0]).toEqual(result.days[0]);
+    expectLinkedDays(updated.days);
+    expect(updated.days[2]!.stops.slice(1)).toEqual(result.days[2]!.stops.slice(1));
+    expect(updated.days[1]!.stops).toHaveLength(5);
+    expect(updated.days[1]!.stops).toEqual(expect.arrayContaining([
+      ...result.days[1]!.stops,
+      expect.objectContaining({ id: selected.id, source_url: selected.sourceUrl, can_reposition: true }),
+    ]));
+    expect(updated.days[1]!.geometry).toEqual(updated.days[1]!.stops.map(({ position: { lon, lat } }) => [lon, lat]));
+    expect(updated.days[1]!.suggestions.map(place => place.id)).not.toContain(selected.id);
+    expect(resolveDestination).toHaveBeenCalledTimes(1);
+    expect(assignDays).toHaveBeenCalledTimes(1);
+    expect(findSuggestions).toHaveBeenCalledTimes(3);
+    expect(write).not.toHaveBeenCalled();
+
+    expect((await post({ version_token: updated.version_token, country: 'Франция' }, undefined, 'preview/confirm')).status).toBe(400);
+    const confirmed = await post({ version_token: updated.version_token }, undefined, 'preview/confirm');
+    expect(confirmed.status).toBe(200);
+    expect(await confirmed.json()).toEqual({ trip_id: tripId, version_id: updated.version_id });
+    expect(resolveDestination).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      graphVersion: 'test-graph',
+      stops: expect.arrayContaining([expect.objectContaining({ sourceUrl: selected.sourceUrl })]),
+    }));
+    expect(finish).toHaveBeenCalledExactlyOnceWith(expect.anything(), updated.version_id, expect.stringContaining('Прага'), expect.any(Array));
+  });
+
+  it('inserts and moves a nearby place after a stop in the signed day, then confirms that order', async () => {
+    pragueRouteFixture();
+    const response = await post({ ...request, city: 'Prague', country: 'Чехия' });
+    expect(response.status).toBe(200);
+    const initial = await response.json() as OpenPreview;
+    const { stops: [first, second, third, fourth], suggestions: [place] } = initial.days[1]!;
+    const change = {
+      version_token: initial.version_token,
+      day: 2,
+      place_id: place!.id,
+      after_stop_id: first!.id,
+    };
+    preview.mockClear();
+    const recalculate = (body: object) => post(body, undefined, 'preview/recalculate');
+    expect((await recalculate({ ...change, after_stop_id: 'stop' })).status).toBe(400);
+    expect((await recalculate({ ...change, after_stop_id: null })).status).toBe(400);
+    expect((await recalculate({ ...change, after_stop_id: initial.days[0]!.stops[0]!.id })).status).toBe(404);
+    expect((await recalculate({ ...change, after_stop_id: place!.id })).status).toBe(404);
+    expect((await recalculate({ ...change, place_id: second!.id })).status).toBe(404);
+    expect(preview).not.toHaveBeenCalled();
+
+    const added = await recalculate(change);
+    expect(added.status).toBe(200);
+    const inserted = await added.json() as OpenPreview;
+    expect(inserted.days[1]!.stops.map(stop => stop.id)).toEqual([first!.id, place!.id, second!.id, third!.id, fourth!.id]);
+    expect(inserted.days[1]!.stops[1]).toMatchObject({ can_reposition: true });
+    expect(inserted.days[1]!.geometry).toEqual(inserted.days[1]!.stops.map(({ position: { lon, lat } }) => [lon, lat]));
+    expect(preview).toHaveBeenCalledTimes(4);
+
+    preview.mockClear();
+    const moved = await recalculate({ ...change, version_token: inserted.version_token, after_stop_id: fourth!.id });
+    expect(moved.status).toBe(200);
+    const updated = await moved.json() as OpenPreview;
+    expect(updated.days[1]!.stops.map(stop => stop.id)).toEqual([first!.id, second!.id, third!.id, fourth!.id, place!.id]);
+    expect(updated.days[1]!.geometry).toEqual(updated.days[1]!.stops.map(({ position: { lon, lat } }) => [lon, lat]));
+    expect(updated.days[1]!.suggestions).toEqual(inserted.days[1]!.suggestions);
+    expect(updated.days[0]).toEqual(initial.days[0]);
+    expectLinkedDays(updated.days);
+    expect(updated.days[2]!.stops.slice(1)).toEqual(initial.days[2]!.stops.slice(1));
+    expect(updated.days[2]!.geometry.slice(1)).toEqual(initial.days[2]!.geometry.slice(1));
+    expect(preview).toHaveBeenCalledTimes(5);
+    expect((await recalculate({
+      version_token: updated.version_token,
+      day: 3,
+      place_id: place!.id,
+      after_stop_id: updated.days[2]!.stops[1]!.id,
+    })).status).toBe(404);
+    expect(write).not.toHaveBeenCalled();
+    expect((await post({ version_token: updated.version_token }, undefined, 'preview/confirm')).status).toBe(200);
+    expect(write).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      stops: updated.days[1]!.stops.map(({ id }) => expect.objectContaining({ id })),
+    }));
+  });
+
+  it('leaves the preceding preview usable if the selected location in the order is disconnected', async () => {
+    pragueRouteFixture();
+    const response = await post({ ...request, city: 'Prague', country: 'Чехия' });
+    expect(response.status).toBe(200);
+    const initial = await response.json() as OpenPreview;
+    const day = initial.days[0]!;
+    const first = day.stops[0]!;
+    const place = day.suggestions[0]!;
+    const change = {
+      version_token: initial.version_token,
+      day: 1,
+      place_id: place.id,
+      after_stop_id: first.id,
+    };
+    preview.mockClear();
+    preview.mockImplementationOnce(async ({ from, to }) => ({
+      ...await availableWalk({
+        from,
+        to,
+        transport_mode: 'foot',
+        build_mode: 'automatic',
+      }),
+      status: 'unavailable',
+      reason: 'disconnected',
+      from: { requested: from, snapped: null, distance_m: null },
+      to: { requested: to, snapped: null, distance_m: null },
+      geometry: null,
+      distance_m: null,
+      duration_s: null,
+    }));
+    const failed = await post(change, undefined, 'preview/recalculate');
+    expect(failed.status).toBe(422);
+    expect(await failed.json()).toMatchObject({ code: 'ROUTE_BUILD_UNAVAILABLE' });
+    expect(preview).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ from: first.position, to: place.position }));
+    expect(write).not.toHaveBeenCalled();
+    expect((await post({ version_token: initial.version_token }, undefined, 'preview/confirm')).status).toBe(200);
+    expect(write).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      stops: day.stops.map(({ id }) => expect.objectContaining({ id })),
+    }));
+  });
+
+  it('updates the next start after appending a hotel and rejects the new order when its connection is unavailable', async () => {
+    pragueRouteFixture();
+    const response = await post({ ...request, city: 'Prague', country: 'Чехия' });
+    expect(response.status).toBe(200);
+    const initial = await response.json() as OpenPreview;
+    const first = initial.days[0]!;
+    const second = initial.days[1]!;
+    const hotel = first.suggestions.find(place => place.category === 'hotel')!;
+    const change = {
+      version_token: initial.version_token,
+      day: 1,
+      place_id: hotel.id,
+      after_stop_id: first.stops.at(-1)!.id,
+    };
+    const recalculate = () => post(change, undefined, 'preview/recalculate');
+    const disconnectedHotelWalk = async (input: PreviewRequest): Promise<Preview> => {
+      const walk = await availableWalk(input);
+      return samePosition(input.from, hotel.position) && samePosition(input.to, second.stops[1]!.position)
+        ? {
+            ...walk,
+            status: 'unavailable',
+            reason: 'disconnected',
+            from: { requested: input.from, snapped: null, distance_m: null },
+            to: { requested: input.to, snapped: null, distance_m: null },
+            geometry: null,
+            distance_m: null,
+            duration_s: null,
+          }
+        : walk;
+    };
+    await preview.withImplementation(disconnectedHotelWalk, async () => {
+      const failed = await recalculate();
+      expect(failed.status).toBe(422);
+      expect(await failed.json()).toMatchObject({ code: 'ROUTE_BUILD_UNAVAILABLE' });
+      expect(write).not.toHaveBeenCalled();
+    });
+    preview.mockClear();
+    const saved = await recalculate();
+    expect(saved.status).toBe(200);
+    const revised = await saved.json() as OpenPreview;
+    expectLinkedDays(revised.days);
+    expect(revised.days[0]!.stops.at(-1)).toMatchObject({ id: hotel.id, can_reposition: true });
+    expect(revised.days[1]!.stops[0]).toMatchObject({ id: hotel.id });
+    expect(revised.days[1]!.stops.slice(1)).toEqual(second.stops.slice(1));
+    expect(revised.days[1]!.geometry.slice(1)).toEqual(second.geometry.slice(1));
+    expect(revised.days[2]).toEqual(initial.days[2]);
+    expect(preview).toHaveBeenCalledTimes(4);
+  });
+
+  it('can still recalculate a signed preview issued before days were linked', async () => {
+    pragueRouteFixture();
+    const response = await post({ ...request, city: 'Prague', country: 'Чехия' });
+    expect(response.status).toBe(200);
+    const initial = await response.json() as OpenPreview;
+    const versions = app.get(AiPreviewVersions);
+    const snapshot = versions.read(initial.version_token, 'user');
+    const days = snapshot.days.map((day, index) => index
+      ? { ...day, stops: day.stops.slice(1), sections: day.sections.slice(1) }
+      : day);
+    const { version_token } = versions.issue('user', { ...snapshot, days, linkedDays: undefined });
+    const result = await post({
+      version_token,
+      day: 2,
+      place_id: days[1]!.suggestions![0]!.id,
+    }, undefined, 'preview/recalculate');
+    expect(result.status).toBe(200);
+    const independent = await result.json() as OpenPreview;
+    expect(independent.days.map(day => day.stops.length)).toEqual([3, 4, 3]);
+    expect(independent.days[1]!.stops[0]!.id).not.toBe(independent.days[0]!.stops.at(-1)!.id);
+  });
+
+  it('AT-51 gives same-name city choices and skips planning until the destination is resolved', async () => {
+    const destinationOptions = ['Париж, Иль-де-Франс, Франция', 'Париж, Техас, США'];
+    resolveDestination.mockRejectedValueOnce(new BffProblem('AI_DESTINATION_AMBIGUOUS', { destinationOptions }));
+    const response = await post({ ...request, city: 'Париж' });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: 'AI_DESTINATION_AMBIGUOUS', destination_options: destinationOptions });
+    expect(resolveDestination).toHaveBeenCalledExactlyOnceWith('Париж', undefined, ['culture'], expect.any(AbortSignal));
+    expect(findCandidates).not.toHaveBeenCalled();
+    expect(assignDays).not.toHaveBeenCalled();
+    expect(routingGraph).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it('AT-61 rejects an unverified location and does not send arbitrary location fields to providers', async () => {
+    expect((await post({ ...request, city: 'Прага', destination: { lon: 0, lat: 0 } })).status).toBe(400);
+    expect((await post({ ...request, city: 'Прага', country: 'а'.repeat(81) })).status).toBe(400);
+    expect(resolveDestination).not.toHaveBeenCalled();
+    resolveDestination.mockRejectedValueOnce(new BffProblem('AI_DESTINATION_NOT_FOUND'));
+    const response = await post({ ...request, city: 'Вымышленный Город' });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: 'AI_DESTINATION_NOT_FOUND' });
+    expect(assignDays).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
   });
 
   it('can confirm the exact signed plan once and replay the completed result without accessing Geo', async () => {
@@ -389,6 +928,6 @@ describe('AI walking preview BFF', () => {
     routingGraph.mockResolvedValueOnce('test-graph').mockResolvedValueOnce('updated-graph');
     const response = await post();
     expect(response.status).toBe(503);
-    expect(preview).toHaveBeenCalledTimes(18);
+    expect(preview).toHaveBeenCalledTimes(20);
   });
 });

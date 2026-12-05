@@ -110,7 +110,68 @@ test('grants only domain runtime privileges and limits the secrets present in ea
     NUXT_BFF_PROXY_SECRET: 'test-proxy-secret',
     NUXT_PUBLIC_OAUTH_PROVIDERS: 'yandex,mail,vk',
     NUXT_PUBLIC_REGISTRATION_DOCUMENTS_REQUIRED: 'true',
+    NUXT_PUBLIC_AI_TRIP_PLANNER_ENABLED: 'false',
   });
+});
+
+const aiEnv = {
+  ...env,
+  TROPIO_AI_PREVIEW_ENABLED: '1',
+  TROPIO_AI_PHOTON_URL: 'https://photon.example.test/api/',
+  TROPIO_AI_PREVIEW_SIGNING_KEY: 'a'.repeat(43),
+  GROQ_API_KEY: 'test-groq-secret',
+};
+
+const routingConfigurations = [
+  { TROPIO_VALHALLA_LIVE_URL: 'https://routing.example.test' },
+  { TROPIO_AI_VALHALLA_URL: 'https://ai-routing.example.test' },
+  { TROPIO_VALHALLA_URL: 'http://127.0.0.1:8002', TROPIO_VALHALLA_GRAPH_VERSION: 'regional-graph' },
+];
+
+for (const routing of routingConfigurations) {
+  test('enables the AI planner with ' + Object.keys(routing)[0] + ' and isolates AI credentials', async (t) => {
+    const directory = await workspace(t);
+    await prepareRuntime({
+      directory,
+      env: { ...aiEnv, ...routing },
+      postgres: () => {},
+      clickhouse: () => {},
+      configureKafka: () => {},
+    });
+    const backend = await readEnv(directory, 'backend.env');
+    const nuxt = await readEnv(directory, 'nuxt.env');
+    const events = await readEnv(directory, 'events.env');
+    assert.equal(nuxt.NUXT_PUBLIC_AI_TRIP_PLANNER_ENABLED, 'true');
+    for (const [key, value] of Object.entries({ ...routing, ...aiEnv }).filter(([key]) => !Object.hasOwn(env, key))) {
+      assert.equal(backend[key], value);
+      assert.equal(nuxt[key], undefined);
+      assert.equal(events[key], undefined);
+    }
+  });
+}
+
+test('requires complete AI configuration only when enabled and before provisioning databases', async (t) => {
+  const directory = await workspace(t);
+  const postgres = t.mock.fn();
+  const config = {
+    directory,
+    postgres,
+    clickhouse: () => {},
+    configureKafka: () => {},
+  };
+  const router = routingConfigurations[0];
+  await assert.rejects(prepareRuntime({ ...config, env: { ...aiEnv, ...router, GROQ_API_KEY: '' } }), { message: 'Missing or invalid GROQ_API_KEY' });
+  await assert.rejects(prepareRuntime({ ...config, env: { ...aiEnv, ...router, TROPIO_AI_PREVIEW_SIGNING_KEY: 'invalid' } }), { message: 'Invalid TROPIO_AI_PREVIEW_SIGNING_KEY' });
+  await assert.rejects(prepareRuntime({ ...config, env: aiEnv }), { message: 'Missing Valhalla configuration for AI preview' });
+  await assert.rejects(prepareRuntime({ ...config, env: { ...aiEnv, ...router, TROPIO_AI_PHOTON_URL: 'invalid-photon-url' } }), { message: 'Invalid URL in TROPIO_AI_PHOTON_URL' });
+  await assert.rejects(prepareRuntime({ ...config, env: { ...aiEnv, TROPIO_AI_VALHALLA_URL: 'https://routing.example.test/?token=sample' } }), { message: 'Invalid URL in TROPIO_AI_VALHALLA_URL' });
+  assert.equal(postgres.mock.callCount(), 0);
+  await prepareRuntime({ ...config, env: { ...aiEnv, ...router, TROPIO_AI_PREVIEW_ENABLED: '0' } });
+  const backend = await readEnv(directory, 'backend.env');
+  assert.equal(backend.GROQ_API_KEY, undefined);
+  assert.equal(backend.TROPIO_AI_PREVIEW_SIGNING_KEY, undefined);
+  assert.equal(backend.TROPIO_VALHALLA_LIVE_URL, router.TROPIO_VALHALLA_LIVE_URL);
+  assert.equal((await readEnv(directory, 'nuxt.env')).NUXT_PUBLIC_AI_TRIP_PLANNER_ENABLED, 'false');
 });
 
 test('upgrades a private runtime from before Notifications', async (t) => {

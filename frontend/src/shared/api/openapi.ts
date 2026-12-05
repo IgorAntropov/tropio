@@ -633,7 +633,14 @@ export interface components {
             description?: string;
         };
         AiTripPreviewRequest: {
-            city: "Томск" | "Казань" | "Стамбул";
+            origin?: {
+                city: string;
+                country?: string;
+            } | {
+                position: components["schemas"]["LonLat"];
+            };
+            city?: string;
+            country?: string;
             days: 3;
             transport_mode: "foot";
             interests: ("culture" | "city_walks")[];
@@ -648,8 +655,17 @@ export interface components {
             source_url: string;
         };
         AiTripPreview: {
-            city: "Томск" | "Казань" | "Стамбул";
+            city: string;
+            country?: string;
+            center?: components["schemas"]["LonLat"];
             transport_mode: "foot";
+            origin_city?: string;
+            overnight_base_unavailable?: true;
+            border_data?: "available" | "incomplete";
+            borders?: {
+                from: string;
+                to: string;
+            }[];
             version_id: components["schemas"]["Uuid"];
             version_token: string;
             expires_at: string;
@@ -661,19 +677,28 @@ export interface components {
                     name: string;
                     category: string;
                     position: components["schemas"]["LonLat"];
-                    source_url: string;
+                    source_url?: string;
+                    can_reposition?: true;
+                    can_insert_after?: false;
                 }[];
                 suggestions?: components["schemas"]["AiTripSuggestedPlace"][];
                 geometry: components["schemas"]["GeoCoordinates"];
                 distance_m: number;
                 duration_s: number;
                 graph_version: string;
+                driving_duration_s?: number;
+                walking_duration_s?: number;
+                segments?: {
+                    transport_mode: "car" | "foot";
+                    geometry: components["schemas"]["GeoCoordinates"];
+                }[];
             }[];
         };
         AiTripPreviewRecalculationRequest: {
             version_token: string;
             day: number;
             place_id: components["schemas"]["Uuid"];
+            after_stop_id?: components["schemas"]["Uuid"];
         };
         AiTripPreviewConfirmationRequest: {
             version_token: string;
@@ -1765,6 +1790,7 @@ export interface components {
             current_trip_revision_id?: components["schemas"]["Uuid"];
             current_route_revision_id?: components["schemas"]["Uuid"];
             current_poi_revision_id?: components["schemas"]["Uuid"];
+            destination_options?: string[];
             route_connection?: components["schemas"]["RouteConnectionProblemDetails"];
         };
         RouteConnectionProblemDetails: {
@@ -7192,7 +7218,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         status?: 422;
-                        code?: "ROUTE_BUILD_UNAVAILABLE";
+                        code?: "AI_DESTINATION_NOT_FOUND" | "AI_DESTINATION_AMBIGUOUS" | "ROUTE_BUILD_UNAVAILABLE";
                     };
                 };
             };

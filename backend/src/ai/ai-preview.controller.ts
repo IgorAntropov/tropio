@@ -19,8 +19,6 @@ import type { identitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { mutationSession } from '../identity/identity-session.js';
 import { travelActor } from '../travel/travel-command-context.js';
-import { aiCities } from './ai-destinations.js';
-import type { AiCity } from './ai-destinations.js';
 import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
 import type { AiPreviewQuery } from './ai-preview-planner.js';
@@ -30,11 +28,21 @@ import type {
   AiInterest,
   AiPlaceType,
 } from './preview-providers.js';
+import {
+  aiPlaceTypes,
+  isNearbyPlaceCategory,
+} from './preview-providers.js';
 import { summarizeWalkingSections } from './walking-order.js';
 
 const allowedInterests: readonly AiInterest[] = ['culture', 'city_walks'];
-const allowedPlaceTypes: readonly AiPlaceType[] = ['cafe', 'coffee_shop', 'hotel'];
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu;
+
+function destinationText(value: unknown, pattern: RegExp): string {
+  if (typeof value !== 'string' || value.trim().length > 80 || value.length > 80 || !pattern.test(value) || !/\p{L}/u.test(value)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return value.normalize('NFC').trim().replace(/\p{Zs}+/gu, ' ');
+}
 
 function readBody(body: unknown): Record<string, unknown> {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -43,10 +51,37 @@ function readBody(body: unknown): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
+const cityText = /^[\p{L}\p{M}\p{N}\p{Zs}.'’\p{Pd}]+$/u;
+const countryText = /^[\p{L}\p{M}\p{N}\p{Zs}.,'’\p{Pd}]+$/u;
+
+function readOrigin(value: unknown): AiPreviewQuery['origin'] {
+  if (value === undefined) {
+    return undefined;
+  }
+  const origin = readBody(value);
+  if (Object.hasOwn(origin, 'position')) {
+    const position = readBody(origin.position);
+    const { lon, lat } = position;
+    if (Object.keys(origin).length !== 1 || Object.keys(position).length !== 2
+      || typeof lon !== 'number' || typeof lat !== 'number' || !Number.isFinite(lon) || !Number.isFinite(lat)
+      || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return { position: { lon, lat } };
+  }
+  if (Object.keys(origin).some(key => key !== 'city' && key !== 'country')) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return {
+    city: destinationText(origin.city, cityText),
+    country: origin.country === undefined ? undefined : destinationText(origin.country, countryText),
+  };
+}
+
 function readPreviewQuery(body: unknown): AiPreviewQuery {
   const input = readBody(body);
-  if (Object.keys(input).some(key => !['city', 'days', 'transport_mode', 'interests', 'place_types'].includes(key))
-    || !aiCities.includes(input.city as AiCity) || input.days !== 3 || input.transport_mode !== 'foot') {
+  if (Object.keys(input).some(key => !['city', 'country', 'days', 'transport_mode', 'interests', 'place_types', 'origin'].includes(key))
+    || input.days !== 3 || input.transport_mode !== 'foot') {
     throw new BffProblem('INVALID_REQUEST');
   }
   if (input.interests !== undefined && (!Array.isArray(input.interests) || input.interests.length < 1 || input.interests.length > allowedInterests.length
@@ -54,15 +89,22 @@ function readPreviewQuery(body: unknown): AiPreviewQuery {
     || new Set(input.interests).size !== input.interests.length)) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  if (input.place_types !== undefined && (!Array.isArray(input.place_types) || input.place_types.length > allowedPlaceTypes.length
-    || !input.place_types.every(value => allowedPlaceTypes.includes(value as AiPlaceType))
+  if (input.place_types !== undefined && (!Array.isArray(input.place_types) || input.place_types.length > aiPlaceTypes.length
+    || !input.place_types.every(isNearbyPlaceCategory)
     || new Set(input.place_types).size !== input.place_types.length)) {
     throw new BffProblem('INVALID_REQUEST');
   }
+  const origin = readOrigin(input.origin);
+  const nearby = origin && 'position' in origin;
+  if (nearby && (input.city !== undefined || input.country !== undefined)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
   return {
-    city: input.city as AiCity,
+    city: nearby ? undefined : destinationText(input.city, cityText),
+    country: input.country === undefined ? undefined : destinationText(input.country, countryText),
+    origin,
     interests: (input.interests ?? allowedInterests) as readonly AiInterest[],
-    placeTypes: (input.place_types ?? []) as readonly AiPlaceType[],
+    placeTypes: input.place_types as readonly AiPlaceType[] | undefined,
   };
 }
 
@@ -77,12 +119,19 @@ function readVersionToken(body: unknown): string {
 
 function readRecalculation(body: unknown) {
   const input = readBody(body);
-  const { version_token, day, place_id } = input;
-  if (Object.keys(input).length !== 3 || typeof version_token !== 'string'
-    || (day !== 1 && day !== 2 && day !== 3) || typeof place_id !== 'string' || !uuid.test(place_id)) {
+  const { version_token, day, place_id, after_stop_id } = input;
+  if (Object.keys(input).some(key => !['version_token', 'day', 'place_id', 'after_stop_id'].includes(key))
+    || typeof version_token !== 'string' || (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > 14)
+    || typeof place_id !== 'string' || !uuid.test(place_id)
+    || (after_stop_id !== undefined && (typeof after_stop_id !== 'string' || !uuid.test(after_stop_id)))) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  return { version_token, day, place_id };
+  return {
+    version_token,
+    day,
+    place_id,
+    after_stop_id,
+  };
 }
 
 @Controller('ai')
@@ -121,12 +170,12 @@ export class AiPreviewController {
   ) {
     const ownerId = await this.identity.authenticate(mutationSession(request, this.settings.browserOrigin));
     requireJson(request);
-    const { version_token, day, place_id } = readRecalculation(body);
+    const { version_token, day, place_id, after_stop_id } = readRecalculation(body);
     const version = this.versions.read(version_token, ownerId);
     if (Date.now() >= version.expiresAt) {
       throw new BffProblem('NOT_FOUND');
     }
-    return this.showPreview(ownerId, response, signal => this.planner.recalculate(version, day, place_id, signal));
+    return this.showPreview(ownerId, response, signal => this.planner.recalculate(version, day, place_id, signal, after_stop_id));
   }
 
   @Post('preview/confirm')
@@ -149,30 +198,57 @@ export class AiPreviewController {
     try {
       const snapshot = await plan(client.signal);
       const version = this.versions.issue(ownerId, snapshot);
+      const sections = snapshot.days.flatMap(day => day.sections);
+      const borders = sections.flatMap(section => section.borders ?? []);
+      const reportBorders = Boolean(snapshot.originCity || borders.length);
       return {
         ...version,
         city: snapshot.city,
+        country: snapshot.country,
+        center: snapshot.center,
         transport_mode: 'foot',
-        days: snapshot.days.map(({ description, stops, sections, suggestions }, index) => ({
-          day: index + 1,
-          area: description,
-          stops: stops.map(({ id, name, category, position, sourceUrl }) => ({
-            id,
-            name,
-            category,
-            position,
-            source_url: sourceUrl,
-          })),
-          suggestions: (suggestions ?? []).map(({ id, name, category, position, sourceUrl }) => ({
-            id,
-            name,
-            category,
-            position,
-            source_url: sourceUrl,
-          })),
-          ...summarizeWalkingSections(sections),
-          graph_version: snapshot.graphVersion,
-        })),
+        ...(snapshot.originCity ? { origin_city: snapshot.originCity } : {}),
+        ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
+        ...(reportBorders ? { border_data: sections.some(section => section.borders === undefined) ? 'incomplete' : 'available', borders } : {}),
+        days: snapshot.days.map(({ description, endsAtHotel, stops, sections, suggestions }, index) => {
+          const car = sections.filter(section => section.transportMode === 'car');
+          const foot = sections.filter(section => section.transportMode !== 'car');
+          return ({
+            day: index + 1,
+            area: description,
+            stops: stops.map(({ id, name, category, position, sourceUrl }, stopIndex) => ({
+              id,
+              name,
+              category,
+              position,
+              source_url: sourceUrl,
+              can_insert_after: endsAtHotel && stopIndex === stops.length - 1 ? false : undefined,
+              can_reposition: !(endsAtHotel && stopIndex === stops.length - 1)
+                && stopIndex >= (car.length ? 2 : snapshot.linkedDays && index > 0 ? 1 : 0) && isNearbyPlaceCategory(category)
+                ? true
+                : undefined,
+            })),
+            suggestions: (suggestions ?? []).map(({ id, name, category, position, sourceUrl }) => ({
+              id,
+              name,
+              category,
+              position,
+              source_url: sourceUrl,
+            })),
+            ...summarizeWalkingSections(sections),
+            ...(car.length
+              ? {
+                  driving_duration_s: summarizeWalkingSections(car).duration_s,
+                  walking_duration_s: summarizeWalkingSections(foot).duration_s,
+                  segments: [
+                    { transport_mode: 'car', geometry: summarizeWalkingSections(car).geometry },
+                    ...(foot.length ? [{ transport_mode: 'foot', geometry: summarizeWalkingSections(foot).geometry }] : []),
+                  ],
+                }
+              : {}),
+            graph_version: snapshot.graphVersion,
+          });
+        }),
       };
     }
     finally {

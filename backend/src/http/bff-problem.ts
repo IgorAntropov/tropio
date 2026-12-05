@@ -59,6 +59,8 @@ const problems = {
   ROUTE_REORDER_CONNECTION_UNAVAILABLE: [422, 'Route reorder connection is unavailable'],
   ROUTE_GEOMETRY_RESTRICTED: [422, 'Route geometry is restricted'],
   ROUTE_BUILD_UNAVAILABLE: [422, 'Route build unavailable'],
+  AI_DESTINATION_NOT_FOUND: [422, 'Destination not found'],
+  AI_DESTINATION_AMBIGUOUS: [422, 'Destination is ambiguous'],
   SNAP_CONFIRMATION_REQUIRED: [422, 'Snap confirmation required'],
   POI_SCOPE_RESTRICTED: [422, 'POI scope restricted'],
   INVALID_POI_CATEGORY: [422, 'Invalid POI category'],
@@ -83,6 +85,7 @@ export class BffProblem extends Error {
         end_point_id: string;
         reason: 'coincident_points' | 'snap_required' | 'unavailable';
       };
+      destinationOptions?: readonly string[];
     },
   ) {
     super(code);
@@ -142,6 +145,9 @@ export class BffProblemFilter implements ExceptionFilter {
         : {}),
       ...((code === 'ROUTE_REORDER_CONNECTION_UNAVAILABLE' || code === 'DEPENDENCY_UNAVAILABLE') && details?.routeConnection
         ? { route_connection: details.routeConnection }
+        : {}),
+      ...(code === 'AI_DESTINATION_AMBIGUOUS' && details?.destinationOptions
+        ? { destination_options: details.destinationOptions }
         : {}),
     });
   }

@@ -51,6 +51,45 @@ function copyEnvironment(env, prefix, names) {
   }));
 }
 
+function providerUrl(env, key, plainEndpoint = false) {
+  const value = requiredEnvironment(env, key);
+  const url = URL.parse(value);
+  if (!url || !['https:', 'http:'].includes(url.protocol)
+    || (plainEndpoint && (url.username || url.password || url.search || url.hash))) {
+    throw new Error('Invalid URL in ' + key);
+  }
+  return value;
+}
+
+function aiRuntimeEnvironment(env) {
+  if (env.TROPIO_AI_PREVIEW_ENABLED !== '1') {
+    return {};
+  }
+  const photonUrl = providerUrl(env, 'TROPIO_AI_PHOTON_URL');
+  const groqKey = requiredEnvironment(env, 'GROQ_API_KEY');
+  const signingKey = requiredEnvironment(env, 'TROPIO_AI_PREVIEW_SIGNING_KEY');
+  if (!/^[A-Za-z0-9_-]{43}$/u.test(signingKey)) {
+    throw new Error('Invalid TROPIO_AI_PREVIEW_SIGNING_KEY');
+  }
+  const externalRouters = ['TROPIO_AI_VALHALLA_URL', 'TROPIO_VALHALLA_LIVE_URL'].filter(key => env[key]?.trim());
+  for (const key of externalRouters) {
+    providerUrl(env, key, true);
+  }
+  if (!externalRouters.length) {
+    if (!env.TROPIO_VALHALLA_URL?.trim() || !env.TROPIO_VALHALLA_GRAPH_VERSION?.trim()) {
+      throw new Error('Missing Valhalla configuration for AI preview');
+    }
+    providerUrl(env, 'TROPIO_VALHALLA_URL');
+  }
+  return {
+    TROPIO_AI_PREVIEW_ENABLED: '1',
+    TROPIO_AI_PHOTON_URL: photonUrl,
+    TROPIO_AI_PREVIEW_SIGNING_KEY: signingKey,
+    GROQ_API_KEY: groqKey,
+    ...copyEnvironment(env, 'TROPIO_AI_', ['VALHALLA_URL']),
+  };
+}
+
 function runtimeConfig(env, directory) {
   return {
     proxySecret: requiredEnvironment(env, 'TROPIO_BFF_PROXY_SECRET'),
@@ -66,7 +105,8 @@ function runtimeConfig(env, directory) {
       ...copyEnvironment(env, 'TROPIO_WEB_PUSH_', ['PUBLIC_KEY', 'PRIVATE_KEY', 'SUBJECT']),
       ...copyEnvironment(env, 'TROPIO_REGISTRATION_', ['TERMS_URL', 'PRIVACY_URL']),
       ...copyEnvironment(env, 'TROPIO_OAUTH_', ['ENABLED_PROVIDERS', 'TERMS_URL', 'PRIVACY_URL', 'YANDEX_CLIENT_ID', 'YANDEX_CLIENT_SECRET', 'VK_CLIENT_ID']),
-      ...copyEnvironment(env, 'TROPIO_', ['DEM_MANIFEST', 'TERMS_VERSION', 'VALHALLA_URL', 'VALHALLA_GRAPH_VERSION', 'VALHALLA_COVERAGE', 'VALHALLA_SNAP_LIMIT_M']),
+      ...copyEnvironment(env, 'TROPIO_', ['DEM_MANIFEST', 'TERMS_VERSION', 'VALHALLA_URL', 'VALHALLA_LIVE_URL', 'VALHALLA_GRAPH_VERSION', 'VALHALLA_COVERAGE', 'VALHALLA_SNAP_LIMIT_M']),
+      ...aiRuntimeEnvironment(env),
     },
   };
 }
@@ -231,6 +271,7 @@ export async function prepareRuntime({
       NUXT_BFF_PROXY_SECRET: config.proxySecret,
       NUXT_PUBLIC_OAUTH_PROVIDERS: config.appEnvironment.TROPIO_OAUTH_ENABLED_PROVIDERS ?? '',
       NUXT_PUBLIC_REGISTRATION_DOCUMENTS_REQUIRED: 'true',
+      NUXT_PUBLIC_AI_TRIP_PLANNER_ENABLED: config.appEnvironment.TROPIO_AI_PREVIEW_ENABLED === '1' ? 'true' : 'false',
     }), true),
   ]);
 }
