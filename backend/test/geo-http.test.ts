@@ -9,6 +9,7 @@ import {
 } from 'vitest';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
+import { RouteService } from '../src/geo/routes/route.service.js';
 import {
   approve,
   browserOrigin,
@@ -53,7 +54,268 @@ type RouteTextResult = {
   changes: { name?: string | null; description?: string | null };
 };
 
+const reorderApi = '/routes/{routeId}/reorder';
+
+function connection(start_point_id: string, end_point_id: string, build_mode = 'straight', transport_mode = 'foot') {
+  return {
+    start_point_id,
+    end_point_id,
+    build_mode,
+    transport_mode,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((fulfill) => {
+    resolve = fulfill;
+  });
+  return { promise, resolve };
+}
+
 describe('GIS-04 through the BFF', () => {
+  it('reorders points in one revision, preserves unchanged tracks and restores the original media', async () => {
+    const path = routePath(await trip(owner));
+    const endpoint = `${path}/reorder`;
+    const place = await createPoi(owner, 'private');
+    const schedule = { local_date: '2027-01-02', local_time: '10:00', timezone: 'Asia/Tomsk' };
+    const input = draftBody([...positions, { lon: 84.965, lat: 56.48 }], ['foot', 'car', 'foot', 'foot']);
+    const initial = await json<Route>(await send('PUT', path, owner, {
+      ...input,
+      points: input.points.map((point, index) => index === 0 ? { ...point, poi_id: place.poi_id, schedule } : point),
+      tracks: input.tracks.map((track, index) => ({ ...track, name: `Участок ${index + 1}` })),
+    }), 200);
+    expect(initial.points[0]).toMatchObject({ poi_id: place.poi_id, schedule });
+    const pointIds = initial.points.map(point => point.point_id);
+    const [a, b, c, d, e] = pointIds as [string, string, string, string, string];
+    const [ab, bc, cd, de] = initial.tracks as [Track, Track, Track, Track];
+    const order = [d, e, a, c, b];
+    const photo = await tripCover('png');
+    let revision = initial.route_revision_id;
+    const addPhoto = async (target: { track_id: string } | { point_id: string }) => {
+      const saved = await json<{ route_revision_id: string; media_id: string }>(
+        await send('POST', `${path}/media`, owner, { ...photo, route_revision_id: revision, ...target }), 201,
+      );
+      revision = saved.route_revision_id;
+      return saved.media_id;
+    };
+    const first = await addPhoto({ track_id: ab.track_id });
+    const second = await addPhoto({ track_id: ab.track_id });
+    const reversedPhoto = await addPhoto({ track_id: bc.track_id });
+    const third = await addPhoto({ track_id: cd.track_id });
+    const retainedPhoto = await addPhoto({ track_id: de.track_id });
+    const pointPhoto = await addPhoto({ point_id: a });
+    const body = {
+      route_revision_id: revision,
+      point_ids: order,
+      connections: [
+        connection(e, a),
+        {
+          ...connection(a, c),
+          source_track_ids: [cd.track_id, ab.track_id],
+          media_ids: [third, second, first],
+          name: 'Новый участок',
+          description: 'Обход вдоль берега',
+        },
+        { ...connection(c, b, 'automatic', 'car'), source_track_ids: [bc.track_id] },
+      ],
+    };
+    const mediaList = async (revision: string) => (await json<{ items: { id: string; object_id: string }[] }>(
+      await send('GET', `${path}/media?route_revision_id=${revision}`, owner), 200,
+    )).items.map(({ id, object_id }) => [id, object_id]);
+    const versions = async () => (await geoPool.query(
+      'SELECT 1 FROM geo.route_geometry_versions WHERE route_id = $1', [initial.route_id],
+    )).rowCount;
+    const before = await versions();
+    const initialMedia = await mediaList(revision);
+    const routing = vi.spyOn(server.app.get(GeoProviders), 'preview');
+    try {
+      for (const invalid of [
+        { ...body, point_ids: [d, e, a, c, c] },
+        { ...body, connections: [body.connections[0], { ...body.connections[1], media_ids: [pointPhoto] }, body.connections[2]] },
+        { ...body, connections: [body.connections[0], { ...body.connections[1], source_track_ids: [de.track_id] }, body.connections[2]] },
+      ]) {
+        await problem(await send('POST', endpoint, owner, invalid), 'POST', reorderApi, 422, 'INVALID_ROUTE_REORDER');
+      }
+      expect(await versions()).toBe(before);
+      expect(routing).not.toHaveBeenCalled();
+
+      const key = randomUUID();
+      const saved = await json<Route>(await send('POST', endpoint, owner, body, { key }), 200);
+      expect(saved.route_revision_id).not.toBe(revision);
+      expect(saved.points).toEqual(order.map(id => initial.points.find(point => point.point_id === id)));
+      const [kept, connector, transferred, reversed] = saved.tracks as [Track, Track, Track, Track];
+      expect(kept).toEqual(de);
+      expect(saved.tracks.map(({ start_point_id, end_point_id }) => [start_point_id, end_point_id]))
+        .toEqual([[d, e], [e, a], [a, c], [c, b]]);
+      for (const track of [connector, transferred, reversed]) {
+        expect(initial.tracks.map(track => track.track_id)).not.toContain(track.track_id);
+      }
+      expect(transferred).toMatchObject({ name: 'Новый участок', description: 'Обход вдоль берега' });
+      expect(reversed).toMatchObject({
+        name: 'Участок 2',
+        build_mode: 'automatic',
+        transport_mode: 'car',
+        status: 'ready',
+      });
+      expect(routing).toHaveBeenCalledOnce();
+      expect(routing).toHaveBeenCalledWith(expect.objectContaining({ from: positions[2], to: positions[1], transport_mode: 'car' }));
+      const reorderedMedia = await mediaList(saved.route_revision_id);
+      expect(reorderedMedia).toEqual([
+        [retainedPhoto, de.track_id],
+        [pointPhoto, a],
+        [first, transferred.track_id],
+        [second, transferred.track_id],
+        [third, transferred.track_id],
+        [reversedPhoto, reversed.track_id],
+      ]);
+      expect(await json<Route>(await send('POST', endpoint, owner, body, { key }), 200)).toEqual(saved);
+      expect(await versions()).toBe(before! + 1);
+      expect(routing).toHaveBeenCalledOnce();
+      await problem(await send('POST', endpoint, owner, { ...body, point_ids: order.toReversed() }, { key }),
+        'POST', reorderApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+      const stale = await problem(await send('POST', endpoint, owner, body), 'POST', reorderApi, 409, 'ROUTE_REVISION_CONFLICT');
+      expect(stale.current_route_revision_id).toBe(saved.route_revision_id);
+
+      const restored = await json<Route>(await send('POST', `${path}/restore`, owner, {
+        route_revision_id: saved.route_revision_id,
+        target_revision_id: revision,
+      }), 200);
+      expect(restored.points).toEqual(initial.points);
+      expect(restored.tracks).toEqual(initial.tracks);
+      expect(await mediaList(restored.route_revision_id)).toEqual(initialMedia);
+      expect(await json<Route>(await send('POST', endpoint, owner, body, { key }), 200)).toEqual(saved);
+      expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(restored);
+      const reapplied = await json<Route>(await send('POST', `${path}/restore`, owner, {
+        route_revision_id: restored.route_revision_id,
+        target_revision_id: saved.route_revision_id,
+      }), 200);
+      expect(reapplied.points).toEqual(saved.points);
+      expect(reapplied.tracks).toEqual(saved.tracks);
+      expect(await mediaList(reapplied.route_revision_id)).toEqual(reorderedMedia);
+    }
+    finally {
+      routing.mockRestore();
+    }
+  }, 20_000);
+
+  it('identifies the failing reordered pair and preserves the current revision when routing or snapping fails', async () => {
+    const path = routePath(await trip(owner));
+    const endpoint = `${path}/reorder`;
+    const snap = { lon: 85, lat: 56.48 };
+    const unreachable = { lon: 85.15, lat: 56.48 };
+    const initial = await json<Route>(await send('PUT', path, owner,
+      draftBody([positions[0], snap, unreachable], ['foot', 'foot'])), 200);
+    const [a, b, c] = initial.points.map(point => point.point_id) as [string, string, string];
+    const reorder = async (reason: string, connections: ReturnType<typeof connection>[], pair: { start_point_id: string; end_point_id: string }) => {
+      const response = await send('POST', endpoint, owner, {
+        route_revision_id: initial.route_revision_id,
+        point_ids: [b, a, c],
+        connections,
+      });
+      expect(response.headers.get('content-type')).toMatch(/^application\/problem\+json(?:;|$)/);
+      expect(await json(await response, 422)).toEqual({
+        status: 422,
+        code: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE',
+        type: 'urn:tropio:problem:route_reorder_connection_unavailable',
+        title: expect.any(String),
+        request_id: response.headers.get('x-request-id'),
+        route_connection: { ...pair, reason },
+      });
+      seen.add(`POST ${reorderApi} 422 ROUTE_REORDER_CONNECTION_UNAVAILABLE`);
+      expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(initial);
+    };
+    await reorder('unavailable', [connection(b, a), connection(a, c, 'automatic', 'car')], {
+      start_point_id: a,
+      end_point_id: c,
+    });
+    await reorder('snap_required', [connection(b, a, 'automatic', 'car'), connection(a, c)], {
+      start_point_id: b,
+      end_point_id: a,
+    });
+    expect((await geoPool.query('SELECT 1 FROM geo.route_geometry_versions WHERE route_id = $1', [initial.route_id])).rowCount).toBe(1);
+  });
+
+  it('identifies a new connection shorter than the minimum route distance', async () => {
+    const path = routePath(await trip(owner));
+    const nearStart = { lon: positions[0]!.lon + 0.0000003, lat: positions[0]!.lat };
+    const initial = await json<Route>(await send('PUT', path, owner,
+      draftBody([positions[0]!, positions[1]!, nearStart], ['foot', 'foot'])), 200);
+    const [a, b, c] = initial.points.map(point => point.point_id) as [string, string, string];
+    const response = await send('POST', `${path}/reorder`, owner, {
+      route_revision_id: initial.route_revision_id,
+      point_ids: [b, a, c],
+      connections: [connection(b, a), connection(a, c)],
+    });
+
+    expect(await json(response, 422)).toMatchObject({
+      code: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE',
+      route_connection: { start_point_id: a, end_point_id: c, reason: 'coincident_points' },
+    });
+    expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(initial);
+  });
+
+  it('cancels a reorder whose client disconnects during road calculation', async () => {
+    const path = routePath(await trip(owner));
+    const initial = await json<Route>(await send('PUT', path, owner, draftBody(positions.slice(0, 3), ['foot', 'foot'])), 200);
+    const [a, b, c] = initial.points.map(point => point.point_id) as [string, string, string];
+    const calculator = server.app.get(GeoProviders);
+    const preview = calculator.preview.bind(calculator);
+    const started = deferred<AbortSignal | undefined>();
+    const release = deferred<void>();
+    const routing = vi.spyOn(calculator, 'preview').mockImplementationOnce(async (input) => {
+      started.resolve(input.signal);
+      await release.promise;
+      return preview({ ...input, signal: undefined });
+    });
+    const routes = server.app.get(RouteService);
+    const reorder = routes.reorder.bind(routes);
+    const finished = deferred<void>();
+    const operation = vi.spyOn(routes, 'reorder').mockImplementationOnce(async (...args) => {
+      try {
+        return await reorder(...args);
+      }
+      finally {
+        finished.resolve();
+      }
+    });
+    const client = new AbortController();
+    const request = fetch(`${server.origin}/api/v1${path}/reorder`, {
+      method: 'POST',
+      signal: client.signal,
+      headers: {
+        'cookie': owner.cookie,
+        'origin': browserOrigin,
+        'content-type': 'application/json',
+        'x-csrf-token': owner.csrf,
+        'idempotency-key': randomUUID(),
+      },
+      body: JSON.stringify({
+        route_revision_id: initial.route_revision_id,
+        point_ids: [b, a, c],
+        connections: [connection(b, a, 'automatic', 'foot'), connection(a, c)],
+      }),
+    }).catch((error: unknown) => error);
+
+    try {
+      const signal = await started.promise;
+      expect(signal?.aborted).toBe(false);
+      client.abort();
+      await expect(request).resolves.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+      release.resolve();
+      await finished.promise;
+      expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(initial);
+      expect((await geoPool.query('SELECT 1 FROM geo.route_geometry_versions WHERE route_id = $1', [initial.route_id])).rowCount).toBe(1);
+    }
+    finally {
+      client.abort();
+      release.resolve();
+      routing.mockRestore();
+      operation.mockRestore();
+    }
+  });
+
   it('merges mixed tracks without routing and restores both geometries and photo associations', async () => {
     const draft = await trip(owner);
     const path = routePath(draft);
@@ -671,6 +933,12 @@ describe('GIS-04 through the BFF', () => {
       transport_mode: 'foot',
       media_ids: [],
     }), 'POST', '/routes/{routeId}/merge', 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    const [first, last] = draft.points;
+    await problem(await send('POST', `${path}/reorder`, visitor, {
+      route_revision_id: draft.route_revision_id,
+      point_ids: [last!.point_id, first!.point_id],
+      connections: [connection(last!.point_id, first!.point_id)],
+    }), 'POST', reorderApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
     expect((await send('GET', poiPath, owner)).status).toBe(200);
     const published = await json<{ poi_revision_id: string }>(await send('PATCH', `${poiPath}/visibility`, owner, {
       poi_revision_id: closed.poi_revision_id,
@@ -795,6 +1063,18 @@ describe('GIS-04 through the BFF', () => {
           build_mode: 'straight',
           transport_mode: 'foot',
           media_ids: [],
+        },
+      },
+      {
+        method: 'POST',
+        path: reorderApi,
+        endpoint: `${path}/reorder`,
+        actor: owner,
+        foreignActor: visitor,
+        body: {
+          route_revision_id: routeRevision,
+          point_ids: route.points.map(point => point.point_id).reverse(),
+          connections: [connection(route.points[1]!.point_id, route.points[0]!.point_id)],
         },
       },
       {

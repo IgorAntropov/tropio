@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.24.0
+  version: 0.25.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4178,6 +4178,47 @@ paths:
           $ref: '#/components/responses/GeoGeometryRestricted'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/reorder:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    post:
+      operationId: reorderRoutePoints
+      tags: [Geo]
+      summary: Переставить точки выбранного дня и сохранить новую ревизию
+      description: Порядок задаётся точной перестановкой UUID точек ожидаемой ревизии. Geo сохраняет координаты, данные точек и направленные участки между прежними соседями. Новые соединения рассчитываются по переданным настройкам. Порядок, геометрия и перенос данных фиксируются одной ревизией. Повтор с тем же ключом и телом возвращает сохранённый результат после проверки доступа.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteReorderCommand'
+      responses:
+        '200':
+          description: Сохранённая ревизия с новым порядком точек и треков.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadableRouteDraft'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteConflict'
+        '422':
+          $ref: '#/components/responses/GeoReorderRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /tracks/{trackId}/split:
     parameters:
       - name: trackId
@@ -6078,6 +6119,26 @@ components:
                 properties:
                   status: {const: 422}
                   code: {enum: [INVALID_ROUTE_MERGE, ROUTE_MERGE_POINT_HAS_DATA, ROUTE_GEOMETRY_RESTRICTED]}
+    GeoReorderRejected:
+      description: Порядок точек, новые соединения, исходные данные или доступ к геометрии не позволяют сохранить перестановку.
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 422}
+                      code: {enum: [INVALID_ROUTE_REORDER, ROUTE_GEOMETRY_RESTRICTED]}
+              - allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    required: [route_connection]
+                    properties:
+                      status: {const: 422}
+                      code: {const: ROUTE_REORDER_CONNECTION_UNAVAILABLE}
+                      route_connection: {$ref: '#/components/schemas/RouteConnectionProblemDetails'}
     GeoGeometryRestricted:
       description: Геометрия или её зависимости недоступны.
       content:
@@ -7811,6 +7872,43 @@ components:
       properties:
         route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
         target_revision_id: {$ref: '#/components/schemas/Uuid'}
+    RouteReorderCommand:
+      type: object
+      additionalProperties: false
+      required: [route_revision_id, point_ids, connections]
+      properties:
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        point_ids:
+          type: array
+          uniqueItems: true
+          description: Все точки ожидаемой ревизии в новом порядке.
+          items: {$ref: '#/components/schemas/Uuid'}
+        connections:
+          type: array
+          description: Настройки и перенос данных для новых направленных пар точек. Пары с прежним направлением сохраняются автоматически.
+          items: {$ref: '#/components/schemas/RouteReorderConnection'}
+    RouteReorderConnection:
+      type: object
+      additionalProperties: false
+      required: [start_point_id, end_point_id, build_mode, transport_mode]
+      properties:
+        start_point_id: {$ref: '#/components/schemas/Uuid'}
+        end_point_id: {$ref: '#/components/schemas/Uuid'}
+        build_mode: {$ref: '#/components/schemas/GeoBuildMode'}
+        transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
+        source_track_ids:
+          type: array
+          uniqueItems: true
+          description: UUID исчезающих треков ожидаемой ревизии, данные которых переносятся в это соединение. Каждый исходный трек можно назначить только одному новому соединению.
+          items: {$ref: '#/components/schemas/Uuid'}
+        media_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: При наличии до 20 фото поле можно пропустить или перечислить все UUID. При превышении лимита поле обязательно и содержит выбранные UUID, включая пустой список при отказе от переноса фото. Geo сохраняет порядок исходных галерей по маршруту.
+          items: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string, maxLength: 120}
+        description: {type: string, maxLength: 4000}
     RoutePointSchedule:
       type: object
       additionalProperties: false
@@ -9913,3 +10011,13 @@ components:
         current_trip_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_route_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_poi_revision_id: {$ref: '#/components/schemas/Uuid'}
+        route_connection: {$ref: '#/components/schemas/RouteConnectionProblemDetails'}
+    RouteConnectionProblemDetails:
+      description: Пара точек, для которой Geo не смог сохранить новое соединение.
+      type: object
+      additionalProperties: false
+      required: [start_point_id, end_point_id, reason]
+      properties:
+        start_point_id: {$ref: '#/components/schemas/Uuid'}
+        end_point_id: {$ref: '#/components/schemas/Uuid'}
+        reason: {type: string, enum: [coincident_points, snap_required, unavailable]}

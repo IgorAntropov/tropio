@@ -37,7 +37,12 @@ export async function readRouteImage(client: PoolClient, routeId: string, versio
   return row;
 }
 
-export type TrackMediaTransfer = { from: string; to: string } | { mediaIds: string[]; to: string };
+export interface TrackMediaSelection {
+  mediaIds: readonly string[];
+  to: string;
+}
+
+export type TrackMediaTransfer = { from: string; to: string } | { selections: readonly TrackMediaSelection[] };
 
 export function selectMergedMedia(
   media: readonly RouteMediaLink[], pointId: string, trackIds: readonly string[], selected: readonly string[],
@@ -69,13 +74,21 @@ export async function copyRouteMedia(
      WHERE (m.route_id,m.route_version) = ($1,$2) AND (p.point_id IS NOT NULL OR t.track_id IS NOT NULL)`,
     [routeId, fromVersion, toVersion, split?.from ?? null, split?.to ?? null],
   );
-  if (track && 'mediaIds' in track && track.mediaIds.length) {
-    await client.query(
+  const selected = track && 'selections' in track
+    ? track.selections.flatMap(({ to, mediaIds }) => mediaIds.map((media_id, position) => ({ media_id, track_id: to, position })))
+    : [];
+  if (selected.length) {
+    const { rowCount } = await client.query(
       `INSERT INTO geo.route_revision_media (route_id, route_version, media_id, track_id, position)
-       SELECT $1, $2, media_id, $3, ordinal - 1
-       FROM unnest($4::uuid[]) WITH ORDINALITY AS selected(media_id, ordinal)`,
-      [routeId, toVersion, track.to, track.mediaIds],
+       SELECT $1, $3, s.media_id, s.track_id, s.position
+       FROM jsonb_to_recordset($4::jsonb) AS s(media_id uuid, track_id uuid, position integer)
+       JOIN geo.route_revision_media m ON (m.route_id, m.route_version, m.media_id) = ($1, $2, s.media_id)
+       WHERE m.track_id IS NOT NULL`,
+      [routeId, fromVersion, toVersion, JSON.stringify(selected)],
     );
+    if (rowCount !== selected.length) {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    }
   }
 }
 

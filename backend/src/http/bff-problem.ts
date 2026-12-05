@@ -55,6 +55,8 @@ const problems = {
   INVALID_SPLIT_POSITION: [422, 'Invalid split position'],
   INVALID_ROUTE_MERGE: [422, 'Invalid route merge'],
   ROUTE_MERGE_POINT_HAS_DATA: [422, 'Route merge point has data'],
+  INVALID_ROUTE_REORDER: [422, 'Invalid route reorder'],
+  ROUTE_REORDER_CONNECTION_UNAVAILABLE: [422, 'Route reorder connection is unavailable'],
   ROUTE_GEOMETRY_RESTRICTED: [422, 'Route geometry is restricted'],
   ROUTE_BUILD_UNAVAILABLE: [422, 'Route build unavailable'],
   SNAP_CONFIRMATION_REQUIRED: [422, 'Snap confirmation required'],
@@ -76,6 +78,11 @@ export class BffProblem extends Error {
       currentTripRevisionId?: string;
       currentRouteRevisionId?: string | null;
       currentPoiRevisionId?: string;
+      routeConnection?: {
+        start_point_id: string;
+        end_point_id: string;
+        reason: 'coincident_points' | 'snap_required' | 'unavailable';
+      };
     },
   ) {
     super(code);
@@ -132,6 +139,9 @@ export class BffProblemFilter implements ExceptionFilter {
         : {}),
       ...(code === 'POI_REVISION_CONFLICT' && details?.currentPoiRevisionId
         ? { current_poi_revision_id: details.currentPoiRevisionId }
+        : {}),
+      ...((code === 'ROUTE_REORDER_CONNECTION_UNAVAILABLE' || code === 'DEPENDENCY_UNAVAILABLE') && details?.routeConnection
+        ? { route_connection: details.routeConnection }
         : {}),
     });
   }

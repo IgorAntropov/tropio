@@ -591,6 +591,21 @@ export interface components {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
         };
+        RouteReorderCommand: {
+            route_revision_id: components["schemas"]["Uuid"];
+            point_ids: components["schemas"]["Uuid"][];
+            connections: components["schemas"]["RouteReorderConnection"][];
+        };
+        RouteReorderConnection: {
+            start_point_id: components["schemas"]["Uuid"];
+            end_point_id: components["schemas"]["Uuid"];
+            build_mode: components["schemas"]["GeoBuildMode"];
+            transport_mode: components["schemas"]["GeoTransportMode"];
+            source_track_ids?: components["schemas"]["Uuid"][];
+            media_ids?: components["schemas"]["Uuid"][];
+            name?: string;
+            description?: string;
+        };
         RoutePointSchedule: {
             local_date: components["schemas"]["TripCalendarDate"];
             local_time: string;
@@ -1750,6 +1765,12 @@ export interface components {
             current_trip_revision_id?: components["schemas"]["Uuid"];
             current_route_revision_id?: components["schemas"]["Uuid"];
             current_poi_revision_id?: components["schemas"]["Uuid"];
+            route_connection?: components["schemas"]["RouteConnectionProblemDetails"];
+        };
+        RouteConnectionProblemDetails: {
+            start_point_id: components["schemas"]["Uuid"];
+            end_point_id: components["schemas"]["Uuid"];
+            reason: "coincident_points" | "snap_required" | "unavailable";
         };
     };
     responses: {
@@ -1981,6 +2002,21 @@ export interface components {
                     status?: 422;
                     code?: "INVALID_ROUTE_MERGE" | "ROUTE_MERGE_POINT_HAS_DATA" | "ROUTE_GEOMETRY_RESTRICTED";
                 };
+            };
+        };
+        GeoReorderRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": (components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "INVALID_ROUTE_REORDER" | "ROUTE_GEOMETRY_RESTRICTED";
+                }) | (components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "ROUTE_REORDER_CONNECTION_UNAVAILABLE";
+                    route_connection: components["schemas"]["RouteConnectionProblemDetails"];
+                });
             };
         };
         GeoGeometryRestricted: {
@@ -7374,6 +7410,41 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoRouteConflict"];
             422: components["responses"]["GeoMergeRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    reorderRoutePoints: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteReorderCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadableRouteDraft"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoReorderRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

@@ -71,6 +71,7 @@ const editorRoutes = new Set([
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const routeMergeCommandPath = /^POST routes\/[^/]+\/merge$/;
+const routeReorderCommandPath = /^POST routes\/[^/]+\/reorder$/;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [
@@ -171,6 +172,7 @@ const editorPaths = [
   draftRouteReadPath,
   routeTextCommandPath,
   routeMergeCommandPath,
+  routeReorderCommandPath,
   /^POST routes\/[^/]+\/restore$/,
   /^POST tracks\/[^/]+\/split$/,
   /^GET pois\/[^/]+(?:\/media\/[^/]+)?$/,
@@ -210,7 +212,8 @@ function bodyLimit(methodPath: string) {
   if (conversationSendPath.test(methodPath) || conversationSearchPath.test(methodPath)) {
     return 32 * 1024;
   }
-  return methodPath === aiConfirmationPost || methodPath === aiRecalculatePost || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
+  return methodPath === aiConfirmationPost || methodPath === aiRecalculatePost || routeReorderCommandPath.test(methodPath)
+    || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024
     : 8 * 1024;
 }
@@ -448,7 +451,8 @@ export default defineEventHandler(async (event) => {
 
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   const binaryTransfer = binaryRead || binaryUpload;
-  const clientAbort = binaryTransfer || aiRouting ? new AbortController() : undefined;
+  const reorder = routeReorderCommandPath.test(methodPath);
+  const clientAbort = binaryTransfer || aiRouting || reorder ? new AbortController() : undefined;
   const abortUpstream = () => clientAbort?.abort();
   if (clientAbort) {
     event.node.res.once('close', abortUpstream);
@@ -461,8 +465,8 @@ export default defineEventHandler(async (event) => {
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const aiTimeout = aiRouting ? 90_000 : methodPath === aiConfirmationPost ? 45_000 : undefined;
-    const deadline = AbortSignal.timeout(aiTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
+    const routeTimeout = aiRouting ? 90_000 : methodPath === aiConfirmationPost || reorder ? 45_000 : undefined;
+    const deadline = AbortSignal.timeout(routeTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,
       headers,

@@ -182,6 +182,7 @@ const editorOperations = [
   'previewRouteTrack',
   'splitTrack',
   'mergeTracks',
+  'reorderRoutePoints',
   'restoreRouteDraft',
   'listPoiCategories',
   'listPois',

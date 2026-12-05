@@ -37,6 +37,23 @@ export interface TrackInput {
   description?: string;
 }
 
+export interface RouteReorderConnection {
+  start_point_id: string;
+  end_point_id: string;
+  build_mode: BuildMode;
+  transport_mode: TransportMode;
+  source_track_ids?: string[];
+  media_ids?: string[];
+  name?: string;
+  description?: string;
+}
+
+export type RouteReorderInput = {
+  route_revision_id: string;
+  point_ids: string[];
+  connections: RouteReorderConnection[];
+};
+
 export type RouteObjectTarget = { kind: 'point' | 'track'; id: string };
 export type RouteObjectText = { name?: string | null; description?: string | null; schedule?: RoutePointSchedule | null };
 
@@ -273,6 +290,54 @@ export function routeMerge(input: unknown) {
     name,
     description,
     media_ids: mediaIds,
+  };
+}
+
+function reorderIds(input: unknown): string[] {
+  if (!Array.isArray(input)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return input.map(routeUuid);
+}
+
+function reorderConnection(input: unknown): RouteReorderConnection {
+  const body = object(input, ['start_point_id', 'end_point_id', 'build_mode', 'transport_mode', 'source_track_ids', 'media_ids', 'name', 'description']);
+  const { build_mode, transport_mode, name, description } = track({
+    build_mode: body.build_mode,
+    transport_mode: body.transport_mode,
+    name: body.name,
+    description: body.description,
+  });
+  const sources = body.source_track_ids === undefined ? undefined : reorderIds(body.source_track_ids);
+  const media = body.media_ids === undefined ? undefined : reorderIds(body.media_ids);
+  if ((sources && !uniqueIds(sources)) || (media && (media.length > 20 || !uniqueIds(media)))) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return {
+    start_point_id: routeUuid(body.start_point_id),
+    end_point_id: routeUuid(body.end_point_id),
+    build_mode,
+    transport_mode,
+    source_track_ids: sources,
+    media_ids: media,
+    name,
+    description,
+  };
+}
+
+export function routeReorder(input: unknown): RouteReorderInput {
+  const body = object(input, ['route_revision_id', 'point_ids', 'connections']);
+  if (!Array.isArray(body.connections)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const pointIds = reorderIds(body.point_ids);
+  if (!uniqueIds(pointIds)) {
+    throw new BffProblem('INVALID_ROUTE_REORDER');
+  }
+  return {
+    route_revision_id: routeUuid(body.route_revision_id),
+    point_ids: pointIds,
+    connections: body.connections.map(reorderConnection),
   };
 }
 

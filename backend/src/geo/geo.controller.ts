@@ -12,9 +12,13 @@ import {
   Put,
   Query,
   Req,
+  Res,
   StreamableFile,
 } from '@nestjs/common';
-import type { NodeRequest } from '@nestjs/platform-node';
+import type {
+  NodeRequest,
+  NodeResponse,
+} from '@nestjs/platform-node';
 import { BffProblem } from '../http/bff-problem.js';
 import { uuid } from '../identity/identity-input.js';
 import { GeoAccess } from './geo-access.js';
@@ -122,6 +126,27 @@ export class GeoController {
   async mergeTracks(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
     const { actorId, key } = await this.access.mutation(request);
     return this.routes.merge(actorId, id(routeId), key, body);
+  }
+
+  @Post('routes/:routeId/reorder')
+  @HttpCode(200)
+  async reorderRoutePoints(
+    @Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    const client = new AbortController();
+    const abort = () => client.abort();
+    if (response.destroyed) {
+      abort();
+    }
+    response.once('close', abort);
+    try {
+      const { actorId, key } = await this.access.mutation(request);
+      return await this.routes.reorder(actorId, id(routeId), key, body, client.signal);
+    }
+    finally {
+      response.off('close', abort);
+    }
   }
 
   @Post('routing/calculate')

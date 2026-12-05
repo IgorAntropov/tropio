@@ -15,6 +15,7 @@ import {
 import type {
   RoutePoint,
   RouteTrack,
+  SaveOperation,
   Snapshot,
   Surface,
 } from './route-store.js';
@@ -61,6 +62,49 @@ function previousShape(old: RouteTrack, first: RoutePoint, last: RoutePoint,
     && !!oldFirst && !!oldLast && samePosition(requested(oldFirst), requested(first))
     && samePosition(requested(oldLast), requested(last))
     && matchingGeometry(old.geometry.coordinates, oldFirst.position, oldLast.position);
+}
+
+type ConnectionReason = 'coincident_points' | 'snap_required' | 'unavailable';
+
+function connectionDetails(firstId: string, lastId: string, reason: ConnectionReason) {
+  return { routeConnection: { start_point_id: firstId, end_point_id: lastId, reason } };
+}
+
+async function fixedRoadCandidate(
+  providers: RouteProviders, first: RoutePoint, last: RoutePoint, transportMode: TrackInput['transport_mode'], signal?: AbortSignal,
+) {
+  const details = (reason: ConnectionReason) => connectionDetails(first.point_id, last.point_id, reason);
+  try {
+    const preview = await providers.preview({
+      from: first.position,
+      to: last.position,
+      build_mode: 'automatic',
+      transport_mode: transportMode,
+      ...(signal ? { signal } : {}),
+    });
+    if (preview.status !== 'available' || !preview.geometry || preview.geometry.length < 2
+      || !preview.provider || !preview.graph_version) {
+      throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', details('unavailable'));
+    }
+
+    const from = position(preview.geometry[0]);
+    const to = position(preview.geometry.at(-1));
+    if (!matchesPolyline6Endpoint(first.position, from) || !matchesPolyline6Endpoint(last.position, to)) {
+      throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', details('snap_required'));
+    }
+    return {
+      line: exactEndpoints(preview.geometry, first.position, last.position),
+      provider: preview.provider,
+      version: preview.graph_version,
+      duration: preview.duration_s,
+    };
+  }
+  catch (error) {
+    if (error instanceof BffProblem && error.code === 'DEPENDENCY_UNAVAILABLE') {
+      throw new BffProblem(error.code, { ...error.details, ...details('unavailable') });
+    }
+    throw error;
+  }
 }
 
 function preserveRoundedEndpoint(point: RoutePoint, prior: RoutePoint | undefined, routed: LonLat): LonLat {
@@ -181,6 +225,33 @@ async function elevationValues(providers: Pick<RouteProviders, 'elevation'>, geo
   };
 }
 
+export async function buildFixedRouteTrack(
+  providers: RouteProviders, first: RoutePoint, last: RoutePoint,
+  input: Pick<TrackInput, 'build_mode' | 'transport_mode' | 'name' | 'description'>, signal?: AbortSignal,
+): Promise<RouteTrack> {
+  if (samePosition(first.position, last.position)) {
+    throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', connectionDetails(first.point_id, last.point_id, 'coincident_points'));
+  }
+  const candidate = input.build_mode === 'automatic'
+    ? await fixedRoadCandidate(providers, first, last, input.transport_mode, signal)
+    : undefined;
+  signal?.throwIfAborted();
+  const line = candidate?.line ?? [coordinate(first.position), coordinate(last.position)];
+  return {
+    ...input,
+    track_id: randomUUID(),
+    start_point_id: first.point_id,
+    end_point_id: last.point_id,
+    geometry: { type: 'LineString', coordinates: line },
+    status: 'ready',
+    distance_m: 0,
+    routing_provider: candidate?.provider ?? null,
+    route_source_version: candidate?.version ?? null,
+    estimated_duration_s: candidate?.duration == null ? null : Math.round(candidate.duration),
+    ...await elevationValues(providers, line, true),
+  };
+}
+
 function editedText(value: string | undefined, previous: string | undefined): string | undefined {
   return value === undefined ? previous : value || undefined;
 }
@@ -294,13 +365,16 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
   };
 }
 
-export async function finalizeDistances(client: PoolClient, tracks: RouteTrack[]): Promise<void> {
+export async function finalizeDistances(client: PoolClient, tracks: RouteTrack[], operation: SaveOperation['kind']): Promise<void> {
   for (const track of tracks) {
     if (track.distance_m >= 0.1) {
       continue;
     }
     track.distance_m = await lineDistance(client, track.geometry.coordinates);
     if (track.distance_m < 0.1) {
+      if (operation === 'reorder') {
+        throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', connectionDetails(track.start_point_id, track.end_point_id, 'coincident_points'));
+      }
       throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
     }
   }

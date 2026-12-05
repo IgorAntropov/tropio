@@ -265,7 +265,7 @@ export interface SaveOperation {
   actorId: string;
   key: string;
   fingerprint: string;
-  kind: 'replace' | 'split' | 'merge' | 'restore' | 'text' | 'media';
+  kind: 'replace' | 'split' | 'merge' | 'reorder' | 'restore' | 'text' | 'media';
   details?: Record<string, unknown>;
 }
 

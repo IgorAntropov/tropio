@@ -38,6 +38,7 @@ import {
   routeMerge,
   routeObjectMedia,
   routeObjectText,
+  routeReorder,
   routeRestore,
   routeSplit,
   routeUuid,
@@ -52,6 +53,7 @@ import {
   selectMergedMedia,
 } from './route-media-store.js';
 import type { TrackMediaTransfer } from './route-media-store.js';
+import { reorderSnapshot } from './route-reorder.js';
 import {
   exactPointSchedule,
   hasRouteObject,
@@ -327,7 +329,7 @@ export class RouteService {
     return { revision, details: receipt.operation_details };
   }
 
-  private async execute(command: Command, prepare: Prepare): Promise<OperationResult> {
+  private async execute(command: Command, prepare: Prepare, signal?: AbortSignal): Promise<OperationResult> {
     const initial = await this.database.transaction(async (client) => {
       const receipt = await readReceipt(client, command.routeId, command.actorId, command.key);
       if (receipt) {
@@ -347,7 +349,9 @@ export class RouteService {
     if ('result' in initial && initial.result) {
       return initial.result;
     }
+    signal?.throwIfAborted();
     const plan = await initial.calculate();
+    signal?.throwIfAborted();
 
     return this.database.transaction(async (client) => {
       const now = await readHead(client, command.routeId, true);
@@ -360,8 +364,10 @@ export class RouteService {
       }
       latestRevision(now, command.base);
       await this.assertReadable(client, command.actorId, command.tripId, plan.snapshot.dependencies);
-      await finalizeDistances(client, plan.snapshot.tracks);
+      await finalizeDistances(client, plan.snapshot.tracks, command.kind);
+      signal?.throwIfAborted();
       const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, commandOperation(command, plan.details), plan.media);
+      signal?.throwIfAborted();
       return { revision, details: plan.details };
     });
   }
@@ -552,10 +558,28 @@ export class RouteService {
       const mediaIds = selectMergedMedia(media, input.point_id, trackIds, input.media_ids);
       return async () => {
         const { snapshot, trackId } = await mergeSnapshot(this.providers, source, input);
-        return { snapshot, details: { track_id: trackId }, media: { track: { mediaIds, to: trackId } } };
+        return { snapshot, details: { track_id: trackId }, media: { track: { selections: [{ mediaIds, to: trackId }] } } };
       };
     });
     return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
+  }
+
+  async reorder(actorId: string, routeId: string, key: string, body: unknown, signal: AbortSignal) {
+    const input = routeReorder(body);
+    const command = await this.initialize(actorId, routeId, key, 'reorder', input);
+    const result = await this.execute(command, async (client, head) => {
+      if (!head) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const source = await readSnapshot(client, routeId, head.version);
+      await this.assertReadable(client, actorId, command.tripId, source.dependencies);
+      const media = await readRouteMedia(client, routeId, head.version);
+      return async () => {
+        const { snapshot, mediaTransfers } = await this.providers.withStableGraph(providers => reorderSnapshot(providers, source, input, media, signal));
+        return { snapshot, media: { track: { selections: mediaTransfers } } };
+      };
+    }, signal);
+    return this.renderOperation(command, result);
   }
 
   async restore(actorId: string, routeId: string, key: string, body: unknown) {
