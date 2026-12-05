@@ -506,6 +506,11 @@ function rememberEmail() {
 </template>
 
 <style scoped>
+.account-surface-login .account-notice-error {
+  background-color: color-mix(in srgb, var(--tk-danger) 6%, var(--tk-surface));
+  border-color: color-mix(in srgb, var(--tk-danger) 30%, var(--tk-surface));
+}
+
 .account-reset-primary {
   margin-block-start: var(--tk-space-4);
   text-decoration: none;
