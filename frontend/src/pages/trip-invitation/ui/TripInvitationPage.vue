@@ -17,6 +17,7 @@ import type { TripInvitation } from '@fsd/shared/api';
 import { formatCalendarPeriod } from '@fsd/shared/i18n/format-calendar-period';
 import { invitationFocusKey } from '@fsd/shared/session';
 import {
+  UiBackLink,
   UiBrandLogo,
   UiButton,
   UiImage,
@@ -287,6 +288,13 @@ onBeforeUnmount(() => {
     <section v-else-if="status === 404 || status === 410" class="invitation-unavailable">
       <h1 ref="resultHeading" tabindex="-1">{{ t('tripInvitation.notFound') }}</h1>
       <p class="tk-muted">{{ t('tripInvitation.notFoundHint') }}</p>
+      <UiBackLink
+        class="tk-button tk-ui-button invitation-catalog-link"
+        data-size="md"
+        data-variant="primary"
+        :prefetch="false"
+        to="/catalog"
+      >{{ t('catalog.open') }}</UiBackLink>
     </section>
     <SystemErrorState
       v-else
@@ -319,6 +327,7 @@ onBeforeUnmount(() => {
 .invitation-skeleton > span { block-size: var(--tk-target); }
 .invitation-skeleton > span:nth-child(odd) { inline-size: 70%; }
 .invitation-unavailable { max-inline-size: 36rem; margin-inline: auto; padding: clamp(1rem, 3vw, 1.75rem); border: 1px solid var(--tk-line); border-radius: var(--tk-radius-panel); background: var(--tk-surface); }
+.invitation-catalog-link { margin-block-start: var(--tk-space-4); }
 @media (max-width: 37.5rem) {
   .invitation-card { grid-template-columns: minmax(0, 1fr); }
   .invitation-cover { min-block-size: 8.875rem; }
