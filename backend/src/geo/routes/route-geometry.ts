@@ -25,6 +25,11 @@ export function samePosition(first: LonLat, second: LonLat): boolean {
   return Math.abs(first.lon - second.lon) < 1e-10 && Math.abs(first.lat - second.lat) < 1e-10;
 }
 
+function matchesPolyline6Endpoint(fixed: LonLat, routed: LonLat): boolean {
+  const roundingTolerance = 0.0000005 + 1e-10;
+  return Math.abs(fixed.lon - routed.lon) <= roundingTolerance && Math.abs(fixed.lat - routed.lat) <= roundingTolerance;
+}
+
 function coordinate({ lon, lat }: LonLat): [number, number] {
   return [lon, lat];
 }
@@ -50,13 +55,18 @@ function exactEndpoints(line: GeoLine, from: LonLat, to: LonLat): GeoLine {
   return [coordinate(from), ...line.slice(1, -1), coordinate(to)];
 }
 
-function previousShape(old: RouteTrack, first: RoutePoint, last: RoutePoint, previous: RoutePoint[]): boolean {
-  const oldFirst = previous.find(point => point.point_id === first.point_id);
-  const oldLast = previous.find(point => point.point_id === last.point_id);
+function previousShape(old: RouteTrack, first: RoutePoint, last: RoutePoint,
+  oldFirst: RoutePoint | undefined, oldLast: RoutePoint | undefined): boolean {
   return old.status === 'ready' && old.start_point_id === first.point_id && old.end_point_id === last.point_id
     && !!oldFirst && !!oldLast && samePosition(requested(oldFirst), requested(first))
     && samePosition(requested(oldLast), requested(last))
     && matchingGeometry(old.geometry.coordinates, oldFirst.position, oldLast.position);
+}
+
+function preserveRoundedEndpoint(point: RoutePoint, prior: RoutePoint | undefined, routed: LonLat): LonLat {
+  return prior && samePosition(requested(prior), requested(point)) && matchesPolyline6Endpoint(prior.position, routed)
+    ? prior.position
+    : routed;
 }
 
 interface Candidate {
@@ -75,10 +85,13 @@ interface TrackPlan {
   candidate?: Candidate;
 }
 
-async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan, previous: Snapshot): Promise<Candidate | undefined> {
+async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan,
+  previousPoints: ReadonlyMap<string, RoutePoint>): Promise<Candidate | undefined> {
   const { input, first, last, old } = plan;
+  const oldFirst = previousPoints.get(first.point_id);
+  const oldLast = previousPoints.get(last.point_id);
   if (old && input.build_mode === old.build_mode && input.transport_mode === old.transport_mode
-    && previousShape(old, first, last, previous.points)) {
+    && previousShape(old, first, last, oldFirst, oldLast)) {
     return {
       line: old.geometry.coordinates,
       provider: old.routing_provider ?? null,
@@ -94,9 +107,10 @@ async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan, prev
     build_mode: 'automatic',
     transport_mode: input.transport_mode,
   });
+  const confirmation = input.confirm_snap;
   if (preview.status !== 'available' || !preview.geometry || preview.geometry.length < 2
     || !preview.provider || !preview.graph_version) {
-    if (old) {
+    if (old && !confirmation) {
       return;
     }
     throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
@@ -104,7 +118,6 @@ async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan, prev
 
   const from = position(preview.geometry[0]);
   const to = position(preview.geometry.at(-1));
-  const confirmation = input.confirm_snap;
   if (confirmation
     ? confirmation.graph_version !== preview.graph_version
     || !samePosition(from, confirmation.from) || !samePosition(to, confirmation.to)
@@ -112,7 +125,7 @@ async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan, prev
     throw new BffProblem('SNAP_CONFIRMATION_REQUIRED');
   }
   return {
-    line: preview.geometry,
+    line: exactEndpoints(preview.geometry, preserveRoundedEndpoint(first, oldFirst, from), preserveRoundedEndpoint(last, oldLast, to)),
     provider: preview.provider,
     version: preview.graph_version,
     duration: preview.duration_s,
@@ -121,7 +134,7 @@ async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan, prev
 }
 
 function reconcile(plan: TrackPlan, waypointPositions: Map<string, LonLat>) {
-  const { candidate, first, last, old } = plan;
+  const { candidate, first, last, input, old } = plan;
   if (!candidate) {
     return;
   }
@@ -130,7 +143,7 @@ function reconcile(plan: TrackPlan, waypointPositions: Map<string, LonLat>) {
   const previousFrom = waypointPositions.get(first.point_id);
   const previousTo = waypointPositions.get(last.point_id);
   if ((previousFrom && !samePosition(previousFrom, from)) || (previousTo && !samePosition(previousTo, to))) {
-    if (!old) {
+    if (!old || input.confirm_snap) {
       throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
     }
     plan.candidate = undefined;
@@ -174,6 +187,7 @@ export function updatePointText(point: RoutePoint, edit: { name?: string; descri
 }
 
 export async function buildRouteTracks(providers: RouteProviders, points: RoutePoint[], tracks: TrackInput[], previous: Snapshot) {
+  const previousPoints = new Map(previous.points.map(point => [point.point_id, point]));
   const plans = tracks.map((input, index): TrackPlan => {
     const first = points[index];
     const last = points[index + 1];
@@ -194,7 +208,7 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
 
   for (const plan of plans) {
     if (plan.input.build_mode === 'automatic') {
-      plan.candidate = await prepareAutomatic(providers, plan, previous);
+      plan.candidate = await prepareAutomatic(providers, plan, previousPoints);
     }
   }
   const waypointPositions = new Map<string, LonLat>();

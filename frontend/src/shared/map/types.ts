@@ -9,6 +9,7 @@ export type MapPoint = {
   label?: string;
   number?: number;
   routeGroup?: number;
+  movable?: boolean;
 };
 
 export type MapPoi = MapPoint;
@@ -26,6 +27,8 @@ export type MapFlightPhase = 'waiting' | 'flying' | 'arrived';
 
 export type MapTrack = {
   id: string;
+  startPointId?: string;
+  endPointId?: string;
   coordinates: MapCoordinate[];
   transportMode?: 'car' | 'bicycle' | 'foot';
   dashed?: boolean;
@@ -72,6 +75,7 @@ export interface MapRendererAdapter {
   leaveTrip(): boolean;
   focus(target: MapFocus): boolean;
   focusCanvas(): void;
+  cancelPointDrag(): void;
   resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): string | undefined;
   fitRoute(): boolean;
   zoomBy(step: -1 | 1, event: MouseEvent): void;

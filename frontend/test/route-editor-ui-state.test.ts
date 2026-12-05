@@ -346,6 +346,105 @@ it('exits the temporary split mode after the server rejects the split position',
   expect(model.editing.value).toBe(true);
 });
 
+it('rebuilds the adjacent tracks of a moved point using each track’s stored settings', async () => {
+  const before = route(oldRevision);
+  const moved = { lon: 84.955, lat: 56.486 };
+  const finalId = 'c480ae04-2aca-4f90-b2d0-99970038d454';
+  const outgoingId = 'd2e1008f-de87-4cdd-9990-cec6c2658203';
+  const incoming = before.tracks[0]!;
+  incoming.build_mode = 'automatic';
+  incoming.transport_mode = 'bicycle';
+  before.points.push({ point_id: finalId, position: next });
+  before.tracks.push({
+    ...incoming,
+    track_id: outgoingId,
+    start_point_id: endId,
+    end_point_id: finalId,
+    build_mode: 'straight',
+    transport_mode: 'foot',
+    geometry: { type: 'LineString', coordinates: [[last.lon, last.lat], [next.lon, next.lat]] },
+  });
+  const after = structuredClone(before);
+  after.route_revision_id = newRevision;
+  after.points[1]!.position = moved;
+  after.tracks[0]!.geometry.coordinates[1] = [moved.lon, moved.lat];
+  after.tracks[1]!.geometry.coordinates[0] = [moved.lon, moved.lat];
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(routingPreview(first, first, moved, moved)))
+    .mockResolvedValueOnce(Response.json(after));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+  model.buildMode.value = 'straight';
+  model.transportMode.value = 'car';
+
+  await model.move(endId, moved);
+
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    '/api/v1/routing/calculate',
+    `/api/v1/routes/${routeId}`,
+  ]);
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    from: first,
+    to: moved,
+    build_mode: 'automatic',
+    transport_mode: 'bicycle',
+  });
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
+    route_revision_id: oldRevision,
+    points: [{ point_id: startId }, { point_id: endId, position: moved }, { point_id: finalId }],
+    tracks: [
+      { track_id: trackId, build_mode: 'automatic', transport_mode: 'bicycle' },
+      { track_id: outgoingId, build_mode: 'straight', transport_mode: 'foot' },
+    ],
+  });
+  expect(model.canUndo.value).toBe(true);
+  expect(model.draft.value.points[1]?.position).toEqual(moved);
+});
+
+it('keeps the position of a point linked to a POI when a map move is requested', async () => {
+  const before = route(oldRevision);
+  before.points[0]!.poi_id = 'eac99812-5f30-4c7f-a2f7-f20a8f210069';
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+
+  await model.move(startId, next);
+
+  expect(model.draft.value.points[0]).toMatchObject(before.points[0]!);
+  expect(model.changed.value).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('offers explicit alternatives for a moved automatic track but cannot save it without a route', async () => {
+  const before = route(oldRevision);
+  before.tracks[0]!.build_mode = 'automatic';
+  const unavailable: RouteTrackPreview = {
+    ...routingPreview(first, first, next, next),
+    status: 'unavailable',
+    reason: 'no_edge',
+    geometry: null,
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(unavailable));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+  model.select({ type: 'point', id: endId }, false);
+  model.setMode('move');
+
+  await model.move(endId, next);
+
+  expect(model.preview.value).toMatchObject({ reason: 'no_edge', canKeepUnbuilt: false, alternatives: [{ build_mode: 'straight' }] });
+  await model.acceptPreview();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  model.cancelPreview();
+  expect(model.draft.value.points[1]?.position).toEqual(last);
+  expect(model.draft.value.tracks[0]?.build_mode).toBe('automatic');
+  expect(model.mode.value).toBe('view');
+  expect(model.canEdit.value).toBe(true);
+});
+
 it('saves on the selected automatic mode when a previously confirmed endpoint is unchanged', async () => {
   const original = { lon: last.lon - 0.0001, lat: last.lat };
   const before = route(oldRevision);

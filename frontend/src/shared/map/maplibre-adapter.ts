@@ -14,6 +14,7 @@ import type {
   LineLayerSpecification,
   MapMouseEvent,
   MapSourceDataEvent,
+  MapTouchEvent,
   StyleSpecification,
 } from 'maplibre-gl';
 import {
@@ -38,6 +39,8 @@ import {
 import { TripFlightCamera } from './trip-flight';
 import { TrackClickSequence } from './track-click-sequence';
 import { midpointOnTrack } from './geodesic-track';
+import { PointDragGesture } from './point-drag-gesture';
+import { pointDragCoordinates } from './point-drag-preview';
 import {
   frameMapBounds,
   normalizeMapBounds,
@@ -70,6 +73,7 @@ type MapEvents = {
   coordinate(position: MapPosition): void;
   select(selection: MapSelection, position: MapPosition): void;
   trackDoubleClick(id: string, position: MapPosition): void;
+  pointDragEnd(id: string, position: MapPosition): void;
   ready(): void;
   flightEnd(): void;
   viewport?(): boolean;
@@ -81,11 +85,14 @@ type MapEvents = {
 type MarkerRecord = { marker: Marker; button: HTMLButtonElement; label?: HTMLElement; feature: MapPoint; selection: MapSelection };
 type RouteLayers = { source: GeoJSONSource; layers: string[] };
 type RouteFeature = Extract<Parameters<GeoJSONSource['setData']>[0], { type: 'FeatureCollection' }>['features'][number];
+type DragTarget = { point: MapPoint; marker?: Marker; offset: { x: number; y: number } };
+type DragPreview = { point: MapPoint; marker: Marker; temporary: boolean; tracks: MapTrack[]; position: MapPosition };
 
 const layerPrefix = 'tropio-editor-';
 const linesSource = layerPrefix + 'tracks';
 const highlightSource = layerPrefix + 'highlight';
 const hintsSource = layerPrefix + 'hint';
+const pointDragSource = layerPrefix + 'point-drag';
 const pointsSource = layerPrefix + 'points';
 const pointsLayer = layerPrefix + 'route-points';
 const pointHitLayer = layerPrefix + 'point-hit';
@@ -242,6 +249,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   private clusters?: PointClusters;
   private readonly flight: TripFlightCamera;
+  private readonly pointGesture: PointDragGesture<DragTarget>;
+  private draggedPoint?: DragPreview;
+  private dragFrame?: number;
   private styleUrl?: string;
   private readonly localBasemap: boolean;
   private fallbackActive = false;
@@ -280,6 +290,13 @@ export class MapLibreRenderer implements MapRendererAdapter {
       },
     });
     this.flight = new TripFlightCamera(this.map, events.flightEnd);
+    this.pointGesture = new PointDragGesture(this.map.getCanvasContainer(), {
+      pick: this.pickDragTarget,
+      start: this.beginPointDrag,
+      move: this.moveDraggedPoint,
+      end: this.dropDraggedPoint,
+      cancel: this.clearPointDrag,
+    });
     if (options.clusterLabels) {
       this.clusters = new PointClusters(this.map, options.clusterLabels, () => this.syncMarkers());
     }
@@ -324,7 +341,12 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.on('sourcedata', this.showRouteLayers);
     this.map.on('error', this.fallbackStyle);
     this.map.on('click', this.handleClick);
-    this.map.on('movestart', () => this.trackClicks.cancel());
+    this.map.on('mousedown', this.preventMapPanForPointDrag);
+    this.map.on('touchstart', this.preventMapPanForPointDrag);
+    this.map.on('movestart', () => {
+      this.trackClicks.cancel();
+      this.cancelPointDrag();
+    });
     this.map.on('mousemove', this.handleMove);
     this.map.on('mouseout', this.handleLeave);
     this.map.getCanvas().addEventListener('keydown', this.handleKeyboard);
@@ -351,6 +373,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   private applyStyle(): void {
     this.trackClicks.cancel();
+    this.cancelPointDrag();
     this.cancelBootstrapTimeout();
     this.map.off('idle', this.events.ready);
     const overrideStyle = this.fallbackActive ? undefined : this.styleUrl;
@@ -399,6 +422,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.addSource(highlightSource, { type: 'geojson', data: collection([]), tolerance: 0 });
     this.highlightedTrack = undefined;
     this.map.addSource(hintsSource, { type: 'geojson', data: collection([]) });
+    this.map.addSource(pointDragSource, { type: 'geojson', data: collection([]) });
     this.map.addSource(pointsSource, { type: 'geojson', data: collection([]), promoteId: 'id' });
     const transport: NonNullable<LineLayerSpecification['paint']>['line-color'] = [
       'match', ['get', 'transport'], 'bicycle', '#146b6e', 'foot', '#7957a0', '#a54b25',
@@ -469,14 +493,28 @@ export class MapLibreRenderer implements MapRendererAdapter {
       },
     });
     this.map.addLayer({
+      id: layerPrefix + 'point-drag-casing',
+      type: 'line',
+      source: pointDragSource,
+      layout,
+      paint: { 'line-color': '#fffaf0', 'line-width': 9 },
+    });
+    this.map.addLayer({
+      id: layerPrefix + 'point-drag-track',
+      type: 'line',
+      source: pointDragSource,
+      layout,
+      paint: { 'line-color': transport, 'line-width': 5.5, 'line-dasharray': [1.3, 1] },
+    });
+    this.map.addLayer({
       id: pointsLayer,
       type: 'circle',
       source: pointsSource,
       paint: {
         'circle-color': '#9c4824',
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3, 14, 6, 17, 10],
-        'circle-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0, 1],
-        'circle-stroke-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0, 1],
+        'circle-opacity': ['case', ['any', ['boolean', ['feature-state', 'selected'], false], ['boolean', ['feature-state', 'dragging'], false]], 0, 1],
+        'circle-stroke-opacity': ['case', ['any', ['boolean', ['feature-state', 'selected'], false], ['boolean', ['feature-state', 'dragging'], false]], 0, 1],
         'circle-stroke-color': ['case', ['boolean', ['feature-state', 'hovered'], false], '#104f52', '#fffdf6'],
         'circle-stroke-width': ['case', ['boolean', ['feature-state', 'hovered'], false], 3, 1.5],
       },
@@ -497,6 +535,10 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   setScene(scene: MapScene): void {
     const previous = this.scene;
+    if (scene.routeKey !== previous.routeKey || scene.mode !== previous.mode || scene.points !== previous.points
+      || scene.tracks !== previous.tracks || scene.selection !== previous.selection) {
+      this.cancelPointDrag();
+    }
     this.scene = scene;
     if (scene.mode !== previous.mode) {
       if (scene.mode === 'view') {
@@ -559,7 +601,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.overviewTracks.clear();
     this.exactTracks.clear();
     this.recentTrackHits.length = 0;
-    const runs = trackRuns(this.scene.tracks, usesPointLayer(this.scene));
+    const active = this.draggedPoint;
+    const tracks = active ? this.scene.tracks.filter(track => !active.tracks.includes(track)) : this.scene.tracks;
+    const runs = trackRuns(tracks, usesPointLayer(this.scene));
     const worldCopies = this.map.getRenderWorldCopies();
     const lines = runs.flatMap((run, index) => {
       const display = run.tracks.length === 1;
@@ -713,7 +757,8 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   private updateHighlight(): void {
     const selected = this.scene.selection;
-    const id = this.hoveredTrack ?? (selected?.kind === 'track' ? selected.id : '');
+    const activeId = this.hoveredTrack ?? (selected?.kind === 'track' ? selected.id : '');
+    const id = this.draggedPoint?.tracks.some(track => track.id === activeId) ? '' : activeId;
     const complete = this.scene.selectedTrack?.id === id ? this.scene.selectedTrack : null;
     const coordinates = complete
       ? ('fragments' in complete ? complete.fragments : [complete.coordinates])
@@ -787,19 +832,20 @@ export class MapLibreRenderer implements MapRendererAdapter {
     return this.nearestTrack(this.map.project(target), candidates);
   }
 
-  private pointAt(event: MapMouseEvent): MapPoint | undefined {
+  private pointAt(pixel: { x: number; y: number }): MapPoint | undefined {
     if (!this.layerPoints.size || !this.map.getLayer(pointHitLayer)) {
       return undefined;
     }
     let nearest: MapPoint | undefined;
     let distance = Infinity;
-    for (const hit of this.map.queryRenderedFeatures(event.point, { layers: [pointHitLayer] })) {
+    for (const hit of this.map.queryRenderedFeatures([pixel.x, pixel.y], { layers: [pointHitLayer] })) {
       if (hit.properties.generation !== this.pointGeneration || typeof hit.id !== 'string' || !this.visiblePointIds.has(hit.id)) {
         continue;
       }
       const point = this.layerPoints.get(hit.id);
       if (point) {
-        const nextDistance = event.point.distSqr(this.map.project(coords(point.position)));
+        const projected = this.map.project(coords(point.position));
+        const nextDistance = (pixel.x - projected.x) ** 2 + (pixel.y - projected.y) ** 2;
         if (nextDistance < distance) {
           distance = nextDistance;
           nearest = point;
@@ -824,8 +870,149 @@ export class MapLibreRenderer implements MapRendererAdapter {
     return { lon: lng, lat };
   }
 
+  private canDragPoint(point: MapPoint): boolean {
+    const { interactiveMarkers, mode, selection } = this.scene;
+    return point.movable === true && interactiveMarkers !== false
+      && (mode === 'view' || mode === 'build' || (mode === 'move' && selection?.kind === 'point' && selection.id === point.id));
+  }
+
+  private pointerOnMap(event: PointerEvent) {
+    const { left, top } = this.map.getCanvas().getBoundingClientRect();
+    return { x: event.clientX - left, y: event.clientY - top };
+  }
+
+  private pickDragTarget = (event: PointerEvent): DragTarget | undefined => {
+    const target = event.target;
+    if (!(target instanceof Element)) {
+      return;
+    }
+    const marker = target.closest<HTMLElement>('.route-map-marker');
+    const id = marker?.dataset.routePointId;
+    const record = id ? this.markers.get('point:' + id) : undefined;
+    const pixel = this.pointerOnMap(event);
+    const point = record?.feature ?? (target === this.map.getCanvas() ? this.pointAt(pixel) : undefined);
+    if (!point || !this.canDragPoint(point)) {
+      return;
+    }
+    const projected = this.map.project(coords(point.position));
+    return { point, marker: record?.marker, offset: { x: pixel.x - projected.x, y: pixel.y - projected.y } };
+  };
+
+  private preventMapPanForPointDrag = (event: MapMouseEvent | MapTouchEvent): void => {
+    if (this.pointGesture.armed) {
+      event.preventDefault();
+    }
+  };
+
+  private beginPointDrag = ({ point, marker }: DragTarget): void => {
+    const tracks = this.scene.tracks.filter(track => track.startPointId === point.id || track.endPointId === point.id);
+    const temporary = !marker;
+    if (!marker) {
+      const element = document.createElement('span');
+      element.classList.add('route-map-marker', 'route-map-marker--point');
+      element.setAttribute('aria-hidden', 'true');
+      element.textContent = point.number === undefined ? '' : ordinal.format(point.number);
+      marker = new Marker({ element }).setLngLat(coords(point.position)).addTo(this.map);
+    }
+    marker.getElement().classList.add('route-map-marker--dragging');
+    this.draggedPoint = {
+      point,
+      marker,
+      temporary,
+      tracks,
+      position: point.position,
+    };
+    if (this.layerPoints.has(point.id)) {
+      this.map.setFeatureState({ source: pointsSource, id: point.id }, { dragging: true });
+    }
+    this.trackClicks.cancel();
+    this.updatePointHover(null);
+    this.hoveredTrack = null;
+    this.updateHighlight();
+    if (tracks.length) {
+      this.renderDraggedTracks();
+      this.updateTracks();
+    }
+    this.updateCursor();
+  };
+
+  private positionOfDraggedPoint(target: DragTarget, event: PointerEvent): MapPosition {
+    const pixel = this.pointerOnMap(event);
+    const { lng, lat } = this.map.unproject([pixel.x - target.offset.x, pixel.y - target.offset.y]).wrap();
+    return { lon: lng, lat };
+  }
+
+  private moveDraggedPoint = (target: DragTarget, event: PointerEvent): void => {
+    const preview = this.draggedPoint;
+    if (!preview) {
+      return;
+    }
+    preview.position = this.positionOfDraggedPoint(target, event);
+    preview.marker.setLngLat(coords(preview.position));
+    if (preview.tracks.length && this.dragFrame === undefined) {
+      this.dragFrame = requestAnimationFrame(() => {
+        this.dragFrame = undefined;
+        this.renderDraggedTracks();
+      });
+    }
+  };
+
+  private renderDraggedTracks(): void {
+    const preview = this.draggedPoint;
+    if (preview) {
+      const features = preview.tracks.map((track) => {
+        const coordinates = pointDragCoordinates(track, preview.point.id, preview.position);
+        const path = this.map.getRenderWorldCopies() ? continuousTrack(coordinates) : coordinates;
+        return line(path, { transport: track.transportMode ?? '' });
+      });
+      this.map.getSource<GeoJSONSource>(pointDragSource)?.setData(collection(features));
+    }
+  }
+
+  private dropDraggedPoint = (target: DragTarget, event: PointerEvent): void => {
+    const { left, right, top, bottom } = this.map.getCanvas().getBoundingClientRect();
+    const inside = event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom;
+    const position = inside ? this.positionOfDraggedPoint(target, event) : undefined;
+    this.clearPointDrag();
+    if (position) {
+      this.events.pointDragEnd(target.point.id, position);
+    }
+  };
+
+  private clearPointDrag = (): void => {
+    const preview = this.draggedPoint;
+    if (!preview) {
+      return;
+    }
+    this.draggedPoint = undefined;
+    if (this.dragFrame !== undefined) {
+      cancelAnimationFrame(this.dragFrame);
+      this.dragFrame = undefined;
+    }
+    if (preview.temporary) {
+      preview.marker.remove();
+    }
+    else {
+      preview.marker.setLngLat(coords(preview.point.position));
+      preview.marker.getElement().classList.remove('route-map-marker--dragging');
+    }
+    if (this.layerPoints.has(preview.point.id) && this.map.getSource(pointsSource)) {
+      this.map.removeFeatureState({ source: pointsSource, id: preview.point.id }, 'dragging');
+    }
+    this.map.getSource<GeoJSONSource>(pointDragSource)?.setData(collection([]));
+    if (preview.tracks.length) {
+      this.updateTracks();
+      this.updateHighlight();
+    }
+    this.updateCursor();
+  };
+
+  cancelPointDrag(): void {
+    this.pointGesture.cancel();
+  }
+
   private handleClick = (event: MapMouseEvent): void => {
-    const point = this.pointAt(event);
+    const point = this.pointAt(event.point);
     if (point) {
       this.activateMarker({ kind: 'point', id: point.id }, point.position);
       return;
@@ -863,13 +1050,16 @@ export class MapLibreRenderer implements MapRendererAdapter {
   };
 
   private handleMove = (event: MapMouseEvent): void => {
+    if (this.draggedPoint) {
+      return;
+    }
     const target = event.originalEvent.target;
     if (target instanceof Element && target.closest('.route-map-marker')) {
       this.handleLeave();
       return;
     }
 
-    const point = this.pointAt(event)?.id ?? null;
+    const point = this.pointAt(event.point)?.id ?? null;
     const track = point === null ? this.trackAt(event) ?? null : null;
     if (point === this.hoveredPoint && track === this.hoveredTrack) {
       return;
@@ -908,7 +1098,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private updateCursor(): void {
     const { mode } = this.scene;
     const selectingTrack = this.hoveredTrack && (mode === 'view' || mode === 'build');
-    this.map.getCanvas().style.cursor = this.hoveredPoint !== null || selectingTrack ? 'pointer' : mode === 'view' ? '' : 'crosshair';
+    const point = this.hoveredPoint && this.layerPoints.get(this.hoveredPoint);
+    const cursor = this.hoveredPoint !== null || selectingTrack ? 'pointer' : mode === 'view' ? '' : 'crosshair';
+    this.map.getCanvas().style.cursor = this.draggedPoint ? 'grabbing' : point && this.canDragPoint(point) ? 'grab' : cursor;
   }
 
   private handleKeyboard = (event: KeyboardEvent): void => {
@@ -937,6 +1129,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
     button.type = 'button';
     button.setAttribute('role', 'button');
     button.classList.add('route-map-marker', 'route-map-marker--' + selection.kind);
+    if (selection.kind === 'point') {
+      button.dataset.routePointId = feature.id;
+    }
     const label = this.scene.tripMarkers && selection.kind === 'point' ? document.createElement('span') : undefined;
     if (label) {
       button.classList.add('route-map-marker--trip');
@@ -955,11 +1150,6 @@ export class MapLibreRenderer implements MapRendererAdapter {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       this.activateMarker(record.selection, record.feature.position);
-    });
-    marker.on('dragend', () => {
-      const { lng, lat } = marker.getLngLat().wrap();
-      marker.setLngLat(coords(record.feature.position));
-      this.events.coordinate({ lon: lng, lat });
     });
     return record;
   }
@@ -984,8 +1174,10 @@ export class MapLibreRenderer implements MapRendererAdapter {
         this.markers.set(key, record);
         const selected = sameSelection(this.scene.selection, selection);
         record.feature = feature;
-        record.marker.setLngLat(coords(feature.position));
-        record.marker.setDraggable(kind === 'point' && selected && this.scene.mode === 'move');
+        if (this.draggedPoint?.marker !== record.marker) {
+          record.marker.setLngLat(coords(feature.position));
+        }
+        record.button.classList.toggle('route-map-marker--movable', kind === 'point' && this.canDragPoint(feature));
         record.button.classList.toggle('route-map-marker--selected', selected);
         record.button.disabled = this.scene.interactiveMarkers === false;
         record.button.setAttribute('aria-pressed', String(selected));
@@ -1115,6 +1307,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   destroy(): void {
+    this.pointGesture.destroy();
     this.trackClicks.cancel();
     this.cancelBootstrapTimeout();
     this.flight.destroy();

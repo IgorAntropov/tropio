@@ -260,7 +260,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     class="workspace-frame route-editor"
     data-scroll-region="route-editor"
     :data-view="view"
-    @keydown.esc="(preparingEdit || (mode === 'split' && !busy)) && emit('mode-change', 'view')"
+    @keydown.esc="(preparingEdit || ((mode === 'split' || mode === 'move') && !busy)) && emit('mode-change', 'view')"
   >
     <span class="tk-sr-only" role="status">{{ loading ? t('loading') : loadingScheme && schemeVisible && !preparingEdit ? t('loadingScheme') : '' }}</span>
     <header class="editor-header">

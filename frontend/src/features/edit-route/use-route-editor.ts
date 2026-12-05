@@ -46,7 +46,7 @@ import type {
 export type EditMode = 'view' | 'draw' | 'move' | 'split' | 'poi';
 export type EditSelection = { type: 'point' | 'track'; id: string };
 type Status = 'idle' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error';
-type PreviewPlan = { route: WorkingRoute; remaining: number[] };
+type PreviewPlan = { route: WorkingRoute; remaining: number[]; movingPoint?: boolean };
 type OfferedPreview = { result: RouteTrackPreview; plan: PreviewPlan; index: number };
 type TextTarget = UpdateRouteObjectText['target'];
 type RetryAction = { run: () => Promise<void>; blocksEdit: boolean; textTarget?: TextTarget; photoTarget?: EditSelection };
@@ -118,9 +118,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     return Boolean(target && target.id === selection.value?.id && target.type === selection.value.type);
   });
   function availableAlternatives(item: OfferedPreview) {
-    const last = item.index === item.plan.route.tracks.length - 1;
+    const last = !item.plan.movingPoint && item.index === item.plan.route.tracks.length - 1;
     const finish = item.plan.route.points[item.index + 1];
     return item.result.alternatives.filter(option => !option.connection || (last && !finish?.poi_id));
+  }
+
+  function canKeepUnbuilt(item: OfferedPreview) {
+    const trackId = item.plan.route.tracks[item.index]?.track_id;
+    return !item.plan.movingPoint && Boolean(saved.value?.tracks.some(track => track.track_id === trackId));
   }
 
   const stagedPreview = computed(() => {
@@ -128,11 +133,10 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     if (!item) {
       return null;
     }
-    const track = item.plan.route.tracks[item.index];
     return {
       ...item.result,
       alternatives: availableAlternatives(item),
-      canKeepUnbuilt: item.result.status === 'unavailable' && Boolean(saved.value?.tracks.some(savedTrack => savedTrack.track_id === track?.track_id)),
+      canKeepUnbuilt: item.result.status === 'unavailable' && canKeepUnbuilt(item),
       label: `Точка ${item.index + 1} → Точка ${item.index + 2}`,
     };
   });
@@ -398,7 +402,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
     if (track.build_mode === 'straight') {
-      await advance({ route: plan.route, remaining });
+      await advance({ ...plan, remaining });
       return;
     }
 
@@ -427,11 +431,11 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
           throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
         }
         if (samePosition(startOnRoad, start.position) && samePosition(finishOnRoad, finish.position)) {
-          await advance({ route: applyPreview(plan.route, index, result), remaining });
+          await advance({ ...plan, route: applyPreview(plan.route, index, result), remaining });
           return;
         }
       }
-      preview.value = { result, index, plan: { route: plan.route, remaining } };
+      preview.value = { result, index, plan: { ...plan, remaining } };
       status.value = 'idle';
     }
     catch (error) {
@@ -449,7 +453,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  async function updateDraft(next: WorkingRoute, candidates: number[] = [], textTarget?: TextTarget) {
+  async function updateDraft(next: WorkingRoute, candidates: number[] = [],
+    { textTarget, movingPoint }: { textTarget?: TextTarget; movingPoint?: boolean } = {}) {
     if (!canEdit.value) {
       return;
     }
@@ -476,7 +481,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     retryAction.value = null;
     changed.value = true;
     const indices = [...new Set(candidates)].filter(index => index >= 0 && index < next.tracks.length);
-    await advance({ route: next, remaining: indices });
+    await advance({ route: next, remaining: indices, movingPoint });
   }
 
   async function add(position: Position) {
@@ -505,12 +510,12 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
             ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
           }
         : point),
-    }, moved ? [index - 1, index] : [], moved ? undefined : { kind: 'point', id: input.id });
+    }, moved ? [index - 1, index] : [], moved ? { movingPoint: true } : { textTarget: { kind: 'point', id: input.id } });
   }
 
   async function move(id: string, coordinate: Position) {
     const point = working.value.points.find(point => point.point_id === id);
-    if (!point) {
+    if (!point || point.poi_id || samePosition(point.position, coordinate)) {
       return;
     }
     await updatePoint({
@@ -529,7 +534,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
     const changed = track.build_mode !== input.build_mode || track.transport_mode !== input.transport_mode;
     const { id, ...patch } = input;
-    await updateDraft(updateTrack(working.value, id, patch), changed ? [index] : [], changed ? undefined : { kind: 'track', id });
+    await updateDraft(updateTrack(working.value, id, patch), changed ? [index] : [],
+      changed ? undefined : { textTarget: { kind: 'track', id } });
   }
 
   async function dropPoint(id: string) {
@@ -623,8 +629,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     if (!item) {
       return;
     }
-    const track = item.plan.route.tracks[item.index];
-    if (item.result.status === 'unavailable' && !saved.value?.tracks.some(savedTrack => savedTrack.track_id === track?.track_id)) {
+    if (item.result.status === 'unavailable' && !canKeepUnbuilt(item)) {
       return;
     }
     preview.value = null;
@@ -647,11 +652,11 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       const withRoadEnd = movePoint(route, track.end_point_id, item.result.to.snapped);
       const connected = addPoint(withRoadEnd, item.result.to.requested, crypto.randomUUID(), crypto.randomUUID(),
         option.build_mode, option.transport_mode);
-      await advance({ route: connected, remaining: [item.index, item.index + 1, ...remaining] });
+      await advance({ ...item.plan, route: connected, remaining: [item.index, item.index + 1, ...remaining] });
       return;
     }
     const replaced = updateTrack(route, track.track_id, { ...track, build_mode: option.build_mode, transport_mode: option.transport_mode });
-    await advance({ route: replaced, remaining: [item.index, ...remaining] });
+    await advance({ ...item.plan, route: replaced, remaining: [item.index, ...remaining] });
   }
 
   function cancelPreview() {
@@ -662,6 +667,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       status.value = checkpoint.status;
       checkpoint = null;
     }
+    finishPositionEdit();
   }
 
   function cancelRejectedEdit(error: unknown): boolean {
@@ -670,7 +676,6 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return false;
     }
     cancelPreview();
-    finishPositionEdit();
     issue.value = `Действие отменено. ${describeEditorError(error)}`;
     return true;
   }

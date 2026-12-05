@@ -142,6 +142,8 @@ const dayElevation = useRouteDayElevation(elevationRoute, {
   },
 });
 const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
+const canMoveMapPoint = computed(() => workingReady.value && canEdit.value && !poiBusy.value && !editing.value
+  && !pendingPoi.value && !activePoi.value);
 const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !changed.value
   && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
 const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value
@@ -179,6 +181,7 @@ const mapPoints = computed(() => overview.value
       position: point.position,
       label: point.name || `Точка ${index + 1}`,
       number: index + 1,
+      movable: canMoveMapPoint.value && !point.poi_id,
     })));
 const mapTracks = computed(() => overview.value
   ? viewport.tracks.value
@@ -189,6 +192,8 @@ const mapTracks = computed(() => overview.value
         const pending = pendingSplitTrackIds.value.has(savedKey ?? track.track_id);
         return {
           id: track.track_id,
+          startPointId: track.start_point_id,
+          endPointId: track.end_point_id,
           coordinates: track.status === 'ready' || pending ? geodesicTrack(track.coordinates) : track.coordinates,
           transportMode: track.transport_mode,
           dashed: track.status !== 'ready' || track.build_mode === 'straight',
@@ -502,6 +507,14 @@ function splitFromMap(id: string, position: Position) {
   }
 }
 
+function moveFromMap(id: string, position: Position) {
+  const movingSelected = mode.value === 'move' && selection.value?.type === 'point' && selection.value.id === id;
+  if (canMoveMapPoint.value && (mode.value === 'view' || mode.value === 'draw' || movingSelected)) {
+    viewIssue.value = '';
+    return editor.move(id, position);
+  }
+}
+
 function splitFromScheme(id: string) {
   if (!canSplitTrack.value) {
     return;
@@ -806,6 +819,7 @@ onBeforeUnmount(() => {
           :track-double-click="workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
           :tracks="mapTracks"
           @coordinate="pickCoordinate"
+          @point-drag-end="moveFromMap"
           @select="pickMapItem"
           @track-double-click="splitFromMap"
           @viewport="observeMap"

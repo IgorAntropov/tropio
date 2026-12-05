@@ -74,6 +74,7 @@ const emit = defineEmits<{
   coordinate: [position: MapPosition];
   select: [selection: MapSelection, position: MapPosition];
   trackDoubleClick: [id: string, position: MapPosition];
+  pointDragEnd: [id: string, position: MapPosition];
   ready: [];
   viewport: [viewport: MapViewport, routeKey: string | undefined];
 }>();
@@ -211,7 +212,7 @@ watch(() => [
 ], syncScene, { flush: 'post' });
 watch(() => props.styleUrl, value => renderer?.setStyle(value));
 watch(() => props.mode, (value) => {
-  if (value === 'split') {
+  if (value === 'split' || value === 'move') {
     renderer?.focusCanvas();
   }
 }, { flush: 'post' });
@@ -231,6 +232,7 @@ onMounted(async () => {
       coordinate: position => emit('coordinate', position),
       select: (selection, position) => emit('select', selection, position),
       trackDoubleClick: (id, position) => emit('trackDoubleClick', id, position),
+      pointDragEnd: (id, position) => emit('pointDragEnd', id, position),
       flightEnd: () => queueMicrotask(syncScene),
       viewport: () => props.reportViewport && !loading.value && (!props.tripFlight || flightPhase.value === 'arrived')
         && fitted && lastRouteKey === props.routeKey,
@@ -254,11 +256,12 @@ onMounted(async () => {
         : undefined,
     });
     syncScene();
-    if (props.mode === 'split') {
+    if (props.mode === 'split' || props.mode === 'move') {
       renderer.focusCanvas();
     }
     resize = new ResizeObserver(() => {
       if (!container.value?.clientWidth || !container.value.clientHeight) {
+        renderer?.cancelPointDrag();
         if (props.trackDoubleClick) {
           syncScene();
         }
@@ -474,6 +477,14 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: #9c4824;
   box-shadow: 0 1px 4px #26352d40;
+}
+
+.route-map :deep(.route-map-marker--movable) {
+  cursor: grab;
+}
+
+.route-map :deep(.route-map-marker--dragging) {
+  cursor: grabbing;
 }
 
 .route-map :deep(.route-map-marker--poi::before) {

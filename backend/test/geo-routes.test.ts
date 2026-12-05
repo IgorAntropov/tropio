@@ -104,6 +104,111 @@ async function elevation(): Promise<Elevation> {
 }
 
 describe('route waypoint movement', () => {
+  const left = { lon: 84.94946121930255, lat: 56.455156812059634 };
+  const right = { lon: 84.94894549641087, lat: 56.457310524821004 };
+  const destination = { lon: 84.94833933128257, lat: 56.45406541049098 };
+  const snapped = { lon: 84.948034, lat: 56.454321 };
+  const roundedLeft = { lon: 84.949461, lat: 56.455157 };
+  const roundedRight = { lon: 84.948945, lat: 56.457311 };
+
+  async function confirmedMove() {
+    const points = [
+      { point_id: 'start', position: { lon: 84.9502, lat: 56.45516 } },
+      { point_id: 'left', position: left },
+      { point_id: 'waypoint', position: { lon: 84.947182, lat: 56.455116 } },
+      { point_id: 'right', position: right },
+      { point_id: 'finish', position: { lon: 84.9497, lat: 56.45731 } },
+    ];
+    const inputs: TrackInput[] = points.slice(1).map(() => ({ build_mode: 'automatic', transport_mode: 'car' }));
+    const empty: Snapshot = {
+      points: [],
+      tracks: [],
+      surfaces: [],
+      dependencies: [],
+    };
+    const built = await buildRouteTracks({ preview: async request => preview(request, true), elevation },
+      points, inputs, empty);
+    const confirmations = [
+      undefined,
+      { from: roundedLeft, to: snapped, graph_version: 'local' },
+      { from: snapped, to: roundedRight, graph_version: 'local' },
+    ];
+    return {
+      moved: points.map(point => point.point_id === 'waypoint' ? { ...point, position: destination } : { ...point }),
+      inputs: inputs.map((input, index) => ({
+        ...input,
+        track_id: built.tracks[index]!.track_id,
+        confirm_snap: confirmations[index],
+      })),
+      previous: { ...empty, ...built, points },
+    };
+  }
+
+  function roadPreview(request: PreviewRequest, from: typeof left, to: typeof right): Preview {
+    return {
+      ...preview(request, true),
+      geometry: [[from.lon, from.lat], [84.9488, 56.45465], [to.lon, to.lat]],
+    };
+  }
+
+  it('uses the exact saved endpoints of retained tracks when Valhalla only rounded them', async () => {
+    const { moved, inputs, previous } = await confirmedMove();
+    const result = await buildRouteTracks({
+      preview: async request => request.from.lon === left.lon
+        ? roadPreview(request, roundedLeft, snapped)
+        : roadPreview(request, snapped, roundedRight),
+      elevation,
+    }, moved, inputs, previous);
+
+    expect(result.tracks.map(track => track.status)).toEqual(['ready', 'ready', 'ready', 'ready']);
+    expect(result.tracks[0]).toEqual(previous.tracks[0]);
+    expect(result.tracks[3]).toEqual(previous.tracks[3]);
+    expect(result.tracks[1]?.geometry.coordinates).toEqual([
+      [left.lon, left.lat], [84.9488, 56.45465], [snapped.lon, snapped.lat],
+    ]);
+    expect(result.tracks[2]?.geometry.coordinates).toEqual([
+      [snapped.lon, snapped.lat], [84.9488, 56.45465], [right.lon, right.lat],
+    ]);
+    expect(moved.map(point => point.position)).toEqual([
+      previous.points[0]?.position, left, snapped, right, previous.points[4]?.position,
+    ]);
+  });
+
+  it('keeps exact stationary endpoints at the end of the route and at a straight junction', async () => {
+    const { moved, inputs, previous } = await confirmedMove();
+    const straight = { ...previous.tracks[0]!, build_mode: 'straight' as const };
+    const snapshot = {
+      ...previous,
+      points: previous.points.slice(0, -1),
+      tracks: [straight, ...previous.tracks.slice(1, -1)],
+    };
+    const edits: TrackInput[] = [{ ...inputs[0]!, build_mode: 'straight' }, ...inputs.slice(1, -1)];
+    const result = await buildRouteTracks({
+      preview: async request => request.from.lon === left.lon
+        ? roadPreview(request, roundedLeft, snapped)
+        : roadPreview(request, snapped, roundedRight),
+      elevation,
+    }, moved.slice(0, -1), edits, snapshot);
+
+    expect(result.tracks[0]).toEqual(straight);
+    expect(moved[1]?.position).toEqual(left);
+    expect(moved[3]?.position).toEqual(right);
+    expect(result.tracks[1]?.geometry.coordinates[0]).toEqual([left.lon, left.lat]);
+    expect(result.tracks[2]?.geometry.coordinates.at(-1)).toEqual([right.lon, right.lat]);
+  });
+
+  it.each(['unavailable', 'incompatible'] as const)('rejects a confirmed move when a road preview is %s', async (failure) => {
+    const { moved, inputs, previous } = await confirmedMove();
+    const otherSnap = { ...snapped, lon: snapped.lon + 0.0001 };
+    inputs[2]!.confirm_snap = { from: otherSnap, to: roundedRight, graph_version: 'local' };
+    await expect(buildRouteTracks({
+      preview: async request => request.from.lon === left.lon
+        ? roadPreview(request, roundedLeft, snapped)
+        : (failure === 'unavailable' ? preview(request, false) : roadPreview(request, otherSnap, roundedRight)),
+      elevation,
+    }, moved, inputs, previous)).rejects.toThrow('ROUTE_BUILD_UNAVAILABLE');
+  });
+
   it('retains shared topology and removes stale automatic geometry when rebuilding is unavailable', async () => {
     const points = [
       { point_id: 'start', position: { lon: 84, lat: 56 } },
