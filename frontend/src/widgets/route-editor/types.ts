@@ -1,4 +1,7 @@
-import type { RoutePoint } from '@fsd/shared/api';
+import type {
+  RoutePoint,
+  Track,
+} from '@fsd/shared/api';
 
 export type EditorPosition = { lon: number; lat: number };
 export type EditorTransportMode = 'car' | 'bicycle' | 'foot';
@@ -25,8 +28,7 @@ export type EditorTrack = {
   build_mode: EditorBuildMode;
   status?: 'ready' | 'needs_rebuild';
   distance_m?: number;
-  ascent_m?: number | null;
-  descent_m?: number | null;
+  elevation_profile?: Track['elevation_profile'];
   name?: string;
   description?: string;
 };

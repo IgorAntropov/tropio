@@ -25,9 +25,9 @@ import type {
 } from '../types';
 import EditorIssue from './EditorIssue.vue';
 import EditorObjectPhotos from './EditorObjectPhotos.vue';
+import EditorTrackElevation from './EditorTrackElevation.vue';
 import {
   coordinateLabel,
-  distanceLabel,
   transportIcons,
   useEditorCopy,
 } from './presentation';
@@ -386,9 +386,7 @@ function submit() {
             :options="buildOptions"
           />
         </div>
-        <p v-if="object.track.ascent_m != null && object.track.descent_m != null" class="editor-support">
-          {{ t('elevation', { up: distanceLabel(object.track.ascent_m), down: distanceLabel(object.track.descent_m) }) }}
-        </p>
+        <EditorTrackElevation :track="object.track" />
       </template>
 
       <EditorObjectPhotos

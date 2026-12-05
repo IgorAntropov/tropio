@@ -5,6 +5,7 @@ import type {
   RoutePoint,
   RouteTrackInput,
   RouteTrackPreview,
+  Track,
   UpdatedRouteObjectText,
   UpdateRouteObjectText,
 } from '@fsd/shared/api';
@@ -30,6 +31,9 @@ export type WorkingTrack = {
   coordinates: Coordinates;
   status?: 'ready' | 'needs_rebuild';
   distance_m?: number;
+  ascent_m?: Track['ascent_m'];
+  descent_m?: Track['descent_m'];
+  elevation_profile?: Track['elevation_profile'];
   name?: string;
   description?: string;
   confirm_snap?: RouteTrackInput['confirm_snap'];
@@ -39,6 +43,14 @@ export type TrackPatch = Pick<WorkingTrack, 'build_mode' | 'transport_mode' | 'n
 
 export const emptyRoute: WorkingRoute = { points: [], tracks: [] };
 const textFields = ['name', 'description'] as const;
+const pendingTrackMetrics = {
+  status: undefined,
+  distance_m: undefined,
+  ascent_m: undefined,
+  descent_m: undefined,
+  elevation_profile: undefined,
+  confirm_snap: undefined,
+};
 
 export function samePosition(first: Position, second: Position) {
   return Math.abs(first.lon - second.lon) < 1e-10 && Math.abs(first.lat - second.lat) < 1e-10;
@@ -86,10 +98,8 @@ export function movePoint(route: WorkingRoute, pointId: string, position: Positi
   const tracks = route.tracks.map((track, order) => order === index - 1 || order === index
     ? {
         ...track,
+        ...pendingTrackMetrics,
         coordinates: line(points[order]!.position, points[order + 1]!.position),
-        status: undefined,
-        distance_m: undefined,
-        confirm_snap: undefined,
       }
     : track);
   return { points, tracks };
@@ -123,10 +133,8 @@ export function updateTrack(route: WorkingRoute, trackId: string, patch: TrackPa
       ...patch,
       ...(changed
         ? {
+            ...pendingTrackMetrics,
             coordinates: line(route.points[index]!.position, route.points[index + 1]!.position),
-            status: undefined,
-            distance_m: undefined,
-            confirm_snap: undefined,
           }
         : {}),
     };

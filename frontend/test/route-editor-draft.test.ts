@@ -12,14 +12,69 @@ import {
   removePoint,
   routeTextChanges,
   toReplaceCommand,
+  updateTrack,
 } from '../src/features/edit-route/route-draft';
 import type { WorkingRoute } from '../src/features/edit-route/route-draft';
+import type { Track } from '../src/shared/api';
 
 const A = { lon: 84.95, lat: 56.48 };
 const B = { lon: 84.96, lat: 56.49 };
 const C = { lon: 84.97, lat: 56.50 };
 
+const elevation: NonNullable<Track['elevation_profile']> = {
+  ascent_m: 12,
+  descent_m: 0,
+  min_elevation_m: 100,
+  max_elevation_m: 112,
+  profile: [{ distance_m: 0, elevation_m: 100 }, { distance_m: 1256, elevation_m: 112 }],
+  source: 'copernicus-dem-glo-30-public',
+  version: 'pilot',
+  covered_distance_m: 1256,
+  vertical_datum: 'EGM2008',
+  method: 'test',
+};
+
+function savedRoute() {
+  return fromServer({
+    availability: 'available',
+    route_id: 'route',
+    route_revision_id: 'one',
+    trip_type: 'foot',
+    points: [{ point_id: 'a', position: A }, { point_id: 'b', position: B }],
+    tracks: [{
+      track_id: 'ab',
+      start_point_id: 'a',
+      end_point_id: 'b',
+      transport_mode: 'foot',
+      build_mode: 'straight',
+      status: 'ready',
+      geometry: { type: 'LineString', coordinates: [[A.lon, A.lat], [B.lon, B.lat]] },
+      distance_m: 1256,
+      ascent_m: 12,
+      descent_m: 0,
+      min_elevation_m: 100,
+      max_elevation_m: 112,
+      elevation_profile: elevation,
+    }],
+  });
+}
+
 describe('route editor working draft', () => {
+  it('discards the saved elevation profile when a track endpoint moves', () => {
+    const route = savedRoute();
+    expect(movePoint(route, 'b', C).tracks[0]?.elevation_profile).toBeUndefined();
+    expect(route.tracks[0]?.elevation_profile).toEqual(elevation);
+  });
+
+  it('keeps elevation for a text edit and discards it when the track needs recalculation', () => {
+    const route = savedRoute();
+    const named = updateTrack(route, 'ab', { build_mode: 'straight', transport_mode: 'foot', name: 'Подъём' });
+    expect(named.tracks[0]?.elevation_profile).toEqual(elevation);
+    const changed = updateTrack(named, 'ab', { build_mode: 'automatic', transport_mode: 'foot' });
+    expect(changed.tracks[0]?.elevation_profile).toBeUndefined();
+    expect(changed.tracks[0]?.ascent_m).toBeUndefined();
+  });
+
   it('keeps the first point local and sends an ordered mixed route with no local identifier', () => {
     const empty: WorkingRoute = { points: [], tracks: [] };
     const first = addPoint(empty, A, 'a', 'unused', 'automatic', 'car');
