@@ -79,8 +79,24 @@ const section = ref(initial.section);
 const friendsTab = ref(initial.friends);
 const friendsOpened = ref(section.value === 'friends');
 const profileLayout = useTemplateRef('profileLayout');
+const profileForm = useTemplateRef<HTMLFormElement>('profileForm');
+const saveButton = useTemplateRef<HTMLButtonElement>('saveButton');
 const revealActivity = ref(false);
 const sectionId = useId();
+const inlineActionsId = useId();
+const mobileProfile = ref(false);
+let profileViewport: MediaQueryList | undefined;
+
+function updateProfileViewport() {
+  mobileProfile.value = profileViewport?.matches ?? false;
+}
+
+onMounted(() => {
+  profileViewport = window.matchMedia('(max-width: 699px)');
+  updateProfileViewport();
+  profileViewport.addEventListener('change', updateProfileViewport);
+});
+onBeforeUnmount(() => profileViewport?.removeEventListener('change', updateProfileViewport));
 
 function restoreSections() {
   const current = readSections();
@@ -234,6 +250,12 @@ const changedAvatar = computed(() => {
   return selectedId.value === 'upload' ? photo.value : { avatar_id: selectedId.value };
 });
 const hasEdits = computed(() => !!changedAvatar.value || name.value.trim() !== profile.value?.display_name || (bio.value || null) !== profile.value?.bio);
+const hasDraft = computed(() => !!(profile.value && (hasEdits.value || fileError.value || reading.value || photo.value)));
+watch(hasEdits, (edited) => {
+  if (edited) {
+    feedback.value = '';
+  }
+});
 if (browserSession) {
   watch(browserSession.profile, (current) => {
     if (current && current.id === profile.value?.id && !hasEdits.value && !reading.value && !pending.value) {
@@ -347,6 +369,9 @@ async function selectFile(chosen: File) {
 }
 
 function cancelProfile() {
+  if (mobileProfile.value) {
+    profileForm.value?.focus({ preventScroll: true });
+  }
   editingAvatar.value = false;
   const latest = browserSession?.profile.value;
   if (latest && latest.id === profile.value?.id) {
@@ -362,10 +387,12 @@ async function saveProfile() {
   if (!current || !canSave.value) {
     return;
   }
+  const focused = document.activeElement;
+  const restoreFocus = mobileProfile.value && (focused === saveButton.value || profileForm.value?.contains(focused));
   save.reset();
   feedback.value = '';
   const displayName = name.value.trim();
-  await save.run(signal => identityApi.updateProfile({
+  const saved = await save.run(signal => identityApi.updateProfile({
     ...(displayName !== current.display_name && { display_name: displayName }),
     ...((bio.value || null) !== current.bio && { bio: bio.value || null }),
     ...(changedAvatar.value && { avatar: changedAvatar.value }),
@@ -375,6 +402,12 @@ async function saveProfile() {
     editingAvatar.value = false;
     feedback.value = 'identity.profile.saved';
   });
+  if (restoreFocus) {
+    await nextTick();
+    if (mobileProfile.value && document.activeElement === document.body) {
+      (saved ? profileForm.value : saveButton.value)?.focus({ preventScroll: true });
+    }
+  }
 }
 </script>
 
@@ -386,9 +419,11 @@ async function saveProfile() {
         <form
           v-if="profile"
           id="personal-profile-form"
+          ref="profileForm"
           :aria-busy="pending"
           class="profile-form account-form"
           novalidate
+          tabindex="-1"
           @submit.prevent="saveProfile"
         >
           <div>
@@ -491,6 +526,7 @@ async function saveProfile() {
             @click="reloadProfile"
           >{{ t('identity.retry') }}</button>
         </SystemErrorState>
+        <div :id="inlineActionsId" />
         <SystemErrorState
           v-if="overviewError"
           class="profile-overview-error"
@@ -513,25 +549,28 @@ async function saveProfile() {
         </div>
       </template>
       <template #footer>
-        <footer class="profile-footer">
-          <UiStatus v-if="feedback" tone="success">{{ t(feedback) }}</UiStatus>
-          <div class="account-actions">
-            <button
-              class="tk-button"
-              :disabled="!profile || pending || (!hasEdits && !fileError && !reading && !photo)"
-              type="button"
-              @click="cancelProfile"
-            >{{ t('identity.cancel') }}</button>
-            <button
-              class="tk-button tk-button-primary"
-              :disabled="!canSave"
-              form="personal-profile-form"
-              type="submit"
-            >
-              {{ t(pending ? 'identity.working' : 'identity.save') }}
-            </button>
-          </div>
-        </footer>
+        <Teleport :disabled="!mobileProfile" :to="'#' + inlineActionsId">
+          <footer v-if="!mobileProfile || hasDraft || pending || feedback" class="profile-footer">
+            <UiStatus v-if="feedback" tone="success">{{ t(feedback) }}</UiStatus>
+            <div v-if="!mobileProfile || hasDraft || pending" class="account-actions">
+              <button
+                class="tk-button"
+                :disabled="pending || !hasDraft"
+                type="button"
+                @click="cancelProfile"
+              >{{ t('identity.cancel') }}</button>
+              <button
+                ref="saveButton"
+                class="tk-button tk-button-primary"
+                :disabled="!canSave"
+                form="personal-profile-form"
+                type="submit"
+              >
+                {{ t(pending ? 'identity.working' : 'identity.save') }}
+              </button>
+            </div>
+          </footer>
+        </Teleport>
       </template>
       <template #activity-header>
         <div :aria-label="pageTitle" class="profile-tabs tk-segmented" role="tablist">
@@ -602,6 +641,9 @@ async function saveProfile() {
 }
 @media (max-width: 800px) {
   .profile-footer { border-block-start: 0; padding-block-start: 0; }
+}
+@media (max-width: 699px) {
+  .profile-footer { padding: var(--tk-space-3) 0 0; }
 }
 @media (max-width: 400px) {
   .profile-person { gap: var(--tk-space-3); }
