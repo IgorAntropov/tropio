@@ -101,7 +101,7 @@ async function submit() {
       {{ t(pending ? 'identity.working' : 'identity.oauth.confirmSubmit') }}
     </button>
   </form>
-  <p v-else-if="message" class="account-notice account-notice-error" role="alert">{{ t('identity.oauth.failed') }}</p>
+  <p v-else-if="message" class="account-notice account-notice-error" role="alert">{{ t('identity.oauth.documentsUnavailable') }}</p>
   <p v-else class="account-notice" role="status">{{ t('identity.loading') }}</p>
 
   <nav v-if="message" :aria-label="t('identity.navigation')" class="account-links">
