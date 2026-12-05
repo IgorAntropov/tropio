@@ -112,6 +112,14 @@ async function submit() {
 <style scoped>
 .account-links.oauth-documents {
   justify-content: start;
+  row-gap: var(--tk-space-1);
   margin: 0;
+}
+
+.account-links.oauth-documents a {
+  margin-inline: 0;
+  padding-inline: 0;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
 }
 </style>
