@@ -347,7 +347,7 @@ function rememberEmail() {
     <template v-else-if="invalidToken">
       <p class="account-notice">{{ t(`identity.${mode}.invalidHint`) }}</p>
       <NuxtLink
-        class="tk-button tk-ui-button account-invalid-link-primary"
+        class="tk-button tk-ui-button account-notice-action"
         data-size="md"
         data-variant="primary"
         :to="authLink(mode === 'reset' ? '/request-password-reset' : '/register')"
@@ -376,7 +376,15 @@ function rememberEmail() {
         </button>
       </div>
     </div>
-    <p v-else-if="view === 'done'" class="account-notice" role="status">{{ t(`identity.${mode}.doneHint`) }}</p>
+    <template v-else-if="view === 'done'">
+      <p class="account-notice" role="status">{{ t(`identity.${mode}.doneHint`) }}</p>
+      <NuxtLink
+        class="tk-button tk-ui-button account-notice-action"
+        data-size="md"
+        data-variant="primary"
+        :to="authLink('/login')"
+      >{{ t('identity.login.submit') }}</NuxtLink>
+    </template>
     <form
       v-else
       ref="loginForm"
@@ -489,7 +497,7 @@ function rememberEmail() {
     </form>
     <p v-if="view === 'sent' && message" class="account-notice account-notice-error" role="alert">{{ t(message) }}</p>
     <nav
-      v-if="!oauthConfirm && mode !== 'recovery' && (mode !== 'verify' || !redirecting)"
+      v-if="!oauthConfirm && mode !== 'recovery' && view !== 'done' && (mode !== 'verify' || !redirecting)"
       :aria-label="t('identity.navigation')"
       class="account-links"
       :class="{ 'account-login-prompt': mode === 'register', 'account-invalid-link-login': invalidToken }"
@@ -512,7 +520,7 @@ function rememberEmail() {
   border-color: color-mix(in srgb, var(--tk-danger) 30%, var(--tk-surface));
 }
 
-.account-invalid-link-primary {
+.account-notice-action {
   margin-block-start: var(--tk-space-4);
   text-decoration: none;
 }
