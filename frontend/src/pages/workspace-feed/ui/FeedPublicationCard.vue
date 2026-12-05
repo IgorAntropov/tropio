@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
             :return-to="returnTo"
             :viewer-id="viewerId"
           >
-            <span v-if="action" class="feed-card-action">{{ action }}</span>
+            <span v-if="action" class="feed-card-action" :class="{ 'feed-card-action-completed': trip?.completed }">{{ action }}</span>
             <p class="feed-card-posted">
               <time :datetime="publication.published_at">{{ postedAt }}</time>
               <span aria-hidden="true">·</span>
@@ -259,6 +259,7 @@ onBeforeUnmount(() => {
 .feed-card-head { display: flex; align-items: flex-start; justify-content: space-between; min-inline-size: 0; gap: var(--tk-space-1); }
 .feed-card-byline, .feed-card-author-line { min-inline-size: 0; }
 .feed-card-action { margin-inline-start: var(--tk-space-1); color: var(--tk-muted); font-size: var(--tk-text-sm); }
+.feed-card-action-completed { white-space: nowrap; }
 .feed-card-posted { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-1); margin: 0; color: var(--tk-muted); font-size: var(--tk-text-xs); }
 .feed-card-visibility { display: inline-flex; align-items: center; gap: var(--tk-space-1); white-space: nowrap; }
 .feed-card-title { margin: 0; font-size: clamp(1.125rem, 2.3vw, 1.375rem); font-weight: 680; line-height: 1.2; overflow-wrap: anywhere; }
