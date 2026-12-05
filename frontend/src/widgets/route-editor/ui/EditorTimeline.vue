@@ -18,11 +18,13 @@ const props = defineProps<{
   selection?: EditorSelection | null;
   interactive?: boolean;
   readOnly?: boolean;
+  canMove?: boolean;
   canSplit?: boolean;
   view?: string;
 }>();
 const emit = defineEmits<{
   select: [selection: EditorSelection, openDetails: boolean, invoker: EventTarget | null];
+  move: [id: string];
   split: [id: string];
 }>();
 const { t } = useEditorCopy();
@@ -32,6 +34,7 @@ const points = computed(() => props.draft.points.map((point, index) => ({
   label: point.name || t('point', { number: index + 1 }),
   position: point.position,
 })));
+const movablePointIds = computed(() => new Set(props.draft.points.filter(point => !point.poi_id).map(point => point.point_id)));
 const tracks = computed(() => props.draft.tracks.map((track, index) => ({
   id: track.track_id,
   label: track.name || t('track', { number: index + 1 }),
@@ -60,9 +63,20 @@ watch([() => props.selection, () => props.view], ([selection]) => {
     @edit="(target, invoker) => emit('select', target, true, invoker)"
     @select="(target, invoker) => emit('select', target, false, invoker)"
   >
-    <template v-if="canSplit" #row-action="{ label, target, warning }">
+    <template v-if="canMove || canSplit" #row-action="{ label, target, warning }">
       <UiButton
-        v-if="target.type === 'track' && !warning"
+        v-if="canMove && target.type === 'point' && movablePointIds.has(target.id)"
+        :aria-label="t('moveTimeline', { name: label })"
+        :data-move-point-id="target.id"
+        icon-only
+        :title="t('move')"
+        variant="ghost"
+        @click="emit('move', target.id)"
+      >
+        <UiIcon name="mapPin" />
+      </UiButton>
+      <UiButton
+        v-else-if="canSplit && target.type === 'track' && !warning"
         :aria-label="t('splitTimeline', { name: label })"
         icon-only
         :title="t('split')"

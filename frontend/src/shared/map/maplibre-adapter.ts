@@ -1286,12 +1286,27 @@ export class MapLibreRenderer implements MapRendererAdapter {
       }
       return track ? this.fit(track.coordinates) : false;
     }
-    if (target.position) {
-      return this.fit([coords(target.position)]);
-    }
     const features = target.kind === 'point' ? this.scene.points : this.scene.pois;
-    const targetPoint = features.find(feature => feature.id === target.id);
-    return targetPoint ? this.fit([coords(targetPoint.position)]) : false;
+    const position = target.position ?? features.find(feature => feature.id === target.id)?.position;
+    if (!position) {
+      return false;
+    }
+    if (target.kind === 'point' && this.scene.mode === 'move' && this.scene.selection?.id === target.id) {
+      this.map.resize();
+      this.map.jumpTo({
+        center: nearestWorld(coords(position), this.map.getCenter().lng),
+        padding: {
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        },
+        zoom: Math.max(this.map.getZoom(), 14),
+      });
+      this.focusCanvas();
+      return true;
+    }
+    return this.fit([coords(position)]);
   }
 
   focusCanvas(): void {

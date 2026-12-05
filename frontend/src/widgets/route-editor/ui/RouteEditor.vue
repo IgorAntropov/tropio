@@ -89,6 +89,7 @@ const schemeVisible = ref(false);
 const waitingScheme = computed(() => props.loading || props.loadingScheme);
 let objectInvoker: HTMLElement | undefined;
 let elevationInvoker: HTMLElement | undefined;
+let pointMoveOrigin: string | undefined;
 let schemeObserver: ResizeObserver | undefined;
 
 onMounted(() => {
@@ -149,6 +150,36 @@ const viewOptions = computed(() => [{ value: 'map', label: t('map') }, { value: 
 function startTrackSplit(id: string) {
   view.value = 'map';
   emit('split-track', id);
+}
+
+function startPointMove(id: string) {
+  pointMoveOrigin = id;
+  view.value = 'map';
+  emit('move-point', id);
+}
+
+async function returnToMoveAction(id: string | undefined) {
+  if (!id) {
+    return;
+  }
+  view.value = 'scheme';
+  await nextTick();
+  schemePanel.value?.querySelector<HTMLElement>(`[data-move-point-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
+function cancelPositionPick() {
+  if (!props.preparingEdit && (props.busy || props.preview || (props.mode !== 'move' && props.mode !== 'split'))) {
+    return;
+  }
+  const origin = pointMoveOrigin;
+  emit('mode-change', 'view');
+  void returnToMoveAction(origin);
+}
+
+function cancelRoutePreview() {
+  const origin = pointMoveOrigin;
+  emit('cancel-preview');
+  void returnToMoveAction(origin);
 }
 
 const tools = [
@@ -246,6 +277,9 @@ watch(() => props.mode, (mode) => {
   if (mode === 'move' || mode === 'split' || mode === 'poi' || mode === 'draw') {
     view.value = 'map';
   }
+  if (mode !== 'move') {
+    pointMoveOrigin = undefined;
+  }
 });
 
 watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
@@ -260,9 +294,10 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     class="workspace-frame route-editor"
     data-scroll-region="route-editor"
     :data-view="view"
-    @keydown.esc="(preparingEdit || ((mode === 'split' || mode === 'move') && !busy)) && emit('mode-change', 'view')"
+    @keydown.esc="cancelPositionPick"
   >
     <span class="tk-sr-only" role="status">{{ loading ? t('loading') : loadingScheme && schemeVisible && !preparingEdit ? t('loadingScheme') : '' }}</span>
+    <span class="tk-sr-only" role="status">{{ mode === 'move' ? t('moveWithKeyboard') : '' }}</span>
     <header class="editor-header">
       <div class="editor-page-title">
         <UiBackLink
@@ -339,7 +374,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :data-mode="mode"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
-        <span v-if="mode === 'split'" aria-hidden="true" class="editor-split-reticle" />
+        <span v-if="mode === 'split' || mode === 'move'" aria-hidden="true" class="editor-position-reticle" />
         <div v-if="!loading && (help || (isBuild && !readOnly))" class="editor-map-guidance">
           <div v-if="isBuild && !readOnly" :aria-label="t('segmentMode')" class="editor-build-options">
             <UiSelect
@@ -358,12 +393,12 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             />
           </div>
           <div v-if="help" class="editor-map-hint">
-            <div v-if="mode === 'split'" class="editor-split-help">
+            <div v-if="mode === 'split' || mode === 'move'" class="editor-position-help">
               <div>
                 <p>{{ help }}</p>
-                <p class="editor-split-keyboard-hint">{{ t('splitWithKeyboard') }}</p>
+                <p class="editor-position-keyboard-hint">{{ t(mode === 'move' ? 'moveWithKeyboard' : 'splitWithKeyboard') }}</p>
               </div>
-              <UiButton :disabled="busy" @click="emit('mode-change', 'view')">{{ t('cancel') }}</UiButton>
+              <UiButton :disabled="busy" @click="cancelPositionPick">{{ t('cancel') }}</UiButton>
             </div>
             <UiStatus v-else-if="busy && status !== 'saving' && isBuild" tone="pending">
               {{ help }}
@@ -485,12 +520,14 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
           <EditorTimeline
             v-else-if="!$slots.unavailable && draft.points.length"
+            :can-move="canMovePoint && !blocked && !preparingEdit"
             :can-split="canSplitTrack && !blocked && !preparingEdit"
             :draft="draft"
             interactive
             :read-only="readOnly || preparingEdit"
             :selection="selection"
             :view="view"
+            @move="startPointMove"
             @select="selectFromTimeline"
             @split="startTrackSplit"
           />
@@ -533,7 +570,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       :preview="preview"
       @accept="emit('accept-preview')"
       @choose="emit('choose-alternative', $event)"
-      @close="emit('cancel-preview')"
+      @close="cancelRoutePreview"
     />
     <EditorPoiForm
       v-else-if="pendingPoi"
@@ -569,7 +606,6 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       :sign-in-required="signInRequired"
       :subtitle="objectSubtitle"
       @close="closeObjectForm"
-      @move="view = 'map'; emit('move-point', $event)"
       @point="emit('update-point', $event)"
       @remove="emit('remove-point', $event)"
       @retry-photo="emit('retry-photo')"

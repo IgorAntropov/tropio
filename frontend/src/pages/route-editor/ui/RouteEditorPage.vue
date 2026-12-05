@@ -515,6 +515,15 @@ function moveFromMap(id: string, position: Position) {
   }
 }
 
+function moveFromScheme(id: string) {
+  if (!canMoveMapPoint.value || !draft.value.points.some(point => point.point_id === id && !point.poi_id)) {
+    return;
+  }
+  viewIssue.value = '';
+  beginPositionEdit('point', id);
+  markerFocus.value = { kind: 'point', id, request: ++focusRequest };
+}
+
 function splitFromScheme(id: string) {
   if (!canSplitTrack.value) {
     return;
@@ -732,6 +741,7 @@ onBeforeUnmount(() => {
     :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
     :can-fit-route="canFitRoute"
+    :can-move-point="canMoveMapPoint"
     :can-redo="canRedo"
     :can-retry-photo="canRetryPhoto"
     :can-show-day-elevation="canShowDayElevation"
@@ -782,7 +792,7 @@ onBeforeUnmount(() => {
     @keep-local="editor.keepLocal"
     @load-server="editor.loadServer"
     @mode-change="setMode"
-    @move-point="beginPositionEdit('point', $event)"
+    @move-point="moveFromScheme"
     @open-day-elevation="dayElevation.open"
     @redo="editWorking(editor.redo)"
     @remove-point="editWorking(() => editor.dropPoint($event))"

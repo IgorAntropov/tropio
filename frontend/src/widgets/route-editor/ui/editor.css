@@ -207,7 +207,7 @@ body:has(.route-editor) {
   }
 }
 
-.editor-split-reticle {
+.editor-position-reticle {
   position: absolute;
   z-index: 3;
   inset: 50% auto auto 50%;
@@ -219,7 +219,7 @@ body:has(.route-editor) {
   translate: -50% -50%;
 }
 
-.editor-split-reticle::before, .editor-split-reticle::after {
+.editor-position-reticle::before, .editor-position-reticle::after {
   grid-area: 1 / 1;
   inline-size: 100%;
   block-size: 2px;
@@ -228,11 +228,11 @@ body:has(.route-editor) {
   content: "";
 }
 
-.editor-split-reticle::after {
+.editor-position-reticle::after {
   rotate: 90deg;
 }
 
-.editor-split-help {
+.editor-position-help {
   display: flex;
   align-items: center;
   gap: var(--tk-space-2);
@@ -244,24 +244,25 @@ body:has(.route-editor) {
   pointer-events: auto;
 }
 
-.editor-split-help p {
+.editor-position-help p {
   margin: 0;
   font-weight: 600;
 }
 
-.editor-split-help p.editor-split-keyboard-hint {
+.editor-position-help p.editor-position-keyboard-hint {
   margin-block-start: var(--tk-space-1);
   color: var(--tk-muted);
   font-weight: 400;
 }
 
 @media (hover: none) {
-  .editor-map:not(:has(.maplibregl-canvas:focus-visible)) .editor-split-keyboard-hint {
+  .editor-map[data-mode="split"]:not(:has(.maplibregl-canvas:focus-visible)) .editor-position-keyboard-hint {
     display: none;
   }
 }
 
-.editor-split-help .tk-ui-button {
+.editor-position-help .tk-ui-button {
+  flex-shrink: 0;
   inline-size: auto;
 }
 
@@ -511,15 +512,11 @@ body:has(.route-editor) {
   gap: var(--tk-space-3);
 }
 
-.editor-form-footer, .editor-object-tools, .editor-photo-controls {
+.editor-form-footer, .editor-photo-controls {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--tk-space-2);
-}
-
-.editor-object-tools {
-  justify-content: start;
 }
 
 .editor-danger {

@@ -417,6 +417,29 @@ it('keeps the position of a point linked to a POI when a map move is requested',
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('ends position picking for an unchanged or first local point without sending a save', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  await model.add(first);
+  const id = model.draft.value.points[0]!.point_id;
+  model.select({ type: 'point', id }, false);
+  model.setMode('move');
+
+  await model.move(id, first);
+
+  expect(model.mode.value).toBe('view');
+  expect(model.draft.value.points[0]?.position).toEqual(first);
+  model.setMode('move');
+
+  await model.move(id, next);
+
+  expect(model.mode.value).toBe('view');
+  expect(model.draft.value.points[0]?.position).toEqual(next);
+  expect(model.changed.value).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('offers explicit alternatives for a moved automatic track but cannot save it without a route', async () => {
   const before = route(oldRevision);
   before.tracks[0]!.build_mode = 'automatic';

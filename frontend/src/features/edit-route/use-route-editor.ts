@@ -389,6 +389,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
         status.value = 'idle';
         issue.value = null;
         changed.value = plan.route.points.length > 0;
+        finishPositionEdit();
         return;
       }
       await save(plan.route);
@@ -515,7 +516,11 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   async function move(id: string, coordinate: Position) {
     const point = working.value.points.find(point => point.point_id === id);
-    if (!point || point.poi_id || samePosition(point.position, coordinate)) {
+    if (!point || point.poi_id) {
+      return;
+    }
+    if (samePosition(point.position, coordinate)) {
+      finishPositionEdit();
       return;
     }
     await updatePoint({

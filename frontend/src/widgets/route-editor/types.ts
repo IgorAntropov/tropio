@@ -130,6 +130,7 @@ export type EditorProps = {
   canRedo?: boolean;
   canClear?: boolean;
   canFitRoute?: boolean;
+  canMovePoint?: boolean;
   canSplitTrack?: boolean;
   canShowDayElevation?: boolean;
   dayElevation?: EditorDayElevation | null;
