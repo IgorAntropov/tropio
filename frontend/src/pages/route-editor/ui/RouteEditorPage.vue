@@ -9,7 +9,10 @@ import {
   watch,
 } from 'vue';
 import { RouteEditor } from '@fsd/widgets/route-editor';
-import { RouteMap } from '@fsd/shared/map';
+import {
+  geodesicTrack,
+  RouteMap,
+} from '@fsd/shared/map';
 import type {
   MapFocus,
   MapSelection,
@@ -96,7 +99,7 @@ const editor = useRouteEditor(() => day.value?.route_id ?? '', () => csrf.value,
 const {
   draft, mode, selection, editing, status, issue, busy, changed, readOnly, buildMode, transportMode,
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
-  photoSource, canAddPhoto, canRetryPhoto,
+  photoSource, canAddPhoto, canRetryPhoto, pendingSplitTrackIds, savedTrackKeys,
 } = editor;
 const viewport = useRouteDraftViewport({
   schemeVisible,
@@ -139,6 +142,8 @@ const dayElevation = useRouteDayElevation(elevationRoute, {
   },
 });
 const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
+const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !changed.value
+  && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
 const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value
   && (overview.value || draft.value.points.length > 0));
 const shownDraft = computed(() => overview.value
@@ -177,12 +182,20 @@ const mapPoints = computed(() => overview.value
     })));
 const mapTracks = computed(() => overview.value
   ? viewport.tracks.value
-  : draft.value.tracks.map(track => ({
-      id: track.track_id,
-      coordinates: track.coordinates,
-      transportMode: track.transport_mode,
-      dashed: track.status !== 'ready' || track.build_mode === 'straight',
-    })));
+  : draft.value.tracks
+      .filter(track => track.build_mode === 'straight' || track.status || track.confirm_snap)
+      .map((track) => {
+        const savedKey = savedTrackKeys.value.get(track.track_id);
+        const pending = pendingSplitTrackIds.value.has(savedKey ?? track.track_id);
+        return {
+          id: track.track_id,
+          coordinates: track.status === 'ready' || pending ? geodesicTrack(track.coordinates) : track.coordinates,
+          transportMode: track.transport_mode,
+          dashed: track.status !== 'ready' || track.build_mode === 'straight',
+          doubleClick: pending || (!pendingSplitTrackIds.value.size && track.status === 'ready'),
+          doubleClickKey: savedKey ?? (pending ? track.track_id : undefined),
+        };
+      }));
 const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
   && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
 const mapPois = computed(() => pois.value.map(poi => ({ id: poi.poi_id, position: poi.position, label: poi.name })));
@@ -422,6 +435,7 @@ function editWorking(action: () => void | Promise<void>) {
 
 function setMode(value: EditMode) {
   if (value === 'view') {
+    viewport.cancelEdit();
     editor.setMode(value);
   }
   else {
@@ -478,6 +492,28 @@ function beginPositionEdit(type: 'point' | 'track', id: string) {
   editor.setMode(type === 'point' ? 'move' : 'split');
 }
 
+function readyToSplit(id: string) {
+  return workingReady.value && canSplitTrack.value && draft.value.tracks.some(track => track.track_id === id && track.status === 'ready');
+}
+
+function splitFromMap(id: string, position: Position) {
+  if (workingReady.value) {
+    return editor.requestMapSplit(id, position);
+  }
+}
+
+function splitFromScheme(id: string) {
+  if (!canSplitTrack.value) {
+    return;
+  }
+  return editRoute(() => {
+    if (readyToSplit(id)) {
+      beginPositionEdit('track', id);
+      markerFocus.value = { kind: 'track', id, request: ++focusRequest };
+    }
+  });
+}
+
 async function pickPoi(position: Position) {
   if (poiBusy.value) {
     return;
@@ -515,7 +551,7 @@ async function pickCoordinate(position: Position) {
   else if (mode.value === 'move' && item?.type === 'point') {
     await editor.move(item.id, position);
   }
-  else if (mode.value === 'split' && item?.type === 'track') {
+  else if (mode.value === 'split' && item?.type === 'track' && readyToSplit(item.id)) {
     await editor.split(item.id, position);
   }
   else if (mode.value === 'poi') {
@@ -686,6 +722,7 @@ onBeforeUnmount(() => {
     :can-redo="canRedo"
     :can-retry-photo="canRetryPhoto"
     :can-show-day-elevation="canShowDayElevation"
+    :can-split-track="canSplitTrack"
     :can-undo="canUndo"
     :conflict="conflict"
     :day-date="activeDay?.local_date"
@@ -740,7 +777,7 @@ onBeforeUnmount(() => {
     @retry-photo="editor.retry"
     @scheme-visible="schemeVisible = $event"
     @select="focus"
-    @split-track="beginPositionEdit('track', $event)"
+    @split-track="splitFromScheme"
     @transport-change="transportMode = $event"
     @undo="editWorking(editor.undo)"
     @update-point="editWorking(() => editor.updatePoint($event))"
@@ -766,9 +803,11 @@ onBeforeUnmount(() => {
           :selected-track="viewport.selectedTrack.value"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
+          :track-double-click="workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
           :tracks="mapTracks"
           @coordinate="pickCoordinate"
           @select="pickMapItem"
+          @track-double-click="splitFromMap"
           @viewport="observeMap"
         />
       </ClientOnly>

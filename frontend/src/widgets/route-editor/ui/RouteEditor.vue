@@ -146,6 +146,11 @@ watch(() => props.editing, (editing) => {
 
 const viewOptions = computed(() => [{ value: 'map', label: t('map') }, { value: 'scheme', label: t('scheme') }]);
 
+function startTrackSplit(id: string) {
+  view.value = 'map';
+  emit('split-track', id);
+}
+
 const tools = [
   { mode: 'view', label: 'view', icon: 'hand' },
   { mode: 'draw', label: 'draw', icon: 'route' },
@@ -251,7 +256,12 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 </script>
 
 <template>
-  <main class="workspace-frame route-editor" data-scroll-region="route-editor" :data-view="view">
+  <main
+    class="workspace-frame route-editor"
+    data-scroll-region="route-editor"
+    :data-view="view"
+    @keydown.esc="(preparingEdit || (mode === 'split' && !busy)) && emit('mode-change', 'view')"
+  >
     <span class="tk-sr-only" role="status">{{ loading ? t('loading') : loadingScheme && schemeVisible && !preparingEdit ? t('loadingScheme') : '' }}</span>
     <header class="editor-header">
       <div class="editor-page-title">
@@ -329,6 +339,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :data-mode="mode"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
+        <span v-if="mode === 'split'" aria-hidden="true" class="editor-split-reticle" />
         <div v-if="!loading && (help || (isBuild && !readOnly))" class="editor-map-guidance">
           <div v-if="isBuild && !readOnly" :aria-label="t('segmentMode')" class="editor-build-options">
             <UiSelect
@@ -347,10 +358,22 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             />
           </div>
           <div v-if="help" class="editor-map-hint">
-            <UiStatus v-if="busy && status !== 'saving' && isBuild" tone="pending">
+            <div v-if="mode === 'split'" class="editor-split-help">
+              <div>
+                <p>{{ help }}</p>
+                <p class="editor-split-keyboard-hint">{{ t('splitWithKeyboard') }}</p>
+              </div>
+              <UiButton :disabled="busy" @click="emit('mode-change', 'view')">{{ t('cancel') }}</UiButton>
+            </div>
+            <UiStatus v-else-if="busy && status !== 'saving' && isBuild" tone="pending">
               {{ help }}
             </UiStatus>
-            <p v-else>{{ help }}</p>
+            <p v-else>
+              {{ help }}
+              <span v-if="isBuild && canSplitTrack && draft.tracks.some(track => track.status === 'ready')" class="editor-double-click-hint">
+                {{ t('splitByDoubleClick') }}
+              </span>
+            </p>
           </div>
         </div>
 
@@ -462,12 +485,14 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
           <EditorTimeline
             v-else-if="!$slots.unavailable && draft.points.length"
+            :can-split="canSplitTrack && !blocked && !preparingEdit"
             :draft="draft"
             interactive
             :read-only="readOnly || preparingEdit"
             :selection="selection"
             :view="view"
             @select="selectFromTimeline"
+            @split="startTrackSplit"
           />
           <div v-else-if="!$slots.unavailable && readOnly" class="editor-scheme-empty">
             <span aria-hidden="true" class="editor-scheme-empty-icon"><UiIcon name="routeCombined" /></span>
@@ -548,7 +573,6 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       @point="emit('update-point', $event)"
       @remove="emit('remove-point', $event)"
       @retry-photo="emit('retry-photo')"
-      @split="view = 'map'; emit('split-track', $event)"
       @track="emit('update-track', $event)"
       @upload="emit('add-photo', $event)"
     />

@@ -31,6 +31,8 @@ export type MapTrack = {
   dashed?: boolean;
   routeGroup?: number;
   interactive?: boolean;
+  doubleClick?: boolean;
+  doubleClickKey?: string;
 };
 
 export type MapTrackHighlight = { id: string } & ({ coordinates: MapCoordinate[] } | { fragments: MapCoordinate[][] });
@@ -47,6 +49,7 @@ export type MapHint = {
 };
 
 export type MapScene = {
+  routeKey?: string;
   points: readonly MapPoint[];
   tracks: readonly MapTrack[];
   pois: readonly MapPoi[];
@@ -56,6 +59,7 @@ export type MapScene = {
   tripMarkers?: boolean;
   clusterPoints?: boolean;
   interactiveMarkers?: boolean;
+  trackDoubleClick?: boolean;
   layeredPoints?: boolean;
   bounds?: MapBounds;
   selectedTrack?: MapTrackHighlight | null;
@@ -67,6 +71,7 @@ export interface MapRendererAdapter {
   approachTrip(flight: MapTripFlight, scene: MapScene): MapFlightPhase;
   leaveTrip(): boolean;
   focus(target: MapFocus): boolean;
+  focusCanvas(): void;
   resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): string | undefined;
   fitRoute(): boolean;
   zoomBy(step: -1 | 1, event: MouseEvent): void;

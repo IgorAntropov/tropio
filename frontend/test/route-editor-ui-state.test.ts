@@ -132,6 +132,220 @@ it('marks the first track saved only after the server confirms it', async () => 
   expect(model.draft.value.points.map(point => point.point_id)).toEqual([startId, endId]);
 });
 
+it('splits a newly drawn track once its first save supplies the server id and revision', async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce(Response.json({ route_revision_id: newerRevision, track_ids: [trackId] }))
+    .mockResolvedValueOnce(Response.json(route(newerRevision)));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.buildMode.value = 'straight';
+  model.setMode('draw');
+  await model.add(first);
+  const saving = model.add(last);
+  const temporaryId = model.draft.value.tracks[0]!.track_id;
+  const position = { lon: 84.955, lat: 56.485 };
+
+  model.requestMapSplit(temporaryId, position);
+  model.requestMapSplit(temporaryId, position);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(model.pendingSplitTrackIds.value.has(temporaryId)).toBe(true);
+
+  response.resolve(Response.json(route(newRevision)));
+  await saving;
+
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch.mock.calls[1]?.[0]).toBe(`/api/v1/tracks/${trackId}/split`);
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+    route_id: routeId,
+    route_revision_id: newRevision,
+    split_position: position,
+  });
+  expect(model.pendingSplitTrackIds.value.size).toBe(0);
+});
+
+it('drops queued division when the user leaves building before the new track is saved', async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValueOnce(response.promise);
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.buildMode.value = 'straight';
+  model.setMode('draw');
+  await model.add(first);
+  const saving = model.add(last);
+  model.requestMapSplit(model.draft.value.tracks[0]!.track_id, { lon: 84.955, lat: 56.485 });
+  model.setMode('view');
+
+  response.resolve(Response.json(route(newRevision)));
+  await saving;
+
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(model.status.value).toBe('saved');
+});
+
+it('clears queued division when the first save fails', async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce(Response.json(route(newRevision)));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.buildMode.value = 'straight';
+  model.setMode('draw');
+  await model.add(first);
+  const saving = model.add(last);
+  model.requestMapSplit(model.draft.value.tracks[0]!.track_id, { lon: 84.955, lat: 56.485 });
+  response.resolve(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }));
+  await saving;
+
+  expect(model.status.value).toBe('error');
+  expect(model.pendingSplitTrackIds.value.size).toBe(0);
+  await model.retry();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(model.status.value).toBe('saved');
+});
+
+it('accepts a fresh split gesture while retrying the new track save', async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce(Response.json({ route_revision_id: newerRevision, track_ids: [trackId] }))
+    .mockResolvedValueOnce(Response.json(route(newerRevision)));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.buildMode.value = 'straight';
+  model.setMode('draw');
+  await model.add(first);
+  await model.add(last);
+  const retrying = model.retry();
+  const temporaryId = model.draft.value.tracks[0]!.track_id;
+  expect(model.pendingSplitTrackIds.value.has(temporaryId)).toBe(true);
+  model.requestMapSplit(temporaryId, { lon: 84.955, lat: 56.485 });
+
+  response.resolve(Response.json(route(newRevision)));
+  await retrying;
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    `/api/v1/routes/${routeId}`,
+    `/api/v1/routes/${routeId}`,
+    `/api/v1/tracks/${trackId}/split`,
+    `/api/v1/routes/${routeId}`,
+  ]);
+});
+
+it('keeps an automatic build retryable after a routing outage without saving a straight track', async () => {
+  const confirmed = route(newRevision);
+  confirmed.tracks[0]!.build_mode = 'automatic';
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(routingPreview(first, first, last, last)))
+    .mockResolvedValueOnce(Response.json(confirmed));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.setMode('draw');
+  await model.add(first);
+  await model.add(last);
+
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/v1/routing/calculate']);
+  expect(model.issue.value).toBe('Не удалось построить трек по дорогам и тропам. Повтори расчёт.');
+  expect(model.confirmedRoute.value).toBeNull();
+  expect(model.draft.value.tracks[0]?.build_mode).toBe('automatic');
+
+  await model.retry();
+
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    '/api/v1/routing/calculate',
+    '/api/v1/routing/calculate',
+    `/api/v1/routes/${routeId}`,
+  ]);
+  expect(model.draft.value.tracks[0]?.build_mode).toBe('automatic');
+  expect(model.status.value).toBe('saved');
+});
+
+it('rolls back a rejected route build and lets the user continue from the last saved point', async () => {
+  const replacement = { lon: 84.965, lat: 56.495 };
+  const savedAgain = route(newerRevision, 'Мои правки');
+  savedAgain.points.push({ point_id: 'c480ae04-2aca-4f90-b2d0-99970038d454', position: replacement });
+  savedAgain.tracks.push({
+    ...savedAgain.tracks[0]!,
+    track_id: 'd2e1008f-de87-4cdd-9990-cec6c2658203',
+    start_point_id: endId,
+    end_point_id: savedAgain.points[2]!.point_id,
+    geometry: { type: 'LineString', coordinates: [[last.lon, last.lat], [replacement.lon, replacement.lat]] },
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(pointConfirmation(newRevision, 'Мои правки')))
+    .mockResolvedValueOnce(Response.json(routingPreview(last, last, next, next)))
+    .mockResolvedValueOnce(Response.json({ code: 'ROUTE_BUILD_UNAVAILABLE' }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json(savedAgain));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision));
+  await changeStart(model);
+  model.setMode('draw');
+
+  await model.add(next);
+
+  expect(model.issue.value).toContain('по выбранной сети');
+  expect(model.status.value).toBe('saved');
+  expect(model.changed.value).toBe(false);
+  expect(model.canUndo.value).toBe(true);
+  expect(model.canEdit.value).toBe(true);
+  expect(model.mode.value).toBe('draw');
+  expect(model.draft.value.points.map(point => point.position)).toEqual([first, last]);
+  expect(model.draft.value.tracks.map(track => track.track_id)).toEqual([trackId]);
+
+  model.buildMode.value = 'straight';
+  await model.add(replacement);
+
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(String(fetch.mock.calls[3]?.[1]?.body))).toMatchObject({
+    route_revision_id: newRevision,
+    points: [{ position: first }, { position: last }, { position: replacement }],
+  });
+  expect(model.issue.value).toBeNull();
+  expect(model.draft.value.points).toHaveLength(3);
+});
+
+it('preserves the first local point when saving the first track is rejected', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'INVALID_ROUTE_TOPOLOGY' }, { status: 422 }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.setMode('draw');
+  model.buildMode.value = 'straight';
+  await model.add(first);
+  await model.add(last);
+
+  expect(model.status.value).toBe('idle');
+  expect(model.changed.value).toBe(true);
+  expect(model.canEdit.value).toBe(true);
+  expect(model.draft.value.points.map(point => point.position)).toEqual([first]);
+  expect(model.draft.value.tracks).toHaveLength(0);
+  expect(model.issue.value).toContain('координаты точек');
+});
+
+it('exits the temporary split mode after the server rejects the split position', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'INVALID_SPLIT_POSITION' }, { status: 422 }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision));
+  model.select({ type: 'track', id: trackId }, false);
+  model.setMode('split');
+
+  await model.split(trackId, first);
+
+  expect(model.mode.value).toBe('view');
+  expect(model.status.value).toBe('saved');
+  expect(model.changed.value).toBe(false);
+  expect(model.issue.value).toContain('не меньше метра');
+  expect(model.draft.value.tracks.map(track => track.track_id)).toEqual([trackId]);
+  model.select({ type: 'point', id: startId });
+  expect(model.editing.value).toBe(true);
+});
+
 it('saves on the selected automatic mode when a previously confirmed endpoint is unchanged', async () => {
   const original = { lon: last.lon - 0.0001, lat: last.lat };
   const before = route(oldRevision);

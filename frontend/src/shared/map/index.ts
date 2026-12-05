@@ -1,4 +1,5 @@
 export { default as RouteMap } from './RouteMap.vue';
+export { geodesicTrack } from './geodesic-track';
 export {
   frameMapBounds,
   mapBoundsContain,

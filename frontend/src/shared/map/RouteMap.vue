@@ -51,6 +51,7 @@ const props = withDefaults(defineProps<{
   layeredPoints?: boolean;
   reportViewport?: boolean;
   keepCamera?: boolean;
+  trackDoubleClick?: boolean;
 }>(), {
   points: () => [],
   tracks: () => [],
@@ -72,6 +73,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   coordinate: [position: MapPosition];
   select: [selection: MapSelection, position: MapPosition];
+  trackDoubleClick: [id: string, position: MapPosition];
   ready: [];
   viewport: [viewport: MapViewport, routeKey: string | undefined];
 }>();
@@ -151,6 +153,7 @@ function syncScene(): void {
   }
   lastFocus = props.focus;
   const scene = {
+    routeKey: props.routeKey,
     points: props.points,
     tracks: props.tracks,
     pois: props.pois,
@@ -162,6 +165,7 @@ function syncScene(): void {
     bounds: props.bounds,
     selectedTrack: props.selectedTrack,
     layeredPoints: props.layeredPoints,
+    trackDoubleClick: props.trackDoubleClick && Boolean(container.value?.clientWidth && container.value.clientHeight),
   };
   if (flight) {
     const wasArrived = flightId === flight.id && publicationId === flight.publicationId && flightPhase.value === 'arrived';
@@ -203,8 +207,14 @@ function syncScene(): void {
 watch(() => [
   props.points, props.tracks, props.pois, props.mode, props.selection, props.hint, props.focus,
   props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers, props.bounds, props.selectedTrack, props.layeredPoints, props.keepCamera,
+  props.trackDoubleClick,
 ], syncScene, { flush: 'post' });
 watch(() => props.styleUrl, value => renderer?.setStyle(value));
+watch(() => props.mode, (value) => {
+  if (value === 'split') {
+    renderer?.focusCanvas();
+  }
+}, { flush: 'post' });
 watch(() => props.center, (value) => {
   if (value) {
     renderer?.center(value);
@@ -220,6 +230,7 @@ onMounted(async () => {
     renderer = new MapLibreRenderer(container.value, {
       coordinate: position => emit('coordinate', position),
       select: (selection, position) => emit('select', selection, position),
+      trackDoubleClick: (id, position) => emit('trackDoubleClick', id, position),
       flightEnd: () => queueMicrotask(syncScene),
       viewport: () => props.reportViewport && !loading.value && (!props.tripFlight || flightPhase.value === 'arrived')
         && fitted && lastRouteKey === props.routeKey,
@@ -243,8 +254,14 @@ onMounted(async () => {
         : undefined,
     });
     syncScene();
+    if (props.mode === 'split') {
+      renderer.focusCanvas();
+    }
     resize = new ResizeObserver(() => {
       if (!container.value?.clientWidth || !container.value.clientHeight) {
+        if (props.trackDoubleClick) {
+          syncScene();
+        }
         return;
       }
       renderer?.resize();

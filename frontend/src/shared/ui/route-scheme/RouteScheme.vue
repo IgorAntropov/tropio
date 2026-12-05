@@ -30,6 +30,7 @@ const emit = defineEmits<{
   select: [selection: SchemeSelection, invoker: EventTarget | null];
   edit: [selection: SchemeSelection, invoker: EventTarget | null];
 }>();
+defineSlots<{ 'row-action'?(props: { target: SchemeSelection; label: string; warning?: boolean }): unknown }>();
 const list = useTemplateRef<HTMLOListElement>('list');
 const focused = ref<string>();
 type Row = {
@@ -200,15 +201,23 @@ defineExpose({ scrollToSelection });
           </span>
         </span>
       </component>
-      <button
-        v-if="interactive && editLabel"
-        :aria-label="editLabel(row.label)"
-        class="tk-button tk-button-text tk-icon-button route-scheme-edit"
-        type="button"
-        @click="emit('edit', row.target, $event.currentTarget)"
-      >
-        <UiIcon name="edit" />
-      </button>
+      <div v-if="interactive && (editLabel || $slots['row-action'])" class="route-scheme-actions">
+        <slot
+          :label="row.label"
+          name="row-action"
+          :target="row.target"
+          :warning="row.warning"
+        />
+        <button
+          v-if="editLabel"
+          :aria-label="editLabel(row.label)"
+          class="tk-button tk-button-text tk-icon-button route-scheme-edit"
+          type="button"
+          @click="emit('edit', row.target, $event.currentTarget)"
+        >
+          <UiIcon name="edit" />
+        </button>
+      </div>
     </li>
   </ol>
 </template>
@@ -283,21 +292,34 @@ button.route-scheme-row:hover {
   background: color-mix(in srgb, var(--tk-accent) 11%, var(--tk-surface));
 }
 
-.route-scheme-row:has(+ .route-scheme-edit) {
+.route-scheme-row:has(+ .route-scheme-actions > button) {
   padding-inline-end: calc(var(--tk-target) + 4px);
 }
 
-.route-scheme-edit {
+.route-scheme-row:has(+ .route-scheme-actions > button + button) {
+  padding-inline-end: calc(2 * var(--tk-target) + 4px);
+}
+
+.route-scheme-actions {
   position: absolute;
   inset-block-start: 50%;
   inset-inline-end: 2px;
-  min-height: var(--tk-target);
+  display: flex;
   transform: translateY(-50%);
   visibility: hidden;
+}
+
+.route-scheme-actions > :deep(.tk-ui-button) {
+  flex: 0 0 var(--tk-target);
+  inline-size: var(--tk-target);
+}
+
+.route-scheme-edit {
+  min-height: var(--tk-target);
   font-size: 1.15rem;
 }
 
-.route-scheme > li:is(:hover, :focus-within, [data-selected="true"]) > .route-scheme-edit {
+.route-scheme > li:is(:hover, :focus-within, [data-selected="true"]) > .route-scheme-actions {
   visibility: visible;
 }
 

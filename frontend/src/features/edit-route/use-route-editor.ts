@@ -51,6 +51,15 @@ type OfferedPreview = { result: RouteTrackPreview; plan: PreviewPlan; index: num
 type TextTarget = UpdateRouteObjectText['target'];
 type RetryAction = { run: () => Promise<void>; blocksEdit: boolean; textTarget?: TextTarget; photoTarget?: EditSelection };
 type History = { previous: (string | null)[]; next: (string | null)[] };
+type AppendingTracks = {
+  indices: ReadonlyMap<string, number>;
+  split?: { index: number; position: Position };
+};
+type EditCommandOptions = {
+  textTarget?: TextTarget;
+  photoTarget?: EditSelection;
+  recover?: (error: unknown) => boolean;
+};
 
 export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: (signal: AbortSignal) => Promise<string>) {
   const saved = shallowRef<ReadableRouteDraft | null>(null);
@@ -69,6 +78,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   const preview = shallowRef<OfferedPreview | null>(null);
   const retryAction = shallowRef<RetryAction | null>(null);
   const history = shallowRef<History>({ previous: [], next: [] });
+  const appendingTracks = shallowRef<AppendingTracks>();
+  const savedTrackKeys = shallowRef<ReadonlyMap<string, string>>(new Map());
   const serverVersion = shallowRef<WorkingRoute | null>(null);
   const localVersion = shallowRef<WorkingRoute | null>(null);
   const reviewingLocal = ref(false);
@@ -79,6 +90,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   let routeRequest = new AbortController();
 
   const visible = computed(() => reviewingLocal.value && localVersion.value ? localVersion.value : working.value);
+  const pendingSplitTrackIds = computed(() => appendingTracks.value?.indices ?? new Map<string, number>());
   const draft = computed(() => ({
     ...visible.value,
     trip_type: changed.value || reviewingLocal.value ? draftType(visible.value) : (saved.value?.trip_type ?? draftType(visible.value)),
@@ -142,6 +154,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     issue.value = readonlyRoute.value ? 'Доступ к геометрии ограничен. Связанные координаты скрыты.' : null;
     status.value = saved.value?.route_revision_id ? 'saved' : 'idle';
     retryAction.value = null;
+    appendingTracks.value = undefined;
+    savedTrackKeys.value = new Map();
     preview.value = null;
     selection.value = null;
     checkpoint = null;
@@ -151,6 +165,16 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   function closeEditor() {
     editing.value = false;
+  }
+
+  function rememberDraft() {
+    checkpoint = { route: working.value, changed: changed.value, status: status.value };
+  }
+
+  function finishPositionEdit() {
+    if (mode.value === 'move' || mode.value === 'split') {
+      mode.value = 'view';
+    }
   }
 
   function select(item: EditSelection, openDetails = true) {
@@ -166,6 +190,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
     mode.value = next;
+    if (next !== 'draw' && appendingTracks.value) {
+      appendingTracks.value.split = undefined;
+    }
     if (next !== 'view') {
       closeEditor();
     }
@@ -210,7 +237,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  function applySaved(route: ReadableRouteDraft, revisionHistory: History) {
+  function applySaved(route: ReadableRouteDraft, revisionHistory: History): undefined {
     saved.value = route;
     working.value = fromServer(route);
     status.value = 'saved';
@@ -224,9 +251,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       .includes(selection.value.id)) {
       selection.value = null;
     }
-    if (mode.value === 'move' || mode.value === 'split') {
-      mode.value = 'view';
-    }
+    finishPositionEdit();
   }
 
   async function requestWithSession<T>(send: (token: string) => Promise<T>, signal = routeRequest.signal): Promise<T> {
@@ -246,7 +271,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   async function execute<T>(
-    command: (signal: AbortSignal) => Promise<T>, finish: (result: T) => void, textTarget?: TextTarget, photoTarget?: EditSelection,
+    command: (signal: AbortSignal) => Promise<T>,
+    finish: (result: T) => (() => Promise<void>) | undefined,
+    { textTarget, photoTarget, recover }: EditCommandOptions = {},
   ) {
     const { signal } = routeRequest;
     const run = async () => {
@@ -254,14 +281,15 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       status.value = 'saving';
       issue.value = null;
       retryAction.value = null;
+      let continueEdit: (() => Promise<void>) | undefined;
       try {
         const result = await command(signal);
         if (!signal.aborted) {
-          finish(result);
+          continueEdit = finish(result);
         }
       }
       catch (error) {
-        if (!signal.aborted) {
+        if (!signal.aborted && !recover?.(error)) {
           runFailure(error, run, textTarget, photoTarget);
         }
       }
@@ -269,6 +297,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
         if (!signal.aborted) {
           busy.value = false;
         }
+      }
+      if (continueEdit && !signal.aborted) {
+        await continueEdit();
       }
     };
     await run();
@@ -279,8 +310,47 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const value = toReplaceCommand(next, saved.value);
     const key = crypto.randomUUID();
     const previous = [...history.value.previous, saved.value?.route_revision_id ?? null];
-    await execute(signal => requestWithSession(token => editorApi.replaceRoute(id, value, { csrf: token, key, signal }), signal),
-      route => applySaved(route, { previous, next: [] }));
+    const savedCount = saved.value?.tracks.length ?? 0;
+    const indices = new Map(next.tracks.slice(savedCount).map((track, offset) => [track.track_id, savedCount + offset]));
+    const { signal } = routeRequest;
+    await execute(async (signal) => {
+      const append: AppendingTracks = { indices };
+      if (indices.size) {
+        appendingTracks.value = append;
+      }
+      try {
+        const route = await requestWithSession(token => editorApi.replaceRoute(id, value, { csrf: token, key, signal }), signal);
+        return { route, append };
+      }
+      catch (error) {
+        if (appendingTracks.value === append) {
+          appendingTracks.value = undefined;
+        }
+        throw error;
+      }
+    }, ({ route, append }) => {
+      if (appendingTracks.value === append) {
+        appendingTracks.value = undefined;
+      }
+      applySaved(route, { previous, next: [] });
+      if (route.route_id !== id) {
+        return;
+      }
+      savedTrackKeys.value = new Map(Array.from(indices).flatMap(([localId, index]) => {
+        const track = route.tracks[index];
+        return track?.status === 'ready' ? [[track.track_id, localId]] : [];
+      }));
+      const intent = append.split;
+      const target = intent && route.tracks[intent.index];
+      if (!intent || target?.status !== 'ready') {
+        return;
+      }
+      return async () => {
+        if (!signal.aborted && mode.value === 'draw' && routeId() === id && saved.value === route) {
+          await split(target.track_id, intent.position);
+        }
+      };
+    }, { recover: cancelRejectedEdit });
   }
 
   async function saveText(confirmed: ReadableRouteDraft, body: UpdateRouteObjectText) {
@@ -288,7 +358,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const previous = [...history.value.previous, body.route_revision_id];
     await execute(signal => requestWithSession(
       token => editorApi.updateRouteObjectText(confirmed.route_id, body, { csrf: token, key, signal }), signal,
-    ), result => applySaved(applySavedText(confirmed, result), { previous, next: [] }), body.target);
+    ), result => applySaved(applySavedText(confirmed, result), { previous, next: [] }), { textTarget: body.target });
   }
 
   async function addPhoto(upload: ImageUpload) {
@@ -304,7 +374,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     await execute(signal => requestWithSession(
       token => routeMediaApi.add(source.routeId, { ...upload, ...target, route_revision_id: source.revisionId }, { csrf: token, key, signal }),
       signal,
-    ), result => applySaved({ ...confirmed, route_revision_id: result.route_revision_id }, { previous, next: [] }), undefined, selected);
+    ), result => applySaved({ ...confirmed, route_revision_id: result.route_revision_id }, { previous, next: [] }), { photoTarget: selected });
   }
 
   async function advance(plan: PreviewPlan) {
@@ -365,8 +435,11 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       status.value = 'idle';
     }
     catch (error) {
-      if (!signal.aborted) {
+      if (!signal.aborted && !cancelRejectedEdit(error)) {
         runFailure(error, () => advance(plan));
+        if (editorProblemCode(error) === 'DEPENDENCY_UNAVAILABLE') {
+          issue.value = 'Не удалось построить трек по дорогам и тропам. Повтори расчёт.';
+        }
       }
     }
     finally {
@@ -383,7 +456,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const confirmed = saved.value;
     const revision = confirmed?.route_revision_id;
     const failedText = retryAction.value?.textTarget;
-    checkpoint = { route: working.value, changed: changed.value, status: status.value };
+    rememberDraft();
     closeEditor();
     if (textTarget && confirmed && revision && confirmed.route_id === routeId()
       && (!changed.value || (failedText?.kind === textTarget.kind && failedText.id === textTarget.id))) {
@@ -471,7 +544,6 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     if (!canEdit.value || !working.value.points.length) {
       return;
     }
-    selection.value = null;
     await updateDraft(emptyRoute);
   }
 
@@ -482,6 +554,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
     const key = crypto.randomUUID();
     const { signal } = routeRequest;
+    rememberDraft();
     changed.value = true;
     const pending = { route_id: routeId(), route_revision_id: revision, split_position: position };
     let splitRevision: string | undefined;
@@ -502,9 +575,24 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       if (wasRevised) {
         issue.value = 'Маршрут обновился после деления. Открыта актуальная версия.';
       }
-    });
+    }, { recover: error => !splitRevision && cancelRejectedEdit(error) });
     if (!signal.aborted && status.value === 'error' && !retryAction.value && !splitRevision) {
       changed.value = false;
+    }
+  }
+
+  function requestMapSplit(trackId: string, position: Position) {
+    if (mode.value !== 'draw') {
+      return;
+    }
+    const pending = appendingTracks.value;
+    const index = pending?.indices.get(savedTrackKeys.value.get(trackId) ?? trackId);
+    if (pending && index !== undefined) {
+      pending.split ??= { index, position };
+      return;
+    }
+    if (saved.value?.tracks.some(track => track.track_id === trackId && track.status === 'ready')) {
+      return split(trackId, position);
     }
   }
 
@@ -520,13 +608,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const current = saved.value?.route_revision_id ?? null;
     const id = routeId();
     const key = crypto.randomUUID();
+    rememberDraft();
     changed.value = true;
     await execute(signal => requestWithSession(token => target === null
       ? editorApi.replaceRoute(id, toReplaceCommand(emptyRoute, saved.value), { csrf: token, key, signal })
       : editorApi.restoreRoute(id, { route_revision_id: current, target_revision_id: target }, { csrf: token, key, signal }), signal),
     route => applySaved(route, direction === 'undo'
       ? { previous: previous.slice(0, -1), next: [...next, current] }
-      : { previous: [...previous, current], next: next.slice(0, -1) }));
+      : { previous: [...previous, current], next: next.slice(0, -1) }), { recover: cancelRejectedEdit });
   }
 
   async function acceptPreview() {
@@ -573,6 +662,17 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       status.value = checkpoint.status;
       checkpoint = null;
     }
+  }
+
+  function cancelRejectedEdit(error: unknown): boolean {
+    if (!checkpoint || !(error instanceof EditorResponseError) || error.status !== 422
+      || error.code === 'ROUTE_GEOMETRY_RESTRICTED') {
+      return false;
+    }
+    cancelPreview();
+    finishPositionEdit();
+    issue.value = `Действие отменено. ${describeEditorError(error)}`;
+    return true;
   }
 
   async function retry() {
@@ -688,6 +788,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     photoSource,
     canAddPhoto,
     canRetryPhoto,
+    pendingSplitTrackIds,
+    savedTrackKeys,
     localVersion,
     reviewingLocal,
     signInRequired,
@@ -706,6 +808,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     dropPoint,
     clearRoute,
     split,
+    requestMapSplit,
     requestWithSession,
     undo: () => reverse('undo'),
     redo: () => reverse('redo'),

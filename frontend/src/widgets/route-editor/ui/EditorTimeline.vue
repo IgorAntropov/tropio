@@ -4,6 +4,8 @@ import {
   ref,
   watch,
 } from 'vue';
+import { UiIcon } from '@fsd/shared/ui/icon';
+import { UiButton } from '@fsd/shared/ui/kit';
 import { RouteScheme } from '@fsd/shared/ui/route-scheme';
 import type {
   EditorDraft,
@@ -16,9 +18,13 @@ const props = defineProps<{
   selection?: EditorSelection | null;
   interactive?: boolean;
   readOnly?: boolean;
+  canSplit?: boolean;
   view?: string;
 }>();
-const emit = defineEmits<{ select: [selection: EditorSelection, openDetails: boolean, invoker: EventTarget | null] }>();
+const emit = defineEmits<{
+  select: [selection: EditorSelection, openDetails: boolean, invoker: EventTarget | null];
+  split: [id: string];
+}>();
 const { t } = useEditorCopy();
 const scheme = ref<InstanceType<typeof RouteScheme>>();
 const points = computed(() => props.draft.points.map((point, index) => ({
@@ -53,5 +59,18 @@ watch([() => props.selection, () => props.view], ([selection]) => {
     :tracks="tracks"
     @edit="(target, invoker) => emit('select', target, true, invoker)"
     @select="(target, invoker) => emit('select', target, false, invoker)"
-  />
+  >
+    <template v-if="canSplit" #row-action="{ label, target, warning }">
+      <UiButton
+        v-if="target.type === 'track' && !warning"
+        :aria-label="t('splitTimeline', { name: label })"
+        icon-only
+        :title="t('split')"
+        variant="ghost"
+        @click="emit('split', target.id)"
+      >
+        <UiIcon name="scissors" />
+      </UiButton>
+    </template>
+  </RouteScheme>
 </template>

@@ -65,13 +65,48 @@ export function boundTrack(track: MapTrack): BoundedTrack {
   return { track, bounds: coordinateBounds(track.coordinates) };
 }
 
+function segmentFraction(point: ScreenPoint, from: ScreenPoint, dx: number, dy: number): number {
+  const length = dx * dx + dy * dy;
+  const position = length ? ((point.x - from.x) * dx + (point.y - from.y) * dy) / length : 0;
+  return Math.max(0, Math.min(1, position));
+}
+
 function squaredDistanceToSegment(point: ScreenPoint, from: ScreenPoint, to: ScreenPoint): number {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const length = dx * dx + dy * dy;
-  const position = length ? ((point.x - from.x) * dx + (point.y - from.y) * dy) / length : 0;
-  const ratio = Math.max(0, Math.min(1, position));
+  const ratio = segmentFraction(point, from, dx, dy);
   return (point.x - from.x - ratio * dx) ** 2 + (point.y - from.y - ratio * dy) ** 2;
+}
+
+export function nearestPointOnTrack(
+  paths: readonly MapCoordinate[][],
+  point: ScreenPoint,
+  radius: number,
+  project: (coordinate: MapCoordinate) => ScreenPoint,
+): ScreenPoint | undefined {
+  let nearest: ScreenPoint | undefined;
+  let distance = radius ** 2;
+  for (const [first, ...rest] of paths) {
+    if (!first) {
+      continue;
+    }
+    let previous = project(first);
+    for (const coordinate of rest) {
+      const current = project(coordinate);
+      const dx = current.x - previous.x;
+      const dy = current.y - previous.y;
+      const ratio = segmentFraction(point, previous, dx, dy);
+      const x = previous.x + ratio * dx;
+      const y = previous.y + ratio * dy;
+      const nextDistance = (point.x - x) ** 2 + (point.y - y) ** 2;
+      if (nextDistance < distance) {
+        distance = nextDistance;
+        nearest = { x, y };
+      }
+      previous = current;
+    }
+  }
+  return nearest;
 }
 
 export function nearestTrack(

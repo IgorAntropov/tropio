@@ -52,7 +52,6 @@ const emit = defineEmits<{
   point: [change: EditorPointChange];
   track: [change: EditorTrackChange];
   move: [id: string];
-  split: [id: string];
   remove: [id: string];
   upload: [ImageUpload];
   retryPhoto: [];
@@ -401,23 +400,13 @@ function submit() {
         @retry-upload="emit('retryPhoto')"
         @upload="emit('upload', $event)"
       />
-      <div v-if="canEdit" class="editor-object-tools">
-        <template v-if="object.type === 'point'">
-          <button
-            v-if="!lockedPosition"
-            class="tk-button"
-            :disabled="disabled"
-            type="button"
-            @click="emit('move', object.point.point_id)"
-          >{{ t('move') }}</button>
-        </template>
+      <div v-if="canEdit && object.type === 'point' && !lockedPosition" class="editor-object-tools">
         <button
-          v-else-if="object.track.status === 'ready'"
           class="tk-button"
           :disabled="disabled"
           type="button"
-          @click="emit('split', object.track.track_id)"
-        >{{ t('split') }}</button>
+          @click="emit('move', object.point.point_id)"
+        >{{ t('move') }}</button>
       </div>
       <div class="editor-form-footer">
         <button

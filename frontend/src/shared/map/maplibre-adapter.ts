@@ -30,11 +30,14 @@ import {
   type BoundedTrack,
   boundTrack,
   coordinateBounds,
+  nearestPointOnTrack,
   nearestTrack,
   trackRuns,
   visibleRoutePoints,
 } from './route-overview';
 import { TripFlightCamera } from './trip-flight';
+import { TrackClickSequence } from './track-click-sequence';
+import { midpointOnTrack } from './geodesic-track';
 import {
   frameMapBounds,
   normalizeMapBounds,
@@ -66,6 +69,7 @@ import type {
 type MapEvents = {
   coordinate(position: MapPosition): void;
   select(selection: MapSelection, position: MapPosition): void;
+  trackDoubleClick(id: string, position: MapPosition): void;
   ready(): void;
   flightEnd(): void;
   viewport?(): boolean;
@@ -224,6 +228,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private pointGeneration = 0;
   private readonly overviewTracks = new globalThis.Map<number, BoundedTrack[]>();
   private readonly exactTracks = new globalThis.Map<string, BoundedTrack[]>();
+  private readonly recentTrackHits: BoundedTrack[] = [];
   private readonly pendingRouteLayers = new globalThis.Map<string, RouteLayers>();
   private trackGeneration = 0;
   private highlightedTrack?: { id: string; coordinates: MapCoordinate[][] };
@@ -319,6 +324,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.on('sourcedata', this.showRouteLayers);
     this.map.on('error', this.fallbackStyle);
     this.map.on('click', this.handleClick);
+    this.map.on('movestart', () => this.trackClicks.cancel());
     this.map.on('mousemove', this.handleMove);
     this.map.on('mouseout', this.handleLeave);
     this.map.getCanvas().addEventListener('keydown', this.handleKeyboard);
@@ -344,6 +350,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   private applyStyle(): void {
+    this.trackClicks.cancel();
     this.cancelBootstrapTimeout();
     this.map.off('idle', this.events.ready);
     const overrideStyle = this.fallbackActive ? undefined : this.styleUrl;
@@ -505,6 +512,13 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const layered = usesPointLayer(scene);
     const changedPointLayer = layered !== usesPointLayer(previous);
     const changedTracks = scene.tracks !== previous.tracks || (changedPointLayer && scene.tracks.length > 1);
+    if (scene.routeKey !== previous.routeKey || scene.mode !== previous.mode || scene.selection !== previous.selection
+      || scene.trackDoubleClick !== previous.trackDoubleClick) {
+      this.trackClicks.cancel();
+    }
+    else if (changedTracks) {
+      this.trackClicks.reconcile(scene.tracks);
+    }
     if (changedTracks) {
       this.hoveredTrack = null;
       this.updateTracks();
@@ -544,6 +558,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
     this.overviewTracks.clear();
     this.exactTracks.clear();
+    this.recentTrackHits.length = 0;
     const runs = trackRuns(this.scene.tracks, usesPointLayer(this.scene));
     const worldCopies = this.map.getRenderWorldCopies();
     const lines = runs.flatMap((run, index) => {
@@ -556,6 +571,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
           return line(coordinates, { ...style, display });
         }
         const bounded = boundTrack(coordinates === track.coordinates ? track : { ...track, coordinates });
+        if (track.doubleClick && track.doubleClickKey) {
+          this.recentTrackHits.push(bounded);
+        }
         const fragments = this.exactTracks.get(track.id);
         if (fragments) {
           fragments.push(bounded);
@@ -791,6 +809,21 @@ export class MapLibreRenderer implements MapRendererAdapter {
     return nearest;
   }
 
+  private readonly trackClicks = new TrackClickSequence(
+    (id, position) => this.events.select({ kind: 'track', id }, position),
+    (id, position) => this.events.trackDoubleClick(id, position),
+  );
+
+  private splitPosition(id: string, event: MapMouseEvent, fallback: MapPosition): MapPosition {
+    const tracks = this.exactTracks.get(id)?.map(({ track }) => track.coordinates) ?? [];
+    const target = nearestPointOnTrack(tracks, event.point, trackHitWidth / 2, coordinate => this.map.project(coordinate));
+    if (!target) {
+      return fallback;
+    }
+    const { lng, lat } = this.map.unproject([target.x, target.y]).wrap();
+    return { lon: lng, lat };
+  }
+
   private handleClick = (event: MapMouseEvent): void => {
     const point = this.pointAt(event);
     if (point) {
@@ -800,14 +833,31 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const position = { lon: event.lngLat.wrap().lng, lat: event.lngLat.lat };
     const mode = this.scene.mode;
     if (mode === 'split' || mode === 'move' || mode === 'poi') {
-      this.events.coordinate(position);
+      const target = this.scene.selection;
+      this.events.coordinate(mode === 'split' && target?.kind === 'track' ? this.splitPosition(target.id, event, position) : position);
       return;
     }
-    const trackId = this.trackAt(event);
+    let trackId = this.trackAt(event);
+    if (mode === 'build' && this.scene.trackDoubleClick) {
+      if (!trackId && this.recentTrackHits.length && this.map.getLayer(hitLayer)) {
+        trackId = this.nearestTrack(event.point, this.recentTrackHits);
+      }
+      const track = trackId ? this.exactTracks.get(trackId)?.[0]?.track : undefined;
+      const { originalEvent } = event;
+      const pointer = originalEvent instanceof PointerEvent ? originalEvent.pointerType : '';
+      if (track?.doubleClick && originalEvent.detail
+        && (pointer ? pointer === 'mouse' : window.matchMedia('(pointer: fine) and (hover: hover)').matches)) {
+        const target = originalEvent.detail === 2 ? this.splitPosition(track.id, event, position) : position;
+        this.trackClicks.click(track.id, target, originalEvent.detail, track.doubleClickKey);
+        return;
+      }
+    }
+    const continuedTrackClick = this.trackClicks.awaitingClick && event.originalEvent.detail > 1;
+    this.trackClicks.cancel();
     if (trackId) {
       this.events.select({ kind: 'track', id: trackId }, position);
     }
-    else if (mode === 'build') {
+    else if (mode === 'build' && !continuedTrackClick) {
       this.events.coordinate(position);
     }
   };
@@ -865,12 +915,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if (event.key !== 'Enter' || this.scene.mode === 'view') {
       return;
     }
+    this.trackClicks.cancel();
     event.preventDefault();
     const { lng, lat } = this.map.getCenter().wrap();
     this.events.coordinate({ lon: lng, lat });
   };
 
   private activateMarker(selection: MapSelection, position: MapPosition): void {
+    this.trackClicks.cancel();
     const mode = this.scene.mode;
     if (mode === 'split' || mode === 'move' || mode === 'poi') {
       this.events.coordinate(position);
@@ -1030,6 +1082,16 @@ export class MapLibreRenderer implements MapRendererAdapter {
         return this.fit([], false, target.bounds);
       }
       const track = this.scene.tracks.find(track => track.id === target.id);
+      if (track && this.scene.mode === 'split' && this.scene.selection?.id === target.id) {
+        const midpoint = midpointOnTrack(track.coordinates);
+        if (midpoint) {
+          this.map.jumpTo({
+            center: nearestWorld(midpoint, this.map.getCenter().lng),
+            zoom: Math.max(this.map.getZoom(), 14),
+          });
+          return true;
+        }
+      }
       return track ? this.fit(track.coordinates) : false;
     }
     if (target.position) {
@@ -1038,6 +1100,10 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const features = target.kind === 'point' ? this.scene.points : this.scene.pois;
     const targetPoint = features.find(feature => feature.id === target.id);
     return targetPoint ? this.fit([coords(targetPoint.position)]) : false;
+  }
+
+  focusCanvas(): void {
+    this.map.getCanvas().focus({ preventScroll: true });
   }
 
   center(position: MapPosition): void {
@@ -1049,6 +1115,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   destroy(): void {
+    this.trackClicks.cancel();
     this.cancelBootstrapTimeout();
     this.flight.destroy();
     this.map.getCanvas().removeEventListener('keydown', this.handleKeyboard);
