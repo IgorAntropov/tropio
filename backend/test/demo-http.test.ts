@@ -59,6 +59,7 @@ import organizationsVersion from '../../fixtures/demo/0042-organizations.json' w
 import departureSeriesVersion from '../../fixtures/demo/0043-departure-series.json' with { type: 'json' };
 import partnerDemoVersion from '../../fixtures/demo/0045-partner-verification.json' with { type: 'json' };
 import checkoutDemoVersion from '../../fixtures/demo/0044-organizations.json' with { type: 'json' };
+import mergeTracksVersion from '../../fixtures/demo/0046-route-track-merge.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -2543,6 +2544,55 @@ it('seeds the partner decision once and preserves a manual revoke when the demo 
   }
 }, 120_000);
 
+it('adds a private merge practice route with two transports and keeps manual changes on repeat', async () => {
+  const fixture = mergeTracksVersion.trips[0]!;
+  const draftPath = `/trips/${fixture.id}/draft`;
+  const catalogPath = '/catalog/trips?limit=100';
+  const personalPath = '/me/trips?collection=created&status=draft&limit=100';
+  const catalogBefore = await read(catalogPath);
+  const personalBefore = await read<{ items: Trip[] }>(personalPath, auth);
+  const filename = '0046-route-track-merge.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const draft = await read<Trip & { days: { route_id: string }[] }>(draftPath, auth);
+  expect(draft).toMatchObject({ title: fixture.title, publication_id: null });
+  const routePath = `/routes/${draft.days[0]!.route_id}`;
+  const route = await read<{
+    route_revision_id: string;
+    points: { name?: string }[];
+    tracks: { track_id: string; transport_mode: string; status: string }[];
+  }>(routePath, auth);
+  expect(route.points.map(point => point.name)).toEqual(['Лагерный сад', undefined, 'Остановка у берега', 'Набережная']);
+  expect(route.tracks.map(track => track.transport_mode)).toEqual(['foot', 'bicycle', 'foot']);
+  expect(route.tracks.every(track => track.status === 'ready')).toBe(true);
+  const { items } = await read<{ items: { object_id: string }[] }>(
+    routePath + `/media?route_revision_id=${route.route_revision_id}`, auth,
+  );
+  expect(items.map(item => item.object_id)).toEqual(route.tracks.slice(0, 2).map(track => track.track_id));
+  expect(await read(catalogPath)).toEqual(catalogBefore);
+  expect((await read<{ items: Trip[] }>(personalPath, auth)).items.map(item => item.trip_id).sort())
+    .toEqual([...personalBefore.items.map(item => item.trip_id), fixture.id].sort());
+
+  const title = 'Моя прогулка вдоль Томи';
+  const patch = await fetch(base + `/trips/${fixture.id}`, {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, title }),
+  });
+  expect(patch.status).toBe(200);
+  const edited = await patch.json() as Trip;
+  expect(await read(draftPath, auth)).toMatchObject({ title, trip_revision_id: edited.trip_revision_id });
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await read(draftPath, auth)).toMatchObject({ title, trip_revision_id: edited.trip_revision_id });
+  expect(await read(routePath, auth)).toEqual(route);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2552,7 +2602,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = partnerDemoVersion.version + 1;
+  const version = mergeTracksVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2616,7 +2666,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = partnerDemoVersion.version + 2;
+  const version = mergeTracksVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

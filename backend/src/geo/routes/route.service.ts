@@ -28,12 +28,14 @@ import {
   buildRouteTracks,
   cutTrack,
   finalizeDistances,
+  mergeSnapshot,
   samePosition,
   splitSnapshot,
   updatePointText,
 } from './route-geometry.js';
 import {
   routeEdit,
+  routeMerge,
   routeObjectMedia,
   routeObjectText,
   routeRestore,
@@ -47,6 +49,7 @@ import type {
 import {
   readRouteImage,
   readRouteMedia,
+  selectMergedMedia,
 } from './route-media-store.js';
 import type { TrackMediaTransfer } from './route-media-store.js';
 import {
@@ -140,6 +143,7 @@ function trackPayload(track: RouteTrack) {
     transport_mode: track.transport_mode,
     status: track.status,
     geometry: track.geometry,
+    ...(track.geometry_preserved ? { geometry_preserved: true } : {}),
     distance_m: track.distance_m,
     ascent_m: track.ascent_m,
     descent_m: track.descent_m,
@@ -530,6 +534,28 @@ export class RouteService {
       };
     });
     return { route_id: command.routeId, route_revision_id: result.revision.revision_id, ...result.details };
+  }
+
+  async merge(actorId: string, routeId: string, key: string, body: unknown) {
+    const input = routeMerge(body);
+    const command = await this.initialize(actorId, routeId, key, 'merge', input);
+    const result = await this.execute(command, async (client, head) => {
+      if (!head) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const source = await readSnapshot(client, routeId, head.version);
+      await this.assertReadable(client, actorId, command.tripId, source.dependencies);
+      const trackIds = source.tracks
+        .filter(track => track.start_point_id === input.point_id || track.end_point_id === input.point_id)
+        .map(track => track.track_id);
+      const media = await readRouteMedia(client, routeId, head.version);
+      const mediaIds = selectMergedMedia(media, input.point_id, trackIds, input.media_ids);
+      return async () => {
+        const { snapshot, trackId } = await mergeSnapshot(this.providers, source, input);
+        return { snapshot, details: { track_id: trackId }, media: { track: { mediaIds, to: trackId } } };
+      };
+    });
+    return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
   }
 
   async restore(actorId: string, routeId: string, key: string, body: unknown) {

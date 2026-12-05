@@ -21,6 +21,7 @@ const props = defineProps<{
   readOnly?: boolean;
   canMove?: boolean;
   canSplit?: boolean;
+  canMerge?: boolean;
   restoringScroll?: boolean;
   view?: string;
 }>();
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   select: [selection: EditorSelection, openDetails: boolean, invoker: EventTarget | null];
   move: [id: string];
   split: [id: string];
+  merge: [id: string];
 }>();
 const { t } = useEditorCopy();
 const scheme = ref<InstanceType<typeof RouteScheme>>();
@@ -37,13 +39,16 @@ const points = computed(() => props.draft.points.map((point, index) => ({
   position: point.position,
 })));
 const movablePointIds = computed(() => new Set(props.draft.points.filter(point => !point.poi_id).map(point => point.point_id)));
+const mergePointIds = computed(() => new Set(props.draft.points.slice(1, -1).map(point => point.point_id)));
 const tracks = computed(() => props.draft.tracks.map((track, index) => ({
   id: track.track_id,
   label: track.name || t('track', { number: index + 1 }),
   transportMode: track.transport_mode,
   warning: track.status === 'needs_rebuild',
   distance: track.status === 'needs_rebuild' ? undefined : track.distance_m,
-  detail: track.status === 'needs_rebuild' ? t('needsRebuild') : t(track.build_mode === 'automatic' ? 'automaticShort' : 'straight'),
+  detail: track.status === 'needs_rebuild'
+    ? t('needsRebuild')
+    : t(track.geometry_preserved ? 'savedGeometry' : track.build_mode === 'automatic' ? 'automaticShort' : 'straight'),
 })));
 const editLabel = (name: string) => t('editTimeline', { name });
 watch([() => props.selection, () => props.view], ([selection]) => {
@@ -72,7 +77,7 @@ defineExpose({
     @edit="(target, invoker) => emit('select', target, true, invoker)"
     @select="(target, invoker) => emit('select', target, false, invoker)"
   >
-    <template v-if="canMove || canSplit" #row-action="{ label, target, warning }">
+    <template v-if="canMove || canSplit || canMerge" #row-action="{ label, target, warning }">
       <UiButton
         v-if="canMove && target.type === 'point' && movablePointIds.has(target.id)"
         :aria-label="t('moveTimeline', { name: label })"
@@ -93,6 +98,17 @@ defineExpose({
         @click="emit('split', target.id)"
       >
         <UiIcon name="scissors" />
+      </UiButton>
+      <UiButton
+        v-if="canMerge && target.type === 'point' && mergePointIds.has(target.id)"
+        :aria-label="t('mergeTimeline', { name: label })"
+        :data-merge-point-id="target.id"
+        icon-only
+        :title="t('mergeTracks')"
+        variant="ghost"
+        @click="emit('merge', target.id)"
+      >
+        <UiIcon name="routeCombined" />
       </UiButton>
     </template>
   </RouteScheme>

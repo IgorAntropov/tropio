@@ -44,7 +44,8 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organ
     return 'large';
   }
 
-  if (method === 'PATCH' && /^\/api\/v1\/routes\/[^/]+$/.test(path)) {
+  if ((method === 'PATCH' && /^\/api\/v1\/routes\/[^/]+$/.test(path))
+    || (method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/merge$/.test(path))) {
     return 'route-text';
   }
   if (method === 'POST' && /^\/api\/v1\/conversations\/[^/]+\/messages$/u.test(path)) {

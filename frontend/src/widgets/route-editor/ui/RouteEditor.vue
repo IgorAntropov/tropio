@@ -32,6 +32,7 @@ import type {
   EditorSelection,
   EditorStatus,
   EditorTrackChange,
+  EditorTrackMergeChange,
   EditorTransportMode,
 } from '../types';
 import EditorConflict from './EditorConflict.vue';
@@ -43,6 +44,7 @@ import EditorPoiDetails from './EditorPoiDetails.vue';
 import EditorPoiForm from './EditorPoiForm.vue';
 import EditorRoutePreview from './EditorRoutePreview.vue';
 import EditorTimeline from './EditorTimeline.vue';
+import EditorTrackMerge from './EditorTrackMerge.vue';
 import {
   distanceLabel,
   routeDistance,
@@ -68,6 +70,9 @@ const emit = defineEmits<{
   'move-point': [id: string];
   'remove-point': [id: string];
   'split-track': [id: string];
+  'open-track-merge': [id: string];
+  'close-track-merge': [];
+  'submit-track-merge': [change: EditorTrackMergeChange];
   'undo': [];
   'redo': [];
   'clear-route': [];
@@ -103,6 +108,7 @@ const waitingScheme = computed(() => props.loading || props.loadingScheme);
 let objectInvoker: HTMLElement | undefined;
 let elevationInvoker: HTMLElement | undefined;
 let pointMoveOrigin: string | undefined;
+let trackMergeOrigin: { pointId: string; dayId?: string; routeId?: string } | undefined;
 let schemeObserver: ResizeObserver | undefined;
 let hiddenScheme: { dayId: string; selection: EditorSelection | null | undefined } | undefined;
 
@@ -208,6 +214,36 @@ function startTrackSplit(id: string) {
   view.value = 'map';
   emit('split-track', id);
 }
+
+function startTrackMerge(id: string) {
+  trackMergeOrigin = { pointId: id, dayId: props.dayId, routeId: props.schemeRouteId };
+  emit('open-track-merge', id);
+}
+
+watch(
+  [() => props.trackMerge, () => props.pendingObject],
+  async ([merge, pending], [previous, wasPending]) => {
+    const origin = trackMergeOrigin;
+    if (!origin || merge || pending || (!previous && !wasPending)) {
+      return;
+    }
+    trackMergeOrigin = undefined;
+    await nextTick();
+    const panel = schemePanel.value;
+    if (!panel || origin.dayId !== props.dayId || origin.routeId !== props.schemeRouteId) {
+      return;
+    }
+    if (previous && props.status === 'saved' && !props.draft.points.some(point => point.point_id === origin.pointId)) {
+      panel.querySelector<HTMLElement>('li[data-selected="true"] > .route-scheme-row')?.focus({ preventScroll: true });
+      return;
+    }
+    const key = CSS.escape('point:' + origin.pointId);
+    const row = panel.querySelector(`[data-row-key="${key}"]`);
+    row?.querySelector<HTMLElement>('.route-scheme-row')?.focus({ preventScroll: true });
+    row?.querySelector<HTMLElement>('[data-merge-point-id]')?.focus({ preventScroll: true });
+  },
+  { flush: 'post' },
+);
 
 function startPointMove(id: string) {
   pointMoveOrigin = id;
@@ -408,6 +444,7 @@ watch(view, (value) => {
 watch([() => props.dayId, () => props.schemeRouteId], ([dayId, routeId], [previousDay, previousRoute]) => {
   if (dayId !== previousDay) {
     rememberSchemeScroll(previousDay, previousRoute);
+    trackMergeOrigin = undefined;
     restoringDay.value = dayId;
     mapToolsOpen.value = false;
     hiddenScheme = undefined;
@@ -716,6 +753,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           <EditorTimeline
             v-else-if="!$slots.unavailable && draft.points.length"
             ref="timeline"
+            :can-merge="canMergeTrack && !blocked && !preparingEdit && mode !== 'measure'"
             :can-move="canMovePoint && !blocked && !preparingEdit"
             :can-split="canSplitTrack && !blocked && !preparingEdit && mode !== 'measure'"
             :draft="draft"
@@ -724,6 +762,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :restoring-scroll="Boolean(restoringDay) && restoringDay === dayId"
             :selection="selection"
             :view="view"
+            @merge="startTrackMerge"
             @move="startPointMove"
             @select="selectFromTimeline"
             @split="startTrackSplit"
@@ -780,6 +819,17 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     />
     <EditorPoiDetails v-else-if="activePoi" :poi="activePoi" @close="emit('close-poi')" />
     <EditorObjectLoading v-else-if="pendingObject" :kind="pendingObject" @close="closeObjectForm" />
+    <EditorTrackMerge
+      v-else-if="trackMerge"
+      :busy="busy"
+      :can-retry="canRetryTrackMerge"
+      :data="trackMerge"
+      :issue="issue"
+      :sign-in-required="signInRequired"
+      @close="emit('close-track-merge')"
+      @retry="emit('retry')"
+      @submit="emit('submit-track-merge', $event)"
+    />
     <EditorDayElevation
       v-else-if="dayElevation"
       :day-label="dayLabel"

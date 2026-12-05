@@ -7,6 +7,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { GeoProviders } from '../src/geo/providers/index.js';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import {
   approve,
@@ -53,6 +54,109 @@ type RouteTextResult = {
 };
 
 describe('GIS-04 through the BFF', () => {
+  it('merges mixed tracks without routing and restores both geometries and photo associations', async () => {
+    const draft = await trip(owner);
+    const path = routePath(draft);
+    const offset = { lon: positions[1].lon, lat: positions[1].lat + 0.0005 };
+    const initial = await json<Route>(await send('PUT', path, owner, draftBody([positions[0], offset, positions[3]], ['car', 'foot'])), 200);
+    const before = initial.tracks.flatMap((track, index) => track.geometry.coordinates.slice(index ? 1 : 0));
+    const mergePath = `${path}/merge`;
+    const mergeApi = '/routes/{routeId}/merge';
+    const pointId = initial.points[1]!.point_id;
+    const photo = await tripCover('png');
+    let revision = initial.route_revision_id;
+    const photoIds: string[] = [];
+    for (const [index, track] of initial.tracks.entries()) {
+      for (let count = 0; count < (index === 0 ? 11 : 10); count++) {
+        const saved = await json<{ route_revision_id: string; media_id: string }>(
+          await send('POST', `${path}/media`, owner, { ...photo, route_revision_id: revision, track_id: track.track_id }), 201,
+        );
+        revision = saved.route_revision_id;
+        photoIds.push(saved.media_id);
+      }
+    }
+
+    const retained = photoIds.filter((_, index) => index !== 4);
+    const body = {
+      route_revision_id: revision,
+      point_id: pointId,
+      build_mode: 'automatic',
+      transport_mode: 'bicycle',
+      name: 'Путь вдоль Томи',
+      description: '🌿'.repeat(4000),
+      media_ids: retained.toReversed(),
+    };
+    const key = randomUUID();
+    const routing = vi.spyOn(server.app.get(GeoProviders), 'preview');
+    try {
+      await problem(await send('POST', mergePath, owner, { ...body, media_ids: [randomUUID()] }),
+        'POST', mergeApi, 422, 'INVALID_ROUTE_MERGE');
+      const merged = await json<{ route_id: string; route_revision_id: string; track_id: string }>(await send('POST', mergePath, owner, body, { key }), 200);
+      const read = await json<Route>(await send('GET', path, owner), 200);
+      expect(read.points).toEqual(initial.points.filter(point => point.point_id !== pointId));
+      expect(read.tracks).toEqual([expect.objectContaining({
+        track_id: merged.track_id,
+        geometry: { type: 'LineString', coordinates: before },
+        geometry_preserved: true,
+        build_mode: 'automatic',
+        transport_mode: 'bicycle',
+        name: body.name,
+        description: body.description,
+      })]);
+      expect(read.tracks[0]!.distance_m).toBeCloseTo(initial.tracks.reduce((distance, track) => distance + track.distance_m, 0), 5);
+      expect(await json(await send('POST', mergePath, owner, body, { key }), 200)).toEqual(merged);
+      await problem(await send('POST', mergePath, owner, { ...body, description: 'Изменение' }, { key }),
+        'POST', mergeApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+      await problem(await send('POST', mergePath, owner, body),
+        'POST', mergeApi, 409, 'ROUTE_REVISION_CONFLICT');
+      const mediaList = async (version: string) => (await json<{ items: { id: string; object_id: string }[] }>(
+        await send('GET', `${path}/media?route_revision_id=${version}`, owner), 200,
+      )).items;
+      expect(await mediaList(merged.route_revision_id)).toMatchObject(retained.map(id => ({ id, object_id: merged.track_id })));
+      const restored = await json<Route>(await send('POST', `${path}/restore`, owner, {
+        route_revision_id: merged.route_revision_id,
+        target_revision_id: revision,
+      }), 200);
+      expect(restored.points).toEqual(initial.points);
+      expect(restored.tracks).toEqual(initial.tracks);
+      expect((await mediaList(restored.route_revision_id)).map(media => media.id)).toEqual(photoIds);
+      const reapplied = await json<Route>(await send('POST', `${path}/restore`, owner, {
+        route_revision_id: restored.route_revision_id,
+        target_revision_id: merged.route_revision_id,
+      }), 200);
+      expect(reapplied.tracks).toEqual(read.tracks);
+      expect((await mediaList(reapplied.route_revision_id)).map(media => media.id)).toEqual(retained);
+      const settings = { track_id: merged.track_id, build_mode: body.build_mode, transport_mode: 'foot' };
+      const updated = await json<Route>(await send('PUT', path, owner, {
+        route_revision_id: reapplied.route_revision_id,
+        points: reapplied.points,
+        tracks: [settings],
+      }), 200);
+      expect(updated.tracks[0]).toEqual({ ...read.tracks[0], transport_mode: 'foot' });
+      expect(routing).not.toHaveBeenCalled();
+      const rebuilt = await json<Route>(await send('PUT', path, owner, {
+        route_revision_id: updated.route_revision_id,
+        points: updated.points,
+        tracks: [{
+          ...settings,
+          rebuild_preserved_geometry: true,
+        }],
+      }), 200);
+      expect(rebuilt.tracks[0]).toMatchObject({
+        track_id: merged.track_id,
+        geometry: { type: 'LineString', coordinates: [[positions[0].lon, positions[0].lat], [positions[3].lon, positions[3].lat]] },
+        build_mode: 'automatic',
+        transport_mode: 'foot',
+        status: 'ready',
+      });
+      expect(rebuilt.tracks[0]).not.toHaveProperty('geometry_preserved');
+      expect((await mediaList(rebuilt.route_revision_id)).map(media => media.id)).toEqual(retained);
+    }
+    finally {
+      routing.mockRestore();
+    }
+  }, 20_000);
+
   it('AT-01 saves an ordered auto → auto → straight foot route', async () => {
     const path = routePath(ownerTrip);
     const empty = await json<Route>(await send('GET', path, owner), 200);
@@ -560,6 +664,13 @@ describe('GIS-04 through the BFF', () => {
       route_revision_id: draft.route_revision_id,
       split_position: positions[1],
     }), 'POST', '/tracks/{trackId}/split', 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', `${path}/merge`, visitor, {
+      route_revision_id: draft.route_revision_id,
+      point_id: draft.points[0]!.point_id,
+      build_mode: 'straight',
+      transport_mode: 'foot',
+      media_ids: [],
+    }), 'POST', '/routes/{routeId}/merge', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     expect((await send('GET', poiPath, owner)).status).toBe(200);
     const published = await json<{ poi_revision_id: string }>(await send('PATCH', `${poiPath}/visibility`, owner, {
       poi_revision_id: closed.poi_revision_id,
@@ -671,6 +782,20 @@ describe('GIS-04 through the BFF', () => {
         actor: owner,
         foreignActor: visitor,
         body: { route_id: routeId, route_revision_id: routeRevision, split_position: positions[1] },
+      },
+      {
+        method: 'POST',
+        path: '/routes/{routeId}/merge',
+        endpoint: `${path}/merge`,
+        actor: owner,
+        foreignActor: visitor,
+        body: {
+          route_revision_id: routeRevision,
+          point_id: route.points[0]!.point_id,
+          build_mode: 'straight',
+          transport_mode: 'foot',
+          media_ids: [],
+        },
       },
       {
         method: 'POST',
@@ -806,6 +931,35 @@ describe('GIS-04 through the BFF', () => {
       route_revision_id: stale,
       split_position: positions[1],
     }), 'POST', '/tracks/{trackId}/split', 409, 'ROUTE_REVISION_CONFLICT');
+    const protectedPath = routePath(await trip(owner));
+    const protectedInput = draftBody([positions[0], positions[1], positions[3]], ['foot', 'foot']);
+    const protectedRoute = await json<Route>(await send('PUT', protectedPath, owner, {
+      ...protectedInput,
+      points: protectedInput.points.map((point, index) => index === 1 ? { ...point, name: 'Обед' } : point),
+    }), 200);
+    const mergeProtectedPoint = {
+      route_revision_id: protectedRoute.route_revision_id,
+      point_id: protectedRoute.points[1]!.point_id,
+      build_mode: 'straight',
+      transport_mode: 'foot',
+      media_ids: [],
+    };
+    await problem(await send('POST', `${protectedPath}/merge`, owner, mergeProtectedPoint),
+      'POST', '/routes/{routeId}/merge', 422, 'ROUTE_MERGE_POINT_HAS_DATA');
+    const cleared = await json<RouteTextResult>(await send('PATCH', protectedPath, owner, {
+      route_revision_id: protectedRoute.route_revision_id,
+      target: { kind: 'point', id: mergeProtectedPoint.point_id },
+      changes: { name: '' },
+    }), 200);
+    const protectedPhoto = await json<{ route_revision_id: string }>(await send('POST', `${protectedPath}/media`, owner, {
+      ...await tripCover('png'),
+      point_id: mergeProtectedPoint.point_id,
+      route_revision_id: cleared.route_revision_id,
+    }), 201);
+    await problem(await send('POST', `${protectedPath}/merge`, owner, {
+      ...mergeProtectedPoint,
+      route_revision_id: protectedPhoto.route_revision_id,
+    }), 'POST', '/routes/{routeId}/merge', 422, 'ROUTE_MERGE_POINT_HAS_DATA');
     const restore = { route_revision_id: route.route_revision_id, target_revision_id: route.route_revision_id };
     const restoreApi = '/routes/{routeId}/restore';
     await problem(await send('POST', `${path}/restore`, owner, { ...restore, route_revision_id: stale }),

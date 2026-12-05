@@ -12,7 +12,7 @@
     <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Редактор маршрутов</nav>
     <h1>Точки, треки и расчёт маршрута</h1>
     <p>Владелец поездки собирает маршрут дня из упорядоченных точек и соседних треков. Geo сохраняет неизменяемые ревизии, строит автомобильные, велосипедные и пешие участки по графу Valhalla и рассчитывает высоты по Copernicus DEM GLO-30 Public. <a href="../../.agents/docs/tropio_tz_v1.1.md#8-fr-02-редактор-интерактивной-карты">ТЗ, §§ 8–9</a> · <a href="../../.agents/docs/POC-02-routing-dem.md">Пилот POC-02</a></p>
-    <p class="document-note"><strong>Статус.</strong> Серверные операции работают с GIS-04. Карта, схема и исходные состояния сохранения подключены в GIS-05 и визуально приняты. В GIS-06 панель владельца закрепляет сохранённые ревизии при явной публикации. Компактное сохранение текста реализовано и визуально принято. <a href="../travel/publication.html#interface">Публикация из программы</a> · <a href="editor.html">Редактор маршрута дня</a> · <a href="../contracts/openapi.yaml">OpenAPI 0.11.0</a></p>
+    <p class="document-note"><strong>Статус.</strong> Серверные операции работают с GIS-04. Карта, схема и исходные состояния сохранения подключены в GIS-05 и визуально приняты. В GIS-06 панель владельца закрепляет сохранённые ревизии при явной публикации. Компактное сохранение текста реализовано и визуально принято. <a href="../travel/publication.html#interface">Публикация из программы</a> · <a href="editor.html">Редактор маршрута дня</a> · <a href="../contracts/openapi.yaml">Контракт OpenAPI</a></p>
 
     <nav class="document-links" aria-label="На этой странице">
       <ul>
@@ -53,6 +53,7 @@
             <tr><th scope="row"><code>PUT /api/v1/routes/{routeId}</code><br><code>replaceRouteDraft</code></th><td>Владелец передаёт ожидаемую <code>route_revision_id</code>, упорядоченные <code>points</code> и <code>tracks</code>. Для первого сохранения укажи <code>null</code>. Для сохранения привязки отправь у трека <code>confirm_snap</code> с координатами <code>from</code> и <code>to</code> из полей <code>snapped</code> предпросмотра и его <code>graph_version</code>. Ответ <code>200</code> содержит подтверждённый снимок. Лимит тела — 256 КиБ.</td></tr>
             <tr><th scope="row"><code>PATCH /api/v1/routes/{routeId}</code><br><code>updateRouteObjectText</code></th><td>Владелец отправляет <code>UpdateRouteObjectText</code> с UUID сохранённой ревизии, типом и UUID цели, изменённым названием или описанием. Лимит JSON — 64 КиБ на Nuxt-прокси и BFF. Ответ <code>200 UpdatedRouteObjectText</code> содержит UUID маршрута и новой ревизии, цель и подтверждённые значения переданных полей. <a href="#route-object-text">Примеры и ошибки</a></td></tr>
             <tr><th scope="row"><code>POST /api/v1/tracks/{trackId}/split</code><br><code>splitTrack</code></th><td>Владелец передаёт UUID маршрута, ожидаемую ревизию и позицию. Ответ <code>200 SplitResult</code> содержит UUID сохранённой ревизии, общей точки и двух треков. <a href="split-track.html#api">Примеры запроса и ответа</a></td></tr>
+            <tr><th scope="row"><code>POST /api/v1/routes/{routeId}/merge</code><br><code>mergeTracks</code></th><td>Владелец объединяет два готовых трека через общую точку. Geo сохраняет исходную линию и возвращает <code>200 MergeResult</code> с UUID маршрута, новой ревизии и трека. <a href="#merge-route-tracks">Команда объединения</a></td></tr>
             <tr><th scope="row"><code>POST /api/v1/routes/{routeId}/restore</code><br><code>restoreRouteDraft</code></th><td>Владелец передаёт текущую <code>route_revision_id</code> и <code>target_revision_id</code> из истории этого маршрута. Geo заново проверяет зависимости целевой ревизии. Ответ <code>200</code> содержит восстановленный снимок с новым UUID.</td></tr>
           </tbody>
         </table>
@@ -91,6 +92,29 @@
         <li><code>422 ROUTE_GEOMETRY_RESTRICTED</code> — зависимость от положения POI ограничивает геометрию. Открой актуальную версию и при необходимости пересобери маршрут из доступных опор. <a href="poi-privacy.html#revocation">Отзыв доступа</a></li>
         <li><code>503 DEPENDENCY_UNAVAILABLE</code> — результат записи не подтверждён. После восстановления повтори команду с прежним телом и ключом.</li>
       </ul>
+      <h3 id="merge-route-tracks">Команда объединения соседних треков</h3>
+      <p>Операция <code>mergeTracks</code> описана в версии 0.24.0 контракта BFF. Маршрут задаётся UUID в <code>POST /api/v1/routes/{routeId}/merge</code>. Нужны право владельца, cookie <code>tropio_session</code>, разрешённый <code>Origin</code>, <code>X-CSRF-Token</code>, <code>Content-Type: application/json</code> и UUID команды в <code>Idempotency-Key</code>. <a href="../contracts/openapi.yaml">OpenAPI, MergeCommand и MergeResult</a></p>
+      <p>Передай ожидаемую <code>route_revision_id</code>, UUID общей точки <code>point_id</code>, настройки для следующего перестроения и <code>media_ids</code>. При наличии до 20 фото передай все UUID. При превышении лимита передай до 20 выбранных UUID без повторов. Поля <code>name</code> и <code>description</code> необязательны, до 120 и 4 000 символов соответственно. Пример для пары без фотографий.</p>
+      <pre><code id="geo-merge-request">{
+  "route_revision_id": "10000000-0000-4000-8000-000000000001",
+  "point_id": "20000000-0000-4000-8000-000000000001",
+  "build_mode": "automatic",
+  "transport_mode": "foot",
+  "name": "До смотровой площадки",
+  "media_ids": []
+}</code></pre>
+      <p>Geo проверяет смежность треков, общую точку, фотографии и доступ к геометрии. В одной транзакции Geo сохраняет ревизию с новой линией и фотографиями, а также результат команды. Маршрутизатор при объединении не вызывается. В снимке трека <code>geometry_preserved</code> обозначает сохранённую линию. При обычном сохранении Geo обновляет настройки для будущего перестроения и сохраняет линию, пока концы трека на прежних местах. Действие «Перестроить трек» передаёт <code>rebuild_preserved_geometry: true</code> в <code>replaceRouteDraft</code> и применяет настройки сразу. Редактор после <code>200</code> перечитывает черновик, проверяет новую ревизию и выделяет объединённый трек. Отмена и повтор используют <code>restoreRouteDraft</code>. <a href="editor.html#merge-tracks">Объединение в редакторе</a> · <a href="../../backend/src/geo/routes/route.service.ts">Фиксация ревизии Geo</a></p>
+      <pre><code id="geo-merge-response">{
+  "route_id": "30000000-0000-4000-8000-000000000001",
+  "route_revision_id": "10000000-0000-4000-8000-000000000002",
+  "track_id": "40000000-0000-4000-8000-000000000001"
+}</code></pre>
+      <ul>
+        <li><code>400 INVALID_REQUEST</code>, <code>401 SESSION_REQUIRED</code>, <code>403 CSRF_REJECTED</code> и <code>404 NOT_FOUND</code> обрабатываются по общим правилам BFF для некорректного запроса, сессии, защиты запроса и недоступного маршрута. <a href="../contracts/bff-errors.html#geo">Ошибки Geo</a></li>
+        <li><code>409 ROUTE_REVISION_CONFLICT</code> означает, что маршрут изменился. Перед новой командой перечитай актуальный черновик. <code>409 IDEMPOTENCY_KEY_REUSED</code> означает, что ключ уже связан с другой командой.</li>
+        <li><code>422 INVALID_ROUTE_MERGE</code> возвращается для неподходящей пары, в том числе с совпадающими внешними концами, или состава фотографий. <code>422 ROUTE_MERGE_POINT_HAS_DATA</code> защищает общую точку с данными, фото или POI. Редактор сообщает об отказе и сохраняет прежний черновик. При <code>422 ROUTE_GEOMETRY_RESTRICTED</code> доступ к геометрии ограничен, редактор блокирует правку. <a href="poi-privacy.html#revocation">Отзыв доступа</a></li>
+        <li>При <code>503 DEPENDENCY_UNAVAILABLE</code> или потере ответа редактор предлагает повтор. Если запись ещё не подтверждена, повторяет команду с тем же телом и ключом. После подтверждения записи редактор повторяет чтение. <a href="../contracts/bff-errors.html#recovery">Восстановление при сбое</a></li>
+      </ul>
       <h3 id="clear-route">Очистка маршрута дня</h3>
       <p>После подтверждения владельцем редактор вызывает <code>PUT /api/v1/routes/{routeId}</code> (<code>replaceRouteDraft</code>) с ожидаемой ревизией и пустыми массивами. Ниже приведён пример тела для сохранённого маршрута. Ответ <code>200</code> содержит новую ревизию с пустым составом. Для отмены и повтора редактор использует <code>POST /api/v1/routes/{routeId}/restore</code> (<code>restoreRouteDraft</code>). <a href="../contracts/openapi.yaml">Контракт</a> · <a href="../../backend/src/geo/routes/route-input.ts">Проверка состава маршрута</a></p>
       <pre><code>{
@@ -125,6 +149,7 @@
         <li><strong>AT-05 и AT-06.</strong> Две поездки ссылаются на один UUID POI. Отзыв доступа к POI скрывает её и ограничивает зависимую геометрию. <a href="poi-privacy.html#acceptance">Приёмка приватности POI</a></li>
         <li><strong>Текст объекта.</strong> Измени описание точки и название трека двумя командами. Сверь новые ревизии, UUID и порядок объектов, геометрию и зависимости до и после. Отдельно проверь пропуск поля, очистку, границы Unicode и тела JSON, чужой маршрут и цель, которой нет в указанной ревизии. <a href="#route-object-text">Запрос и ответ</a></li>
         <li><strong>Повтор и доступ.</strong> Повтори команду после потери ответа и следующей записи. Проверь UUID исходного результата и одну ревизию на ключ. Отправь две команды на одну ревизию с разными ключами и получи один успех и один конфликт. При отзыве доступа к связанному положению POI проверь <code>422</code> при новой записи и повторе. Открой публичный снимок до повторной публикации и после неё, чтобы сверить закреплённую ревизию. <a href="../travel/publication.html#data">Проверка публичной выдачи</a></li>
+        <li><strong>Объединение треков.</strong> Сверь исходные вершины, включая один стык, и порядок перенесённых фото в новой ревизии. Проверь защиту опоры с данными, неподходящую пару и конфликт ревизии. При потере ответа повтори команду с тем же ключом и сверь UUID результата. <a href="#merge-route-tracks">Операция BFF</a> · <a href="../../.agents/docs/route-track-merge.md#приёмка">План проверок</a></li>
       </ul>
     </section>
   </main>

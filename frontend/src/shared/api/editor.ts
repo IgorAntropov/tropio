@@ -75,6 +75,8 @@ export type LonLat = Schemas['LonLat'];
 export type Position = LonLat;
 export type SplitCommand = Input<'splitTrack'>;
 export type SplitResult = Output<'splitTrack'>;
+export type MergeCommand = Input<'mergeTracks'>;
+export type MergeResult = Output<'mergeTracks'>;
 
 export type Poi = Schemas['Poi'];
 export type PoiCategories = Output<'listPoiCategories'>;
@@ -191,6 +193,11 @@ function responseObject(value: unknown): value is Record<string, unknown> {
 
 function isAiTripConfirmation(value: unknown): value is Output<'confirmAiTripPreview'> {
   return responseObject(value) && isResourceId(value.trip_id) && isResourceId(value.version_id);
+}
+
+function isMergeConfirmation(value: unknown, routeId: string, previousRevision: string): value is MergeResult {
+  return responseObject(value) && value.route_id === routeId && isResourceId(value.track_id)
+    && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision.toLowerCase();
 }
 
 function isPointSchedule(value: unknown) {
@@ -369,6 +376,13 @@ export const editorApi = {
     call<RouteTrackPreview>('/routing/calculate', { ...options, method: 'POST', body }),
   splitTrack: (trackId: string, body: SplitCommand, command: EditorCommand) =>
     call<SplitResult>(`/tracks/${encodeURIComponent(trackId)}/split`, { ...command, method: 'POST', body }),
+  mergeTracks: (routeId: string, body: MergeCommand, command: EditorCommand) =>
+    call<MergeResult>(`/routes/${encodeURIComponent(routeId)}/merge`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: (value): value is MergeResult => isMergeConfirmation(value, routeId, body.route_revision_id),
+    }),
   restoreRoute: (routeId: string, body: RestoreRouteDraft, command: EditorCommand) =>
     call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/restore`, { ...command, method: 'POST', body }),
   listPoiCategories: (signal?: AbortSignal) => call<PoiCategories>('/poi-categories', { signal }),

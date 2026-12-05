@@ -37,14 +37,27 @@ export async function readRouteImage(client: PoolClient, routeId: string, versio
   return row;
 }
 
-export interface TrackMediaTransfer {
-  from: string;
-  to: string;
+export type TrackMediaTransfer = { from: string; to: string } | { mediaIds: string[]; to: string };
+
+export function selectMergedMedia(
+  media: readonly RouteMediaLink[], pointId: string, trackIds: readonly string[], selected: readonly string[],
+) {
+  if (media.some(link => link.source === 'point' && link.object_id === pointId)) {
+    throw new BffProblem('ROUTE_MERGE_POINT_HAS_DATA');
+  }
+  const choices = media.filter(link => link.source === 'track' && trackIds.includes(link.object_id));
+  const selectedIds = new Set(selected);
+  const ordered = choices.filter(link => selectedIds.has(link.id)).map(link => link.id);
+  if (ordered.length !== selectedIds.size || (choices.length <= 20 && ordered.length !== choices.length)) {
+    throw new BffProblem('INVALID_ROUTE_MERGE');
+  }
+  return ordered;
 }
 
 export async function copyRouteMedia(
   client: PoolClient, routeId: string, fromVersion: string, toVersion: string, track?: TrackMediaTransfer,
 ) {
+  const split = track && 'from' in track ? track : undefined;
   await client.query(
     `INSERT INTO geo.route_revision_media (route_id, route_version, media_id, point_id, track_id, position)
      SELECT m.route_id, $3, m.media_id, p.point_id, t.track_id, m.position
@@ -54,8 +67,16 @@ export async function copyRouteMedia(
        m.route_id,$3,CASE WHEN m.track_id = $4::uuid THEN $5::uuid ELSE m.track_id END
      )
      WHERE (m.route_id,m.route_version) = ($1,$2) AND (p.point_id IS NOT NULL OR t.track_id IS NOT NULL)`,
-    [routeId, fromVersion, toVersion, track?.from ?? null, track?.to ?? null],
+    [routeId, fromVersion, toVersion, split?.from ?? null, split?.to ?? null],
   );
+  if (track && 'mediaIds' in track && track.mediaIds.length) {
+    await client.query(
+      `INSERT INTO geo.route_revision_media (route_id, route_version, media_id, track_id, position)
+       SELECT $1, $2, media_id, $3, ordinal - 1
+       FROM unnest($4::uuid[]) WITH ORDINALITY AS selected(media_id, ordinal)`,
+      [routeId, toVersion, track.to, track.mediaIds],
+    );
+  }
 }
 
 export async function insertRouteMedia(

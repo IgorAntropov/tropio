@@ -2,20 +2,28 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 import type {
   Elevation,
   Preview,
   PreviewRequest,
 } from '../src/geo/providers/index.js';
-import { buildRouteTracks } from '../src/geo/routes/route-geometry.js';
+import {
+  buildRouteTracks,
+  mergeSnapshot,
+} from '../src/geo/routes/route-geometry.js';
 import {
   routeEdit,
+  routeMerge,
   routeObjectText,
   routeSplit,
 } from '../src/geo/routes/route-input.js';
 import type { TrackInput } from '../src/geo/routes/route-input.js';
-import type { Snapshot } from '../src/geo/routes/route-store.js';
+import type {
+  RouteTrack,
+  Snapshot,
+} from '../src/geo/routes/route-store.js';
 
 const id = '41414141-2222-4333-8444-555555555555';
 
@@ -52,6 +60,21 @@ describe('route write inputs', () => {
   it('accepts bounded split coordinates and canonical route identities', () => {
     expect(routeSplit({ route_id: id.toUpperCase(), route_revision_id: id, split_position: { lat: 56.433, lon: 84.778 } }))
       .toEqual({ route_id: id, route_revision_id: id, split_position: { lat: 56.433, lon: 84.778 } });
+  });
+
+  it('accepts one bounded media selection and rejects duplicate or oversized selections', () => {
+    const body = {
+      route_revision_id: id,
+      point_id: id,
+      build_mode: 'straight',
+      transport_mode: 'foot',
+      name: '  Новый трек ',
+      media_ids: [id.toUpperCase()],
+    };
+    expect(routeMerge(body)).toMatchObject({ ...body, name: 'Новый трек', media_ids: [id] });
+    expect(() => routeMerge({ ...body, media_ids: [id, id.toUpperCase()] })).toThrow('INVALID_REQUEST');
+    expect(() => routeMerge({ ...body, media_ids: Array.from({ length: 21 }, () => id) })).toThrow('INVALID_REQUEST');
+    expect(() => routeMerge({ ...body, geometry: [] })).toThrow('INVALID_REQUEST');
   });
 
   it('validates compact text patches before canonicalizing the changed fields', () => {
@@ -102,6 +125,127 @@ async function elevation(): Promise<Elevation> {
     method: null,
   };
 }
+
+describe('adjacent track merge', () => {
+  const command = {
+    point_id: 'junction',
+    build_mode: 'straight',
+    transport_mode: 'bicycle',
+    name: 'Новый трек',
+    description: 'Новое описание',
+    media_ids: [],
+  } as const;
+  const makeTrack = (track: Pick<RouteTrack, 'track_id' | 'start_point_id' | 'end_point_id' | 'geometry'
+    | 'build_mode' | 'transport_mode'>): RouteTrack => ({
+    ...track,
+    status: 'ready',
+    distance_m: 150,
+    ascent_m: null,
+    descent_m: null,
+    min_elevation_m: null,
+    max_elevation_m: null,
+  });
+
+  function snapshot(): Snapshot {
+    return {
+      points: [
+        { point_id: 'start', position: { lon: 84.92, lat: 56.48 }, requested_position: { lon: 84.9202, lat: 56.48 } },
+        { point_id: 'junction', position: { lon: 84.94, lat: 56.49 } },
+        { point_id: 'end', position: { lon: 84.92, lat: 56.5 } },
+      ],
+      tracks: [makeTrack({
+        track_id: 'left',
+        start_point_id: 'start',
+        end_point_id: 'junction',
+        build_mode: 'automatic',
+        transport_mode: 'car',
+        geometry: { type: 'LineString', coordinates: [[84.92, 56.48], [84.931, 56.484], [84.94, 56.49]] },
+      }), makeTrack({
+        track_id: 'right',
+        start_point_id: 'junction',
+        end_point_id: 'end',
+        build_mode: 'straight',
+        transport_mode: 'foot',
+        geometry: { type: 'LineString', coordinates: [[84.94, 56.49], [84.92, 56.5]] },
+      })],
+      surfaces: [],
+      dependencies: [{ poi_id: 'prior-poi', position_revision_id: 'prior-poi-position' }],
+    };
+  }
+
+  it('keeps the existing line and snapped endpoint until a later geometric edit', async () => {
+    const before = snapshot();
+    const { points, tracks, surfaces, dependencies } = before;
+    const sample = vi.fn(elevation);
+    const coordinates = [...tracks[0]!.geometry.coordinates, ...tracks[1]!.geometry.coordinates.slice(1)];
+    const { snapshot: next } = await mergeSnapshot({ elevation: sample }, before, command);
+    expect(next.points).toEqual([points[0], points[2]]);
+    expect(next.surfaces).toEqual(surfaces);
+    expect(next.dependencies).toEqual(dependencies);
+    const [merged] = next.tracks;
+    expect(merged).toMatchObject({
+      geometry: { coordinates },
+      geometry_preserved: true,
+      build_mode: 'straight',
+      transport_mode: 'bicycle',
+      name: 'Новый трек',
+      description: 'Новое описание',
+    });
+    expect(sample).toHaveBeenCalledWith(coordinates);
+    const inputs: TrackInput[] = [{
+      track_id: merged!.track_id,
+      build_mode: 'straight',
+      transport_mode: 'bicycle',
+      description: 'Правка',
+    }];
+    const routing = vi.fn(async (request: PreviewRequest) => preview(request, true));
+    const draftPoints = next.points.map(point => ({ ...point, position: point.requested_position ?? point.position }));
+    const saved = await buildRouteTracks({ preview: routing, elevation }, draftPoints, inputs, next);
+    expect(saved.tracks[0]).toMatchObject({ geometry: { coordinates }, geometry_preserved: true, description: 'Правка' });
+    const requested = await buildRouteTracks({ preview: routing, elevation }, draftPoints,
+      [{ ...inputs[0]!, rebuild_preserved_geometry: true }], next);
+    expect(requested.tracks[0]?.geometry_preserved).toBeFalsy();
+    expect(requested.tracks[0]?.geometry.coordinates).toEqual([[84.92, 56.48], [84.92, 56.5]]);
+    draftPoints[1] = { ...draftPoints[1]!, position: { lon: 84.95, lat: 56.51 } };
+    const rebuilt = await buildRouteTracks({ preview: routing, elevation }, draftPoints, inputs, next);
+    expect(rebuilt.tracks[0]?.geometry_preserved).toBeFalsy();
+    expect(rebuilt.tracks[0]?.geometry.coordinates).toEqual([[84.92, 56.48], [84.95, 56.51]]);
+    expect(routing).not.toHaveBeenCalled();
+  });
+
+  it('rejects protected junctions and incompatible topology before computing heights', async () => {
+    const sample = vi.fn(elevation);
+    const protectedRoute = snapshot();
+    protectedRoute.points[1]!.schedule_start_time = '09:30';
+    await expect(mergeSnapshot({ elevation: sample }, protectedRoute, command)).rejects.toThrow('ROUTE_MERGE_POINT_HAS_DATA');
+    const unconnected = snapshot();
+    unconnected.tracks[1]!.geometry.coordinates[0] = [84.94001, 56.49];
+    await expect(mergeSnapshot({ elevation: sample }, unconnected, command)).rejects.toThrow('INVALID_ROUTE_MERGE');
+    expect(sample).not.toHaveBeenCalled();
+  });
+
+  it('updates future route settings without rebuilding the saved geometry', async () => {
+    const { snapshot: next } = await mergeSnapshot({ elevation }, snapshot(), command);
+    const saved = next.tracks[0]!;
+    saved.routing_provider = 'valhalla';
+    saved.route_source_version = 'old-graph';
+    saved.estimated_duration_s = 120;
+    const routing = vi.fn(async (request: PreviewRequest) => preview(request, true));
+    const points = next.points.map(point => ({ ...point, position: point.requested_position ?? point.position }));
+    const result = await buildRouteTracks({ elevation, preview: routing }, points, [{
+      track_id: saved.track_id,
+      build_mode: 'automatic',
+      transport_mode: 'foot',
+    }], next);
+    expect(result.tracks[0]).toEqual({
+      ...saved,
+      build_mode: 'automatic',
+      transport_mode: 'foot',
+      estimated_duration_s: null,
+    });
+    expect(routing).not.toHaveBeenCalled();
+  });
+});
 
 describe('route waypoint movement', () => {
   const left = { lon: 84.94946121930255, lat: 56.455156812059634 };

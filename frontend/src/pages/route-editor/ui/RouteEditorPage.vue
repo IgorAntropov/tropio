@@ -12,6 +12,8 @@ import { RouteEditor } from '@fsd/widgets/route-editor';
 import type {
   EditorDraft,
   EditorMode,
+  EditorTrackMerge,
+  EditorTrackMergeChange,
 } from '@fsd/widgets/route-editor';
 import {
   geodesicTrack,
@@ -44,6 +46,7 @@ import type {
 import {
   describeEditorError,
   editorProblemCode,
+  samePosition,
   useRouteEditor,
 } from '@fsd/features/edit-route';
 import type { EditSelection } from '@fsd/features/edit-route';
@@ -87,6 +90,7 @@ const selectionToRestore = shallowRef<EditSelection>();
 const restoringSelection = computed(() => Boolean(selectionToRestore.value));
 const viewIssue = ref('');
 const pendingObject = ref<EditSelection['type']>();
+const trackMerge = shallowRef<EditorTrackMerge>();
 const createdDay = useCreatedTripDay();
 const confirmingClear = ref(false);
 const center: Position = { lon: 84.9565, lat: 56.4805 };
@@ -169,6 +173,15 @@ const canMoveMapPoint = computed(() => workingReady.value && canEdit.value && !p
   && !pendingPoi.value && !activePoi.value && !measurement.value);
 const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !changed.value
   && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
+const canMergeTrack = computed(() => canSplitTrack.value && (mode.value === 'view' || mode.value === 'draw')
+  && !editing.value && !activePoi.value && !pendingPoi.value && !confirmingClear.value);
+const canRetryTrackMerge = computed(() => Boolean(trackMerge.value && !canEdit.value && !busy.value
+  && (status.value === 'offline' || status.value === 'error')));
+watch([() => editor.confirmedRoute.value?.route_revision_id, status], ([revision, state]) => {
+  if (trackMerge.value && (trackMerge.value.revisionId !== revision || state === 'conflict')) {
+    trackMerge.value = undefined;
+  }
+});
 const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value
   && (overview.value || draft.value.points.length > 0));
 const shownDraft = computed(() => overview.value
@@ -232,7 +245,7 @@ const mapTracks = computed(() => overview.value
           endPointId: track.end_point_id,
           coordinates: track.status === 'ready' || pending ? geodesicTrack(track.coordinates) : track.coordinates,
           transportMode: track.transport_mode,
-          dashed: track.status !== 'ready' || track.build_mode === 'straight',
+          dashed: track.status !== 'ready' || (!track.geometry_preserved && track.build_mode === 'straight'),
           doubleClick: pending || (!pendingSplitTrackIds.value.size && track.status === 'ready'),
           doubleClickKey: savedKey ?? (pending ? track.track_id : undefined),
         };
@@ -386,6 +399,7 @@ function resetDay() {
   poiIssue.value = '';
   poiBusy.value = false;
   confirmingClear.value = false;
+  trackMerge.value = undefined;
   measurement.value = null;
   viewSelection.value = null;
   viewIssue.value = '';
@@ -619,6 +633,43 @@ function splitFromScheme(id: string) {
   });
 }
 
+function openTrackMerge(pointId: string) {
+  if (!canMergeTrack.value) {
+    return;
+  }
+  return editRoute(() => {
+    const data = editor.confirmedRoute.value;
+    if (!data?.route_revision_id) {
+      return;
+    }
+    const pointIndex = data.points.findIndex(point => point.point_id === pointId);
+    const first = data.points[pointIndex - 1];
+    const point = data.points[pointIndex];
+    const last = data.points[pointIndex + 1];
+    const previous = data.tracks[pointIndex - 1];
+    const next = data.tracks[pointIndex];
+    if (!first || !point || !last || !previous || !next || previous.end_point_id !== pointId || next.start_point_id !== pointId) {
+      return;
+    }
+    trackMerge.value = {
+      routeId: data.route_id,
+      revisionId: data.route_revision_id,
+      pointIndex,
+      point,
+      previous,
+      next,
+      outerPointsCoincide: samePosition(first.position, last.position),
+    };
+  }, 'point');
+}
+
+function submitTrackMerge(change: EditorTrackMergeChange) {
+  const context = trackMerge.value;
+  if (context && !context.outerPointsCoincide && canMergeTrack.value) {
+    return editor.mergeTracks({ ...change, point_id: context.point.point_id, route_revision_id: context.revisionId });
+  }
+}
+
 async function pickPoi(position: Position) {
   if (poiBusy.value) {
     return;
@@ -833,9 +884,11 @@ onBeforeUnmount(() => {
     :can-clear="Boolean(canClear)"
     :can-fit-route="canFitRoute"
     :can-measure="canMeasure"
+    :can-merge-track="canMergeTrack"
     :can-move-point="canMoveMapPoint"
     :can-redo="canRedo"
     :can-retry-photo="canRetryPhoto"
+    :can-retry-track-merge="canRetryTrackMerge"
     :can-show-day-elevation="canShowDayElevation"
     :can-split-track="canSplitTrack"
     :can-undo="canUndo"
@@ -867,6 +920,7 @@ onBeforeUnmount(() => {
     :status="overview ? 'saved' : status"
     :title="loaded?.title ?? t('routeEditor.title')"
     :title-pending="loading && !loaded"
+    :track-merge="trackMerge"
     :transport-mode="transportMode"
     :viewing-local="reviewingLocal"
     @accept-preview="editWorking(editor.acceptPreview)"
@@ -882,6 +936,7 @@ onBeforeUnmount(() => {
     @close-day-elevation="dayElevation.close"
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
+    @close-track-merge="trackMerge = undefined"
     @create-poi="createPoi"
     @fit-route="fitRoute"
     @keep-local="editor.keepLocal"
@@ -889,6 +944,7 @@ onBeforeUnmount(() => {
     @mode-change="setMode"
     @move-point="moveFromScheme"
     @open-day-elevation="dayElevation.open"
+    @open-track-merge="openTrackMerge"
     @redo="editWorking(editor.redo)"
     @remove-point="editWorking(() => editor.dropPoint($event))"
     @retry="editor.retry"
@@ -896,6 +952,7 @@ onBeforeUnmount(() => {
     @scheme-visible="schemeVisible = $event"
     @select="focus"
     @split-track="splitFromScheme"
+    @submit-track-merge="submitTrackMerge"
     @transport-change="transportMode = $event"
     @undo="editWorking(editor.undo)"
     @update-point="editWorking(() => editor.updatePoint($event))"

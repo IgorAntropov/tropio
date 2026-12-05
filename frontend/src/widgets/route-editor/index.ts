@@ -18,5 +18,7 @@ export type {
   EditorStatus,
   EditorTrack,
   EditorTrackChange,
+  EditorTrackMerge,
+  EditorTrackMergeChange,
   EditorTransportMode,
 } from './types';

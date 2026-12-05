@@ -30,6 +30,8 @@ export type WorkingTrack = {
   build_mode: BuildMode;
   coordinates: Coordinates;
   status?: 'ready' | 'needs_rebuild';
+  geometry_preserved?: boolean;
+  rebuild_preserved_geometry?: true;
   distance_m?: number;
   ascent_m?: Track['ascent_m'];
   descent_m?: Track['descent_m'];
@@ -45,6 +47,7 @@ export const emptyRoute: WorkingRoute = { points: [], tracks: [] };
 const textFields = ['name', 'description'] as const;
 const pendingTrackMetrics = {
   status: undefined,
+  geometry_preserved: undefined,
   distance_m: undefined,
   ascent_m: undefined,
   descent_m: undefined,
@@ -122,18 +125,21 @@ export function removePoint(route: WorkingRoute, pointId: string, trackId: strin
   return { points, tracks: [...route.tracks.slice(0, index - 1), joint, ...route.tracks.slice(index + 1)] };
 }
 
-export function updateTrack(route: WorkingRoute, trackId: string, patch: TrackPatch): WorkingRoute {
+export function updateTrack(route: WorkingRoute, trackId: string, patch: TrackPatch, rebuildPreserved = false): WorkingRoute {
   const tracks = route.tracks.map((track, index) => {
     if (track.track_id !== trackId) {
       return track;
     }
-    const changed = track.build_mode !== patch.build_mode || track.transport_mode !== patch.transport_mode;
+    const rebuild = rebuildPreserved && track.geometry_preserved;
+    const changedSettings = track.build_mode !== patch.build_mode || track.transport_mode !== patch.transport_mode;
+    const changesGeometry = rebuild || (changedSettings && !track.geometry_preserved);
     return {
       ...track,
       ...patch,
-      ...(changed
+      ...(changesGeometry
         ? {
             ...pendingTrackMetrics,
+            ...(rebuild ? { rebuild_preserved_geometry: true as const } : {}),
             coordinates: line(route.points[index]!.position, route.points[index + 1]!.position),
           }
         : {}),
@@ -239,6 +245,7 @@ export function toReplaceCommand(route: WorkingRoute, saved: ReadableRouteDraft 
       ...(track.name === undefined ? {} : { name: track.name }),
       ...(track.description === undefined ? {} : { description: track.description }),
       ...(track.confirm_snap ? { confirm_snap: track.confirm_snap } : {}),
+      ...(track.rebuild_preserved_geometry && trackIds.has(track.track_id) ? { rebuild_preserved_geometry: true as const } : {}),
     })),
   };
 }

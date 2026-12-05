@@ -85,20 +85,24 @@ interface TrackPlan {
   candidate?: Candidate;
 }
 
+function retainGeometry(track: RouteTrack): Candidate {
+  return {
+    line: track.geometry.coordinates,
+    provider: track.routing_provider ?? null,
+    version: track.route_source_version ?? null,
+    duration: track.estimated_duration_s ?? null,
+    retained: true,
+  };
+}
+
 async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan,
   previousPoints: ReadonlyMap<string, RoutePoint>): Promise<Candidate | undefined> {
   const { input, first, last, old } = plan;
   const oldFirst = previousPoints.get(first.point_id);
   const oldLast = previousPoints.get(last.point_id);
-  if (old && input.build_mode === old.build_mode && input.transport_mode === old.transport_mode
+  if (old && !old.geometry_preserved && input.build_mode === old.build_mode && input.transport_mode === old.transport_mode
     && previousShape(old, first, last, oldFirst, oldLast)) {
-    return {
-      line: old.geometry.coordinates,
-      provider: old.routing_provider ?? null,
-      version: old.route_source_version ?? null,
-      duration: old.estimated_duration_s ?? null,
-      retained: true,
-    };
+    return retainGeometry(old);
   }
 
   const preview = await providers.preview({
@@ -110,7 +114,7 @@ async function prepareAutomatic(providers: RouteProviders, plan: TrackPlan,
   const confirmation = input.confirm_snap;
   if (preview.status !== 'available' || !preview.geometry || preview.geometry.length < 2
     || !preview.provider || !preview.graph_version) {
-    if (old && !confirmation) {
+    if (old && !old.geometry_preserved && !confirmation) {
       return;
     }
     throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
@@ -143,7 +147,7 @@ function reconcile(plan: TrackPlan, waypointPositions: Map<string, LonLat>) {
   const previousFrom = waypointPositions.get(first.point_id);
   const previousTo = waypointPositions.get(last.point_id);
   if ((previousFrom && !samePosition(previousFrom, from)) || (previousTo && !samePosition(previousTo, to))) {
-    if (!old || input.confirm_snap) {
+    if (!old || old.geometry_preserved || input.confirm_snap) {
       throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
     }
     plan.candidate = undefined;
@@ -166,7 +170,7 @@ function applyWaypointPosition(point: RoutePoint, proposed: LonLat | undefined):
   }
 }
 
-async function elevationValues(providers: RouteProviders, geometry: GeoLine, enabled: boolean) {
+async function elevationValues(providers: Pick<RouteProviders, 'elevation'>, geometry: GeoLine, enabled: boolean) {
   const elevation = enabled ? await providers.elevation(geometry) : null;
   return {
     ascent_m: elevation?.ascent_m ?? null,
@@ -195,7 +199,7 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
       throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
     }
     const old = input.track_id ? previous.tracks.find(track => track.track_id === input.track_id) : undefined;
-    if (input.track_id && !old) {
+    if ((input.track_id && !old) || (input.rebuild_preserved_geometry && !old?.geometry_preserved)) {
       throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
     }
     return {
@@ -207,7 +211,12 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
   });
 
   for (const plan of plans) {
-    if (plan.input.build_mode === 'automatic') {
+    const { old, input, first, last } = plan;
+    if (old?.geometry_preserved && !input.rebuild_preserved_geometry && !input.confirm_snap
+      && previousShape(old, first, last, previousPoints.get(first.point_id), previousPoints.get(last.point_id))) {
+      plan.candidate = retainGeometry(old);
+    }
+    else if (input.build_mode === 'automatic') {
       plan.candidate = await prepareAutomatic(providers, plan, previousPoints);
     }
   }
@@ -217,6 +226,16 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
   }
   for (const plan of plans.filter(plan => !plan.candidate?.retained)) {
     reconcile(plan, waypointPositions);
+  }
+  for (const { old, input, candidate, first, last } of plans) {
+    if (old?.geometry_preserved && input.build_mode === 'straight' && !candidate) {
+      for (const point of [first, last]) {
+        const prior = previousPoints.get(point.point_id);
+        if (prior && !waypointPositions.has(point.point_id) && samePosition(requested(prior), requested(point))) {
+          waypointPositions.set(point.point_id, prior.position);
+        }
+      }
+    }
   }
   for (const point of points) {
     applyWaypointPosition(point, waypointPositions.get(point.point_id));
@@ -228,13 +247,20 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
     if (samePosition(first.position, last.position)) {
       throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
     }
-    const retained = old && (candidate?.retained || (input.build_mode === 'straight' && old.build_mode === 'straight'
+    const retained = old && (candidate?.retained || (!input.rebuild_preserved_geometry && input.build_mode === 'straight' && old.build_mode === 'straight'
       && input.transport_mode === old.transport_mode && old.status === 'ready'
       && first.point_id === old.start_point_id && last.point_id === old.end_point_id
       && matchingGeometry(old.geometry.coordinates, first.position, last.position)));
     if (retained) {
       retainedTrackIds.add(old.track_id);
-      result.push({ ...old, name: editedText(input.name, old.name), description: editedText(input.description, old.description) });
+      result.push({
+        ...old,
+        build_mode: input.build_mode,
+        transport_mode: input.transport_mode,
+        estimated_duration_s: input.transport_mode === old.transport_mode ? old.estimated_duration_s : null,
+        name: editedText(input.name, old.name),
+        description: editedText(input.description, old.description),
+      });
       continue;
     }
     const line = candidate
@@ -247,6 +273,7 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
       start_point_id: first.point_id,
       end_point_id: last.point_id,
       geometry: { type: 'LineString', coordinates: line },
+      geometry_preserved: undefined,
       status: ready ? 'ready' : 'needs_rebuild',
       build_mode: input.build_mode,
       transport_mode: input.transport_mode,
@@ -370,4 +397,86 @@ export async function splitSnapshot(providers: RouteProviders, snapshot: Snapsho
   });
   snapshot.surfaces = dividedSurfaces(snapshot.surfaces, trackId, leftId, rightId, cut.fraction);
   return { point_id: point.point_id, track_ids: [leftId, rightId] };
+}
+
+function exactMatch([lon, lat]: [number, number], point: LonLat) {
+  return lon === point.lon && lat === point.lat;
+}
+
+function mergeLines(left: GeoLine, right: GeoLine, start: LonLat, middle: LonLat, end: LonLat): GeoLine {
+  const [first, joint] = [left[0], left.at(-1)];
+  const [next, last] = [right[0], right.at(-1)];
+  if (left.length < 2 || right.length < 2 || !first || !joint || !next || !last
+    || !exactMatch(first, start) || !exactMatch(joint, middle) || !exactMatch(next, middle) || !exactMatch(last, end)) {
+    throw new BffProblem('INVALID_ROUTE_MERGE');
+  }
+  return [...left, ...right.slice(1)];
+}
+
+function mergedSurfaces(surfaces: Surface[], left: RouteTrack, right: RouteTrack, trackId: string) {
+  const untouched = surfaces.filter(surface => surface.track_id !== left.track_id && surface.track_id !== right.track_id);
+  const seam = left.distance_m / (left.distance_m + right.distance_m);
+  const sections = (track: RouteTrack, offset: number, scale: number) => surfaces
+    .filter(surface => surface.track_id === track.track_id)
+    .map(surface => ({
+      ...surface,
+      track_id: trackId,
+      from_fraction: offset + surface.from_fraction * scale,
+      to_fraction: Math.min(1, offset + surface.to_fraction * scale),
+    }));
+  const combined = [...sections(left, 0, seam), ...sections(right, seam, 1 - seam)];
+  return [...untouched, ...combined.map((surface, position) => ({ ...surface, position }))];
+}
+
+export async function mergeSnapshot(
+  providers: Pick<RouteProviders, 'elevation'>,
+  snapshot: Snapshot,
+  input: Pick<TrackInput, 'build_mode' | 'transport_mode' | 'name' | 'description'> & { point_id: string },
+) {
+  const index = snapshot.points.findIndex(point => point.point_id === input.point_id);
+  const [first, middle, last] = [snapshot.points[index - 1], snapshot.points[index], snapshot.points[index + 1]];
+  const [left, right] = [snapshot.tracks[index - 1], snapshot.tracks[index]];
+  if (!first || !middle || !last || !left || !right || left.status !== 'ready' || right.status !== 'ready'
+    || left.start_point_id !== first.point_id || left.end_point_id !== middle.point_id
+    || right.start_point_id !== middle.point_id || right.end_point_id !== last.point_id
+    || samePosition(first.position, last.position)) {
+    throw new BffProblem('INVALID_ROUTE_MERGE');
+  }
+  if (middle.poi_id || middle.name?.trim() || middle.description?.trim() || middle.schedule_start_date || middle.schedule_end_date
+    || middle.schedule_start_time || middle.schedule_end_time || middle.schedule_timezone) {
+    throw new BffProblem('ROUTE_MERGE_POINT_HAS_DATA');
+  }
+  const coordinates = mergeLines(left.geometry.coordinates, right.geometry.coordinates, first.position, middle.position, last.position);
+  const trackId = randomUUID();
+  const sameSource = left.routing_provider === right.routing_provider && left.route_source_version === right.route_source_version;
+  const matchingTransport = left.transport_mode === input.transport_mode && right.transport_mode === input.transport_mode;
+  const track: RouteTrack = {
+    track_id: trackId,
+    start_point_id: first.point_id,
+    end_point_id: last.point_id,
+    geometry: { type: 'LineString', coordinates },
+    geometry_preserved: true,
+    build_mode: input.build_mode,
+    transport_mode: input.transport_mode,
+    distance_m: 0,
+    status: 'ready',
+    name: input.name || undefined,
+    description: input.description || undefined,
+    routing_provider: sameSource ? left.routing_provider : undefined,
+    route_source_version: sameSource ? left.route_source_version : undefined,
+    surface_override: left.surface_override === right.surface_override ? left.surface_override : undefined,
+    estimated_duration_s: matchingTransport && left.estimated_duration_s != null && right.estimated_duration_s != null
+      ? left.estimated_duration_s + right.estimated_duration_s
+      : undefined,
+    ...await elevationValues(providers, coordinates, true),
+  };
+  return {
+    trackId,
+    snapshot: {
+      ...snapshot,
+      points: [...snapshot.points.slice(0, index), ...snapshot.points.slice(index + 1)],
+      tracks: [...snapshot.tracks.slice(0, index - 1), track, ...snapshot.tracks.slice(index + 1)],
+      surfaces: mergedSurfaces(snapshot.surfaces, left, right, trackId),
+    } satisfies Snapshot,
+  };
 }

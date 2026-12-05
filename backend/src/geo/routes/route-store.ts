@@ -51,6 +51,7 @@ export interface RouteTrack extends Schedule {
   start_point_id: string;
   end_point_id: string;
   geometry: { type: 'LineString'; coordinates: GeoLine };
+  geometry_preserved?: boolean;
   build_mode: BuildMode;
   transport_mode: TransportMode;
   status: 'ready' | 'needs_rebuild';
@@ -105,7 +106,7 @@ export interface Receipt {
 const scheduleColumns = 'schedule_start_date, schedule_end_date, schedule_start_time, schedule_end_time, schedule_timezone';
 const pointGeometryColumns = 'point_id, position, geom, requested_geom, snapped_geom, point_type, poi_id';
 const pointColumns = `${pointGeometryColumns}, ${scheduleColumns}`;
-const trackColumns = `track_id, position, start_point_id, end_point_id, geom, build_mode, transport_mode,
+const trackColumns = `track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
         status, difficulty, distance_m, estimated_duration_s, ascent_m, descent_m,
         min_elevation_m, max_elevation_m, surface_override, routing_provider, route_source_version,
         elevation_profile, ${scheduleColumns}`;
@@ -184,7 +185,7 @@ export async function readSnapshot(client: PoolClient, routeId: string, version:
   );
   const { rows: tracks } = await client.query<RouteTrack>(
     `SELECT track_id, start_point_id, end_point_id, ${lineGeoJsonSql('geom')} AS geometry,
-       build_mode, transport_mode, status, distance_m, estimated_duration_s, ascent_m, descent_m,
+       geometry_preserved, build_mode, transport_mode, status, distance_m, estimated_duration_s, ascent_m, descent_m,
        min_elevation_m, max_elevation_m, routing_provider, route_source_version, name, description, difficulty,
        surface_override, elevation_profile,
        schedule_start_date::text, schedule_end_date::text, schedule_start_time::text, schedule_end_time::text, schedule_timezone
@@ -247,7 +248,12 @@ async function insertPoints(client: PoolClient, routeId: string, version: string
 }
 
 async function insertTracks(client: PoolClient, routeId: string, version: string, tracks: RouteTrack[]) {
-  const rows = tracks.map((track, position) => ({ ...track, position, geom: lineWkt(track.geometry.coordinates) }));
+  const rows = tracks.map((track, position) => ({
+    ...track,
+    geometry_preserved: track.geometry_preserved ?? false,
+    position,
+    geom: lineWkt(track.geometry.coordinates),
+  }));
   await client.query(
     `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)
      SELECT $1, $2, ${trackColumns}, name, description FROM jsonb_populate_recordset(NULL::geo.tracks, $3::jsonb)`,
@@ -259,7 +265,7 @@ export interface SaveOperation {
   actorId: string;
   key: string;
   fingerprint: string;
-  kind: 'replace' | 'split' | 'restore' | 'text' | 'media';
+  kind: 'replace' | 'split' | 'merge' | 'restore' | 'text' | 'media';
   details?: Record<string, unknown>;
 }
 

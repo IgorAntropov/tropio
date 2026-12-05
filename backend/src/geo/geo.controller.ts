@@ -117,6 +117,13 @@ export class GeoController {
     return this.routes.split(actorId, id(trackId), key, body);
   }
 
+  @Post('routes/:routeId/merge')
+  @HttpCode(200)
+  async mergeTracks(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
+    const { actorId, key } = await this.access.mutation(request);
+    return this.routes.merge(actorId, id(routeId), key, body);
+  }
+
   @Post('routing/calculate')
   @HttpCode(200)
   async preview(@Req() request: NodeRequest, @Body() body: unknown) {

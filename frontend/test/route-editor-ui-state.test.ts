@@ -132,6 +132,127 @@ it('marks the first track saved only after the server confirms it', async () => 
   expect(model.draft.value.points.map(point => point.point_id)).toEqual([startId, endId]);
 });
 
+it('retries the read after a confirmed merge without resending the operation and restores both tracks with undo', async () => {
+  const middleId = 'c89516ec-a103-4604-b0c0-7cab17685576';
+  const leftId = '4a42c82b-37b4-4805-9d0d-b5cf13d9028d';
+  const rightId = 'ae29801a-1e4f-4e1b-889e-c267ee22bcde';
+  const initial = route(oldRevision);
+  const middle = { lon: 84.955, lat: 56.489 };
+  const [start, end] = initial.points;
+  const track = initial.tracks[0]!;
+  const shape = [[first.lon, first.lat], [middle.lon, middle.lat], [last.lon, last.lat]] as [number, number][];
+  const separated: ReadableRouteDraft = {
+    ...initial,
+    points: [start!, { position: middle, point_id: middleId }, end!],
+    tracks: [
+      {
+        ...track,
+        track_id: leftId,
+        end_point_id: middleId,
+        geometry: { type: 'LineString', coordinates: shape.slice(0, 2) },
+      },
+      {
+        ...track,
+        track_id: rightId,
+        start_point_id: middleId,
+        geometry: { type: 'LineString', coordinates: shape.slice(1) },
+      },
+    ],
+  };
+  const merged: ReadableRouteDraft = {
+    ...initial,
+    route_revision_id: newRevision,
+    tracks: [{ ...track, geometry_preserved: true, geometry: { type: 'LineString', coordinates: shape } }],
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ route_id: routeId, route_revision_id: newRevision, track_id: trackId }))
+    .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(merged))
+    .mockResolvedValueOnce(Response.json({ ...separated, route_revision_id: newerRevision }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(separated);
+
+  await model.mergeTracks({
+    route_revision_id: oldRevision,
+    point_id: middleId,
+    build_mode: 'straight',
+    transport_mode: 'foot',
+    media_ids: [],
+  });
+  expect(model.status.value).toBe('error');
+  expect(model.draft.value.tracks.map(item => item.track_id)).toEqual([leftId, rightId]);
+
+  await model.retry();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `/api/v1/routes/${routeId}/merge`,
+    `/api/v1/routes/${routeId}`,
+    `/api/v1/routes/${routeId}`,
+  ]);
+  expect(model.selection.value).toEqual({ type: 'track', id: trackId });
+  expect(model.draft.value.tracks[0]?.coordinates).toEqual(shape);
+  expect(model.canUndo.value).toBe(true);
+
+  await model.undo();
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`/api/v1/routes/${routeId}/restore`);
+  expect(fetch.mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify({ route_revision_id: newRevision, target_revision_id: oldRevision }));
+  expect(model.draft.value.tracks.map(item => item.track_id)).toEqual([leftId, rightId]);
+  expect(model.canRedo.value).toBe(true);
+});
+
+it('sends an explicit geometry rebuild with the unchanged settings of a merged straight track', async () => {
+  const saved = route(oldRevision);
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(route(newRevision)));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft({
+    ...saved,
+    tracks: saved.tracks.map(track => ({ ...track, geometry_preserved: true })),
+  });
+
+  await model.changeTrack({
+    id: trackId,
+    build_mode: 'straight',
+    transport_mode: 'foot',
+    rebuildPreservedGeometry: true,
+  });
+
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/api/v1/routes/${routeId}`]);
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).tracks).toEqual([{
+    track_id: trackId,
+    build_mode: 'straight',
+    transport_mode: 'foot',
+    rebuild_preserved_geometry: true,
+  }]);
+  expect(model.draft.value.tracks[0]?.geometry_preserved).toBeUndefined();
+  expect(model.canUndo.value).toBe(true);
+});
+
+it('saves new settings for a preserved line without routing it', async () => {
+  const saved = route(oldRevision);
+  const coordinates: [number, number][] = [[first.lon, first.lat], [84.959, 56.489], [last.lon, last.lat]];
+  const tracks = saved.tracks.map(track => ({ ...track, geometry_preserved: true, geometry: { ...track.geometry, coordinates } }));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
+    ...saved,
+    route_revision_id: newRevision,
+    tracks: tracks.map(track => ({ ...track, build_mode: 'automatic', transport_mode: 'car' })),
+  }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft({ ...saved, tracks });
+
+  await model.changeTrack({ id: trackId, build_mode: 'automatic', transport_mode: 'car' });
+
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/api/v1/routes/${routeId}`]);
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).tracks).toEqual([{
+    track_id: trackId,
+    build_mode: 'automatic',
+    transport_mode: 'car',
+  }]);
+  expect(model.draft.value.tracks[0]).toMatchObject({ geometry_preserved: true, coordinates });
+  expect(model.canUndo.value).toBe(true);
+});
+
 it('splits a newly drawn track once its first save supplies the server id and revision', async () => {
   const response = Promise.withResolvers<Response>();
   const fetch = vi.fn<typeof globalThis.fetch>()

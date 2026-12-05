@@ -334,6 +334,10 @@ button.route-scheme-row:hover {
   padding-inline-end: calc(2 * var(--tk-target) + 4px);
 }
 
+.route-scheme-row:has(+ .route-scheme-actions > button + button + button) {
+  padding-inline-end: calc(3 * var(--tk-target) + 4px);
+}
+
 .route-scheme-actions {
   position: absolute;
   inset-block-start: 50%;

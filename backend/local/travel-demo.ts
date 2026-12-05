@@ -8,7 +8,10 @@ import { Organizations } from '../src/commerce/organizations.js';
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
-import type { PointInput } from '../src/geo/routes/route-input.js';
+import type {
+  PointInput,
+  TrackInput,
+} from '../src/geo/routes/route-input.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
@@ -53,14 +56,14 @@ import type { FriendInvitationDemo } from './friend-invitation-demo.js';
 type DemoRoutePhoto = ({ point: number } | { track: number }) & { asset: string };
 
 interface DemoStop {
-  name: string;
+  name?: string;
   lon: number;
   lat: number;
-  incomingTrack?: { name: string; description: string };
+  incomingTrack?: Pick<TrackInput, 'name' | 'description'> & { transport_mode?: TrackInput['transport_mode'] };
   schedule?: NonNullable<PointInput['schedule']>;
 }
 
-type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'schedule'> & { category: string; description: string };
+type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'schedule'> & { name: string; category: string; description: string };
 
 interface DemoTrip {
   id: string;

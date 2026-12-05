@@ -1,0 +1,39 @@
+{
+  "version": 46,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "9ce20cfe-5ea7-4641-8cfe-5bdc5657b46b",
+      "slug": "tomsk-track-merge",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Из Лагерного сада к Томи",
+      "summary": "Пешая прогулка от Лагерного сада до набережной с коротким участком на велосипеде.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "routePhotos": [
+        { "track": 0, "asset": "places/grove.webp" },
+        { "track": 1, "asset": "places/lake.webp" }
+      ],
+      "days": [
+        {
+          "description": "Спуск к реке, остановка для отдыха и прогулка вдоль берега.",
+          "stops": [
+            { "name": "Лагерный сад", "lon": 84.9483, "lat": 56.4539 },
+            { "lon": 84.9437, "lat": 56.4549, "incomingTrack": { "name": "Спуск к реке", "description": "Пеший участок от Лагерного сада." } },
+            { "name": "Остановка у берега", "lon": 84.9428, "lat": 56.4591, "incomingTrack": { "name": "Вдоль Томи", "description": "Короткий участок на велосипеде.", "transport_mode": "bicycle" } },
+            { "name": "Набережная", "lon": 84.9425, "lat": 56.463 }
+          ]
+        }
+      ]
+    }
+  ]
+}

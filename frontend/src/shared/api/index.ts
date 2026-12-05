@@ -22,6 +22,8 @@ export type {
   GeoBuildMode,
   GeoTransportMode,
   LonLat,
+  MergeCommand,
+  MergeResult,
   MyTripDraftList,
   Poi,
   PoiCategories,

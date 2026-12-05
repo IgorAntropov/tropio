@@ -181,6 +181,7 @@ const editorOperations = [
   'recalculateAiTripPreview',
   'previewRouteTrack',
   'splitTrack',
+  'mergeTracks',
   'restoreRouteDraft',
   'listPoiCategories',
   'listPois',

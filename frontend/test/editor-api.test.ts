@@ -51,6 +51,35 @@ it('preserves network failures and sends the POI bounding box as one form parame
   expect([...url.searchParams]).toEqual([['scope', 'trip'], ['trip_id', uuid], ['bbox', '84,56,85,57']]);
 });
 
+it('sends an idempotent merge command and requires confirmation of a new revision', async () => {
+  const revision = 'be1a6a4f-d03d-46aa-8d2f-936edca0bdd2';
+  const track = '0a8f9ce0-caa4-4420-9214-48ef42b38122';
+  const body = {
+    route_revision_id: revision,
+    point_id: 'fc114eec-c832-4be6-80fa-ea8535cbc41b',
+    build_mode: 'automatic' as const,
+    transport_mode: 'bicycle' as const,
+    media_ids: [requestId],
+  };
+  const command = { csrf: 'csrf', key: uuid };
+  const request = vi.fn<typeof fetch>();
+  const result = { route_id: uuid, route_revision_id: requestId, track_id: track };
+  request.mockResolvedValueOnce(Response.json({ ...result, route_revision_id: revision }))
+    .mockResolvedValueOnce(Response.json(result));
+  vi.stubGlobal('fetch', request);
+
+  await expect(editorApi.mergeTracks(uuid, body, command)).rejects.toMatchObject({
+    status: 503,
+    code: 'DEPENDENCY_UNAVAILABLE',
+  });
+  await expect(editorApi.mergeTracks(uuid, body, command)).resolves.toEqual(result);
+  expect(request).toHaveBeenLastCalledWith(`/api/v1/routes/${uuid}/merge`, expect.objectContaining({
+    body: JSON.stringify(body),
+    method: 'POST',
+  }));
+  expect(new Headers(request.mock.calls[1]?.[1]?.headers).get('idempotency-key')).toBe(uuid);
+});
+
 it('invalidates the overview only for confirmed changes to its trip counts', async () => {
   const changed = vi.fn();
   sessionEvents.addEventListener('overview-changed', changed);

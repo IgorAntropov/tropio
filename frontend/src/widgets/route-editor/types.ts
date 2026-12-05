@@ -27,6 +27,7 @@ export type EditorTrack = {
   transport_mode: EditorTransportMode;
   build_mode: EditorBuildMode;
   status?: 'ready' | 'needs_rebuild';
+  geometry_preserved?: boolean;
   distance_m?: number;
   elevation_profile?: Track['elevation_profile'];
   name?: string;
@@ -89,7 +90,26 @@ export type EditorPointChange = {
   description: string;
   schedule?: RoutePoint['schedule'] | null;
 };
-export type EditorTrackChange = { id: string; name: string; description: string; transport_mode: EditorTransportMode; build_mode: EditorBuildMode };
+export type EditorTrackChange = {
+  id: string;
+  name: string;
+  description: string;
+  transport_mode: EditorTransportMode;
+  build_mode: EditorBuildMode;
+  rebuildPreservedGeometry?: boolean;
+};
+
+export type EditorTrackMerge = {
+  routeId: string;
+  revisionId: string;
+  point: EditorPoint;
+  pointIndex: number;
+  previous: EditorTrack;
+  next: EditorTrack;
+  outerPointsCoincide: boolean;
+};
+
+export type EditorTrackMergeChange = Omit<EditorTrackChange, 'id' | 'rebuildPreservedGeometry'> & { media_ids: string[] };
 
 export type EditorPoi = { name: string; description?: string; media?: readonly { href: string; media_id: string }[] };
 export type EditorPoiInput = {
@@ -135,6 +155,9 @@ export type EditorProps = {
   canMeasure?: boolean;
   canMovePoint?: boolean;
   canSplitTrack?: boolean;
+  canMergeTrack?: boolean;
+  trackMerge?: EditorTrackMerge;
+  canRetryTrackMerge?: boolean;
   canShowDayElevation?: boolean;
   dayElevation?: EditorDayElevation | null;
   hasLocalVersion?: boolean;

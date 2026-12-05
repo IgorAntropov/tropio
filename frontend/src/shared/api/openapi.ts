@@ -608,6 +608,7 @@ export interface components {
             track_id?: components["schemas"]["Uuid"];
             build_mode: components["schemas"]["GeoBuildMode"];
             transport_mode: components["schemas"]["GeoTransportMode"];
+            rebuild_preserved_geometry?: true;
             confirm_snap?: {
                 from: components["schemas"]["LonLat"];
                 to: components["schemas"]["LonLat"];
@@ -750,6 +751,7 @@ export interface components {
                 status: "ready" | "needs_rebuild";
                 distance_m: number;
                 bounds: components["schemas"]["PublicRouteBounds"];
+                geometry_preserved?: boolean;
             }[];
         };
         RouteDraftGeometryFragment: components["schemas"]["PublicRouteTrackGeometry"] & {
@@ -792,6 +794,7 @@ export interface components {
             end_point_id: components["schemas"]["Uuid"];
             geometry: components["schemas"]["LineString"];
             status: "ready" | "needs_rebuild";
+            geometry_preserved?: boolean;
             build_mode: components["schemas"]["GeoBuildMode"];
             transport_mode: components["schemas"]["GeoTransportMode"];
             distance_m: number;
@@ -831,6 +834,20 @@ export interface components {
             route_revision_id: components["schemas"]["Uuid"];
             point_id: components["schemas"]["Uuid"];
             track_ids: components["schemas"]["Uuid"][];
+        };
+        MergeCommand: {
+            route_revision_id: components["schemas"]["Uuid"];
+            point_id: components["schemas"]["Uuid"];
+            build_mode: components["schemas"]["GeoBuildMode"];
+            transport_mode: components["schemas"]["GeoTransportMode"];
+            name?: string;
+            description?: string;
+            media_ids: components["schemas"]["Uuid"][];
+        };
+        MergeResult: {
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            track_id: components["schemas"]["Uuid"];
         };
         PublishCommand: {
             trip_revision_id: components["schemas"]["Uuid"];
@@ -1953,6 +1970,17 @@ export interface components {
                     status?: 422;
                     code?: "ROUTE_GEOMETRY_RESTRICTED";
                 });
+            };
+        };
+        GeoMergeRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "INVALID_ROUTE_MERGE" | "ROUTE_MERGE_POINT_HAS_DATA" | "ROUTE_GEOMETRY_RESTRICTED";
+                };
             };
         };
         GeoGeometryRestricted: {
@@ -7311,6 +7339,41 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoRouteConflict"];
             422: components["responses"]["GeoSplitRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    mergeTracks: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeResult"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoMergeRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

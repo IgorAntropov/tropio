@@ -70,6 +70,7 @@ const editorRoutes = new Set([
 ]);
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
+const routeMergeCommandPath = /^POST routes\/[^/]+\/merge$/;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [
@@ -169,6 +170,7 @@ const editorPaths = [
   /^(GET|PUT) routes\/[^/]+$/,
   draftRouteReadPath,
   routeTextCommandPath,
+  routeMergeCommandPath,
   /^POST routes\/[^/]+\/restore$/,
   /^POST tracks\/[^/]+\/split$/,
   /^GET pois\/[^/]+(?:\/media\/[^/]+)?$/,
@@ -202,7 +204,7 @@ function bodyLimit(methodPath: string) {
   if (/^POST routes\/[^/]+\/media$/.test(methodPath) || methodPath === 'POST trips' || methodPath === 'PATCH me' || /^PATCH trips\/[^/]+$/.test(methodPath)) {
     return 3 * 1024 * 1024;
   }
-  if (routeTextCommandPath.test(methodPath)) {
+  if (routeTextCommandPath.test(methodPath) || routeMergeCommandPath.test(methodPath)) {
     return 64 * 1024;
   }
   if (conversationSendPath.test(methodPath) || conversationSearchPath.test(methodPath)) {

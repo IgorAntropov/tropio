@@ -34,7 +34,7 @@ const elevation: NonNullable<Track['elevation_profile']> = {
   method: 'test',
 };
 
-function savedRoute() {
+function savedRoute(geometryPreserved?: boolean) {
   return fromServer({
     availability: 'available',
     route_id: 'route',
@@ -55,11 +55,38 @@ function savedRoute() {
       min_elevation_m: 100,
       max_elevation_m: 112,
       elevation_profile: elevation,
+      geometry_preserved: geometryPreserved,
     }],
   });
 }
 
 describe('route editor working draft', () => {
+  it('keeps saved geometry through text and setting changes and clears it when an endpoint moves', () => {
+    const route = savedRoute(true);
+    const track = route.tracks[0]!;
+    const named = updateTrack(route, track.track_id, { build_mode: 'straight', transport_mode: 'foot', name: 'Подъём' });
+    expect(named.tracks[0]).toMatchObject({ geometry_preserved: true, coordinates: track.coordinates });
+    const updated = updateTrack(named, track.track_id, { build_mode: 'automatic', transport_mode: 'car' });
+    expect(updated.tracks[0]).toMatchObject({
+      geometry_preserved: true,
+      build_mode: 'automatic',
+      transport_mode: 'car',
+      coordinates: track.coordinates,
+      elevation_profile: elevation,
+    });
+    expect(movePoint(updated, 'b', C).tracks[0]?.geometry_preserved).toBeUndefined();
+  });
+
+  it('marks an explicit rebuild when the saved route settings have not changed', () => {
+    const route = savedRoute(true);
+    const patch = { build_mode: 'straight', transport_mode: 'foot' } as const;
+    expect(updateTrack(route, 'ab', patch, true).tracks[0]).toMatchObject({
+      geometry_preserved: undefined,
+      rebuild_preserved_geometry: true,
+    });
+    expect(updateTrack(savedRoute(false), 'ab', patch, true).tracks[0]?.rebuild_preserved_geometry).toBeUndefined();
+  });
+
   it('discards the saved elevation profile when a track endpoint moves', () => {
     const route = savedRoute();
     expect(movePoint(route, 'b', C).tracks[0]?.elevation_profile).toBeUndefined();

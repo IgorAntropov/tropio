@@ -9,6 +9,8 @@ import {
   routeMediaApi,
 } from '@fsd/shared/api';
 import type {
+  MergeCommand,
+  MergeResult,
   Position,
   ReadableRouteDraft,
   RouteDraft,
@@ -125,7 +127,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   function canKeepUnbuilt(item: OfferedPreview) {
     const trackId = item.plan.route.tracks[item.index]?.track_id;
-    return !item.plan.movingPoint && Boolean(saved.value?.tracks.some(track => track.track_id === trackId));
+    return !item.plan.movingPoint && Boolean(saved.value?.tracks.some(track => track.track_id === trackId && !track.geometry_preserved));
   }
 
   const stagedPreview = computed(() => {
@@ -531,16 +533,18 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     });
   }
 
-  async function changeTrack(input: TrackPatch & { id: string }) {
+  async function changeTrack(input: TrackPatch & { id: string; rebuildPreservedGeometry?: boolean }) {
     const index = working.value.tracks.findIndex(track => track.track_id === input.id);
     const track = working.value.tracks[index];
     if (!track) {
       return;
     }
-    const changed = track.build_mode !== input.build_mode || track.transport_mode !== input.transport_mode;
-    const { id, ...patch } = input;
-    await updateDraft(updateTrack(working.value, id, patch), changed ? [index] : [],
-      changed ? undefined : { textTarget: { kind: 'track', id } });
+    const { id, rebuildPreservedGeometry, ...patch } = input;
+    const rebuild = Boolean(rebuildPreservedGeometry && track.geometry_preserved);
+    const changedSettings = track.build_mode !== input.build_mode || track.transport_mode !== input.transport_mode;
+    const changesGeometry = rebuild || (changedSettings && !track.geometry_preserved);
+    await updateDraft(updateTrack(working.value, id, patch, rebuild), changesGeometry ? [index] : [],
+      changedSettings || rebuild ? undefined : { textTarget: { kind: 'track', id } });
   }
 
   async function dropPoint(id: string) {
@@ -588,6 +592,44 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       }
     }, { recover: error => !splitRevision && cancelRejectedEdit(error) });
     if (!signal.aborted && status.value === 'error' && !retryAction.value && !splitRevision) {
+      changed.value = false;
+    }
+  }
+
+  async function mergeTracks(input: MergeCommand) {
+    const revision = saved.value?.route_revision_id;
+    if (!canEdit.value || !revision || revision !== input.route_revision_id || changed.value) {
+      return;
+    }
+    const id = routeId();
+    const key = crypto.randomUUID();
+    const { signal } = routeRequest;
+    rememberDraft();
+    changed.value = true;
+    let merged: MergeResult | undefined;
+    await execute(async (signal) => {
+      const result = merged ?? await requestWithSession(token => editorApi.mergeTracks(id, input, { csrf: token, key, signal }), signal);
+      merged = result;
+      signal.throwIfAborted();
+      const response = await editorApi.getRoute(id, signal);
+      if (response.availability !== 'available') {
+        throw new EditorResponseError(422, { code: 'ROUTE_GEOMETRY_RESTRICTED' });
+      }
+      if (response.route_revision_id === result.route_revision_id && !response.tracks.some(track => track.track_id === result.track_id)) {
+        throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
+      }
+      return { route: response, result };
+    }, ({ route, result }) => {
+      const wasRevised = route.route_revision_id !== result.route_revision_id;
+      applySaved(route, { previous: wasRevised ? [] : [...history.value.previous, revision], next: [] });
+      if (wasRevised) {
+        issue.value = 'Маршрут обновился после объединения. Открыта актуальная версия.';
+      }
+      else {
+        selection.value = { type: 'track', id: result.track_id };
+      }
+    }, { recover: error => !merged && cancelRejectedEdit(error) });
+    if (!signal.aborted && status.value === 'error' && !retryAction.value && !merged) {
       changed.value = false;
     }
   }
@@ -818,6 +860,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     dropPoint,
     clearRoute,
     split,
+    mergeTracks,
     requestMapSplit,
     requestWithSession,
     undo: () => reverse('undo'),

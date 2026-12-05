@@ -1,4 +1,5 @@
 export { useRouteEditor } from './use-route-editor';
+export { samePosition } from './route-draft';
 export {
   describeEditorError,
   editorProblemCode,

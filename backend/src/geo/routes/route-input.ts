@@ -31,6 +31,7 @@ export interface TrackInput {
   track_id?: string;
   build_mode: BuildMode;
   transport_mode: TransportMode;
+  rebuild_preserved_geometry?: true;
   confirm_snap?: { from: LonLat; to: LonLat; graph_version: string };
   name?: string;
   description?: string;
@@ -139,9 +140,10 @@ function point(value: unknown): PointInput {
 }
 
 function track(value: unknown): TrackInput {
-  const body = object(value, ['track_id', 'build_mode', 'transport_mode', 'name', 'description', 'confirm_snap']);
+  const body = object(value, ['track_id', 'build_mode', 'transport_mode', 'name', 'description', 'confirm_snap', 'rebuild_preserved_geometry']);
   if ((body.build_mode !== 'automatic' && body.build_mode !== 'straight')
-    || (body.transport_mode !== 'car' && body.transport_mode !== 'bicycle' && body.transport_mode !== 'foot')) {
+    || (body.transport_mode !== 'car' && body.transport_mode !== 'bicycle' && body.transport_mode !== 'foot')
+    || (body.rebuild_preserved_geometry !== undefined && body.rebuild_preserved_geometry !== true)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const confirmation = body.confirm_snap === undefined ? undefined : snapConfirmation(body.confirm_snap);
@@ -155,6 +157,7 @@ function track(value: unknown): TrackInput {
     name: optionalText(body.name, 120),
     description: optionalText(body.description, 4000),
     confirm_snap: confirmation,
+    ...(body.rebuild_preserved_geometry ? { rebuild_preserved_geometry: true } : {}),
   };
 }
 
@@ -244,6 +247,32 @@ export function routeSplit(input: unknown) {
     route_id: routeUuid(body.route_id),
     route_revision_id: routeUuid(body.route_revision_id),
     split_position: routePosition(body.split_position),
+  };
+}
+
+export function routeMerge(input: unknown) {
+  const body = object(input, ['route_revision_id', 'point_id', 'build_mode', 'transport_mode', 'name', 'description', 'media_ids']);
+  const { build_mode, transport_mode, name, description } = track({
+    build_mode: body.build_mode,
+    transport_mode: body.transport_mode,
+    name: body.name,
+    description: body.description,
+  });
+  if (!Array.isArray(body.media_ids) || body.media_ids.length > 20) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const mediaIds = body.media_ids.map(routeUuid);
+  if (!uniqueIds(mediaIds)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return {
+    route_revision_id: routeUuid(body.route_revision_id),
+    point_id: routeUuid(body.point_id),
+    build_mode,
+    transport_mode,
+    name,
+    description,
+    media_ids: mediaIds,
   };
 }
 

@@ -12,6 +12,7 @@ import {
   useFormValidation,
 } from '@fsd/shared/ui/form';
 import {
+  UiButton,
   UiDialog,
   UiSelect,
   UiTextField,
@@ -203,7 +204,7 @@ function confirmRemoval() {
   emit('remove', props.object.point.point_id);
 }
 
-function submit() {
+function submit(rebuildPreservedGeometry = false) {
   if (!canSubmit.value) {
     return;
   }
@@ -236,6 +237,7 @@ function submit() {
       description: description.value.trim(),
       transport_mode: selectedTransport.value,
       build_mode: selectedBuild.value,
+      ...(rebuildPreservedGeometry ? { rebuildPreservedGeometry } : {}),
     });
   }
 }
@@ -257,7 +259,7 @@ function submit() {
       ref="pointForm"
       class="editor-form"
       novalidate
-      @submit.prevent="submit"
+      @submit.prevent="submit()"
     >
       <EditorIssue
         v-if="issue"
@@ -384,6 +386,10 @@ function submit() {
             :options="buildOptions"
           />
         </div>
+        <div v-if="object.track.geometry_preserved && canEdit" class="editor-preserved-geometry">
+          <p class="editor-support">{{ t('rebuildPreservedHelp') }}</p>
+          <UiButton :disabled="!canSubmit" @click="submit(true)">{{ t('rebuildPreserved') }}</UiButton>
+        </div>
         <EditorElevation :profile="object.track.status === 'ready' ? object.track.elevation_profile : undefined" />
       </template>
 
@@ -442,6 +448,12 @@ function submit() {
 </template>
 
 <style scoped>
+.editor-preserved-geometry {
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-2);
+}
+
 .editor-object-position {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

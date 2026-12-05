@@ -53,6 +53,8 @@ const problems = {
   INVALID_TRIP_DATES: [422, 'Invalid trip dates'],
   INVALID_ROUTE_TOPOLOGY: [422, 'Invalid route topology'],
   INVALID_SPLIT_POSITION: [422, 'Invalid split position'],
+  INVALID_ROUTE_MERGE: [422, 'Invalid route merge'],
+  ROUTE_MERGE_POINT_HAS_DATA: [422, 'Route merge point has data'],
   ROUTE_GEOMETRY_RESTRICTED: [422, 'Route geometry is restricted'],
   ROUTE_BUILD_UNAVAILABLE: [422, 'Route build unavailable'],
   SNAP_CONFIRMATION_REQUIRED: [422, 'Snap confirmation required'],
