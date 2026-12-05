@@ -5,6 +5,7 @@ import {
   useIdentityAction,
 } from '@fsd/shared/api';
 import {
+  friendInvitationReturnPath,
   invitationFocusKey,
   invitationReturnPath,
   organizerReturnPath,
@@ -387,6 +388,9 @@ function rememberEmail() {
       @input="trackLoginInput"
       @submit.prevent="submit"
     >
+      <p v-if="mode === 'login' && friendInvitationReturnPath(returnTo)" class="account-notice">
+        {{ t('identity.login.friendInvitationHint') }}
+      </p>
       <UiTextField
         v-if="needsEmail"
         v-model="email"
