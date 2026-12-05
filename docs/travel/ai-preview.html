@@ -109,9 +109,9 @@
 
     <section aria-labelledby="configuration">
       <h2 id="configuration">Конфигурация пилота</h2>
-      <p>Для пилота нужны <code>TROPIO_AI_PREVIEW_ENABLED=1</code>, <code>TROPIO_AI_PHOTON_URL</code> и <code>TROPIO_VALHALLA_URL</code>. Обычному Geo требуется <code>TROPIO_VALHALLA_GRAPH_VERSION</code> в формате <code>&lt;version&gt;/&lt;tileset_last_modified&gt;</code>. Для каждого нового AI-предпросмотра сервер получает фактическую версию графа из Valhalla <code>/status</code> и закрепляет её за расчётом.</p>
-      <p>Чтобы показать мини-чат, передай процессу Nuxt <code>NUXT_PUBLIC_AI_TRIP_PLANNER_ENABLED=true</code>. Nuxt проксирует предпросмотр и подтверждение в BFF с проверками сессии, источника запроса и CSRF. Для этих ответов действуют <code>Cache-Control: private, no-store</code> и <code>Vary: Cookie</code>.</p>
-      <p>Передай <code>GROQ_API_KEY</code> и отдельный секрет <code>TROPIO_AI_PREVIEW_SIGNING_KEY</code> только процессу BFF. Для подписи нужны 32 случайных байта в base64url без дополнения. Сохраняй одинаковый ключ для экземпляров BFF и между перезапусками, чтобы они принимали ранее выданные версии. Используй отдельную серверную конфигурацию. Общий корневой <code>.env</code> при <code>dev:all</code> передаётся также клиенту и фоновым процессам.</p>
+      <p>Для локального запуска задай в корневом <code>.env</code> флаги <code>TROPIO_AI_PREVIEW_ENABLED=1</code> и <code>NUXT_PUBLIC_AI_TRIP_PLANNER_ENABLED=true</code>, адреса <code>TROPIO_AI_PHOTON_URL</code> и <code>TROPIO_VALHALLA_URL</code> и версию <code>TROPIO_VALHALLA_GRAPH_VERSION</code> в формате <code>&lt;version&gt;/&lt;tileset_last_modified&gt;</code>. Для каждого нового предпросмотра BFF получает фактическую версию графа из Valhalla <code>/status</code> и закрепляет её за расчётом.</p>
+      <p>Храни <code>GROQ_API_KEY</code> и <code>TROPIO_AI_PREVIEW_SIGNING_KEY</code> в <code>backend/.env.local</code> с правами <code>0600</code>. Git игнорирует этот файл. При <code>pnpm dev:all</code> и <code>pnpm start:all</code> файл читает только BFF. Для подписи нужны 32 случайных байта в base64url без дополнения. Сохраняй один ключ подписи для всех экземпляров BFF и между перезапусками, чтобы они принимали ранее выданные версии.</p>
+      <p>Nuxt проксирует предпросмотр и подтверждение в BFF с проверками сессии, источника запроса и CSRF. Для этих ответов действуют <code>Cache-Control: private, no-store</code> и <code>Vary: Cookie</code>.</p>
     </section>
   </main>
 </body>
