@@ -1,8 +1,5 @@
 <script setup lang="ts">
-import {
-  PhImage,
-  PhX,
-} from '@phosphor-icons/vue';
+import { PhX } from '@phosphor-icons/vue';
 import { feedApi } from '@fsd/shared/api';
 import type {
   FeedAudience,
@@ -12,6 +9,7 @@ import { imageFileAccept } from '@fsd/shared/image-file';
 import {
   UiButton,
   UiDialog,
+  UiPhotoAddButton,
   UiSelect,
   UiTextField,
 } from '@fsd/shared/ui/kit';
@@ -223,10 +221,7 @@ async function submit() {
         />
         <div class="compose-files">
           <div class="compose-file-action">
-            <UiButton :disabled="busy || attachments.length >= limit" @click="fileInput?.click()">
-              <template #leading><PhImage aria-hidden="true" /></template>
-              {{ t('workspace.feed.compose.addPhotos') }}
-            </UiButton>
+            <UiPhotoAddButton :disabled="busy || attachments.length >= limit" @click="fileInput?.click()" />
             <span v-if="attachments.length" class="tk-muted">{{ attachments.length }} / {{ limit }}</span>
           </div>
           <input
@@ -316,7 +311,7 @@ async function submit() {
 .compose-fields :deep(textarea) { resize: none; }
 .compose-files, .compose-preview { display: grid; gap: var(--tk-space-2); min-inline-size: 0; }
 .compose-file-action, .compose-actions { display: flex; align-items: center; gap: var(--tk-space-2); }
-.compose-file-action > .tk-ui-button, .compose-actions > .tk-ui-button { inline-size: auto; }
+.compose-actions > .tk-ui-button { inline-size: auto; }
 .compose-file-action > span { font-size: var(--tk-text-sm); }
 .compose-note { margin: 0; font-size: var(--tk-text-sm); }
 .compose-thumbnails { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }

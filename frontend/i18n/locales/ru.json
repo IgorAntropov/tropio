@@ -1625,6 +1625,7 @@
     "apiUnavailable": "API недоступен"
   },
   "imageFile": {
+    "add": "Добавить фото",
     "hint": "JPEG, PNG или WebP до 2 МБ",
     "format": "Выбери изображение в формате JPEG, PNG или WebP.",
     "animated": "Выбери неподвижное изображение в формате JPEG, PNG или WebP.",
@@ -1831,7 +1832,6 @@
         "editTitle": "Редактировать запись",
         "text": "Текст записи",
         "textRequired": "Добавь текст или фото.",
-        "addPhotos": "Добавить фото",
         "selectPhoto": "Настроить кадр фото {number}",
         "removePhoto": "Убрать фото {number}",
         "preview": "Кадр в ленте",
@@ -1918,7 +1918,6 @@
     "zoomOut": "Отдалить"
   },
   "routeMedia": {
-    "add": "Добавить фото",
     "reading": "Читаем файл…",
     "saving": "Сохраняем…",
     "saveFirst": "Сохрани маршрут, чтобы добавить фото.",

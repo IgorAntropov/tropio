@@ -4,6 +4,7 @@ export { default as UiBrandLogo } from './UiBrandLogo.vue';
 export { default as UiButton } from './UiButton.vue';
 export { default as UiDialog } from './UiDialog.vue';
 export { default as UiImage } from './UiImage.vue';
+export { default as UiPhotoAddButton } from './UiPhotoAddButton.vue';
 export { default as UiPhotoViewer } from './UiPhotoViewer.vue';
 export { default as UiSearchField } from './UiSearchField.vue';
 export { default as UiScrollArea } from './UiScrollArea.vue';

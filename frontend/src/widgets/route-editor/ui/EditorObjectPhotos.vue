@@ -18,9 +18,9 @@ import {
   useImageFile,
 } from '@fsd/shared/image-file';
 import type { ImageUpload } from '@fsd/shared/image-file';
-import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiDialog,
+  UiPhotoAddButton,
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import type { EditorSelection } from '../types';
@@ -50,6 +50,12 @@ const reload = ref(0);
 const file = useImageFile();
 const reading = file.loading;
 const fileError = file.error;
+const addLabel = computed(() => {
+  if (reading.value) {
+    return t('routeMedia.reading');
+  }
+  return props.disabled ? t('routeMedia.saving') : undefined;
+});
 const photo = computed(() => selected.value === null ? undefined : photos.value[selected.value]);
 let touchStart: { x: number; y: number } | undefined;
 let invoker: HTMLElement | undefined;
@@ -136,7 +142,7 @@ function swipeEnd(event: TouchEvent) {
     <input
       ref="fileInput"
       :accept="imageFileAccept"
-      :aria-label="t('routeMedia.add')"
+      :aria-label="t('imageFile.add')"
       hidden
       type="file"
       @change="choose"
@@ -163,28 +169,27 @@ function swipeEnd(event: TouchEvent) {
     >
       {{ t('routeMedia.retryUpload') }}
     </button>
-    <div v-if="revisionId" :aria-busy="pending" class="editor-route-photo-strip">
-      <button
+    <div v-if="revisionId && (canEdit || pending || photos.length)" class="editor-route-photo-row">
+      <UiPhotoAddButton
         v-if="canEdit"
-        class="tk-button editor-route-photo-thumb editor-route-photo-add"
+        class="editor-route-photo-trigger"
         :disabled="disabled || !canUpload || reading"
-        type="button"
+        :label="addLabel"
         @click="input?.click()"
-      >
-        <UiIcon aria-hidden="true" name="plus" />
-        <span>{{ t(reading ? 'routeMedia.reading' : disabled ? 'routeMedia.saving' : 'routeMedia.add') }}</span>
-      </button>
-      <UiSkeleton v-if="pending" class="editor-route-photo-thumb" />
-      <button
-        v-for="(item, index) in photos"
-        :key="item.id"
-        :aria-label="editor('photo', { number: index + 1 })"
-        class="editor-route-photo-thumb"
-        type="button"
-        @click="openPhoto(index, $event)"
-      >
-        <img alt="" loading="lazy" :src="item.href">
-      </button>
+      />
+      <div v-if="pending || photos.length" :aria-busy="pending" class="editor-route-photo-strip">
+        <UiSkeleton v-if="pending" class="editor-route-photo-thumb" />
+        <button
+          v-for="(item, index) in photos"
+          :key="item.id"
+          :aria-label="editor('photo', { number: index + 1 })"
+          class="editor-route-photo-thumb"
+          type="button"
+          @click="openPhoto(index, $event)"
+        >
+          <img alt="" loading="lazy" :src="item.href">
+        </button>
+      </div>
     </div>
   </section>
   <Teleport to="body">
@@ -236,12 +241,26 @@ function swipeEnd(event: TouchEvent) {
   font-weight: 600;
 }
 
+.editor-route-photo-row {
+  --editor-route-photo-thumb-height: 66px;
+  --editor-route-photo-strip-padding: 2px;
+  display: flex;
+  align-items: center;
+  gap: var(--tk-space-2);
+  inline-size: 100%;
+  min-block-size: calc(var(--editor-route-photo-thumb-height) + 2 * var(--editor-route-photo-strip-padding));
+}
+
+.editor-route-photo-trigger {
+  flex: none;
+}
+
 .editor-route-photo-strip {
   display: flex;
   gap: var(--tk-space-2);
   max-inline-size: 100%;
   min-inline-size: 0;
-  padding: 2px;
+  padding: var(--editor-route-photo-strip-padding);
   overflow-x: auto;
 }
 
@@ -249,7 +268,7 @@ function swipeEnd(event: TouchEvent) {
   box-sizing: border-box;
   flex: none;
   inline-size: 88px;
-  block-size: 66px;
+  block-size: var(--editor-route-photo-thumb-height);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--tk-line);
@@ -264,18 +283,6 @@ button.editor-route-photo-thumb:not(:disabled) {
 .editor-route-photo-thumb:focus-visible {
   outline: 2px solid var(--tk-focus);
   outline-offset: -2px;
-}
-
-.editor-route-photo-add {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: var(--tk-space-1);
-  padding-inline: var(--tk-space-1);
-  border-style: dashed;
-  font-size: var(--tk-text-sm);
-  font-weight: 500;
-  white-space: normal;
 }
 
 .editor-route-photo-thumb img {
