@@ -42,7 +42,7 @@ export type MapTrackHighlight = { id: string } & ({ coordinates: MapCoordinate[]
 
 export type MapSelection = { kind: 'point' | 'track' | 'poi'; id: string };
 export type MapFocus = MapSelection & { request?: number; position?: MapPosition; bounds?: MapBounds };
-export type MapMode = 'view' | 'build' | 'split' | 'move' | 'poi';
+export type MapMode = 'view' | 'build' | 'split' | 'move' | 'poi' | 'measure';
 
 export type MapHint = {
   from?: MapPosition;
@@ -59,6 +59,7 @@ export type MapScene = {
   selection?: MapSelection | null;
   mode: MapMode;
   hint?: MapHint | null;
+  measurement?: readonly MapCoordinate[];
   tripMarkers?: boolean;
   clusterPoints?: boolean;
   interactiveMarkers?: boolean;

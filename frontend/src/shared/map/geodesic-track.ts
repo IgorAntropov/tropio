@@ -35,6 +35,16 @@ export function geodesicTrack(path: MapCoordinate[]): MapCoordinate[] {
   return sampled ?? path;
 }
 
+export function measurePath(path: readonly MapCoordinate[]): { last: number | null; total: number } {
+  let last: number | null = null;
+  let total = 0;
+  for (let index = 1; index < path.length; index += 1) {
+    last = segment(path[index - 1]!, path[index]!).s13;
+    total += last;
+  }
+  return { last, total };
+}
+
 export function midpointOnTrack(path: MapCoordinate[]): MapCoordinate | undefined {
   const segments = path.slice(1).map((to, index) => segment(path[index]!, to));
   let remaining = segments.reduce((total, line) => total + line.s13, 0) / 2;

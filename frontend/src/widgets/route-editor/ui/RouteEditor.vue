@@ -5,6 +5,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  useId,
   useTemplateRef,
   watch,
 } from 'vue';
@@ -21,6 +22,7 @@ import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import type {
   EditorBuildMode,
+  EditorMode,
   EditorObject,
   EditorPoiChange,
   EditorPointChange,
@@ -48,8 +50,9 @@ import {
 
 const props = defineProps<EditorProps>();
 const emit = defineEmits<{
-  'mode-change': [mode: 'view' | 'draw' | 'poi' | 'split' | 'move'];
+  'mode-change': [mode: EditorMode];
   'fit-route': [];
+  'clear-measurement': [];
   'transport-change': [mode: EditorTransportMode];
   'build-change': [mode: EditorBuildMode];
   'select': [selection: EditorSelection, openDetails: boolean];
@@ -85,6 +88,10 @@ const { t } = useEditorCopy();
 const view = ref('map');
 const comparison = ref(false);
 const schemePanel = useTemplateRef<HTMLElement>('schemePanel');
+const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButton');
+const mobileToolsButton = useTemplateRef<InstanceType<typeof UiButton>>('mobileToolsButton');
+const mapToolsId = useId();
+const mapToolsOpen = ref(false);
 const schemeVisible = ref(false);
 const waitingScheme = computed(() => props.loading || props.loadingScheme);
 let objectInvoker: HTMLElement | undefined;
@@ -94,14 +101,26 @@ let schemeObserver: ResizeObserver | undefined;
 
 onMounted(() => {
   const panel = schemePanel.value;
+  const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
   if (!panel) {
     return;
   }
   schemeObserver = new ResizeObserver(() => {
     schemeVisible.value = panel.clientWidth > 0 && panel.clientHeight > 0;
     emit('scheme-visible', schemeVisible.value);
+    if (launcher && !launcher.offsetWidth && mapToolsOpen.value) {
+      mapToolsOpen.value = false;
+      if (document.activeElement === document.body || document.activeElement === launcher) {
+        const tools = document.getElementById(mapToolsId);
+        const button = tools?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? tools?.querySelector('button');
+        button?.focus({ preventScroll: true });
+      }
+    }
   });
   schemeObserver.observe(panel);
+  if (launcher) {
+    schemeObserver.observe(launcher);
+  }
 });
 onBeforeUnmount(() => schemeObserver?.disconnect());
 
@@ -180,6 +199,55 @@ function cancelRoutePreview() {
   const origin = pointMoveOrigin;
   emit('cancel-preview');
   void returnToMoveAction(origin);
+}
+
+async function finishMeasurement() {
+  emit('mode-change', 'view');
+  mapToolsOpen.value = false;
+  await nextTick();
+  const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
+  (launcher?.offsetWidth ? launcher : measureButton.value?.$el)?.focus({ preventScroll: true });
+}
+
+async function closeMapTools(restoreFocus = true) {
+  if (!mapToolsOpen.value) {
+    return;
+  }
+  mapToolsOpen.value = false;
+  if (restoreFocus) {
+    await nextTick();
+    mobileToolsButton.value?.$el.focus({ preventScroll: true });
+  }
+}
+
+function selectMapMode(mode: EditorMode) {
+  emit('mode-change', mode);
+  void closeMapTools();
+}
+
+function toggleMeasurement() {
+  if (props.mode === 'measure') {
+    void finishMeasurement();
+  }
+  else {
+    emit('mode-change', 'measure');
+    void closeMapTools(false);
+  }
+}
+
+function escapeMapTool(event: KeyboardEvent) {
+  if (event.defaultPrevented || !(event.target instanceof Element) || event.target.closest('dialog')) {
+    return;
+  }
+  if (mapToolsOpen.value) {
+    void closeMapTools();
+  }
+  else if (props.mode === 'measure') {
+    void finishMeasurement();
+  }
+  else {
+    cancelPositionPick();
+  }
 }
 
 const tools = [
@@ -274,12 +342,25 @@ function closeComparison() {
 }
 
 watch(() => props.mode, (mode) => {
-  if (mode === 'move' || mode === 'split' || mode === 'poi' || mode === 'draw') {
+  if (mode === 'move' || mode === 'split' || mode === 'poi' || mode === 'draw' || mode === 'measure') {
     view.value = 'map';
   }
   if (mode !== 'move') {
     pointMoveOrigin = undefined;
   }
+});
+
+watch(view, (value) => {
+  if (value === 'scheme') {
+    mapToolsOpen.value = false;
+    if (props.mode === 'measure') {
+      emit('mode-change', 'view');
+    }
+  }
+});
+
+watch(() => props.dayId, () => {
+  mapToolsOpen.value = false;
 });
 
 watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
@@ -294,10 +375,12 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     class="workspace-frame route-editor"
     data-scroll-region="route-editor"
     :data-view="view"
-    @keydown.esc="cancelPositionPick"
+    @keydown.esc="escapeMapTool"
   >
     <span class="tk-sr-only" role="status">{{ loading ? t('loading') : loadingScheme && schemeVisible && !preparingEdit ? t('loadingScheme') : '' }}</span>
-    <span class="tk-sr-only" role="status">{{ mode === 'move' ? t('moveWithKeyboard') : '' }}</span>
+    <span class="tk-sr-only" role="status">
+      {{ mode === 'move' ? t('moveWithKeyboard') : mode === 'measure' ? t('measureKeyboard') : '' }}
+    </span>
     <header class="editor-header">
       <div class="editor-page-title">
         <UiBackLink
@@ -344,6 +427,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         <button
           v-else-if="(status === 'offline' || status === 'error') && !readOnly"
           class="tk-button tk-button-text editor-status-action"
+          :disabled="mode === 'measure'"
           type="button"
           @click="emit('retry')"
         >{{ t('retry') }}</button>
@@ -356,7 +440,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         <button
           :aria-label="t('clearRoute')"
           class="tk-button tk-button-text tk-icon-button editor-clear"
-          :disabled="blocked || !canClear"
+          :disabled="blocked || !canClear || mode === 'measure'"
           :title="t('clearRoute')"
           type="button"
           @click="emit('clear-route')"
@@ -374,8 +458,28 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :data-mode="mode"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
-        <span v-if="mode === 'split' || mode === 'move'" aria-hidden="true" class="editor-position-reticle" />
-        <div v-if="!loading && (help || (isBuild && !readOnly))" class="editor-map-guidance">
+        <span v-if="mode === 'split' || mode === 'move' || mode === 'measure'" aria-hidden="true" class="editor-position-reticle" />
+        <div v-if="!loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
+          <section v-if="measurement" :aria-label="t('measure')" class="editor-measurement">
+            <p class="editor-measurement-title">{{ t('measure') }}</p>
+            <p class="editor-measurement-hint">{{ t('measureHint') }}</p>
+            <dl aria-live="polite" class="editor-measurement-distances">
+              <div>
+                <dt>{{ t('measureLast') }}</dt>
+                <dd>{{ measurement.last === null ? '—' : distanceLabel(measurement.last) }}</dd>
+              </div>
+              <div>
+                <dt>{{ t('measureTotal') }}</dt>
+                <dd>{{ measurement.last === null ? '—' : distanceLabel(measurement.total) }}</dd>
+              </div>
+            </dl>
+            <div class="editor-measurement-actions">
+              <UiButton :disabled="!measurement.pointCount" variant="ghost" @click="emit('clear-measurement')">
+                {{ t('measureClear') }}
+              </UiButton>
+              <UiButton @click="finishMeasurement">{{ t('measureDone') }}</UiButton>
+            </div>
+          </section>
           <div v-if="isBuild && !readOnly" :aria-label="t('segmentMode')" class="editor-build-options">
             <UiSelect
               :disabled="blocked"
@@ -412,7 +516,23 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
         </div>
 
-        <div :aria-label="t('tools')" class="editor-tools tk-map-controls tk-map-controls-surface" role="group">
+        <UiButton
+          ref="mobileToolsButton"
+          :aria-controls="mapToolsId"
+          :aria-expanded="mapToolsOpen"
+          :aria-label="t('tools')"
+          class="editor-mobile-tools-button tk-map-controls-surface tk-icon-button"
+          icon-only
+          :title="t('tools')"
+          @click="mapToolsOpen = !mapToolsOpen"
+        ><UiIcon :name="mapToolsOpen ? 'close' : 'tools'" /></UiButton>
+        <div
+          :id="mapToolsId"
+          :aria-label="t('tools')"
+          class="editor-tools tk-map-controls tk-map-controls-surface"
+          :data-open="mapToolsOpen"
+          role="group"
+        >
           <button
             v-for="tool in tools"
             :key="tool.mode"
@@ -423,34 +543,46 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :disabled="tool.mode !== 'view' && blocked"
             :title="t(tool.label)"
             type="button"
-            @click="emit('mode-change', tool.mode)"
+            @click="selectMapMode(tool.mode)"
           >
             <UiIcon :name="tool.icon" />
           </button>
+          <UiButton
+            ref="measureButton"
+            :aria-label="t('measure')"
+            :aria-pressed="mode === 'measure'"
+            class="tk-icon-button editor-tool"
+            :class="{ 'editor-tool-active': mode === 'measure' }"
+            :disabled="!canMeasure"
+            icon-only
+            :title="t('measure')"
+            variant="ghost"
+            @click="toggleMeasurement"
+          ><UiIcon name="ruler" /></UiButton>
           <button
             :aria-label="t('fitRoute')"
             class="tk-button tk-icon-button editor-tool"
             :disabled="!canFitRoute"
             :title="t('fitRoute')"
             type="button"
-            @click="emit('fit-route')"
+            @click="emit('fit-route'); closeMapTools()"
           ><UiIcon name="fit" /></button>
           <span aria-hidden="true" class="editor-tools-rule" />
           <button
             :aria-label="t('undo')"
             class="tk-button tk-icon-button editor-tool"
-            :disabled="blocked || !canUndo"
+            :disabled="blocked || !canUndo || mode === 'measure'"
             :title="t('undo')"
             type="button"
-            @click="emit('undo')"
+            @click="emit('undo'); closeMapTools()"
           ><UiIcon name="undo" /></button>
           <button
             :aria-label="t('redo')"
             class="tk-button tk-icon-button editor-tool"
-            :disabled="blocked || !canRedo"
+            :disabled="blocked || !canRedo || mode === 'measure'"
             :title="t('redo')"
             type="button"
-            @click="emit('redo')"
+            @click="emit('redo'); closeMapTools()"
           ><UiIcon name="redo" /></button>
         </div>
       </section>
@@ -521,10 +653,10 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           <EditorTimeline
             v-else-if="!$slots.unavailable && draft.points.length"
             :can-move="canMovePoint && !blocked && !preparingEdit"
-            :can-split="canSplitTrack && !blocked && !preparingEdit"
+            :can-split="canSplitTrack && !blocked && !preparingEdit && mode !== 'measure'"
             :draft="draft"
             interactive
-            :read-only="readOnly || preparingEdit"
+            :read-only="readOnly || preparingEdit || mode === 'measure'"
             :selection="selection"
             :view="view"
             @move="startPointMove"

@@ -232,6 +232,63 @@ body:has(.route-editor) {
   rotate: 90deg;
 }
 
+.editor-map[data-mode="measure"]:not(:has(.maplibregl-canvas:focus-visible)) .editor-position-reticle {
+  visibility: hidden;
+}
+
+.editor-measurement {
+  display: grid;
+  justify-self: stretch;
+  width: min(100%, 336px);
+  gap: var(--tk-space-2);
+  padding: var(--tk-space-3);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: var(--tk-surface);
+  pointer-events: auto;
+}
+
+.editor-measurement-title, .editor-measurement-hint {
+  margin: 0;
+  font-size: var(--tk-text-sm);
+}
+
+.editor-measurement-title {
+  font-weight: 700;
+}
+
+.editor-measurement-hint, .editor-measurement-distances dt {
+  color: var(--tk-muted);
+}
+
+.editor-measurement-distances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--tk-space-2);
+  margin: 0;
+}
+
+.editor-measurement-distances dt {
+  font-size: var(--tk-text-sm);
+}
+
+.editor-measurement-distances dd {
+  margin: 0;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.editor-measurement-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--tk-space-2);
+}
+
+.editor-measurement-actions .tk-ui-button {
+  inline-size: auto;
+}
+
 .editor-position-help {
   display: flex;
   align-items: center;
@@ -307,10 +364,18 @@ body:has(.route-editor) {
   inset-inline: auto 0;
 }
 
+.editor-map > .editor-mobile-tools-button {
+  display: none;
+}
+
 .editor-tools {
   position: absolute;
   z-index: 3;
   inset: auto 18px var(--editor-tools-bottom) auto;
+}
+
+.editor-tools > .tk-ui-button {
+  inline-size: var(--tk-target);
 }
 
 .editor-tools .editor-tool-active, .editor-tools .editor-tool-active:hover:not(:disabled) {
@@ -325,7 +390,7 @@ body:has(.route-editor) {
   background: var(--tk-line);
 }
 
-@container (max-width: 320px) {
+@container (max-width: 380px) {
   .editor-tools {
     inset-inline-end: 8px;
     gap: 0;
@@ -336,7 +401,7 @@ body:has(.route-editor) {
   }
 }
 
-@container (max-width: 287px) {
+@container (max-width: 330px) {
   .editor-map-surface {
     --editor-tools-height: 100px;
     --route-fit-top: 174px;
@@ -731,20 +796,58 @@ body:has(.route-editor) {
     --editor-tools-bottom: 28px;
   }
 
+  .editor-map-surface {
+    --editor-tools-height: var(--tk-target);
+  }
+
   .editor-map-guidance {
     inset: 12px auto auto 12px;
     width: min(396px, calc(100% - 24px));
   }
 
-  .editor-tools {
-    inset-inline: 50% auto;
-    transform: translateX(-50%);
+  .editor-map > .editor-mobile-tools-button {
+    position: absolute;
+    z-index: 5;
+    inset: auto auto var(--editor-tools-bottom) 12px;
+    display: inline-flex;
+    inline-size: var(--tk-target);
+    border-radius: 50%;
   }
 
-  @container (max-width: 287px) {
+  .editor-tools {
+    z-index: 5;
+    inset: auto auto calc(var(--editor-tools-bottom) + var(--tk-target) + var(--tk-space-2)) 12px;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: var(--tk-space-1);
+    max-block-size: calc(100% - var(--editor-tools-bottom) - var(--tk-target) - 16px);
+    overflow-y: auto;
+    border-radius: var(--tk-radius-panel);
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(8px);
+    transition: opacity 140ms ease, transform 140ms ease;
+  }
+
+  .editor-tools[data-open="true"] {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .editor-tools-rule {
+    display: block;
+    inline-size: 25px;
+    block-size: 1px;
+    margin: 3px 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
     .editor-tools {
-      inset-inline: 6px;
-      transform: none;
+      transition: none;
     }
   }
 

@@ -12,6 +12,7 @@ import '@fsd/shared/ui/kit/kit.css';
 import RouteMapState from './RouteMapState.vue';
 import type {
   MapBounds,
+  MapCoordinate,
   MapFlightPhase,
   MapFocus,
   MapHint,
@@ -35,6 +36,7 @@ const props = withDefaults(defineProps<{
   selection?: MapSelection | null;
   focus?: MapFocus | null;
   hint?: MapHint | null;
+  measurement?: readonly MapCoordinate[];
   mode?: MapMode;
   center?: MapPosition;
   styleUrl?: string;
@@ -59,6 +61,7 @@ const props = withDefaults(defineProps<{
   selection: null,
   focus: null,
   hint: null,
+  measurement: undefined,
   mode: 'view',
   center: undefined,
   styleUrl: undefined,
@@ -122,6 +125,7 @@ function resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): strin
 }
 
 defineExpose({
+  focusCanvas: () => renderer?.focusCanvas(),
   fitRoute,
   resolveTrack,
   ready: computed(() => !loading.value && !unavailable.value),
@@ -161,6 +165,7 @@ function syncScene(): void {
     mode: props.mode,
     selection: props.selection,
     hint: props.hint,
+    measurement: props.measurement,
     tripMarkers: !flight && props.tripMarkers,
     clusterPoints: !flight && props.clusterPoints,
     bounds: props.bounds,
@@ -206,13 +211,13 @@ function syncScene(): void {
 }
 
 watch(() => [
-  props.points, props.tracks, props.pois, props.mode, props.selection, props.hint, props.focus,
+  props.points, props.tracks, props.pois, props.mode, props.selection, props.hint, props.measurement, props.focus,
   props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers, props.bounds, props.selectedTrack, props.layeredPoints, props.keepCamera,
   props.trackDoubleClick,
 ], syncScene, { flush: 'post' });
 watch(() => props.styleUrl, value => renderer?.setStyle(value));
 watch(() => props.mode, (value) => {
-  if (value === 'split' || value === 'move') {
+  if (value === 'split' || value === 'move' || value === 'measure') {
     renderer?.focusCanvas();
   }
 }, { flush: 'post' });
@@ -256,7 +261,7 @@ onMounted(async () => {
         : undefined,
     });
     syncScene();
-    if (props.mode === 'split' || props.mode === 'move') {
+    if (props.mode === 'split' || props.mode === 'move' || props.mode === 'measure') {
       renderer.focusCanvas();
     }
     resize = new ResizeObserver(() => {
@@ -289,6 +294,7 @@ onBeforeUnmount(() => {
   <div
     class="route-map"
     :data-map-ready="!loading && !unavailable ? 'true' : undefined"
+    :data-mode="mode"
     :data-trip-flight="flightPhase"
   >
     <div
@@ -466,6 +472,10 @@ onBeforeUnmount(() => {
   background: transparent;
   font: 700 0.75rem/1 Inter, sans-serif;
   cursor: pointer;
+}
+
+.route-map[data-mode="measure"] :deep(.route-map-marker) {
+  pointer-events: none;
 }
 
 .route-map :deep(.route-map-marker::before) {

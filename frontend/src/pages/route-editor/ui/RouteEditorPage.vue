@@ -9,11 +9,14 @@ import {
   watch,
 } from 'vue';
 import { RouteEditor } from '@fsd/widgets/route-editor';
+import type { EditorMode } from '@fsd/widgets/route-editor';
 import {
   geodesicTrack,
+  measurePath,
   RouteMap,
 } from '@fsd/shared/map';
 import type {
+  MapCoordinate,
   MapFocus,
   MapSelection,
   MapTrack,
@@ -40,10 +43,7 @@ import {
   editorProblemCode,
   useRouteEditor,
 } from '@fsd/features/edit-route';
-import type {
-  EditMode,
-  EditSelection,
-} from '@fsd/features/edit-route';
+import type { EditSelection } from '@fsd/features/edit-route';
 import { useCreatedTripDay } from '@fsd/features/trip-draft-dialog';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
@@ -69,6 +69,7 @@ const signIn = ref(false);
 let request = new AbortController();
 const key = ref('');
 const map = useTemplateRef<InstanceType<typeof RouteMap>>('routeMap');
+const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
 const activePoi = shallowRef<Poi | null>(null);
@@ -142,8 +143,20 @@ const dayElevation = useRouteDayElevation(elevationRoute, {
   },
 });
 const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
+const canMeasure = computed(() => routeAvailable.value && map.value?.ready === true && !readOnly.value
+  && !busy.value && !preparing.value && !editing.value && !preview.value && !poiBusy.value && !pendingPoi.value
+  && !activePoi.value && !confirmingClear.value);
+const measurementSummary = computed(() => measurement.value && {
+  ...measurePath(measurement.value),
+  pointCount: measurement.value.length,
+});
+watch(canMeasure, (enabled) => {
+  if (!enabled) {
+    measurement.value = null;
+  }
+});
 const canMoveMapPoint = computed(() => workingReady.value && canEdit.value && !poiBusy.value && !editing.value
-  && !pendingPoi.value && !activePoi.value);
+  && !pendingPoi.value && !activePoi.value && !measurement.value);
 const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !changed.value
   && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
 const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value
@@ -172,7 +185,8 @@ const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
   label: t('catalog.day', { day: item.position }),
   to: `${tripPath.value}/days/${item.day_id}/route${fromMap.value ? '?from=map' : ''}`,
 })));
-const mapMode = computed(() => mode.value === 'draw' ? 'build' as const : mode.value);
+const editorMode = computed<EditorMode>(() => measurement.value ? 'measure' : mode.value);
+const mapMode = computed(() => editorMode.value === 'draw' ? 'build' as const : editorMode.value);
 const mapSelection = computed(() => shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
 const mapPoints = computed(() => overview.value
   ? viewport.points.value
@@ -323,6 +337,7 @@ function resetDay() {
   poiIssue.value = '';
   poiBusy.value = false;
   confirmingClear.value = false;
+  measurement.value = null;
   viewSelection.value = null;
   viewIssue.value = '';
 }
@@ -438,7 +453,22 @@ function editWorking(action: () => void | Promise<void>) {
   }
 }
 
-function setMode(value: EditMode) {
+function clearMeasurement() {
+  if (measurement.value) {
+    measurement.value = [];
+    map.value?.focusCanvas();
+  }
+}
+
+function setMode(value: EditorMode) {
+  if (value === 'measure') {
+    if (canMeasure.value) {
+      editor.setMode('view');
+      measurement.value = [];
+    }
+    return;
+  }
+  measurement.value = null;
   if (value === 'view') {
     viewport.cancelEdit();
     editor.setMode(value);
@@ -563,6 +593,14 @@ async function pickPoi(position: Position) {
 }
 
 async function pickCoordinate(position: Position) {
+  const path = measurement.value;
+  if (path) {
+    const previous = path.at(-1);
+    if (!previous || previous[0] !== position.lon || previous[1] !== position.lat) {
+      measurement.value = [...path, [position.lon, position.lat]];
+    }
+    return;
+  }
   if (!workingReady.value || busy.value) {
     return;
   }
@@ -741,6 +779,7 @@ onBeforeUnmount(() => {
     :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
     :can-fit-route="canFitRoute"
+    :can-measure="canMeasure"
     :can-move-point="canMoveMapPoint"
     :can-redo="canRedo"
     :can-retry-photo="canRetryPhoto"
@@ -759,7 +798,8 @@ onBeforeUnmount(() => {
     :issue="issue || poiIssue || viewIssue"
     :loading="loading"
     :loading-scheme="Boolean(overview && !scheme)"
-    :mode="mode"
+    :measurement="measurementSummary"
+    :mode="editorMode"
     :mode-help="help"
     :other-days="otherDays"
     :pending-object="pendingObject"
@@ -783,6 +823,7 @@ onBeforeUnmount(() => {
     @cancel-preview="editor.cancelPreview"
     @cancel-server="editor.cancelServer"
     @choose-alternative="editWorking(() => editor.chooseAlternative($event))"
+    @clear-measurement="clearMeasurement"
     @clear-route="requestClear"
     @close-day-elevation="dayElevation.close"
     @close-editor="editor.closeEditor"
@@ -818,6 +859,7 @@ onBeforeUnmount(() => {
           kit-zoom
           :layered-points="Boolean(overview)"
           loading-view="surface"
+          :measurement="measurement ?? undefined"
           :mode="mapMode"
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"

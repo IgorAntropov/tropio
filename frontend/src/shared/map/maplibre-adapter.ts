@@ -38,7 +38,10 @@ import {
 } from './route-overview';
 import { TripFlightCamera } from './trip-flight';
 import { TrackClickSequence } from './track-click-sequence';
-import { midpointOnTrack } from './geodesic-track';
+import {
+  geodesicTrack,
+  midpointOnTrack,
+} from './geodesic-track';
 import { PointDragGesture } from './point-drag-gesture';
 import { pointDragCoordinates } from './point-drag-preview';
 import {
@@ -83,7 +86,7 @@ type MapEvents = {
 };
 
 type MarkerRecord = { marker: Marker; button: HTMLButtonElement; label?: HTMLElement; feature: MapPoint; selection: MapSelection };
-type RouteLayers = { source: GeoJSONSource; layers: string[] };
+type RouteLayers = { source: GeoJSONSource; layers: readonly string[] };
 type RouteFeature = Extract<Parameters<GeoJSONSource['setData']>[0], { type: 'FeatureCollection' }>['features'][number];
 type DragTarget = { point: MapPoint; marker?: Marker; offset: { x: number; y: number } };
 type DragPreview = { point: MapPoint; marker: Marker; temporary: boolean; tracks: MapTrack[]; position: MapPosition };
@@ -92,6 +95,8 @@ const layerPrefix = 'tropio-editor-';
 const linesSource = layerPrefix + 'tracks';
 const highlightSource = layerPrefix + 'highlight';
 const hintsSource = layerPrefix + 'hint';
+const measurementSource = layerPrefix + 'measurement';
+const measurementLayers = [layerPrefix + 'measurement-casing', layerPrefix + 'measurement-line', layerPrefix + 'measurement-point'] as const;
 const pointDragSource = layerPrefix + 'point-drag';
 const pointsSource = layerPrefix + 'points';
 const pointsLayer = layerPrefix + 'route-points';
@@ -529,6 +534,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.updatePoints();
     this.updateHint();
     this.updateHighlight();
+    this.updateMeasurement();
     this.updateCursor();
     this.map.once('idle', this.events.ready);
   };
@@ -546,6 +552,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
       }
       else {
         this.map.doubleClickZoom.disable();
+      }
+      if (scene.mode === 'measure') {
+        this.handleLeave();
       }
     }
     if (scene.clusterPoints !== previous.clusterPoints || (scene.clusterPoints && scene.points !== previous.points)) {
@@ -576,6 +585,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
     }
     if (scene.hint !== previous.hint) {
       this.updateHint();
+    }
+    if (scene.measurement !== previous.measurement) {
+      this.updateMeasurement();
     }
     if (changedTracks || scene.selection !== previous.selection || scene.selectedTrack !== previous.selectedTrack) {
       this.updateHighlight();
@@ -645,7 +657,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.setRouteData(source, trackLayers, lines);
   }
 
-  private setRouteData(source: GeoJSONSource, layers: string[], features: RouteFeature[]): void {
+  private setRouteData(source: GeoJSONSource, layers: readonly string[], features: RouteFeature[]): void {
     const firstLayer = layers[0]!;
     const hidden = this.map.getLayoutProperty(firstLayer, 'visibility') === 'none';
     if (!features.length && !hidden) {
@@ -753,6 +765,52 @@ export class MapLibreRenderer implements MapRendererAdapter {
       }
     }
     this.setRouteData(source, [layerPrefix + 'proposal', layerPrefix + 'proposal-point'], features);
+  }
+
+  private updateMeasurement(): void {
+    const path = this.scene.measurement ?? [];
+    if (!this.map.getSource(measurementSource) && path.length && this.map.getSource(linesSource)) {
+      this.map.addSource(measurementSource, { type: 'geojson', data: collection([]) });
+      const layout = { 'line-cap': 'round', 'line-join': 'round' } as const;
+      const filter: FilterSpecification = ['==', ['geometry-type'], 'LineString'];
+      this.map.addLayer({
+        id: measurementLayers[0],
+        type: 'line',
+        source: measurementSource,
+        layout,
+        filter,
+        paint: { 'line-color': '#fffdf6', 'line-width': 7 },
+      });
+      this.map.addLayer({
+        id: measurementLayers[1],
+        type: 'line',
+        source: measurementSource,
+        layout,
+        filter,
+        paint: { 'line-color': '#194f9a', 'line-width': 3.5 },
+      });
+      this.map.addLayer({
+        id: measurementLayers[2],
+        type: 'circle',
+        source: measurementSource,
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-color': '#fffdf6',
+          'circle-radius': 5.5,
+          'circle-stroke-color': '#194f9a',
+          'circle-stroke-width': 2.5,
+        },
+      });
+    }
+    const source = this.map.getSource<GeoJSONSource>(measurementSource);
+    if (!source) {
+      return;
+    }
+    const features: RouteFeature[] = path.map(([lon, lat]) => point({ lon, lat }, 'measurement'));
+    if (path.length > 1) {
+      features.unshift(line(continuousTrack(geodesicTrack([...path])), {}));
+    }
+    this.setRouteData(source, measurementLayers, features);
   }
 
   private updateHighlight(): void {
@@ -1012,13 +1070,17 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   private handleClick = (event: MapMouseEvent): void => {
+    const position = { lon: event.lngLat.wrap().lng, lat: event.lngLat.lat };
+    const mode = this.scene.mode;
+    if (mode === 'measure') {
+      this.events.coordinate(position);
+      return;
+    }
     const point = this.pointAt(event.point);
     if (point) {
       this.activateMarker({ kind: 'point', id: point.id }, point.position);
       return;
     }
-    const position = { lon: event.lngLat.wrap().lng, lat: event.lngLat.lat };
-    const mode = this.scene.mode;
     if (mode === 'split' || mode === 'move' || mode === 'poi') {
       const target = this.scene.selection;
       this.events.coordinate(mode === 'split' && target?.kind === 'track' ? this.splitPosition(target.id, event, position) : position);
@@ -1050,7 +1112,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   };
 
   private handleMove = (event: MapMouseEvent): void => {
-    if (this.draggedPoint) {
+    if (this.draggedPoint || this.scene.mode === 'measure') {
       return;
     }
     const target = event.originalEvent.target;
@@ -1109,6 +1171,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
     }
     this.trackClicks.cancel();
     event.preventDefault();
+    if (this.scene.mode === 'measure') {
+      if (!event.repeat) {
+        const canvas = this.map.getCanvas();
+        const { lng, lat } = this.map.unproject([canvas.clientWidth / 2, canvas.clientHeight / 2]).wrap();
+        this.events.coordinate({ lon: lng, lat });
+      }
+      return;
+    }
     const { lng, lat } = this.map.getCenter().wrap();
     this.events.coordinate({ lon: lng, lat });
   };
@@ -1179,7 +1249,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
         }
         record.button.classList.toggle('route-map-marker--movable', kind === 'point' && this.canDragPoint(feature));
         record.button.classList.toggle('route-map-marker--selected', selected);
-        record.button.disabled = this.scene.interactiveMarkers === false;
+        record.button.disabled = this.scene.interactiveMarkers === false || this.scene.mode === 'measure';
         record.button.setAttribute('aria-pressed', String(selected));
         const number = feature.number === undefined ? undefined : ordinal.format(feature.number);
         const label = feature.label || (kind === 'point' ? ('Точка ' + (number ?? '')).trim() : 'Место');

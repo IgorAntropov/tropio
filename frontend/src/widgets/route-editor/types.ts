@@ -6,7 +6,7 @@ import type {
 export type EditorPosition = { lon: number; lat: number };
 export type EditorTransportMode = 'car' | 'bicycle' | 'foot';
 export type EditorBuildMode = 'automatic' | 'straight';
-export type EditorMode = 'view' | 'draw' | 'poi' | 'split' | 'move';
+export type EditorMode = 'view' | 'draw' | 'poi' | 'split' | 'move' | 'measure';
 export type EditorSelection = { type: 'point' | 'track'; id: string };
 export type EditorStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error';
 
@@ -113,6 +113,7 @@ export type EditorProps = {
   draft: EditorDraft;
   mode: EditorMode;
   modeHelp?: string;
+  measurement?: { pointCount: number; last: number | null; total: number } | null;
   transportMode: EditorTransportMode;
   buildMode: EditorBuildMode;
   selection?: EditorSelection | null;
@@ -130,6 +131,7 @@ export type EditorProps = {
   canRedo?: boolean;
   canClear?: boolean;
   canFitRoute?: boolean;
+  canMeasure?: boolean;
   canMovePoint?: boolean;
   canSplitTrack?: boolean;
   canShowDayElevation?: boolean;
