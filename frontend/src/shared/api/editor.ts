@@ -29,6 +29,7 @@ export type EditorRequest = { csrf: string; signal?: AbortSignal };
 export type EditorCommand = EditorRequest & { key: string };
 export type AiTripPreviewRequest = Input<'previewAiTrip'>;
 export type AiTripPreview = Output<'previewAiTrip'>;
+export type AiTripSuggestedPlace = NonNullable<AiTripPreview['days'][number]['suggestions']>[number];
 
 export type TravelDraft = Schemas['TripDraft'];
 export type TripCompletion = Schemas['TripCompletion'];
@@ -217,7 +218,7 @@ function isTextConfirmation(value: unknown, routeId: string, request: UpdateRout
 }
 
 export const aiTripApi = {
-  preview: ({ city, days, transport_mode, interests }: AiTripPreviewRequest, options: EditorRequest) =>
+  preview: ({ city, days, transport_mode, interests, place_types }: AiTripPreviewRequest, options: EditorRequest) =>
     call<AiTripPreview>('/ai/preview', {
       ...options,
       method: 'POST',
@@ -226,7 +227,14 @@ export const aiTripApi = {
         days,
         transport_mode,
         interests: interests.length ? interests : ['culture', 'city_walks'],
+        ...(place_types?.length ? { place_types } : {}),
       },
+    }),
+  recalculate: ({ version_token, day, place_id }: Input<'recalculateAiTripPreview'>, options: EditorRequest) =>
+    call<Output<'recalculateAiTripPreview'>>('/ai/preview/recalculate', {
+      ...options,
+      method: 'POST',
+      body: { version_token, day, place_id },
     }),
   confirm: ({ version_token }: Input<'confirmAiTripPreview'>, options: EditorRequest) =>
     call<Output<'confirmAiTripPreview'>>('/ai/preview/confirm', {

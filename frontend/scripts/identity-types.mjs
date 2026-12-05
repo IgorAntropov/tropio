@@ -178,6 +178,7 @@ const editorOperations = [
   'updateRouteObjectText',
   'previewAiTrip',
   'confirmAiTripPreview',
+  'recalculateAiTripPreview',
   'previewRouteTrack',
   'splitTrack',
   'restoreRouteDraft',

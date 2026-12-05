@@ -38,7 +38,7 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organ
     return 'image';
   }
 
-  if ((method === 'POST' && (path === '/api/v1/ai/preview/confirm' || /^\/api\/v1\/trips\/[^/]+\/(?:days|publish)$/.test(path)))
+  if ((method === 'POST' && (/^\/api\/v1\/ai\/preview\/(?:confirm|recalculate)$/u.test(path) || /^\/api\/v1\/trips\/[^/]+\/(?:days|publish)$/.test(path)))
     || (method === 'PATCH' && /^\/api\/v1\/days\/[^/]+$/.test(path))
     || (method === 'PUT' && /^\/api\/v1\/(days\/[^/]+\/route|routes\/[^/]+)$/.test(path))) {
     return 'large';

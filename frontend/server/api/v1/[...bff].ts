@@ -26,10 +26,12 @@ const identityRoutes = new Set([
 ]);
 
 const aiPreviewPost = 'POST ai/preview';
+const aiRecalculatePost = 'POST ai/preview/recalculate';
 const aiConfirmationPost = 'POST ai/preview/confirm';
 
 const editorRoutes = new Set([
   aiPreviewPost,
+  aiRecalculatePost,
   aiConfirmationPost,
   'GET feed',
   'GET feed/people',
@@ -206,7 +208,7 @@ function bodyLimit(methodPath: string) {
   if (conversationSendPath.test(methodPath) || conversationSearchPath.test(methodPath)) {
     return 32 * 1024;
   }
-  return methodPath === aiConfirmationPost || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
+  return methodPath === aiConfirmationPost || methodPath === aiRecalculatePost || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024
     : 8 * 1024;
 }
@@ -320,7 +322,7 @@ export default defineEventHandler(async (event) => {
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const ai = path === 'ai' || path.startsWith('ai/');
-  const aiPreview = methodPath === aiPreviewPost;
+  const aiRouting = methodPath === aiPreviewPost || methodPath === aiRecalculatePost;
   const participation = methodPath === 'GET catalog/participation';
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
@@ -444,7 +446,7 @@ export default defineEventHandler(async (event) => {
 
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   const binaryTransfer = binaryRead || binaryUpload;
-  const clientAbort = binaryTransfer || aiPreview ? new AbortController() : undefined;
+  const clientAbort = binaryTransfer || aiRouting ? new AbortController() : undefined;
   const abortUpstream = () => clientAbort?.abort();
   if (clientAbort) {
     event.node.res.once('close', abortUpstream);
@@ -457,7 +459,7 @@ export default defineEventHandler(async (event) => {
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const aiTimeout = aiPreview ? 90_000 : methodPath === aiConfirmationPost ? 45_000 : undefined;
+    const aiTimeout = aiRouting ? 90_000 : methodPath === aiConfirmationPost ? 45_000 : undefined;
     const deadline = AbortSignal.timeout(aiTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,

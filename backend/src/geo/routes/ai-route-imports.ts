@@ -62,19 +62,21 @@ function readSegment(segment: ImportSegment): ImportSegment {
 }
 
 function snapshotFor(input: AiRouteImport): Snapshot {
-  if (!Array.isArray(input.stops) || input.stops.length !== 3
-    || !Array.isArray(input.segments) || input.segments.length !== 2 || typeof input.graphVersion !== 'string'
+  if (!Array.isArray(input.stops) || input.stops.length < 3 || input.stops.length > 6
+    || !Array.isArray(input.segments) || input.segments.length !== input.stops.length - 1 || typeof input.graphVersion !== 'string'
     || !input.graphVersion.trim() || input.graphVersion.length > 256 || /\p{C}/u.test(input.graphVersion)) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  const first = readSegment(input.segments[0]!);
-  const second = readSegment(input.segments[1]!);
-  const middle = first.geometry.at(-1)!;
-  const [nextLon, nextLat] = second.geometry[0]!;
-  if (middle[0] !== nextLon || middle[1] !== nextLat) {
-    throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
+  const segments = input.segments.map(readSegment);
+  const vertices = [segments[0]!.geometry[0]!];
+  for (const segment of segments) {
+    const [lon, lat] = vertices.at(-1)!;
+    const [startLon, startLat] = segment.geometry[0]!;
+    if (lon !== startLon || lat !== startLat) {
+      throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
+    }
+    vertices.push(segment.geometry.at(-1)!);
   }
-  const vertices = [first.geometry[0]!, middle, second.geometry.at(-1)!];
   const points = input.stops.map((stop, index) => {
     if (!stop || typeof stop.sourceUrl !== 'string' || !sourceUrlPattern.test(stop.sourceUrl)
       || typeof stop.name !== 'string' || !stop.name.trim() || stop.name.length > 120 || /[<>\p{C}]/u.test(stop.name)) {
@@ -96,7 +98,7 @@ function snapshotFor(input: AiRouteImport): Snapshot {
   });
   return {
     points,
-    tracks: [first, second].map((segment, index) => ({
+    tracks: segments.map((segment, index) => ({
       track_id: randomUUID(),
       start_point_id: points[index]!.point_id,
       end_point_id: points[index + 1]!.point_id,

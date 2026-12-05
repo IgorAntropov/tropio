@@ -65,6 +65,43 @@ it('submits the original signed token and invalidates the overview after a valid
   }
 });
 
+it('sends place categories and recalculates only the selected day of the shown preview', async () => {
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ version_id: versionId }));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  const options = { csrf: 'csrf', signal };
+  await aiTripApi.preview({
+    city: 'Стамбул',
+    days: 3,
+    transport_mode: 'foot',
+    interests: [],
+    place_types: ['cafe', 'coffee_shop', 'hotel'],
+  }, options);
+  const body = {
+    version_token: versionToken,
+    day: 2,
+    place_id: 'osm:n:123',
+    prompt: 'Личное сообщение',
+  };
+  await aiTripApi.recalculate(body, options);
+  expect(request.mock.calls.map(([url, parameters]) => [
+    url, parameters?.method, parameters?.body, parameters?.signal, new Headers(parameters?.headers).get('x-csrf-token'),
+  ])).toEqual([
+    ['/api/v1/ai/preview', 'POST', JSON.stringify({
+      city: 'Стамбул',
+      days: 3,
+      transport_mode: 'foot',
+      interests: ['culture', 'city_walks'],
+      place_types: ['cafe', 'coffee_shop', 'hotel'],
+    }), signal, 'csrf'],
+    ['/api/v1/ai/preview/recalculate', 'POST', JSON.stringify({
+      version_token: versionToken,
+      day: 2,
+      place_id: 'osm:n:123',
+    }), signal, 'csrf'],
+  ]);
+});
+
 it('preserves stale-version errors and rejects malformed success without invalidating the overview', async () => {
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ code: 'AI_PREVIEW_STALE' }, { status: 409 }))

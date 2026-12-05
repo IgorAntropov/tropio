@@ -11,6 +11,7 @@ export type {
   AccountTripStatus,
   AiTripPreview,
   AiTripPreviewRequest,
+  AiTripSuggestedPlace,
   CreatePoiRequest,
   CreateTripDraftRequest,
   DraftDay,

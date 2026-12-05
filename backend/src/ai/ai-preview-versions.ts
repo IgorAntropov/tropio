@@ -8,6 +8,8 @@ import type {
   LonLat,
 } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
+import type { AiCity } from './ai-destinations.js';
+import type { AiSuggestedPlace } from './preview-providers.js';
 
 export interface AiPreviewSection {
   geometry: GeoLine;
@@ -17,11 +19,13 @@ export interface AiPreviewSection {
 
 export interface AiImportDay {
   description: string;
-  stops: readonly { name: string; sourceUrl: string; position: LonLat }[];
+  stops: readonly { name: string; sourceUrl: string; position: LonLat; id?: string; category?: string }[];
   sections: readonly AiPreviewSection[];
+  suggestions?: readonly AiSuggestedPlace[];
 }
 
-interface AiPreviewSnapshot {
+export interface AiPreviewSnapshot {
+  city?: AiCity;
   graphVersion: string;
   days: readonly AiImportDay[];
 }

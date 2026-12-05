@@ -14,7 +14,10 @@ import {
   vi,
 } from 'vitest';
 import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
-import type { AiCandidate } from '../src/ai/preview-providers.js';
+import type {
+  AiCandidate,
+  AiPreviewProviders,
+} from '../src/ai/preview-providers.js';
 import { CommerceModule } from '../src/commerce/commerce.module.js';
 import { GeoModule } from '../src/geo/geo.module.js';
 import type {
@@ -31,20 +34,32 @@ import { TravelModule } from '../src/travel/travel.module.js';
 
 type Actor = { id: string; cookie: string; csrf: string };
 type Confirmation = { trip_id: string; version_id: string };
+type PreviewPlace = { id: string; name: string; category: string; position: LonLat; source_url: string };
 type Preview = {
+  city: string;
+  transport_mode: string;
   version_id: string;
   version_token: string;
   expires_at: string;
-  days: { geometry: GeoLine; stops: { name: string; source_url: string }[] }[];
+  days: {
+    day: number;
+    area: string;
+    geometry: GeoLine;
+    stops: PreviewPlace[];
+    suggestions: PreviewPlace[];
+    graph_version: string;
+  }[];
 };
 type Draft = {
   trip_id: string;
-  days: { day_id: string; route_id: string }[];
+  publication_id: string | null;
+  title: string;
+  days: { day_id: string; route_id: string; position: number }[];
   visibility: string;
 };
 type Route = {
   route_revision_id: string;
-  points: { point_id: string; name: string; description: string }[];
+  points: { point_id: string; name: string; position: LonLat; description: string }[];
   tracks: { geometry: { coordinates: GeoLine }; build_mode: string; transport_mode: string; status: string }[];
 };
 
@@ -71,6 +86,41 @@ const assignment = [3, 0, 6].map((first, index) => ({
   day: index + 1,
   stop_ids: candidates.slice(first, first + 3).map(candidate => candidate.id),
 }));
+const otherCities = {
+  Казань: {
+    title: 'Три пеших дня по Казани',
+    areas: [
+      { name: 'Кремль', lon: 49.109, lat: 55.798 },
+      { name: 'Старо-Татарская слобода', lon: 49.120, lat: 55.778 },
+      { name: 'Казанка', lon: 49.116, lat: 55.815 },
+    ],
+  },
+  Стамбул: {
+    title: 'Три пеших дня по Стамбулу',
+    areas: [
+      { name: 'Султанахмет', lon: 28.975, lat: 41.007 },
+      { name: 'Бейоглу', lon: 28.975, lat: 41.032 },
+      { name: 'Кадыкёй', lon: 29.026, lat: 40.989 },
+    ],
+  },
+} as const;
+const placeTypes = ['cafe', 'coffee_shop', 'hotel'] as const;
+const findSuggestions = vi.fn<NonNullable<AiPreviewProviders['findSuggestions']>>(async (search) => {
+  if (search.city === 'Томск') {
+    return [];
+  }
+  const { areas } = otherCities[search.city];
+  const areaIndex = areas.findIndex(area => area.name === search.area);
+  const { lon, lat } = areas[areaIndex]!;
+  const places = placeTypes.map((category, index) => ({
+    id: randomUUID(),
+    name: `${search.city}: ${search.area}, ${category}`,
+    category,
+    position: { lon: lon + (index + 1) * 0.0004, lat: lat + 0.001 },
+    sourceUrl: `https://www.openstreetmap.org/node/${(search.city === 'Казань' ? 1000 : 2000) + areaIndex * 10 + index}`,
+  }));
+  return places.filter(place => search.placeTypes.includes(place.category) && !search.excludedSources.includes(place.sourceUrl));
+});
 const mail = new Map<string, string>();
 let app: NestNodeApplication;
 let origin: string;
@@ -156,6 +206,10 @@ function confirm(version_token: string, session = owner) {
   return send('POST', '/ai/preview/confirm', session, { version_token });
 }
 
+function recalculate(body: object, session?: Actor) {
+  return send('POST', '/ai/preview/recalculate', session, body);
+}
+
 async function listTrips(session = owner) {
   return json<{ items: { trip_id: string }[] }>(await send('GET', '/trips', session), 200);
 }
@@ -167,8 +221,8 @@ async function geoRevisions() {
   return rows;
 }
 
-async function tripIds() {
-  const { rows } = await travelPool.query<{ id: string }>('SELECT id FROM travel.trips WHERE owner_user_id = $1', [owner.id]);
+async function tripIds(session = owner) {
+  const { rows } = await travelPool.query<{ id: string }>('SELECT id FROM travel.trips WHERE owner_user_id = $1', [session.id]);
   return rows.map(({ id }) => id);
 }
 
@@ -221,8 +275,30 @@ beforeAll(async () => {
   }, identity, travel);
   const preview = AiPreviewModule.configure(identity, geo, travel, {
     providers: {
-      findCandidates: async () => candidates,
-      assignDays: async () => ({ days: assignment }),
+      findCandidates: async (_interests, _signal, city) => {
+        if (city !== 'Казань' && city !== 'Стамбул') {
+          return candidates;
+        }
+        return otherCities[city].areas.flatMap(({ name: area, lon, lat }, index) =>
+          [0, 1, 2].map(point => ({
+            id: randomUUID(),
+            name: `${city}: ${area}, остановка ${point + 1}`,
+            category: 'museum',
+            area,
+            position: { lon: lon + point * 0.001, lat },
+            sourceUrl: `https://www.openstreetmap.org/node/${(city === 'Казань' ? 1100 : 2100) + index * 10 + point}`,
+          })),
+        );
+      },
+      assignDays: async (found, _interests, _signal, city) => ({
+        days: city === 'Казань' || city === 'Стамбул'
+          ? otherCities[city].areas.map(({ name }, index) => ({
+              day: index + 1,
+              stop_ids: found.filter(place => place.area === name).map(place => place.id),
+            }))
+          : assignment,
+      }),
+      findSuggestions,
     },
     signingKey: Buffer.alloc(32, 7),
     routeIntervalMs: 0,
@@ -343,5 +419,138 @@ describe('AI preview import through the BFF', () => {
       expect.objectContaining({ graph_version: 'http-test-osm/2' }),
     ]));
     expect(await geoRevisions()).toEqual(previous);
+  });
+
+  it.each([
+    { city: 'Казань', selectedCategory: 'coffee_shop' },
+    { city: 'Стамбул', selectedCategory: 'hotel' },
+  ] as const)('AT-12/48/61 recalculates and imports a private three-day walking draft in $city', async ({ city, selectedCategory }) => {
+    const config = otherCities[city];
+    graph = 1;
+    findSuggestions.mockClear();
+    const input = { ...previewInput, city, place_types: placeTypes };
+    const initialTrips = await tripIds(visitor);
+    const initialRevisions = await geoRevisions();
+    expect(await json(await send('POST', '/ai/preview', visitor, { ...input, city: 'Другой город' }), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await send('POST', '/ai/preview', visitor, { ...input, place_types: ['cafe', 'cafe'] }), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await send('POST', '/ai/preview', visitor, { ...input, publish: true }), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    const initial = await json<Preview>(await send('POST', '/ai/preview', visitor, input), 200);
+    expect(initial).toMatchObject({ city, transport_mode: 'foot' });
+    expect(initial.days.map(day => day.day)).toEqual([1, 2, 3]);
+    expect(findSuggestions).toHaveBeenCalledTimes(3);
+    for (const [index, day] of initial.days.entries()) {
+      expect(day.stops).toHaveLength(3);
+      expect(day.graph_version).toBe('http-test-osm/1');
+      expect(day.suggestions.map(place => place.category).sort()).toEqual([...placeTypes].sort());
+      expect(day.suggestions.every(place => place.source_url.startsWith('https://www.openstreetmap.org/node/'))).toBe(true);
+      expect(findSuggestions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          city,
+          area: config.areas[index]!.name,
+          geometry: day.geometry,
+          placeTypes,
+        }),
+        expect.any(AbortSignal),
+      );
+    }
+
+    const originalDay = initial.days[1]!;
+    const selected = originalDay.suggestions.find(place => place.category === selectedCategory)!;
+    const request = { version_token: initial.version_token, day: originalDay.day, place_id: selected.id };
+    expect(await json(await recalculate(request), 401)).toMatchObject({ code: 'SESSION_REQUIRED' });
+    expect(await json(await recalculate(request, { ...visitor, csrf: owner.csrf }), 403))
+      .toMatchObject({ code: 'CSRF_REJECTED' });
+    expect(await json(await recalculate(request, owner), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await json(await recalculate({ ...request, day: 0 }, visitor), 400)).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await recalculate({ ...request, position: selected.position }, visitor), 400))
+      .toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(await json(await recalculate({ ...request, day: 1 }, visitor), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await json(await recalculate({ ...request, place_id: randomUUID() }, visitor), 404))
+      .toMatchObject({ code: 'NOT_FOUND' });
+    graph = 2;
+    expect(await json(await recalculate(request, visitor), 409)).toMatchObject({ code: 'AI_PREVIEW_STALE' });
+    graph = 1;
+    const updated = await json<Preview>(await recalculate(request, visitor), 200);
+    expect(updated.version_id).not.toBe(initial.version_id);
+    expect(updated.version_token).not.toBe(initial.version_token);
+    expect(updated).toMatchObject({ city, transport_mode: 'foot' });
+    expect(updated.days[0]).toEqual(initial.days[0]);
+    expect(updated.days[2]).toEqual(initial.days[2]);
+    const updatedDay = updated.days[1]!;
+    expect(updatedDay.stops).toHaveLength(4);
+    expect(updatedDay.stops).toContainEqual(selected);
+    expect(updatedDay.stops).toEqual(expect.arrayContaining(originalDay.stops));
+    expect(updatedDay.geometry).not.toEqual(originalDay.geometry);
+    expect(updatedDay.suggestions.map(place => place.source_url)).not.toContain(selected.source_url);
+    expect(await json(await recalculate({ ...request, version_token: updated.version_token }, visitor), 404))
+      .toMatchObject({ code: 'NOT_FOUND' });
+    let reviewed = updated;
+    if (city === 'Стамбул') {
+      for (const [index, place] of updatedDay.suggestions.entries()) {
+        const change = { ...request, version_token: reviewed.version_token, place_id: place.id };
+        reviewed = await json<Preview>(await recalculate(change, visitor), 200);
+        expect(reviewed.days[1]?.stops).toHaveLength(5 + index);
+        expect(reviewed.days[1]?.stops).toContainEqual(place);
+      }
+      expect(reviewed.days[1]?.suggestions).toEqual([]);
+      expect(reviewed.days[0]).toEqual(initial.days[0]);
+      expect(reviewed.days[2]).toEqual(initial.days[2]);
+    }
+    expect(await tripIds(visitor)).toEqual(initialTrips);
+    expect(await geoRevisions()).toEqual(initialRevisions);
+
+    const responses = await Promise.all([
+      confirm(reviewed.version_token, visitor),
+      confirm(reviewed.version_token, visitor),
+    ]);
+    const [first, repeated] = await Promise.all(responses.map(response => json<Confirmation>(response, 200)));
+    expect(repeated).toEqual(first);
+    expect(first?.version_id).toBe(reviewed.version_id);
+    const tripId = first!.trip_id;
+    expect(new Set(await tripIds(visitor))).toEqual(new Set([...initialTrips, tripId]));
+    const draft = await json<Draft>(await send('GET', `/trips/${tripId}/draft`, visitor), 200);
+    expect(draft).toMatchObject({
+      trip_id: tripId,
+      publication_id: null,
+      visibility: 'private',
+      title: config.title,
+    });
+    expect(draft.days.map(day => day.position)).toEqual([1, 2, 3]);
+    expect(await json(await send('GET', `/trips/${tripId}/draft`, owner), 404)).toMatchObject({ code: 'NOT_FOUND' });
+
+    for (const [index, day] of draft.days.entries()) {
+      const expected = reviewed.days[index]!;
+      const route = await json<Route>(await send('GET', `/routes/${day.route_id}`, visitor), 200);
+      expect(route.points.map(point => point.name)).toEqual(expected.stops.map(stop => stop.name));
+      for (const [pointIndex, stop] of expected.stops.entries()) {
+        expect(route.points[pointIndex]?.position.lon).toBeCloseTo(stop.position.lon, 6);
+        expect(route.points[pointIndex]?.position.lat).toBeCloseTo(stop.position.lat, 6);
+        expect(route.points[pointIndex]?.description).toContain(stop.source_url);
+      }
+      expect(route.tracks).toHaveLength(expected.stops.length - 1);
+      for (const track of route.tracks) {
+        expect(track).toMatchObject({ build_mode: 'automatic', transport_mode: 'foot', status: 'ready' });
+      }
+      expect(route.tracks.flatMap((track, i) => track.geometry.coordinates.slice(i ? 1 : 0))).toEqual(expected.geometry);
+    }
+    expect((await geoRevisions()).filter(row => !initialRevisions.some(previous => previous.revision_id === row.revision_id)))
+      .toHaveLength(3);
+  }, 30_000);
+
+  it('AT-12 preserves three walking days when one day of recommendation search fails', async () => {
+    graph = 1;
+    findSuggestions.mockClear();
+    findSuggestions.mockRejectedValueOnce(new BffProblem('DEPENDENCY_UNAVAILABLE'));
+    const previousTrips = await tripIds(visitor);
+    const previousRevisions = await geoRevisions();
+    const response = await send('POST', '/ai/preview', visitor, { ...previewInput, city: 'Казань', place_types: ['hotel'] });
+    const plan = await json<Preview>(response, 200);
+    expect(plan.days.map(day => day.stops.length)).toEqual([3, 3, 3]);
+    expect(plan.days.map(day => day.suggestions.map(place => place.category))).toEqual([[], ['hotel'], ['hotel']]);
+    expect(await tripIds(visitor)).toEqual(previousTrips);
+    expect(await geoRevisions()).toEqual(previousRevisions);
   });
 });

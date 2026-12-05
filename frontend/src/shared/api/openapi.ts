@@ -617,13 +617,22 @@ export interface components {
             description?: string;
         };
         AiTripPreviewRequest: {
-            city: "Томск";
+            city: "Томск" | "Казань" | "Стамбул";
             days: 3;
             transport_mode: "foot";
             interests: ("culture" | "city_walks")[];
+            place_types?: components["schemas"]["AiPlaceType"][];
+        };
+        AiPlaceType: "cafe" | "coffee_shop" | "hotel";
+        AiTripSuggestedPlace: {
+            id: components["schemas"]["Uuid"];
+            name: string;
+            category: components["schemas"]["AiPlaceType"];
+            position: components["schemas"]["LonLat"];
+            source_url: string;
         };
         AiTripPreview: {
-            city: "Томск";
+            city: "Томск" | "Казань" | "Стамбул";
             transport_mode: "foot";
             version_id: components["schemas"]["Uuid"];
             version_token: string;
@@ -638,11 +647,17 @@ export interface components {
                     position: components["schemas"]["LonLat"];
                     source_url: string;
                 }[];
+                suggestions?: components["schemas"]["AiTripSuggestedPlace"][];
                 geometry: components["schemas"]["GeoCoordinates"];
                 distance_m: number;
                 duration_s: number;
                 graph_version: string;
             }[];
+        };
+        AiTripPreviewRecalculationRequest: {
+            version_token: string;
+            day: number;
+            place_id: components["schemas"]["Uuid"];
         };
         AiTripPreviewConfirmationRequest: {
             version_token: string;
@@ -7180,6 +7195,59 @@ export interface operations {
                     };
                 };
             };
+        };
+    };
+    recalculateAiTripPreview: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiTripPreviewRecalculationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripPreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 409;
+                        code?: "AI_PREVIEW_STALE";
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 422;
+                        code?: "ROUTE_BUILD_UNAVAILABLE";
+                    };
+                };
+            };
+            429: components["responses"]["IdentityRateLimited"];
+            503: components["responses"]["GeoUnavailable"];
         };
     };
     previewRouteTrack: {

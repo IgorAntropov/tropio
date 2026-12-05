@@ -81,12 +81,16 @@
   padding-inline-end: var(--tk-space-2);
 }
 
+.planner-city {
+  justify-self: start;
+  max-inline-size: 100%;
+}
+
 .planner-conversation,
 .planner-map-note {
   overflow-wrap: anywhere;
 }
 
-.planner-quick,
 .planner-actions-context {
   display: flex;
   flex-wrap: wrap;
@@ -100,7 +104,6 @@
   overflow-wrap: anywhere;
 }
 
-.planner-quick > .tk-ui-button,
 .planner-actions-context > .tk-ui-button,
 .planner-day-header > .tk-ui-button {
   inline-size: auto;
@@ -169,6 +172,7 @@
 
 .planner-program h3,
 .planner-program h4,
+.planner-program h5,
 .planner-program p {
   margin: 0;
 }
@@ -201,6 +205,10 @@
   margin-block-start: var(--tk-space-1);
 }
 
+.planner-program .planner-recalculated:empty {
+  margin: 0;
+}
+
 .planner-stops {
   display: grid;
   gap: var(--tk-space-1);
@@ -213,9 +221,44 @@
   color: var(--tk-muted);
 }
 
-.planner-stops a {
+.planner-stops a,
+.planner-suggestions a {
   color: var(--tk-accent);
   text-underline-offset: .15em;
+}
+
+.planner-nearby {
+  margin-block-start: var(--tk-space-3);
+  padding-block-start: var(--tk-space-2);
+  border-block-start: 1px solid var(--tk-line);
+}
+
+.planner-nearby h5 {
+  font-size: var(--tk-text-sm);
+  line-height: 1.45;
+}
+
+.planner-suggestions {
+  display: grid;
+  gap: var(--tk-space-2);
+  margin: var(--tk-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planner-suggestion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, var(--tk-target));
+  align-items: center;
+  gap: var(--tk-space-2);
+  min-inline-size: 0;
+}
+
+.planner-suggestion-copy {
+  display: grid;
+  justify-items: start;
+  font-size: var(--tk-text-sm);
+  line-height: 1.45;
 }
 
 .planner-loading {

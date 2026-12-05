@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.23.0
+  version: 0.24.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4226,7 +4226,7 @@ paths:
     post:
       operationId: previewAiTrip
       tags: [AI]
-      summary: Построить предпросмотр трёх пеших дней по Томску
+      summary: Построить предпросмотр трёх пеших дней в выбранном городе
       description: Пилотная операция с действующей сессией. Возвращает источники, оптимизированный порядок, пешую геометрию каждого дня и подписанную версию без записи поездки. Доступность задаётся конфигурацией сервера.
       security:
         - session: []
@@ -4278,6 +4278,56 @@ paths:
                     properties:
                       status: {const: 503}
                       code: {const: DEPENDENCY_UNAVAILABLE}
+  /ai/preview/recalculate:
+    post:
+      operationId: recalculateAiTripPreview
+      tags: [AI]
+      summary: Добавить предложенное место и пересчитать пеший день
+      description: Принимает идентификатор места из предложений подписанной версии для выбранного дня. Возвращает новый предпросмотр с пересчитанным днём. Черновик создаётся при отдельном подтверждении.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiTripPreviewRecalculationRequest'}
+      responses:
+        '200':
+          description: Обновлённая подписанная версия предпросмотра.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiTripPreview'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409':
+          description: Версия графа изменилась. Требуется новый предпросмотр.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 409}
+                      code: {const: AI_PREVIEW_STALE}
+        '422':
+          description: Точка недоступна на непрерывном пешем маршруте.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 422}
+                      code: {const: ROUTE_BUILD_UNAVAILABLE}
+        '429': {$ref: '#/components/responses/IdentityRateLimited'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /ai/preview/confirm:
     post:
       operationId: confirmAiTripPreview
@@ -7756,7 +7806,7 @@ components:
       additionalProperties: false
       required: [city, days, transport_mode]
       properties:
-        city: {const: Томск}
+        city: {type: string, enum: [Томск, Казань, Стамбул]}
         days: {const: 3}
         transport_mode: {const: foot}
         interests:
@@ -7766,12 +7816,30 @@ components:
           uniqueItems: true
           items: {type: string, enum: [culture, city_walks]}
           default: [culture, city_walks]
+        place_types:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/AiPlaceType'}
+    AiPlaceType:
+      type: string
+      enum: [cafe, coffee_shop, hotel]
+    AiTripSuggestedPlace:
+      type: object
+      additionalProperties: false
+      required: [id, name, category, position, source_url]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string}
+        category: {$ref: '#/components/schemas/AiPlaceType'}
+        position: {$ref: '#/components/schemas/LonLat'}
+        source_url: {type: string, format: uri}
     AiTripPreview:
       type: object
       additionalProperties: false
       required: [city, transport_mode, days, version_id, version_token, expires_at]
       properties:
-        city: {const: Томск}
+        city: {type: string, enum: [Томск, Казань, Стамбул]}
         transport_mode: {const: foot}
         version_id: {$ref: '#/components/schemas/Uuid'}
         version_token:
@@ -7794,7 +7862,7 @@ components:
               stops:
                 type: array
                 minItems: 3
-                maxItems: 3
+                maxItems: 6
                 items:
                   type: object
                   additionalProperties: false
@@ -7805,10 +7873,22 @@ components:
                     category: {type: string}
                     position: {$ref: '#/components/schemas/LonLat'}
                     source_url: {type: string, format: uri}
+              suggestions:
+                type: array
+                maxItems: 3
+                items: {$ref: '#/components/schemas/AiTripSuggestedPlace'}
               geometry: {$ref: '#/components/schemas/GeoCoordinates'}
               distance_m: {type: number, exclusiveMinimum: 0}
               duration_s: {type: number, exclusiveMinimum: 0}
               graph_version: {type: string}
+    AiTripPreviewRecalculationRequest:
+      type: object
+      additionalProperties: false
+      required: [version_token, day, place_id]
+      properties:
+        version_token: {type: string, minLength: 1, maxLength: 200000}
+        day: {type: integer, minimum: 1, maximum: 3}
+        place_id: {$ref: '#/components/schemas/Uuid'}
     AiTripPreviewConfirmationRequest:
       type: object
       additionalProperties: false
