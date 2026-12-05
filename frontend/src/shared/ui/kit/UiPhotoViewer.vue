@@ -19,6 +19,8 @@ const dialog = useTemplateRef('dialog');
 const surface = useTemplateRef('surface');
 const original = useTemplateRef('original');
 const closeButton = useTemplateRef('closeButton');
+const previousButton = useTemplateRef<HTMLButtonElement>('previousButton');
+const nextButton = useTemplateRef<HTMLButtonElement>('nextButton');
 const picture = computed(() => props.images[index.value]);
 const viewerOpen = ref(false);
 const failed = ref(false);
@@ -38,7 +40,20 @@ function resetZoom() {
 }
 
 function step(direction: number) {
-  index.value = Math.max(0, Math.min(props.images.length - 1, index.value + direction));
+  const last = props.images.length - 1;
+  const position = Math.max(0, Math.min(last, index.value + direction));
+  const focused = document.activeElement;
+  const previousLosesFocus = position === 0 && focused === previousButton.value;
+  const nextLosesFocus = position === last && focused === nextButton.value;
+  index.value = position;
+  if (previousLosesFocus || nextLosesFocus) {
+    void nextTick(() => {
+      if (dialog.value?.open && !dialog.value.contains(document.activeElement)) {
+        const remaining = previousLosesFocus ? nextButton.value : previousButton.value;
+        (remaining ?? closeButton.value)?.focus({ preventScroll: true });
+      }
+    });
+  }
 }
 
 watch(() => picture.value?.src, () => {
@@ -240,6 +255,7 @@ defineExpose({ open });
       </div>
       <button
         v-if="index > 0"
+        ref="previousButton"
         :aria-label="t('photoViewer.previous')"
         class="photo-viewer-control photo-viewer-prev"
         type="button"
@@ -247,6 +263,7 @@ defineExpose({ open });
       ><PhCaretLeft aria-hidden="true" /></button>
       <button
         v-if="index + 1 < images.length"
+        ref="nextButton"
         :aria-label="t('photoViewer.next')"
         class="photo-viewer-control photo-viewer-next"
         type="button"
@@ -262,7 +279,13 @@ defineExpose({ open });
 .photo-viewer-prev { inset-inline-start: .5rem; }
 .photo-viewer-next { inset-inline-end: .5rem; }
 @media (hover: none) and (pointer: coarse) {
-  .photo-viewer-dialog > .photo-viewer-control { display: none; }
+  .photo-viewer-control {
+    inset-block-start: auto;
+    inset-block-end: max(var(--tk-space-4), env(safe-area-inset-bottom));
+    translate: 0;
+  }
+  .photo-viewer-prev { inset-inline-start: var(--tk-space-4); }
+  .photo-viewer-next { inset-inline-end: var(--tk-space-4); }
 }
 .photo-viewer-dialog :is(a, button):focus-visible { outline: 2px solid var(--tk-focus); outline-offset: -3px; }
 .photo-viewer-dialog { position: fixed; inset: 0; inline-size: 100vw; block-size: 100dvh; max-inline-size: none; max-block-size: none; margin: 0; padding: 0; overflow: hidden; border: 0; color: white; background: #101716; }
