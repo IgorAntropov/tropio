@@ -14,6 +14,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { aiValhalla } from '../src/ai/ai-valhalla.js';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import type { GeoLine } from '../src/geo/providers/index.js';
 
@@ -69,6 +70,40 @@ function adapter(fetcher: typeof fetch) {
 }
 
 describe('Valhalla preview', () => {
+  it('uses the external graph for AI routes outside local coverage and paces its requests', async () => {
+    const kazanskyKremlin = { lon: 49.105, lat: 55.798 };
+    const baumanStreet = { lon: 49.112, lat: 55.792 };
+    const requests: { url: string; clientId: string | null; userAgent: string | null; at: number }[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requests.push({
+        url: String(url),
+        clientId: headers.get('X-Client-Id'),
+        userAgent: headers.get('User-Agent'),
+        at: performance.now(),
+      });
+      return String(url).endsWith('/status')
+        ? Response.json({ version: '3.9.3', tileset_last_modified: 1796328269 })
+        : result([[kazanskyKremlin.lon, kazanskyKremlin.lat], [baumanStreet.lon, baumanStreet.lat]]);
+    });
+    const local = adapter(fetcher);
+    const walk = {
+      ...request,
+      from: kazanskyKremlin,
+      to: baumanStreet,
+      transport_mode: 'foot',
+    } as const;
+    await expect(local.preview(walk)).resolves.toMatchObject({ status: 'unavailable', reason: 'outside_coverage' });
+    const external = aiValhalla('https://routing.example.test/', fetcher);
+    const graphVersion = await external.routingGraph(new AbortController().signal);
+    await expect(external.preview({ ...walk, graphVersion })).resolves.toMatchObject({ status: 'available', graph_version: '3.9.3/1796328269' });
+    expect(requests.map(call => call.url)).toEqual([
+      'https://routing.example.test/status', 'https://routing.example.test/route',
+    ]);
+    expect(requests.every(call => call.clientId === 'tru-la-la-ai-preview' && call.userAgent?.includes('Trulala-AI-Preview'))).toBe(true);
+    expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(1050);
+  });
+
   it('cancels the upstream HTTP request when the caller disconnects', async () => {
     const client = new AbortController();
     let upstreamAborted = false;
