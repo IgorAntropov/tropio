@@ -509,7 +509,7 @@ function rememberEmail() {
       </template>
       <template v-else>
         <span v-if="mode === 'register'">{{ t('identity.register.existingAccount') }}</span>
-        <NuxtLink :to="authLink('/login')">{{ t('identity.login.submit') }}</NuxtLink>
+        <NuxtLink :class="{ 'tk-text-link': mode === 'register' && view === 'form' }" :to="authLink('/login')">{{ t('identity.login.submit') }}</NuxtLink>
       </template>
     </nav>
   </AccountPanel>
