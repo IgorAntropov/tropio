@@ -73,6 +73,16 @@
   color: var(--tk-muted);
 }
 
+.tk-text-link {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.tk-text-link:is(:hover, :focus-visible) {
+  text-decoration-thickness: 2px;
+}
+
 .tk-button, .tk-input, .tk-select-trigger {
   box-sizing: border-box;
   min-height: var(--tk-target);

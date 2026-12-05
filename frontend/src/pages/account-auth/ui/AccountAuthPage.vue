@@ -504,8 +504,8 @@ function rememberEmail() {
       :class="{ 'account-login-prompt': mode === 'register', 'account-invalid-link-login': invalidToken }"
     >
       <template v-if="mode === 'login'">
-        <NuxtLink :to="authLink('/register')">{{ t('identity.register.submit') }}</NuxtLink>
-        <NuxtLink :to="authLink('/request-password-reset')" @click="rememberEmail">{{ t('identity.recovery.forgot') }}</NuxtLink>
+        <NuxtLink class="tk-text-link" :to="authLink('/register')">{{ t('identity.register.submit') }}</NuxtLink>
+        <NuxtLink class="tk-text-link" :to="authLink('/request-password-reset')" @click="rememberEmail">{{ t('identity.recovery.forgot') }}</NuxtLink>
       </template>
       <template v-else>
         <span v-if="mode === 'register'">{{ t('identity.register.existingAccount') }}</span>

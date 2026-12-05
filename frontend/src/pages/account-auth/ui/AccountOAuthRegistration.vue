@@ -84,8 +84,8 @@ async function submit() {
   >
     <p class="account-notice">{{ t('identity.oauth.confirmHint') }}</p>
     <div class="account-links oauth-documents">
-      <a :href="registration.terms_url">{{ t('identity.oauth.termsDocument') }}</a>
-      <a :href="registration.privacy_url">{{ t('identity.oauth.privacyDocument') }}</a>
+      <a class="tk-text-link" :href="registration.terms_url">{{ t('identity.oauth.termsDocument') }}</a>
+      <a class="tk-text-link" :href="registration.privacy_url">{{ t('identity.oauth.privacyDocument') }}</a>
     </div>
     <label class="account-check">
       <input
@@ -119,7 +119,5 @@ async function submit() {
 .account-links.oauth-documents a {
   margin-inline: 0;
   padding-inline: 0;
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
 }
 </style>

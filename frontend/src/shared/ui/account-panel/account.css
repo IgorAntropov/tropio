@@ -224,8 +224,11 @@ body:has(.account-surface) {
   margin-inline: calc(-1 * var(--tk-space-2));
   padding-inline: var(--tk-space-2);
   border-radius: var(--tk-radius);
-  text-decoration: none;
   transition: background-color 160ms ease, color 160ms ease;
+}
+
+.account-surface-auth .account-links a:where(:not(.tk-text-link)) {
+  text-decoration: none;
 }
 
 .account-surface-auth .account-links a:hover,
