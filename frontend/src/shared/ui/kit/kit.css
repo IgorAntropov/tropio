@@ -425,6 +425,10 @@
   text-align: start;
 }
 
+.tk-select-trigger:where(:enabled) {
+  border-color: var(--tk-field-line);
+}
+
 .tk-select-value {
   flex: 1;
   min-width: 0;
