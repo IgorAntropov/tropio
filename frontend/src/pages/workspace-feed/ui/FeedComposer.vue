@@ -205,7 +205,12 @@ async function submit() {
     :title="title"
     @closed="clearFiles"
   >
-    <form class="compose-form" novalidate @submit.prevent="submit">
+    <form
+      class="compose-form"
+      :class="{ 'compose-form-new-post': !isStory && !draft }"
+      novalidate
+      @submit.prevent="submit"
+    >
       <div class="compose-fields">
         <UiTextField
           v-model="draftText"
@@ -306,6 +311,8 @@ async function submit() {
 .feed-composer :deep(.tk-dialog-inner) { grid-template-rows: auto minmax(0, 1fr); max-block-size: var(--tk-dialog-max-height); }
 .compose-form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-block-size: 0; }
 .compose-fields { display: grid; gap: var(--tk-space-4); padding: 2px; margin: -2px; overflow: auto; }
+.compose-form-new-post :is(.compose-fields, .compose-files) { align-content: start; }
+.compose-form-new-post .compose-fields { margin-block-start: 0; padding-block-start: var(--tk-space-2); }
 .compose-fields :deep(textarea) { resize: none; }
 .compose-files, .compose-preview { display: grid; gap: var(--tk-space-2); min-inline-size: 0; }
 .compose-file-action, .compose-actions { display: flex; align-items: center; gap: var(--tk-space-2); }
