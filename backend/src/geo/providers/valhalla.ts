@@ -52,6 +52,7 @@ export type ValhallaOptions = {
   snapLimitM?: number;
   fetcher?: typeof fetch;
   timeoutMs?: number;
+  liveGraph?: boolean;
 };
 
 const costing = { car: 'auto', bicycle: 'bicycle', foot: 'pedestrian' } as const;
@@ -176,17 +177,18 @@ export class Valhalla {
     this.timeoutMs = options.timeoutMs ?? 5000;
   }
 
-  async routingGraph(signal: AbortSignal): Promise<string> {
+  async routingGraph(signal?: AbortSignal): Promise<string> {
     try {
       const base = this.options.valhallaUrl ?? process.env.TROPIO_VALHALLA_URL;
       if (!base) {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
       const url = new URL('status', `${base.replace(/\/+$/, '')}/`);
+      const timeout = AbortSignal.timeout(this.timeoutMs);
       const response = await this.fetcher(url, {
         headers: { accept: 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       const result = await responseData(response);
       if (!response.ok || typeof result.version !== 'string' || !result.version.trim()
@@ -223,7 +225,10 @@ export class Valhalla {
     }
 
     try {
-      const graphVersion = request.graphVersion ?? this.options.graphVersion ?? process.env.TROPIO_VALHALLA_GRAPH_VERSION;
+      const checkLiveGraph = this.options.liveGraph && request.graphVersion === undefined;
+      const graphVersion = checkLiveGraph
+        ? await this.routingGraph(request.signal)
+        : request.graphVersion ?? this.options.graphVersion ?? process.env.TROPIO_VALHALLA_GRAPH_VERSION;
       const url = this.options.valhallaUrl ?? process.env.TROPIO_VALHALLA_URL;
       if (!url || !graphVersion?.trim()) {
         throw new Error('Valhalla graph is unconfigured');
@@ -262,21 +267,21 @@ export class Valhalla {
         if (snapped && route.to.distance_m !== null && route.to.distance_m >= 1) {
           route.alternatives = await this.finishAlternatives(request, snapped, routeUrl, unavailable);
         }
-        return route;
       }
-      if (transportMode === 'foot') {
-        return route;
+      else if (transportMode !== 'foot') {
+        const foot = await this.route({ ...request, transport_mode: 'foot' }, routeUrl, snapLimit, unavailable).catch(() => null);
+        if (foot?.status === 'available' && foot.geometry !== null && foot.distance_m !== null) {
+          route.alternatives = [...fallback, {
+            build_mode: 'automatic',
+            transport_mode: 'foot',
+            geometry: foot.geometry,
+            distance_m: foot.distance_m,
+            duration_s: foot.duration_s,
+          }];
+        }
       }
-
-      const foot = await this.route({ ...request, transport_mode: 'foot' }, routeUrl, snapLimit, unavailable).catch(() => null);
-      if (foot?.status === 'available' && foot.geometry !== null && foot.distance_m !== null) {
-        route.alternatives = [...fallback, {
-          build_mode: 'automatic',
-          transport_mode: 'foot',
-          geometry: foot.geometry,
-          distance_m: foot.distance_m,
-          duration_s: foot.duration_s,
-        }];
+      if (checkLiveGraph && await this.routingGraph(request.signal) !== graphVersion) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
       return route;
     }

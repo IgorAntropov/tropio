@@ -436,7 +436,7 @@ export class RouteService {
       }
       const { points, dependencies } = await this.preparedPoints(client, command, edit.points, previous);
       return async () => {
-        const { tracks, surfaces } = await buildRouteTracks(this.providers, points, edit.tracks, previous);
+        const { tracks, surfaces } = await this.providers.withStableGraph(providers => buildRouteTracks(providers, points, edit.tracks, previous));
         return {
           snapshot: {
             points,

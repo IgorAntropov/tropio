@@ -1,6 +1,10 @@
 import process from 'node:process';
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import {
+  externalValhalla,
+  externalValhallaUrl,
+} from '../geo/providers/external-valhalla.js';
 import { GeoProviders } from '../geo/providers/index.js';
 import { AiRouteImports } from '../geo/routes/ai-route-imports.js';
 import { AiDraftImports } from '../travel/ai-draft-imports.js';
@@ -8,7 +12,6 @@ import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewController } from './ai-preview.controller.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
 import { AiPreviewVersions } from './ai-preview-versions.js';
-import { aiValhalla } from './ai-valhalla.js';
 import type { AiPreviewProviders } from './preview-providers.js';
 import { ConfiguredAiPreviewProviders } from './preview-providers.js';
 
@@ -27,20 +30,22 @@ export class AiPreviewModule {
     }
     const photonUrl = process.env.TROPIO_AI_PHOTON_URL;
     const groqApiKey = process.env.GROQ_API_KEY;
-    const externalValhallaUrl = process.env.TROPIO_AI_VALHALLA_URL?.trim();
-    const defaultRouting = process.env.TROPIO_VALHALLA_URL && process.env.TROPIO_VALHALLA_GRAPH_VERSION;
+    const sharedLiveUrl = process.env.TROPIO_VALHALLA_LIVE_URL?.trim();
+    const aiRoutingUrl = process.env.TROPIO_AI_VALHALLA_URL?.trim();
+    const defaultRouting = sharedLiveUrl || (process.env.TROPIO_VALHALLA_URL && process.env.TROPIO_VALHALLA_GRAPH_VERSION);
     const signingKey = process.env.TROPIO_AI_PREVIEW_SIGNING_KEY ?? '';
-    if (!photonUrl || !groqApiKey || (!externalValhallaUrl && !defaultRouting)) {
+    if (!photonUrl || !groqApiKey || (!aiRoutingUrl && !defaultRouting)) {
       throw new Error('AI preview requires Photon, Groq and Valhalla configuration');
     }
     if (!/^[A-Za-z0-9_-]{43}$/u.test(signingKey)) {
       throw new Error('AI preview requires TROPIO_AI_PREVIEW_SIGNING_KEY');
     }
+    const sameEndpoint = aiRoutingUrl && sharedLiveUrl && externalValhallaUrl(aiRoutingUrl) === externalValhallaUrl(sharedLiveUrl);
     return [AiPreviewModule.configure(identity, geo, travel, {
       providers: new ConfiguredAiPreviewProviders({ photonUrl, groqApiKey }),
       signingKey: Buffer.from(signingKey, 'base64url'),
-      routing: externalValhallaUrl ? aiValhalla(externalValhallaUrl) : undefined,
-      routeIntervalMs: externalValhallaUrl ? 0 : undefined,
+      routing: aiRoutingUrl && !sameEndpoint ? externalValhalla(aiRoutingUrl) : undefined,
+      routeIntervalMs: aiRoutingUrl || sharedLiveUrl ? 0 : undefined,
     })];
   }
 

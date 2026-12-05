@@ -14,9 +14,9 @@ import {
   it,
   vi,
 } from 'vitest';
-import { aiValhalla } from '../src/ai/ai-valhalla.js';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import type { GeoLine } from '../src/geo/providers/index.js';
+import { Valhalla } from '../src/geo/providers/valhalla.js';
 
 const from = { lon: 84.95, lat: 56.48 };
 const to = { lon: 84.97, lat: 56.46 };
@@ -70,7 +70,7 @@ function adapter(fetcher: typeof fetch) {
 }
 
 describe('Valhalla preview', () => {
-  it('uses the external graph for AI routes outside local coverage and paces its requests', async () => {
+  it('uses a live graph outside local coverage and paces both ordinary and AI requests', async () => {
     const kazanskyKremlin = { lon: 49.105, lat: 55.798 };
     const baumanStreet = { lon: 49.112, lat: 55.792 };
     const requests: { url: string; clientId: string | null; userAgent: string | null; at: number }[] = [];
@@ -94,14 +94,61 @@ describe('Valhalla preview', () => {
       transport_mode: 'foot',
     } as const;
     await expect(local.preview(walk)).resolves.toMatchObject({ status: 'unavailable', reason: 'outside_coverage' });
-    const external = aiValhalla('https://routing.example.test/', fetcher);
-    const graphVersion = await external.routingGraph(new AbortController().signal);
-    await expect(external.preview({ ...walk, graphVersion })).resolves.toMatchObject({ status: 'available', graph_version: '3.9.3/1796328269' });
+    vi.stubEnv('TROPIO_VALHALLA_LIVE_URL', 'https://routing.example.test/');
+    const external = new GeoProviders({ fetcher });
+    vi.unstubAllEnvs();
+    const graphVersion = '3.9.3/1796328269';
+    await expect(external.preview(walk)).resolves.toMatchObject({ status: 'available', graph_version: graphVersion });
+    await expect(external.preview({ ...walk, graphVersion })).resolves.toMatchObject({ status: 'available', graph_version: graphVersion });
     expect(requests.map(call => call.url)).toEqual([
       'https://routing.example.test/status', 'https://routing.example.test/route',
+      'https://routing.example.test/status', 'https://routing.example.test/route',
     ]);
-    expect(requests.every(call => call.clientId === 'tru-la-la-ai-preview' && call.userAgent?.includes('Trulala-AI-Preview'))).toBe(true);
-    expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(1050);
+    expect(requests.every(call => call.clientId === 'tru-la-la-routing' && call.userAgent?.includes('Trulala-Routing'))).toBe(true);
+    expect(requests.slice(1).every((call, index) => call.at - requests[index]!.at >= 1050)).toBe(true);
+  });
+
+  it('rejects a route if the live graph changes during the calculation', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ version: '3.9.3', tileset_last_modified: 1796328269 }))
+      .mockResolvedValueOnce(result([[from.lon, from.lat], [to.lon, to.lat]]))
+      .mockResolvedValueOnce(Response.json({ version: '3.9.3', tileset_last_modified: 1796328300 }));
+    const provider = new Valhalla({
+      valhallaUrl: 'https://routing.example.test/',
+      liveGraph: true,
+      coverage: [],
+      fetcher,
+    });
+    await expect(provider.preview({ ...request, transport_mode: 'foot' })).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+  });
+
+  it('pins one live graph across both rebuilt tracks of a route edit', async () => {
+    const status = { version: '3.9.3', tileset_last_modified: 1796328269 };
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(result([[from.lon, from.lat], [to.lon, to.lat]]))
+      .mockResolvedValueOnce(result([[to.lon, to.lat], [from.lon, from.lat]]))
+      .mockResolvedValueOnce(Response.json(status));
+    const provider = new GeoProviders({
+      valhallaUrl: 'https://routing.example.test/',
+      liveGraph: true,
+      coverage: [],
+      fetcher,
+    });
+    const versions = await provider.withStableGraph(async (router) => {
+      const first = await router.preview({ ...request, transport_mode: 'foot' });
+      const second = await router.preview({
+        ...request,
+        from: to,
+        to: from,
+        transport_mode: 'foot',
+      });
+      return [first.graph_version, second.graph_version];
+    });
+    expect(versions).toEqual(['3.9.3/1796328269', '3.9.3/1796328269']);
+    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      '/status', '/route', '/route', '/status',
+    ]);
   });
 
   it('cancels the upstream HTTP request when the caller disconnects', async () => {

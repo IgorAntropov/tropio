@@ -18,7 +18,7 @@
       <ul>
         <li><a href="#flow">Сценарий и права</a></li>
         <li><a href="#api">Операции API</a></li>
-        <li><a href="#providers">Локальные провайдеры</a></li>
+        <li><a href="#providers">Провайдеры для локального запуска</a></li>
         <li><a href="#acceptance">Приёмка</a></li>
       </ul>
     </nav>
@@ -103,13 +103,14 @@
     </section>
 
     <section aria-labelledby="providers">
-      <h2 id="providers">Локальные провайдеры</h2>
-      <p>Храни граф, GeoTIFF и локальный манифест вне Git. <code>pnpm dev:all</code> запускает приложения и хранилища «Тру-ла-ла». Граф Valhalla и растры готовятся отдельно. <a href="../contracts/postgres-migrations.html#commands">Локальный запуск</a> · <a href="../../.env.example">Переменные окружения</a></p>
+      <h2 id="providers">Провайдеры для локального запуска</h2>
+      <p>Храни файлы локального графа, GeoTIFF и манифест вне Git. <code>pnpm dev:all</code> запускает приложения и хранилища «Тру-ла-ла». <a href="../contracts/postgres-migrations.html#commands">Локальный запуск</a> · <a href="../../.env.example">Переменные окружения</a></p>
       <ul>
-        <li><strong>Valhalla.</strong> Подготовь региональный OSM PBF, собери граф с <code>valhalla_build_tiles</code> и запусти <code>valhalla_service</code> с той же конфигурацией. Для пилота используй командную последовательность и области из POC-02. Задай <code>TROPIO_VALHALLA_URL</code> (например <code>http://127.0.0.1:18002</code>), <code>TROPIO_VALHALLA_GRAPH_VERSION</code> и <code>TROPIO_VALHALLA_COVERAGE</code> как JSON-массив областей <code>[west,south,east,north]</code>. <code>TROPIO_VALHALLA_SNAP_LIMIT_M</code> по умолчанию 50 м и принимает положительные значения до 50 м. <a href="../../.agents/docs/POC-02-routing-dem.md#метод-локального-прогона">Подготовка графа</a> · <a href="../../backend/src/geo/providers/valhalla.ts">Адаптер Valhalla</a></li>
+        <li><strong>Внешняя Valhalla.</strong> Задай необязательный <code>TROPIO_VALHALLA_LIVE_URL</code> в <code>backend/.env.local</code> и перезапусти BFF. Для локальной проверки подходит <code>https://valhalla1.openstreetmap.de</code>. Geo получает фактическую версию графа из <code>/status</code> и использует её для новых автоматических расчётов, в том числе при редактировании сохранённых черновиков. Труля использует тот же клиент и граф, если для неё не задан отдельный <code>TROPIO_AI_VALHALLA_URL</code>. Общий клиент отправляет не более одного запроса за 1,1 секунды на процесс BFF. <a href="https://valhalla.github.io/valhalla/start/introduction/#public-demo-server">Стенд FOSSGIS</a> · <a href="../travel/ai-preview.html#configuration">Настройки Трули</a></li>
+        <li><strong>Региональная Valhalla.</strong> Для установки без <code>TROPIO_VALHALLA_LIVE_URL</code> подготовь OSM PBF, собери граф с <code>valhalla_build_tiles</code> и запусти <code>valhalla_service</code> с той же конфигурацией. Задай <code>TROPIO_VALHALLA_URL</code> (например <code>http://127.0.0.1:18002</code>), <code>TROPIO_VALHALLA_GRAPH_VERSION</code> и, при необходимости, <code>TROPIO_VALHALLA_COVERAGE</code> как JSON-массив областей <code>[west,south,east,north]</code>. <a href="../../.agents/docs/POC-02-routing-dem.md#метод-локального-прогона">Подготовка графа</a> · <a href="../../backend/src/geo/providers/valhalla.ts">Адаптер Valhalla</a></li>
         <li><strong>Copernicus DEM GLO-30 Public.</strong> Скопируй пилотный манифест рядом с исходными COG, проверь их SHA-256 по манифесту и укажи путь к JSON в <code>TROPIO_DEM_MANIFEST</code>. Он закрепляет версию набора, датум EGM2008 и имена тайлов. Geo проверяет контрольные суммы при чтении и берёт отсчёты с шагом до 30 м. На пропусках высота равна <code>null</code>. При разрыве полного профиля набор и сброс возвращаются как <code>null</code>, а минимум и максимум считаются по доступным отсчётам. <a href="../../backend/geo-data/copernicus-pilot.json">Пилотный манифест и условия атрибуции</a> · <a href="../../.agents/docs/POC-02-routing-dem.md#источники-высот">Данные и метод пилота</a> · <a href="../../backend/src/geo/providers/copernicus-dem.ts">Адаптер Copernicus</a></li>
       </ul>
-      <p>При недоступной Valhalla автоматический расчёт возвращает <code>503 DEPENDENCY_UNAVAILABLE</code>. В редакторе можно повторить расчёт. Прямой режим доступен без графа. Если граф отвечает, но подходящего пути нет, предпросмотр возвращает <code>200 unavailable</code> с причиной <code>no_edge</code>, <code>disconnected</code> или <code>outside_coverage</code>. В этом случае пользователь может выбрать доступную альтернативу. <a href="../contracts/bff-errors.html#geo">Коды расчёта и сохранения</a></p>
+      <p><code>TROPIO_VALHALLA_SNAP_LIMIT_M</code> по умолчанию 50 м и принимает положительные значения до 50 м. При недоступной Valhalla автоматический расчёт возвращает <code>503 DEPENDENCY_UNAVAILABLE</code>. В редакторе можно повторить расчёт. Прямой режим доступен без графа. Если граф отвечает, но подходящего пути нет, предпросмотр возвращает <code>200 unavailable</code> с причиной <code>no_edge</code>, <code>disconnected</code> или <code>outside_coverage</code>. В этом случае пользователь может выбрать доступную альтернативу. <a href="../contracts/bff-errors.html#geo">Коды расчёта и сохранения</a></p>
     </section>
 
     <section aria-labelledby="acceptance">
