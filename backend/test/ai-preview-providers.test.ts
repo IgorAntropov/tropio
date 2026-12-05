@@ -525,6 +525,27 @@ describe('AI preview provider adapters', () => {
     expect(String(options?.body)).not.toContain(candidate.sourceUrl);
   });
 
+  it('uses the free Z.ai model and parses a fenced JSON assignment', async () => {
+    const result = { days: [{ day: 1, stop_ids: ['candidate-id'] }] };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: '```json\n' + JSON.stringify(result) + '\n```' } }],
+    }));
+    const providers = new ConfiguredAiPreviewProviders({ photonUrl, zaiApiKey: 'test-zai-secret', fetcher });
+
+    await expect(providers.assignDays([], ['city_walks'], signal)).resolves.toEqual(result);
+
+    const [url, options] = fetcher.mock.calls[0]!;
+    expect(String(url)).toBe('https://api.z.ai/api/paas/v4/chat/completions');
+    expect(options).toMatchObject({
+      redirect: 'error',
+      headers: { authorization: 'Bearer test-zai-secret' },
+    });
+    const body = JSON.parse(String(options?.body));
+    expect(body).toMatchObject({ model: 'glm-4.7-flash', thinking: { type: 'disabled' }, max_tokens: 1200 });
+    expect(body.response_format).toBeUndefined();
+    expect(body.messages[0].content).toContain('"stop_ids"');
+  });
+
   it.each(['Казань', 'Стамбул', {
     name: 'Тбилиси',
     country: 'Грузия',

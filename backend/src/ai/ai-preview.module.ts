@@ -31,20 +31,31 @@ export class AiPreviewModule {
       return [];
     }
     const photonUrl = process.env.TROPIO_AI_PHOTON_URL;
-    const groqApiKey = process.env.GROQ_API_KEY;
+    const provider = process.env.TROPIO_AI_PROVIDER || 'groq';
+    if (provider !== 'groq' && provider !== 'zai') {
+      throw new Error('Invalid TROPIO_AI_PROVIDER');
+    }
+    const keyName = provider === 'zai' ? 'ZAI_API_KEY' : 'GROQ_API_KEY';
+    const apiKey = process.env[keyName];
+    if (!apiKey?.trim()) {
+      throw new Error('AI preview requires ' + keyName);
+    }
     const sharedLiveUrl = process.env.TROPIO_VALHALLA_LIVE_URL?.trim();
     const aiRoutingUrl = process.env.TROPIO_AI_VALHALLA_URL?.trim();
     const defaultRouting = sharedLiveUrl || (process.env.TROPIO_VALHALLA_URL && process.env.TROPIO_VALHALLA_GRAPH_VERSION);
     const signingKey = process.env.TROPIO_AI_PREVIEW_SIGNING_KEY ?? '';
-    if (!photonUrl || !groqApiKey || (!aiRoutingUrl && !defaultRouting)) {
-      throw new Error('AI preview requires Photon, Groq and Valhalla configuration');
+    if (!photonUrl || (!aiRoutingUrl && !defaultRouting)) {
+      throw new Error('AI preview requires Photon and Valhalla configuration');
     }
     if (!/^[A-Za-z0-9_-]{43}$/u.test(signingKey)) {
       throw new Error('AI preview requires TROPIO_AI_PREVIEW_SIGNING_KEY');
     }
     const sameEndpoint = aiRoutingUrl && sharedLiveUrl && externalValhallaUrl(aiRoutingUrl) === externalValhallaUrl(sharedLiveUrl);
     return [AiPreviewModule.configure(identity, geo, travel, {
-      providers: new ConfiguredAiPreviewProviders({ photonUrl, groqApiKey }),
+      providers: new ConfiguredAiPreviewProviders({
+        photonUrl,
+        ...(provider === 'zai' ? { zaiApiKey: apiKey } : { groqApiKey: apiKey }),
+      }),
       signingKey: Buffer.from(signingKey, 'base64url'),
       routing: aiRoutingUrl && !sameEndpoint ? externalValhalla(aiRoutingUrl) : undefined,
       routeIntervalMs: aiRoutingUrl || sharedLiveUrl ? 0 : undefined,

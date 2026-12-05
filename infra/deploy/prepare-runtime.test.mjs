@@ -143,6 +143,28 @@ const routingConfigurations = [
   { TROPIO_VALHALLA_URL: 'http://127.0.0.1:8002', TROPIO_VALHALLA_GRAPH_VERSION: 'regional-graph' },
 ];
 
+test('requires the selected Z.ai key and sends it only to the backend', async (t) => {
+  const directory = await workspace(t);
+  const zai = { ...aiEnv, ...routingConfigurations[0], TROPIO_AI_PROVIDER: 'zai' };
+  assert.throws(() => validateRuntimeEnvironment(zai), { message: 'Missing or invalid ZAI_API_KEY' });
+  assert.throws(() => validateRuntimeEnvironment({ ...zai, TROPIO_AI_PROVIDER: 'unknown' }), {
+    message: 'Invalid TROPIO_AI_PROVIDER',
+  });
+  await prepareRuntime({
+    directory,
+    env: { ...zai, ZAI_API_KEY: 'test-zai-secret' },
+    postgres: () => {},
+    clickhouse: () => {},
+    configureKafka: () => {},
+  });
+  const backend = await readEnv(directory, 'backend.env');
+  assert.equal(backend.TROPIO_AI_PROVIDER, 'zai');
+  assert.equal(backend.ZAI_API_KEY, 'test-zai-secret');
+  assert.equal(backend.GROQ_API_KEY, undefined);
+  assert.equal((await readEnv(directory, 'nuxt.env')).ZAI_API_KEY, undefined);
+  assert.equal((await readEnv(directory, 'events.env')).ZAI_API_KEY, undefined);
+});
+
 for (const routing of routingConfigurations) {
   test('enables the AI planner with ' + Object.keys(routing)[0] + ' and isolates AI credentials', async (t) => {
     const directory = await workspace(t);

@@ -66,7 +66,15 @@ function aiRuntimeEnvironment(env) {
     return {};
   }
   const photonUrl = providerUrl(env, 'TROPIO_AI_PHOTON_URL');
-  const groqKey = requiredEnvironment(env, 'GROQ_API_KEY');
+  const provider = env.TROPIO_AI_PROVIDER || 'groq';
+  if (provider !== 'groq' && provider !== 'zai') {
+    throw new Error('Invalid TROPIO_AI_PROVIDER');
+  }
+  const keyName = provider === 'zai' ? 'ZAI_API_KEY' : 'GROQ_API_KEY';
+  const modelKey = requiredEnvironment(env, keyName);
+  if (!modelKey.trim()) {
+    throw new Error('Missing or invalid ' + keyName);
+  }
   const signingKey = requiredEnvironment(env, 'TROPIO_AI_PREVIEW_SIGNING_KEY');
   if (!/^[A-Za-z0-9_-]{43}$/u.test(signingKey)) {
     throw new Error('Invalid TROPIO_AI_PREVIEW_SIGNING_KEY');
@@ -85,7 +93,8 @@ function aiRuntimeEnvironment(env) {
     TROPIO_AI_PREVIEW_ENABLED: '1',
     TROPIO_AI_PHOTON_URL: photonUrl,
     TROPIO_AI_PREVIEW_SIGNING_KEY: signingKey,
-    GROQ_API_KEY: groqKey,
+    [keyName]: modelKey,
+    ...copyEnvironment(env, 'TROPIO_AI_', ['PROVIDER']),
     ...copyEnvironment(env, 'TROPIO_AI_', ['VALHALLA_URL']),
   };
 }
