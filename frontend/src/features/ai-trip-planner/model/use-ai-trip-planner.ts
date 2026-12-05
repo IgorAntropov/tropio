@@ -13,7 +13,10 @@ import {
   identityApi,
   IdentityResponseError,
 } from '@fsd/shared/api';
-import type { AiTripPreview } from '@fsd/shared/api';
+import type {
+  AiDialogInterpretation,
+  AiTripPreview,
+} from '@fsd/shared/api';
 import { readPlannerLocation } from './planner-location';
 import {
   plannerPlaceTypes,
@@ -24,16 +27,24 @@ import type { PlannerIntent } from './planner-prompt';
 
 export type PlannedDraft = { tripId: string; dayId: string };
 
-type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'rateLimited' | 'cancelled';
-type PlannerReply = { reply: PreviewFailure | 'clarify' | 'destinationNotFound' | 'locationUnavailable' }
+type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'borderlessUnavailable' | 'rateLimited' | 'cancelled';
+type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'clarifyPlace' | 'destinationNotFound'
+  | 'locationUnavailable' | 'requestUnsupported' | 'dialogUnavailable' | 'alreadyBorderless' | 'borderlessReady' | 'placeUpdateFailed'
+  | 'borderDocuments' | 'borderDataIncomplete' | 'dialogCancelled' | 'borderlessCancelled'; }
+  | { reply: 'directions'; city: string; originCity?: string }
+  | { reply: 'placeUpdated'; day: number }
   | { reply: 'destinationAmbiguous'; options: string[] }
   | { reply: 'programReady'; city: string; originCity?: string };
 export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
-type Operation = 'preview' | 'recalculate' | 'save';
+type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'recalculate' | 'save';
 type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
   | 'recalculateFailed' | 'recalculateRateLimited' | 'recalculateCancelled';
 
-export function useAiTripPlanner(open: () => boolean, openDraft: (result: PlannedDraft) => Promise<void>) {
+export function useAiTripPlanner(
+  open: () => boolean,
+  openDraft: (result: PlannedDraft) => Promise<void>,
+  replyText: (message: Extract<PlannerMessage, { author: 'trulya' }>) => string,
+) {
   const prompt = ref('');
   const messages = ref<PlannerMessage[]>([]);
   const intent = shallowRef<PlannerIntent | null>(null);
@@ -48,6 +59,7 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     && !operation.value && !confirmation.value && !sessionBlocked.value);
   const canSave = computed(() => Boolean(preview.value) && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
   const canAdd = computed(() => canSave.value && !confirmation.value);
+  let shownIntent: PlannerIntent | undefined;
   let owner: string | undefined;
   let request: AbortController | undefined;
   let locationLookup: AbortController | undefined;
@@ -75,11 +87,18 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     const pending = operation.value;
     request.abort();
     finish(request);
-    if (pending === 'preview') {
-      previewFailed('cancelled');
-    }
-    if (pending === 'recalculate') {
-      feedback.value = 'recalculateCancelled';
+    switch (pending) {
+      case 'interpret':
+        reply({ reply: 'dialogCancelled' });
+        break;
+      case 'avoidBorders':
+        reply({ reply: 'borderlessCancelled' });
+        break;
+      case 'preview':
+        previewFailed('cancelled');
+        break;
+      case 'recalculate':
+        feedback.value = 'recalculateCancelled';
     }
   }
 
@@ -88,6 +107,7 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     prompt.value = '';
     messages.value = [];
     intent.value = null;
+    shownIntent = undefined;
     preview.value = null;
     recalculatedDay.value = undefined;
     confirmation.value = undefined;
@@ -173,8 +193,6 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
       return;
     }
     const plan = intent.value;
-    const placeTypes = plan.placeTypes.length ? plan.placeTypes : plannerPlaceTypes;
-    preview.value = null;
     recalculatedDay.value = undefined;
     const controller = begin('preview');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(plan.origin?.kind === 'city' ? 160_000 : 90_000)]);
@@ -195,7 +213,8 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
         days: 3,
         transport_mode: 'foot',
         interests: plan.interests,
-        place_types: placeTypes,
+        place_types: plan.placeTypes,
+        ...(plan.avoidBorders ? { avoid_borders: true } : {}),
       }, { csrf, signal });
       signal.throwIfAborted();
       intent.value = {
@@ -203,8 +222,14 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
         city: result.city,
         ...(plan.country || result.country ? { country: plan.country ?? result.country } : {}),
       };
+      shownIntent = intent.value;
       preview.value = result;
-      reply({ reply: 'programReady', city: result.city, ...(result.origin_city ? { originCity: result.origin_city } : {}) });
+      if (result.avoid_borders) {
+        reply({ reply: 'borderlessReady' });
+      }
+      else {
+        reply({ reply: 'programReady', city: result.city, ...(result.origin_city ? { originCity: result.origin_city } : {}) });
+      }
     }
     catch (error) {
       if (request !== controller) {
@@ -226,7 +251,7 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
         reply({ reply: 'destinationNotFound' });
       }
       else if (error instanceof EditorResponseError && error.code === 'ROUTE_BUILD_UNAVAILABLE') {
-        previewFailed(plan.origin?.kind === 'city' ? 'intercityUnavailable' : 'routeUnavailable');
+        previewFailed(plan.avoidBorders ? 'borderlessUnavailable' : plan.origin?.kind === 'city' ? 'intercityUnavailable' : 'routeUnavailable');
       }
       else {
         previewFailed('previewFailed');
@@ -237,22 +262,172 @@ export function useAiTripPlanner(open: () => boolean, openDraft: (result: Planne
     }
   }
 
+  async function rebuildWithoutBorders(shown: AiTripPreview, plan: PlannerIntent) {
+    const controller = begin('avoidBorders');
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(160_000)]);
+    try {
+      const csrf = await csrfForOwner(signal);
+      const result = await aiTripApi.avoidBorders({ version_token: shown.version_token }, { csrf, signal });
+      signal.throwIfAborted();
+      if (result.avoid_borders !== true || result.border_data !== 'available' || result.borders?.length !== 0
+        || result.city !== shown.city || result.origin_city !== shown.origin_city || result.version_id === shown.version_id) {
+        previewFailed('borderlessUnavailable');
+        return;
+      }
+      shownIntent = { ...plan, avoidBorders: true };
+      intent.value = shownIntent;
+      recalculatedDay.value = undefined;
+      preview.value = result;
+      reply({ reply: 'borderlessReady' });
+    }
+    catch (error) {
+      if (request !== controller) {
+        return;
+      }
+      if (isSessionFailure(error)) {
+        sessionChanged();
+      }
+      else if (isExpired(error)) {
+        intent.value = { ...plan, avoidBorders: true };
+        feedback.value = 'expired';
+      }
+      else {
+        previewFailed('borderlessUnavailable');
+      }
+    }
+    finally {
+      finish(controller);
+    }
+  }
+
+  async function interpret(): Promise<AiDialogInterpretation | undefined> {
+    const controller = begin('interpret');
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+    try {
+      const csrf = await csrfForOwner(signal);
+      const turns = messages.value.slice(-50).map(message => message.author === 'user'
+        ? { role: 'user' as const, text: message.text }
+        : { role: 'assistant' as const, text: replyText(message).slice(0, plannerPromptLimit) });
+      const result = await aiTripApi.interpret({
+        messages: turns,
+        ...(preview.value ? { version_token: preview.value.version_token } : {}),
+      }, { csrf, signal });
+      signal.throwIfAborted();
+      return result;
+    }
+    catch (error) {
+      if (request !== controller) {
+        return;
+      }
+      if (isSessionFailure(error)) {
+        sessionChanged();
+      }
+      else if (preview.value && isExpired(error)) {
+        intent.value = shownIntent ?? intent.value;
+        feedback.value = 'expired';
+      }
+      else {
+        reply({ reply: 'dialogUnavailable' });
+      }
+    }
+    finally {
+      finish(controller);
+    }
+  }
+
+  async function applyInterpretation(result: AiDialogInterpretation) {
+    switch (result.action) {
+      case 'plan': {
+        const preferences = { interests: result.interests ?? [], placeTypes: result.place_types ?? plannerPlaceTypes, avoidBorders: result.avoid_borders };
+        if (result.origin && 'nearby' in result.origin) {
+          intent.value = { ...preferences, origin: { kind: 'nearby' } };
+        }
+        else if (result.city) {
+          intent.value = {
+            ...preferences,
+            city: result.city,
+            country: result.country,
+            ...(result.origin ? { origin: { kind: 'city', ...result.origin } } : {}),
+          };
+        }
+        else {
+          reply({ reply: 'clarify' });
+          return;
+        }
+        await build();
+        return;
+      }
+      case 'update': {
+        const plan = shownIntent ?? intent.value;
+        if (!plan) {
+          reply({ reply: 'clarify' });
+          return;
+        }
+        if (result.avoid_borders === true && !result.interests && !result.place_types && preview.value) {
+          await rebuildWithoutBorders(preview.value, plan);
+          return;
+        }
+        intent.value = {
+          ...plan,
+          interests: result.interests ?? plan.interests,
+          placeTypes: result.place_types ?? plan.placeTypes,
+          avoidBorders: result.avoid_borders ?? plan.avoidBorders,
+        };
+        await build();
+        return;
+      }
+      case 'add_place': {
+        const updated = await placeAfter(result.day, result.place_id, result.after_stop_id);
+        if (open() && !sessionBlocked.value && feedback.value !== 'recalculateCancelled') {
+          reply(updated ? { reply: 'placeUpdated', day: result.day } : { reply: 'placeUpdateFailed' });
+        }
+        return;
+      }
+      case 'answer': {
+        const shown = preview.value;
+        if (!shown) {
+          reply({ reply: 'clarify' });
+        }
+        else if (result.reason === 'directions') {
+          reply({ reply: 'directions', city: shown.city, originCity: shown.origin_city });
+        }
+        else if (shown.borders?.length) {
+          reply({ reply: 'borderDocuments' });
+        }
+        else {
+          reply({ reply: shown.border_data === 'available' ? 'alreadyBorderless' : 'borderDataIncomplete' });
+        }
+        return;
+      }
+      case 'unchanged':
+        reply({ reply: 'alreadyBorderless' });
+        return;
+      case 'unsupported':
+        reply({ reply: 'requestUnsupported' });
+        return;
+      case 'clarify':
+        reply({ reply: result.reason === 'place' ? 'clarifyPlace' : result.reason === 'destination' ? 'clarify' : 'clarifyRequest' });
+    }
+  }
+
   async function send(text: string) {
     const message = text.trim();
     if (!open() || !message || text.length > plannerPromptLimit || operation.value || confirmation.value || sessionBlocked.value) {
       return;
     }
-    const requested = resolvePlannerPrompt(message, intent.value);
+    const requested = messages.value.length === 0 ? resolvePlannerPrompt(message, null) : null;
     messages.value.push({ author: 'user', text: message });
     prompt.value = '';
     touched.value = false;
-    if (!requested) {
-      feedback.value = undefined;
-      reply({ reply: 'clarify' });
+    if (requested) {
+      intent.value = { ...requested, placeTypes: requested.placeTypes.length ? requested.placeTypes : plannerPlaceTypes };
+      await build();
       return;
     }
-    intent.value = requested;
-    await build();
+    const result = await interpret();
+    if (result && open() && !sessionBlocked.value) {
+      await applyInterpretation(result);
+    }
   }
 
   async function placeAfter(day: number, placeId: string, afterStopId: string) {

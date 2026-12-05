@@ -632,6 +632,48 @@ export interface components {
             name?: string;
             description?: string;
         };
+        AiTripDialogRequest: {
+            messages: {
+                role: "user" | "assistant";
+                text: string;
+            }[];
+            version_token?: string;
+        };
+        AiTripDialogInterpretation: {
+            action: "plan";
+            city?: string;
+            country?: string;
+            origin?: {
+                city: string;
+                country?: string;
+            } | {
+                nearby: true;
+            };
+            interests?: ("culture" | "city_walks")[];
+            place_types?: components["schemas"]["AiPlaceType"][];
+            avoid_borders?: boolean;
+        } | {
+            action: "update";
+            interests?: ("culture" | "city_walks")[];
+            place_types?: components["schemas"]["AiPlaceType"][];
+            avoid_borders?: boolean;
+        } | {
+            action: "add_place";
+            day: number;
+            place_id: components["schemas"]["Uuid"];
+            after_stop_id: components["schemas"]["Uuid"];
+        } | {
+            action: "clarify";
+            reason: "destination" | "place" | "request";
+        } | {
+            action: "answer";
+            reason: "directions" | "border_documents";
+        } | {
+            action: "unchanged";
+            reason: "borders";
+        } | {
+            action: "unsupported";
+        };
         AiTripPreviewRequest: {
             origin?: {
                 city: string;
@@ -643,6 +685,7 @@ export interface components {
             country?: string;
             days: 3;
             transport_mode: "foot";
+            avoid_borders?: boolean;
             interests: ("culture" | "city_walks")[];
             place_types?: components["schemas"]["AiPlaceType"][];
         };
@@ -661,6 +704,7 @@ export interface components {
             transport_mode: "foot";
             origin_city?: string;
             overnight_base_unavailable?: true;
+            avoid_borders?: true;
             border_data?: "available" | "incomplete";
             borders?: {
                 from: string;
@@ -7184,6 +7228,35 @@ export interface operations {
             503: components["responses"]["GeoUnavailable"];
         };
     };
+    interpretAiTripDialog: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiTripDialogRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripDialogInterpretation"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+        };
+    };
     previewAiTrip: {
         parameters: {
             query?: never;
@@ -7232,6 +7305,60 @@ export interface operations {
                         status?: 503;
                         code?: "DEPENDENCY_UNAVAILABLE";
                     };
+                };
+            };
+        };
+    };
+    avoidAiTripPreviewBorders: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiTripPreviewConfirmationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripPreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["IdentityRateLimited"];
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

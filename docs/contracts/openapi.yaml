@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.28.0
+  version: 0.29.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4307,6 +4307,82 @@ paths:
           $ref: '#/components/responses/GeoMergeRejected'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /ai/dialog/interpret:
+    post:
+      operationId: interpretAiTripDialog
+      tags: [AI]
+      summary: Распознать запрос из текущего диалога
+      description: Учитывает сообщения текущего чата и подтверждённые места из версии предпросмотра. Не записывает историю и не передаёт реплики внешним поставщикам.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiTripDialogRequest'}
+      responses:
+        '200':
+          description: Определённое действие или причина для уточнения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiTripDialogInterpretation'}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+  /ai/preview/avoid-borders:
+    post:
+      operationId: avoidAiTripPreviewBorders
+      tags: [AI]
+      summary: Пересчитать показанную версию без пересечения государственных границ
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiTripPreviewConfirmationRequest'}
+      responses:
+        '200':
+          description: Подписана новая версия со всеми проверенными участками без пересечения границ.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiTripPreview'}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          description: Версия дорожного графа изменилась.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422':
+          description: Не удалось подтвердить вариант без пересечения границ.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429':
+          $ref: '#/components/responses/IdentityRateLimited'
+        '503':
+          description: Поставщик недоступен либо его ответ не прошёл проверку.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /ai/preview:
     post:
       operationId: previewAiTrip
@@ -7957,6 +8033,96 @@ components:
             graph_version: {type: string, minLength: 1, maxLength: 256}
         name: {type: string, maxLength: 120}
         description: {type: string, maxLength: 4000}
+    AiTripDialogRequest:
+      type: object
+      additionalProperties: false
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Реплики в хронологическом порядке. Последняя реплика принадлежит пользователю.
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, text]
+            properties:
+              role: {type: string, enum: [user, assistant]}
+              text: {type: string, minLength: 1, maxLength: 500}
+        version_token: {type: string, minLength: 1, maxLength: 200000}
+    AiTripDialogInterpretation:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: {const: plan}
+            city: {type: string, minLength: 1, maxLength: 80}
+            country: {type: string, minLength: 1, maxLength: 80}
+            origin:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [city]
+                  properties:
+                    city: {type: string, minLength: 1, maxLength: 80}
+                    country: {type: string, minLength: 1, maxLength: 80}
+                - type: object
+                  additionalProperties: false
+                  required: [nearby]
+                  properties:
+                    nearby: {const: true}
+            interests:
+              type: array
+              items: {type: string, enum: [culture, city_walks]}
+            place_types:
+              type: array
+              items: {$ref: '#/components/schemas/AiPlaceType'}
+            avoid_borders: {type: boolean}
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: {const: update}
+            interests:
+              type: array
+              items: {type: string, enum: [culture, city_walks]}
+            place_types:
+              type: array
+              items: {$ref: '#/components/schemas/AiPlaceType'}
+            avoid_borders: {type: boolean}
+        - type: object
+          additionalProperties: false
+          required: [action, day, place_id, after_stop_id]
+          properties:
+            action: {const: add_place}
+            day: {type: integer, minimum: 1, maximum: 14}
+            place_id: {$ref: '#/components/schemas/Uuid'}
+            after_stop_id: {$ref: '#/components/schemas/Uuid'}
+        - type: object
+          additionalProperties: false
+          required: [action, reason]
+          properties:
+            action: {const: clarify}
+            reason: {type: string, enum: [destination, place, request]}
+        - type: object
+          additionalProperties: false
+          required: [action, reason]
+          properties:
+            action: {const: answer}
+            reason: {type: string, enum: [directions, border_documents]}
+        - type: object
+          additionalProperties: false
+          required: [action, reason]
+          properties:
+            action: {const: unchanged}
+            reason: {const: borders}
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: {const: unsupported}
     AiTripPreviewRequest:
       type: object
       additionalProperties: false
@@ -7980,6 +8146,7 @@ components:
         country: {type: string, minLength: 1, maxLength: 80, description: Страна или регион для уточнения одноимённого города.}
         days: {const: 3}
         transport_mode: {const: foot}
+        avoid_borders: {type: boolean, description: Требовать подтверждение отсутствия пересечений государственных границ.}
         interests:
           type: array
           minItems: 1
@@ -8016,6 +8183,7 @@ components:
         transport_mode: {const: foot, description: Профиль прогулок в городе назначения.}
         origin_city: {type: string, description: Подтверждённое название города старта.}
         overnight_base_unavailable: {const: true, description: Короткий переезд и прогулки построены без подтверждённой гостиницы назначения.}
+        avoid_borders: {const: true, description: Для всех участков подтверждено отсутствие пересечений государственных границ.}
         border_data:
           type: string
           enum: [available, incomplete]

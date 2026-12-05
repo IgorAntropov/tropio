@@ -16,9 +16,35 @@ import {
 } from './walking-order.js';
 
 const maximumCombinedDrivingSeconds = 4 * 60 * 60;
+type Stop = AiImportDay['stops'][number];
+
+export function splitIntercityDays(days: readonly AiImportDay[], overnightBaseUnavailable?: true) {
+  const start = days[0]?.stops[0];
+  const finalDrive = days.findLast(day => day.sections[0]?.transportMode === 'car');
+  if (!start || !finalDrive) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  const base = overnightBaseUnavailable ? undefined : finalDrive.stops[1];
+  const walkingDays = days.filter(day => day.sections.some(section => section.transportMode !== 'car'));
+  return {
+    start,
+    base,
+    walkingDays: walkingDays.map((day, index) => {
+      const driving = day.sections[0]?.transportMode === 'car';
+      const linkedStart = driving || base !== undefined || index > 0;
+      const prefix = (linkedStart ? 1 : 0) + (driving && base ? 1 : 0);
+      return {
+        ...day,
+        endsAtHotel: undefined,
+        stops: day.stops.slice(prefix, day.endsAtHotel ? -1 : undefined),
+        sections: day.sections.slice(prefix, day.endsAtHotel ? -1 : undefined),
+      };
+    }),
+  };
+}
 
 export async function planIntercityDays(
-  start: AiCandidate,
+  start: Stop,
   walkingDays: readonly AiImportDay[],
   graphVersion: string,
   preview: GeoProviders['preview'],
@@ -26,10 +52,11 @@ export async function planIntercityDays(
   walk: GeoProviders['preview'],
   linkDays: (previous: AiImportDay, day: AiImportDay) => Promise<AiImportDay>,
   signal: AbortSignal,
+  revision?: { base?: Stop },
 ): Promise<{ days: readonly AiImportDay[]; overnightBaseUnavailable?: true }> {
   const first = walkingDays[0]!;
   const walkingStart = first.stops[0]!;
-  const hotels = await findHotels(walkingStart.position, signal);
+  const hotels = revision?.base ? [revision.base] : await findHotels(walkingStart.position, signal);
   for (const target of hotels.slice(0, 3)) {
     try {
       const legs = await buildDrivingItinerary<AiImportDay['stops'][number], NonNullable<Awaited<ReturnType<typeof drive>>>>(
@@ -44,11 +71,12 @@ export async function planIntercityDays(
       const arrival = transferDays.at(-1)!;
       const [lon, lat] = finalLeg.route.geometry.at(-1)!;
       const walks: AiImportDay[] = [];
-      let departure: AiImportDay['stops'][number] = target;
+      let departure: Stop = target;
+      const connectWalk = revision ? connectHotelWalk : connectInitialHotelWalk;
       for (const [index, day] of walkingDays.entries()) {
         const last = index === walkingDays.length - 1;
         const returnStop = last ? undefined : { ...target, id: randomUUID() };
-        walks.push(await connectInitialHotelWalk(day, departure, returnStop, { lon, lat }, walk, signal));
+        walks.push(await connectWalk(day, departure, returnStop, { lon, lat }, walk, signal));
         if (returnStop) {
           departure = returnStop;
         }

@@ -7,7 +7,7 @@ type Destination = { city: PlannerCity; country?: string };
 type CityOrigin = Destination & { kind: 'city' };
 type NearbyOrigin = { kind: 'nearby' };
 type PlannerRoute = (Destination & { origin?: CityOrigin }) | (Partial<Destination> & { origin: NearbyOrigin });
-export type PlannerIntent = PlannerRoute & { interests: PlannerInterest[]; placeTypes: PlannerPlaceType[] };
+export type PlannerIntent = PlannerRoute & { interests: PlannerInterest[]; placeTypes: PlannerPlaceType[]; avoidBorders?: boolean };
 
 export const plannerPromptLimit = 500;
 export const plannerPlaceTypes: PlannerPlaceType[] = ['cafe', 'coffee_shop', 'hotel'];
@@ -33,7 +33,7 @@ const transferPhrase = /^из (.+?) в(?:о)? (.+)$/iu;
 const nearbyPhrase = /^(?:(?:что(?:-то|-нибудь)?(?: есть| посмотреть)?|где погулять) )?(?:рядом(?: со мной)?|поблизости|недалеко от меня)(?: что-(?:то|нибудь))?$/u;
 const nearbyPlaces = /^(.+?) (рядом(?: со мной)?|поблизости|недалеко от меня)$/u;
 const destinationName = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .\p{Pd}'’]*$/u;
-const conversationWords = /(?:^|[ ,])(?:я|мы|просто|хочу|хотим|мне|нам|расскажи|покажи|подскажи|поесть|посмотреть|маршрут|город|страна)(?= |,|$)/u;
+const conversationWords = /(?:^|[ ,])(?:я|мы|просто|хочу|хотим|мне|нам|отмена|что(?:-то|-нибудь)?|расскажи|покажи|подскажи|поесть|посмотреть|маршрут|город|страна)(?= |,|$)/u;
 const incompatibleWords = /(?:^|[ ,])(?:без|в|во|из|по|для|потом|через|или|только|с|около|рядом|поблизости|недалеко|геопозиц\p{L}*|координат\p{L}*|до|после|когда|сколько|больше|добавь|бюджет|рублей|евро|долларов|имя|адрес|телефон|паспорт|пароль|личн\p{L}*|секрет\p{L}*|машин\p{L}*|автомобил\p{L}*|поезд\p{L}*|автобус\p{L}*|самолет\p{L}*|велосипед\p{L}*|дней|день|дня|недел\p{L}*|сегодня|завтра|послезавтра)(?= |,|$)/u;
 const preferenceStart = /[ ,]+(?=(?:с|добавь|добавим|больше|побольше|интересуют|предложи|подбери|найди) )/iu;
 const preferencePrefix = /^(?:и )?(?:(добавь|добавим)|больше|побольше|с|интересуют|предложи|подбери|найди|хочу(?: посмотреть)?) /u;

@@ -38,16 +38,24 @@ it('keeps past replies in order while a new calculation runs and after it comple
   vi.spyOn(aiTripApi, 'preview')
     .mockRejectedValueOnce(new EditorResponseError(422, { code: 'AI_DESTINATION_AMBIGUOUS', destination_options: ['Прага, Чехия'] }))
     .mockReturnValueOnce(calculation.promise);
-  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn()))!;
+  const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({ action: 'plan', city: 'Прага', country: 'Чехия' });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
 
   await chat.send('Прага');
-  const following = chat.send('Прага, Чехия');
+  const following = chat.send('Чехия');
   const firstTurns = [
     { author: 'user', text: 'Прага' },
     { author: 'trulya', reply: 'destinationAmbiguous', options: ['Прага, Чехия'] },
-    { author: 'user', text: 'Прага, Чехия' },
+    { author: 'user', text: 'Чехия' },
   ];
   expect(chat.messages.value).toEqual(firstTurns);
+  expect(interpret).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(interpret).toHaveBeenCalledOnce());
+  expect(interpret.mock.calls[0]?.[0].messages).toEqual([
+    { role: 'user', text: 'Прага' },
+    { role: 'assistant', text: 'destinationAmbiguous' },
+    { role: 'user', text: 'Чехия' },
+  ]);
   calculation.resolve(result);
   await following;
   expect(chat.messages.value).toEqual([...firstTurns, { author: 'trulya', reply: 'programReady', city: 'Прага' }]);
@@ -58,7 +66,7 @@ it('keeps past replies in order while a new calculation runs and after it comple
 it('leaves a cancellation in the conversation and ignores a late calculation', async () => {
   const calculation = Promise.withResolvers<typeof result>();
   const preview = vi.spyOn(aiTripApi, 'preview').mockReturnValueOnce(calculation.promise);
-  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn()))!;
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
 
   const pending = chat.send('Прага');
   await vi.waitFor(() => expect(preview).toHaveBeenCalledOnce());
@@ -76,9 +84,126 @@ it('leaves a cancellation in the conversation and ignores a late calculation', a
 
 it('offers a retry instead of suggesting changing walking interests when intercity routing fails', async () => {
   vi.spyOn(aiTripApi, 'preview').mockRejectedValueOnce(new EditorResponseError(422, { code: 'ROUTE_BUILD_UNAVAILABLE' }));
-  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn()))!;
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
 
   await chat.send('томск челябинск');
   expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'intercityUnavailable' });
   expect(chat.feedback.value).toBe('intercityUnavailable');
+});
+
+it('uses the dialogue and the displayed version to apply a borderless follow-up', async () => {
+  const original = {
+    ...result,
+    city: 'Екатеринбург',
+    country: 'Россия',
+    origin_city: 'Томск',
+    version_token: 'signed-first-plan',
+  };
+  const borderless = {
+    ...original,
+    version_id: 'v2',
+    version_token: 'signed-second-plan',
+    avoid_borders: true as const,
+    border_data: 'available' as const,
+    borders: [],
+  };
+  const calculation = Promise.withResolvers<typeof borderless>();
+  const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce(original);
+  const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({ action: 'update', avoid_borders: true });
+  const reroute = vi.spyOn(aiTripApi, 'avoidBorders').mockReturnValueOnce(calculation.promise);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply === 'programReady'
+    ? `Составила маршрут ${message.originCity} → ${message.city}.`
+    : message.reply))!;
+
+  await chat.send('из томска в екатеринбург');
+  const following = chat.send('а можно проложить маршрут без пересечения границ?');
+  await vi.waitFor(() => expect(reroute).toHaveBeenCalledOnce());
+  expect(interpret.mock.calls[0]?.[0]).toEqual({
+    messages: [
+      { role: 'user', text: 'из томска в екатеринбург' },
+      { role: 'assistant', text: 'Составила маршрут Томск → Екатеринбург.' },
+      { role: 'user', text: 'а можно проложить маршрут без пересечения границ?' },
+    ],
+    version_token: original.version_token,
+  });
+  expect(reroute.mock.calls[0]?.[0]).toEqual({ version_token: original.version_token });
+  expect(preview).toHaveBeenCalledOnce();
+  expect(chat.preview.value).toBe(original);
+  expect(chat.canSave.value).toBe(false);
+  calculation.resolve(borderless);
+  await following;
+  expect(chat.preview.value).toBe(borderless);
+  expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'borderlessReady' });
+});
+
+it('keeps the previous version and explains when a borderless route cannot be confirmed', async () => {
+  vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce(result);
+  vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({ action: 'update', avoid_borders: true });
+  vi.spyOn(aiTripApi, 'avoidBorders').mockRejectedValueOnce(new EditorResponseError(422, { code: 'ROUTE_BUILD_UNAVAILABLE' }));
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Прага');
+  await chat.send('а если не пересекать границу?');
+
+  expect(chat.preview.value).toBe(result);
+  expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'borderlessUnavailable' });
+  expect(chat.canSave.value).toBe(true);
+});
+
+it('applies a contextual placement and asks for clarification only when the action is uncertain', async () => {
+  const first = {
+    ...result,
+    version_token: 'signed-plan',
+    days: [{ day: 1, stops: [{ id: 'start' }, { id: 'end' }], suggestions: [{ id: 'cafe' }] }],
+  } as typeof result;
+  const changed = {
+    ...first,
+    version_id: 'v2',
+    days: [{ day: 1, stops: [{ id: 'start' }, { id: 'cafe' }, { id: 'end' }] }],
+  } as typeof result;
+  const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce(first);
+  vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({ action: 'clarify', reason: 'place' })
+    .mockResolvedValueOnce({
+      action: 'add_place',
+      day: 1,
+      place_id: 'cafe',
+      after_stop_id: 'start',
+    });
+  const place = vi.spyOn(aiTripApi, 'recalculate').mockResolvedValueOnce(changed);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Прага');
+  await chat.send('Добавь кофейню');
+  expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'clarifyPlace' });
+  await chat.send('После первой остановки в первый день');
+  expect(preview).toHaveBeenCalledOnce();
+  expect(place.mock.calls[0]?.[0]).toEqual({
+    version_token: 'signed-plan',
+    day: 1,
+    place_id: 'cafe',
+    after_stop_id: 'start',
+  });
+  expect(chat.preview.value).toBe(changed);
+  expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'placeUpdated', day: 1 });
+});
+
+it('cancels the borderless lookup without offering to repeat the old calculation', async () => {
+  const calculation = Promise.withResolvers<typeof result>();
+  const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce(result);
+  vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({ action: 'update', avoid_borders: true });
+  const reroute = vi.spyOn(aiTripApi, 'avoidBorders').mockReturnValueOnce(calculation.promise);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Прага');
+  const pending = chat.send('Пересчитай без границ');
+  await vi.waitFor(() => expect(reroute).toHaveBeenCalledOnce());
+  chat.cancel();
+  calculation.resolve(result);
+  await pending;
+
+  expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'borderlessCancelled' });
+  expect(chat.feedback.value).toBeUndefined();
+  expect(chat.preview.value).toBe(result);
+  expect(preview).toHaveBeenCalledOnce();
 });

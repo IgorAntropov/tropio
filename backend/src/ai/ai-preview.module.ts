@@ -8,6 +8,8 @@ import {
 import { GeoProviders } from '../geo/providers/index.js';
 import { AiRouteImports } from '../geo/routes/ai-route-imports.js';
 import { AiDraftImports } from '../travel/ai-draft-imports.js';
+import { AiDialogIntent } from './ai-dialog-intent.js';
+import { AiDialogController } from './ai-dialog.controller.js';
 import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewController } from './ai-preview.controller.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
@@ -53,7 +55,7 @@ export class AiPreviewModule {
     return {
       module: AiPreviewModule,
       imports: [identity, geo, travel],
-      controllers: [AiPreviewController],
+      controllers: [AiPreviewController, AiDialogController],
       providers: [
         {
           provide: AiPreviewPlanner,
@@ -61,6 +63,7 @@ export class AiPreviewModule {
           useFactory: (providers: GeoProviders) => new AiPreviewPlanner(options.providers, options.routing ?? providers, options.routeIntervalMs),
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
+        { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },
         {
           provide: AiPreviewConfirmation,
           inject: [AiPreviewVersions, AiDraftImports, AiRouteImports, GeoProviders],

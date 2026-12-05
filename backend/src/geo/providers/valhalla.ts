@@ -23,6 +23,7 @@ export type PreviewRequest = {
   signal?: AbortSignal;
   graphVersion?: string;
   includeBorders?: boolean;
+  avoidBorders?: boolean;
 };
 type Alternative = {
   build_mode: BuildMode;
@@ -34,6 +35,7 @@ type Alternative = {
   warning?: 'unverified_passability';
 };
 type BorderCrossing = { from: string; to: string };
+type RouteBorderCrossing = BorderCrossing & { start: unknown; end: unknown };
 
 export type Preview = {
   status: 'available' | 'unavailable';
@@ -60,6 +62,10 @@ export type ValhallaOptions = {
 };
 
 const costing = { car: 'auto', bicycle: 'bicycle', foot: 'pedestrian' } as const;
+const countryCrossingPenaltySeconds = 43_200;
+const maxBorderBypassAttempts = 2;
+const maxExcludedBorderLocations = 16;
+const borderBypassCarTimeoutMs = 20_000;
 const maxResponseBytes = 2_097_152;
 
 function unsetEndpoint(requested: LonLat): Endpoint {
@@ -179,11 +185,11 @@ function countryCode(admin: { country_code?: unknown } | null): string | undefin
   }
 }
 
-function adminIndex(value: unknown, length: number): value is number {
+function validIndex(value: unknown, length: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < length;
 }
 
-function readBorders({ admins, admin_crossings: crossings }: ValhallaAdminSummary): BorderCrossing[] | undefined {
+function readBorders({ admins, admin_crossings: crossings }: ValhallaAdminSummary): RouteBorderCrossing[] | undefined {
   if (!Array.isArray(admins) || !admins.length) {
     return;
   }
@@ -197,13 +203,13 @@ function readBorders({ admins, admin_crossings: crossings }: ValhallaAdminSummar
   if (!Array.isArray(crossings)) {
     return;
   }
-  const borders: BorderCrossing[] = [];
+  const borders: RouteBorderCrossing[] = [];
   const seenCountries = new Set<string>();
   let previousTarget: number | undefined;
   for (const crossing of crossings) {
     const from = crossing?.from_admin_index;
     const to = crossing?.to_admin_index;
-    if (!adminIndex(from, codes.length) || !adminIndex(to, codes.length) || from === to
+    if (!validIndex(from, codes.length) || !validIndex(to, codes.length) || from === to
       || (previousTarget !== undefined && from !== previousTarget)) {
       return;
     }
@@ -212,7 +218,12 @@ function readBorders({ admins, admin_crossings: crossings }: ValhallaAdminSummar
     seenCountries.add(fromCountry);
     seenCountries.add(toCountry);
     if (fromCountry !== toCountry) {
-      borders.push({ from: fromCountry, to: toCountry });
+      borders.push({
+        from: fromCountry,
+        to: toCountry,
+        start: crossing.begin_shape_index ?? crossing.from_shape_index,
+        end: crossing.end_shape_index ?? crossing.to_shape_index,
+      });
     }
     previousTarget = to;
   }
@@ -220,6 +231,30 @@ function readBorders({ admins, admin_crossings: crossings }: ValhallaAdminSummar
   if (countryCount === 1 || seenCountries.size === countryCount) {
     return borders;
   }
+}
+
+function borderLocations(borders: readonly RouteBorderCrossing[], geometry: GeoLine, excluded: readonly LonLat[]) {
+  const locations = [...excluded];
+  for (const { start, end } of borders) {
+    if (locations.length >= maxExcludedBorderLocations) {
+      break;
+    }
+    if (!validIndex(start, geometry.length) || !validIndex(end, geometry.length) || start >= end) {
+      continue;
+    }
+    const index = Math.floor((start + end) / 2);
+    const [lon, lat] = geometry[index]!;
+    const [nextLon, nextLat] = geometry[index + 1]!;
+    const average = (lon + nextLon) / 2;
+    const midpoint = {
+      lon: Math.abs(nextLon - lon) <= 180 ? average : (average >= 0 ? average - 180 : average + 180),
+      lat: (lat + nextLat) / 2,
+    };
+    if (!locations.some(point => point.lon === midpoint.lon && point.lat === midpoint.lat)) {
+      locations.push(midpoint);
+    }
+  }
+  return locations;
 }
 
 type ValhallaResponse = {
@@ -270,7 +305,7 @@ export class Valhalla {
   async preview(request: PreviewRequest): Promise<Preview> {
     const { from, to, build_mode: buildMode, transport_mode: transportMode } = request;
     if (!validCoordinate(from) || !validCoordinate(to) || !Object.hasOwn(costing, transportMode)
-      || (buildMode !== 'straight' && buildMode !== 'automatic')) {
+      || (buildMode !== 'straight' && buildMode !== 'automatic') || (buildMode === 'straight' && request.avoidBorders)) {
       throw new BffProblem('INVALID_REQUEST');
     }
 
@@ -304,14 +339,16 @@ export class Valhalla {
         throw new Error('Invalid Valhalla configuration');
       }
 
-      const fallback: Alternative[] = [{
-        build_mode: 'straight',
-        transport_mode: transportMode,
-        geometry,
-        distance_m: straight.distance_m,
-        duration_s: null,
-        warning: 'unverified_passability',
-      }];
+      const fallback: Alternative[] = request.avoidBorders
+        ? []
+        : [{
+            build_mode: 'straight',
+            transport_mode: transportMode,
+            geometry,
+            distance_m: straight.distance_m,
+            duration_s: null,
+            warning: 'unverified_passability',
+          }];
       const unavailable: Preview = {
         ...straight,
         status: 'unavailable',
@@ -327,13 +364,13 @@ export class Valhalla {
 
       const routeUrl = new URL('route', `${url.replace(/\/+$/, '')}/`);
       const route = await this.route(request, routeUrl, snapLimit, unavailable);
-      if (route.status === 'available') {
+      if (!request.avoidBorders && route.status === 'available') {
         const snapped = route.to.snapped;
         if (snapped && route.to.distance_m !== null && route.to.distance_m >= 1) {
           route.alternatives = await this.finishAlternatives(request, snapped, routeUrl, unavailable);
         }
       }
-      else if (transportMode !== 'foot') {
+      else if (!request.avoidBorders && transportMode !== 'foot') {
         const foot = await this.route({ ...request, transport_mode: 'foot', includeBorders: false }, routeUrl, snapLimit, unavailable).catch(() => null);
         if (foot?.status === 'available' && foot.geometry !== null && foot.distance_m !== null) {
           route.alternatives = [...fallback, {
@@ -392,9 +429,19 @@ export class Valhalla {
     return alternatives;
   }
 
-  private async route(request: PreviewRequest, url: URL, snapLimit: number, unavailable: Preview): Promise<Preview> {
+  private async route(
+    request: PreviewRequest,
+    url: URL,
+    snapLimit: number,
+    unavailable: Preview,
+    excludedLocations: readonly LonLat[] = [],
+    borderBypassAttempts = 0,
+  ): Promise<Preview> {
     const profile = costing[request.transport_mode];
-    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const timeoutMs = request.avoidBorders && request.transport_mode === 'car'
+      ? this.options.timeoutMs ?? borderBypassCarTimeoutMs
+      : this.timeoutMs;
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await this.fetcher(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'accept': 'application/json' },
@@ -408,9 +455,16 @@ export class Valhalla {
           search_filter: { exclude_ferry: true },
         })),
         costing: profile,
-        costing_options: { [profile]: { use_ferry: 0, exclude_ferries: true } },
+        costing_options: {
+          [profile]: {
+            use_ferry: 0,
+            exclude_ferries: true,
+            ...(request.avoidBorders ? { country_crossing_penalty: countryCrossingPenaltySeconds } : {}),
+          },
+        },
         shape_format: 'polyline6',
-        ...(request.includeBorders ? { admin_crossings: true } : {}),
+        ...(request.includeBorders || request.avoidBorders ? { admin_crossings: true } : {}),
+        ...(excludedLocations.length ? { exclude_locations: excludedLocations } : {}),
       }),
     });
     const data = await responseData(response);
@@ -445,12 +499,21 @@ export class Valhalla {
     const adminSummary = legSummary && (Object.hasOwn(legSummary, 'admins') || Object.hasOwn(legSummary, 'admin_crossings'))
       ? legSummary
       : trip.summary;
-    const borders = request.includeBorders ? readBorders(adminSummary) : undefined;
+    const borders = request.includeBorders || request.avoidBorders ? readBorders(adminSummary) : undefined;
+    if (request.avoidBorders && borders?.length !== 0) {
+      if (borders && borderBypassAttempts < maxBorderBypassAttempts) {
+        const exclude = borderLocations(borders, geometry, excludedLocations);
+        if (exclude.length > excludedLocations.length) {
+          return this.route(request, url, snapLimit, unavailable, exclude, borderBypassAttempts + 1);
+        }
+      }
+      return { ...result, reason: 'disconnected' };
+    }
     return {
       ...result,
       status: 'available',
       geometry,
-      ...(borders ? { borders } : {}),
+      ...(borders ? { borders: borders.map(({ from, to }) => ({ from, to })) } : {}),
       distance_m: lineDistance(geometry),
       duration_s: trip.summary.time,
       alternatives: [],

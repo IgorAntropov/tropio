@@ -80,6 +80,50 @@ function adapter(fetcher: typeof fetch) {
 }
 
 describe('Valhalla preview', () => {
+  it.each([
+    [{ admins: [{ country_code: 'RU' }] }, 'available'],
+    [{}, 'unavailable'],
+    [{
+      admins: [{ country_code: 'RU' }, { country_code: 'KZ' }],
+      admin_crossings: [{ from_admin_index: 0, to_admin_index: 1 }],
+    }, 'unavailable'],
+  ])('only accepts avoid-border routing with verified absence of crossings %j', async (summary, status) => {
+    const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => boundaryResult(line, summary));
+    const preview = await adapter(fetcher).preview({ ...request, avoidBorders: true });
+
+    expect(preview.status).toBe(status);
+    expect(preview.borders).toEqual(status === 'available' ? [] : undefined);
+    expect(preview.alternatives).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toMatchObject({
+      admin_crossings: true,
+      costing_options: { auto: { country_crossing_penalty: 43200 } },
+    });
+  });
+
+  it('tries another route after excluding the reported border edge', async () => {
+    const line: GeoLine = [[from.lon, from.lat], [84.96, 56.47], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(boundaryResult(line, {
+        admins: [{ country_code: 'RU' }, { country_code: 'KZ' }],
+        admin_crossings: [{
+          from_admin_index: 0,
+          to_admin_index: 1,
+          begin_shape_index: 1,
+          end_shape_index: 2,
+        }],
+      }))
+      .mockResolvedValueOnce(boundaryResult(line, { admins: [{ country_code: 'RU' }] }));
+    const preview = await adapter(fetcher).preview({ ...request, avoidBorders: true });
+
+    expect(preview).toMatchObject({ status: 'available', borders: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toMatchObject({
+      exclude_locations: [{ lon: (84.96 + to.lon) / 2, lat: (56.47 + to.lat) / 2 }],
+    });
+  });
+
   it('requests administrative data and reports countries in route order across transit and same-country regions', async () => {
     const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => boundaryResult(line, {

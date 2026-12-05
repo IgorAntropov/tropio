@@ -9,6 +9,7 @@ export type {
   AccountTripPage,
   AccountTripQuery,
   AccountTripStatus,
+  AiDialogInterpretation,
   AiTripPreview,
   AiTripPreviewRequest,
   AiTripSuggestedPlace,

@@ -35,6 +35,7 @@ export interface AiPreviewSnapshot {
   country?: string;
   center?: LonLat;
   linkedDays?: true;
+  avoidBorders?: true;
   originCity?: string;
   overnightBaseUnavailable?: true;
   graphVersion: string;

@@ -18,7 +18,7 @@ const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 
-function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'route-text' | 'chat-text' | 'default' | undefined {
+function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'ai-dialog' | 'route-text' | 'chat-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -38,7 +38,10 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organ
     return 'image';
   }
 
-  if ((method === 'POST' && (/^\/api\/v1\/ai\/preview\/(?:confirm|recalculate)$/u.test(path) || /^\/api\/v1\/trips\/[^/]+\/(?:days|publish)$/.test(path)))
+  if (method === 'POST' && path === '/api/v1/ai/dialog/interpret') {
+    return 'ai-dialog';
+  }
+  if ((method === 'POST' && (/^\/api\/v1\/ai\/preview\/(?:confirm|recalculate|avoid-borders)$/u.test(path) || /^\/api\/v1\/trips\/[^/]+\/(?:days|publish)$/.test(path)))
     || (method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/reorder$/.test(path))
     || (method === 'PATCH' && /^\/api\/v1\/days\/[^/]+$/.test(path))
     || (method === 'PUT' && /^\/api\/v1\/(days\/[^/]+\/route|routes\/[^/]+)$/.test(path))) {
@@ -102,6 +105,11 @@ export async function createApplication(
     limit: '1mb',
     inflate: false,
     type: request => jsonBodyKind(request) === 'organization-template',
+  });
+  app.useBodyParser('json', {
+    limit: '384kb',
+    inflate: false,
+    type: request => jsonBodyKind(request) === 'ai-dialog',
   });
   app.useBodyParser('json', {
     limit: '256kb',

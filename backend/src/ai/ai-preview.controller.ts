@@ -80,8 +80,9 @@ function readOrigin(value: unknown): AiPreviewQuery['origin'] {
 
 function readPreviewQuery(body: unknown): AiPreviewQuery {
   const input = readBody(body);
-  if (Object.keys(input).some(key => !['city', 'country', 'days', 'transport_mode', 'interests', 'place_types', 'origin'].includes(key))
-    || input.days !== 3 || input.transport_mode !== 'foot') {
+  if (Object.keys(input).some(key => !['city', 'country', 'days', 'transport_mode', 'interests', 'place_types', 'origin', 'avoid_borders'].includes(key))
+    || input.days !== 3 || input.transport_mode !== 'foot'
+    || (input.avoid_borders !== undefined && typeof input.avoid_borders !== 'boolean')) {
     throw new BffProblem('INVALID_REQUEST');
   }
   if (input.interests !== undefined && (!Array.isArray(input.interests) || input.interests.length < 1 || input.interests.length > allowedInterests.length
@@ -105,6 +106,7 @@ function readPreviewQuery(body: unknown): AiPreviewQuery {
     origin,
     interests: (input.interests ?? allowedInterests) as readonly AiInterest[],
     placeTypes: input.place_types as readonly AiPlaceType[] | undefined,
+    ...(input.avoid_borders === true ? { avoidBorders: true } : {}),
   };
 }
 
@@ -159,6 +161,24 @@ export class AiPreviewController {
     return this.showPreview(ownerId, response, signal => this.planner.preview(query, signal));
   }
 
+  @Post('preview/avoid-borders')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async avoidBorders(
+    @Req() request: NodeRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    const ownerId = await this.identity.authenticate(mutationSession(request, this.settings.browserOrigin));
+    requireJson(request);
+    const version = this.versions.read(readVersionToken(body), ownerId);
+    if (Date.now() >= version.expiresAt) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return this.showPreview(ownerId, response, signal => this.planner.rebuildWithoutBorders(version, signal));
+  }
+
   @Post('preview/recalculate')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
@@ -200,7 +220,7 @@ export class AiPreviewController {
       const version = this.versions.issue(ownerId, snapshot);
       const sections = snapshot.days.flatMap(day => day.sections);
       const borders = sections.flatMap(section => section.borders ?? []);
-      const reportBorders = Boolean(snapshot.originCity || borders.length);
+      const reportBorders = Boolean(snapshot.originCity || snapshot.avoidBorders || borders.length);
       return {
         ...version,
         city: snapshot.city,
@@ -208,6 +228,7 @@ export class AiPreviewController {
         center: snapshot.center,
         transport_mode: 'foot',
         ...(snapshot.originCity ? { origin_city: snapshot.originCity } : {}),
+        ...(snapshot.avoidBorders ? { avoid_borders: true } : {}),
         ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
         ...(reportBorders ? { border_data: sections.some(section => section.borders === undefined) ? 'incomplete' : 'available', borders } : {}),
         days: snapshot.days.map(({ description, endsAtHotel, stops, sections, suggestions }, index) => {

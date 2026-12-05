@@ -4,6 +4,7 @@ import { distanceBetween } from '../geo/providers/geometry.js';
 import type {
   GeoProviders,
   LonLat,
+  PreviewRequest,
 } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { aiCities } from './ai-destinations.js';
@@ -14,6 +15,7 @@ import type {
 import {
   connectHotelWalk,
   planIntercityDays,
+  splitIntercityDays,
 } from './intercity-preview.js';
 import type {
   AiCandidate,
@@ -40,6 +42,7 @@ export interface AiPreviewQuery {
   origin?: { position: LonLat } | { city: string; country?: string };
   interests: readonly AiInterest[];
   placeTypes?: readonly AiPlaceType[];
+  avoidBorders?: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -168,6 +171,27 @@ function sameDayFinish(previous: AiImportDay, next: AiImportDay) {
   return previous.stops.at(-1)?.id === next.stops.at(-1)?.id && previousLon === nextLon && previousLat === nextLat;
 }
 
+function hasNoBorderCrossings(day: AiImportDay) {
+  return day.sections.length > 0 && day.sections.every(section => section.borders?.length === 0);
+}
+
+function requireNoBorderCrossings(days: readonly AiImportDay[]) {
+  if (!days.every(hasNoBorderCrossings)) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+}
+
+async function verifyWalkingDay(day: AiImportDay, walk: GeoProviders['preview'], signal: AbortSignal): Promise<AiImportDay> {
+  if (day.stops.length < 2) {
+    throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+  }
+  if (hasNoBorderCrossings(day)) {
+    return day;
+  }
+  const route = await buildWalkingOrder(day.stops.map(stop => stop.position), walk, signal);
+  return { ...day, sections: route.sections };
+}
+
 export class AiPreviewPlanner {
   private active = false;
 
@@ -179,7 +203,7 @@ export class AiPreviewPlanner {
   ) {}
 
   preview(query: AiPreviewQuery, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
-    const { city, country, interests, origin } = query;
+    const { city, country, interests, origin, avoidBorders } = query;
     return this.run(clientSignal, origin && 'city' in origin ? Math.max(this.timeoutMs, 150_000) : this.timeoutMs, async (signal) => {
       signal.throwIfAborted();
       const nearby = origin && 'position' in origin ? origin.position : undefined;
@@ -207,7 +231,7 @@ export class AiPreviewPlanner {
       const plannedIds = new Set(plan.flatMap(day => day.stops.map(stop => stop.id)));
       const usedPlannedSources = new Set(plan.flatMap(day => day.stops.map(stop => stop.sourceUrl)));
       const graphVersion = await this.geo.routingGraph(signal);
-      const walk = this.walk(graphVersion, signal);
+      const walk = this.walk(graphVersion, signal, avoidBorders);
       const days: AiImportDay[] = [];
       for (const { area, stops } of plan) {
         const reserves = [...byId.values()].filter(candidate => candidate.area === area && !plannedIds.has(candidate.id));
@@ -287,7 +311,7 @@ export class AiPreviewPlanner {
             start,
             days,
             graphVersion,
-            request => this.geo.preview(request),
+            request => this.previewRoute(request, avoidBorders),
             (position, lookupSignal, radiusKm) => this.providers.findOvernightHotels?.(position, lookupSignal, radiusKm) ?? Promise.resolve([]),
             walk,
             (prior, next) => linkInitialWalkingDay(prior, next, walk, signal),
@@ -295,6 +319,9 @@ export class AiPreviewPlanner {
           )
         : undefined;
       const completed = intercityPlan?.days ?? days;
+      if (avoidBorders) {
+        requireNoBorderCrossings(completed);
+      }
       if (origin && await this.geo.routingGraph(signal) !== graphVersion) {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
@@ -305,10 +332,73 @@ export class AiPreviewPlanner {
         country: resolved?.destination.country,
         center: resolved?.destination.center,
         linkedDays: true,
+        ...(avoidBorders ? { avoidBorders: true } : {}),
         originCity: start?.name,
         overnightBaseUnavailable: intercityPlan?.overnightBaseUnavailable,
         graphVersion,
         days: completed.map(day => ({
+          ...day,
+          suggestions: day.suggestions?.filter(place => !usedSources.has(place.sourceUrl)),
+        })),
+      };
+    });
+  }
+
+  rebuildWithoutBorders(snapshot: AiPreviewSnapshot, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
+    return this.run(clientSignal, snapshot.originCity ? Math.max(this.timeoutMs, 150_000) : this.timeoutMs, async (signal) => {
+      const { graphVersion } = snapshot;
+      if (await this.geo.routingGraph(signal) !== graphVersion) {
+        throw new BffProblem('AI_PREVIEW_STALE');
+      }
+      signal.throwIfAborted();
+      if (snapshot.days.every(hasNoBorderCrossings)) {
+        return { ...snapshot, avoidBorders: true };
+      }
+
+      const walk = this.walk(graphVersion, signal, true);
+      let days: readonly AiImportDay[];
+      let overnightBaseUnavailable = snapshot.overnightBaseUnavailable;
+      if (snapshot.originCity) {
+        const { start, base, walkingDays } = splitIntercityDays(snapshot.days, overnightBaseUnavailable);
+        const verifiedWalks: AiImportDay[] = [];
+        for (const day of walkingDays) {
+          verifiedWalks.push(await verifyWalkingDay(day, walk, signal));
+        }
+        const intercity = await planIntercityDays(
+          start,
+          verifiedWalks,
+          graphVersion,
+          request => this.previewRoute(request, true),
+          (position, lookupSignal, radiusKm) => this.providers.findOvernightHotels?.(position, lookupSignal, radiusKm) ?? Promise.resolve([]),
+          walk,
+          (previous, next) => linkWalkingDays(previous, next, walk, signal),
+          signal,
+          { base },
+        );
+        days = intercity.days;
+        overnightBaseUnavailable = intercity.overnightBaseUnavailable;
+      }
+      else {
+        const updated: AiImportDay[] = [];
+        for (const day of snapshot.days) {
+          const previous = snapshot.linkedDays ? updated.at(-1) : undefined;
+          const ownDay = previous ? { ...day, stops: day.stops.slice(1), sections: day.sections.slice(1) } : day;
+          const verified = await verifyWalkingDay(ownDay, walk, signal);
+          updated.push(previous ? await linkWalkingDays(previous, verified, walk, signal) : verified);
+        }
+        days = updated;
+      }
+      requireNoBorderCrossings(days);
+      if (await this.geo.routingGraph(signal) !== graphVersion) {
+        throw new BffProblem('AI_PREVIEW_STALE');
+      }
+      signal.throwIfAborted();
+      const usedSources = new Set(days.flatMap(day => day.stops.map(stop => stop.sourceUrl)));
+      return {
+        ...snapshot,
+        avoidBorders: true,
+        overnightBaseUnavailable,
+        days: days.map(day => ({
           ...day,
           suggestions: day.suggestions?.filter(place => !usedSources.has(place.sourceUrl)),
         })),
@@ -356,7 +446,7 @@ export class AiPreviewPlanner {
       if (await this.geo.routingGraph(signal) !== graphVersion) {
         throw new BffProblem('AI_PREVIEW_STALE');
       }
-      const walk = this.walk(graphVersion, signal);
+      const walk = this.walk(graphVersion, signal, snapshot.avoidBorders);
       const route = afterStopId === undefined
         ? await addWalkingStop(priorStops.map(stop => stop.position), place.position, walk, signal)
         : await buildWalkingOrder(stops.map(stop => stop.position), walk, signal);
@@ -398,15 +488,36 @@ export class AiPreviewPlanner {
       if (updatedNext) {
         days[dayIndex + 1] = updatedNext;
       }
+      if (snapshot.avoidBorders) {
+        requireNoBorderCrossings(days);
+      }
       return { ...snapshot, days };
     });
   }
 
-  private walk(graphVersion: string, signal: AbortSignal): GeoProviders['preview'] {
+  private walk(graphVersion: string, signal: AbortSignal, avoidBorders?: boolean): GeoProviders['preview'] {
     return async (request) => {
       await delay(this.routeIntervalMs, undefined, { signal });
-      return this.geo.preview({ ...request, signal, graphVersion });
+      return this.previewRoute({ ...request, signal, graphVersion }, avoidBorders);
     };
+  }
+
+  private async previewRoute(request: PreviewRequest, avoidBorders?: boolean) {
+    if (!avoidBorders) {
+      return this.geo.preview(request);
+    }
+    const route = await this.geo.preview({ ...request, avoidBorders: true });
+    if (route.status === 'available' && route.borders?.length !== 0) {
+      return {
+        ...route,
+        status: 'unavailable' as const,
+        geometry: null,
+        distance_m: null,
+        duration_s: null,
+        alternatives: [],
+      };
+    }
+    return route;
   }
 
   private async run<T>(clientSignal: AbortSignal, timeoutMs: number, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {

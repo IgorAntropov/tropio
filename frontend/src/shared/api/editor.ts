@@ -27,6 +27,7 @@ export type TripListQuery = NonNullable<operations['listMyTripDrafts']['paramete
 export type PoiListQuery = operations['listPois']['parameters']['query'];
 export type EditorRequest = { csrf: string; signal?: AbortSignal };
 export type EditorCommand = EditorRequest & { key: string };
+export type AiDialogInterpretation = Output<'interpretAiTripDialog'>;
 export type AiTripPreviewRequest = Input<'previewAiTrip'>;
 export type AiTripPreview = Output<'previewAiTrip'>;
 export type AiTripSuggestedPlace = NonNullable<AiTripPreview['days'][number]['suggestions']>[number];
@@ -230,7 +231,11 @@ function isTextConfirmation(value: unknown, routeId: string, request: UpdateRout
 }
 
 export const aiTripApi = {
-  preview: ({ city, country, origin, days, transport_mode, interests, place_types }: AiTripPreviewRequest, options: EditorRequest) =>
+  interpret: (body: Input<'interpretAiTripDialog'>, options: EditorRequest) =>
+    call<AiDialogInterpretation>('/ai/dialog/interpret', { ...options, method: 'POST', body }),
+  avoidBorders: (body: Input<'avoidAiTripPreviewBorders'>, options: EditorRequest) =>
+    call<AiTripPreview>('/ai/preview/avoid-borders', { ...options, method: 'POST', body }),
+  preview: ({ city, country, origin, days, transport_mode, interests, place_types, avoid_borders }: AiTripPreviewRequest, options: EditorRequest) =>
     call<AiTripPreview>('/ai/preview', {
       ...options,
       method: 'POST',
@@ -241,7 +246,8 @@ export const aiTripApi = {
         days,
         transport_mode,
         interests: interests.length ? interests : ['culture', 'city_walks'],
-        ...(place_types?.length ? { place_types } : {}),
+        ...(place_types ? { place_types } : {}),
+        ...(avoid_borders ? { avoid_borders } : {}),
       },
     }),
   recalculate: ({ version_token, day, place_id, after_stop_id }: Input<'recalculateAiTripPreview'>, options: EditorRequest) =>

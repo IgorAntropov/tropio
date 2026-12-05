@@ -57,6 +57,22 @@ const { t, locale } = useI18n({
         Стамбул: 'Стамбулу',
       },
       clarify: 'Напиши название города. Могу построить маршрут на три пеших дня и учесть пожелания к прогулкам.',
+      clarifyRequest: 'Не поняла, что нужно сделать. Можешь переформулировать?',
+      clarifyPlace: 'Уточни, какое место добавить и после какой остановки.',
+      requestUnsupported: 'Я могу перестроить маршрут с учётом интересов, обойти пограничные переходы или добавить предложенное место.',
+      dialogUnavailable: 'Не получилось обработать сообщение. Попробуй отправить его ещё раз.',
+      alreadyBorderless: 'Этот маршрут уже проходит без пересечения государственных границ.',
+      borderlessReady: 'Пересчитала маршрут. Все участки проходят без пересечения государственных границ.',
+      placeUpdated: 'Обновила маршрут дня {day}.',
+      placeUpdateFailed: 'Не получилось добавить место. Можешь выбрать другую остановку.',
+      routeSummary: 'На карте показан маршрут {from} → {to}. Дни и остановки — под перепиской.',
+      walkSummary: 'На карте показаны прогулки по городу {city}. Дни и остановки — под перепиской.',
+      borderDocuments: 'Переходы и сведения о документах собрала в разделе «Границы и документы» под перепиской.',
+      borderDataIncomplete: 'Для этой версии не хватает данных, чтобы подтвердить все пересечения границ.',
+      interpreting: 'Разбираю уточнение…',
+      borderlessLoading: 'Проверяю маршрут без границ…',
+      dialogCancelled: 'Обработка сообщения отменена. Можешь отправить его ещё раз.',
+      borderlessCancelled: 'Поиск обхода границ отменён. На карте остался прежний маршрут.',
       destinationAmbiguous: 'Есть несколько городов с таким названием. Напиши город и страну или область через запятую.',
       destinationAmbiguousWithOptions: 'Есть несколько городов с таким названием:\n{options}\nНапиши город и страну или область через запятую.',
       locationUnavailable: 'Не получилось определить, где ты сейчас. Разреши геопозицию и напиши «рядом» ещё раз, или укажи город.',
@@ -124,6 +140,7 @@ const { t, locale } = useI18n({
         previewUnavailable: 'Сейчас ассистент недоступен.',
         previewFailed: 'Не удалось рассчитать маршрут. Попробуй ещё раз.',
         routeUnavailable: 'Не удалось построить все три пеших дня. Попробуй изменить интересы.',
+        borderlessUnavailable: 'Не удалось подтвердить маршрут без пересечения границ.',
         intercityUnavailable: 'Не удалось проложить весь маршрут между городами. Можно повторить расчёт.',
         rateLimited: 'Расчёт пока недоступен. Попробуй через несколько секунд.',
         saveFailed: 'Не удалось подтвердить сохранение. Можно повторить с тем же планом.',
@@ -136,7 +153,7 @@ const { t, locale } = useI18n({
 const {
   prompt, messages, preview, recalculatedDay, operation, feedback, touched, sessionBlocked, confirmation,
   canSend, canSave, canAdd, build, placeAfter, send, save, cancel, reset,
-} = useAiTripPlanner(() => open.value, props.openDraft);
+} = useAiTripPlanner(() => open.value, props.openDraft, replyText);
 const { public: { routeMapStyle } } = useRuntimeConfig();
 const workspaceMember = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const member = computed(() => browserSession?.profile.value ?? workspaceMember.value);
@@ -200,7 +217,15 @@ const pois = computed<MapPoi[]>(() => selectedDay.value === 'all'
   : shownDays.value.flatMap(({ suggestions }) =>
       (suggestions ?? []).map(({ id, position, name }) => ({ id, position, label: name }))));
 const routeKey = computed(() => [preview.value?.version_id, selectedDay.value].join(':'));
-const calculating = computed(() => operation.value === 'preview' || operation.value === 'recalculate');
+const typing = computed(() => {
+  switch (operation.value) {
+    case 'interpret': return t('interpreting');
+    case 'avoidBorders': return t('borderlessLoading');
+    case 'preview': return t('loading');
+    default: return '';
+  }
+});
+const calculating = computed(() => Boolean(typing.value) || operation.value === 'recalculate');
 const canRetryPreview = computed(() => feedback.value && ['cancelled', 'expired', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'intercityUnavailable', 'rateLimited'].includes(feedback.value));
 const status = computed(() => {
   if (operation.value === 'save') {
@@ -236,10 +261,11 @@ onMounted(() => {
 onBeforeUnmount(() => narrowScreen?.removeEventListener('change', trackNarrowScreen));
 
 watch(preview, (result, previous) => {
-  if (!result || !previous) {
+  if (!result || !previous || result.city !== previous.city || result.origin_city !== previous.origin_city
+    || (selectedDay.value !== 'all' && !result.days.some(day => String(day.day) === selectedDay.value))) {
     selectedDay.value = 'all';
-    clearPlacement();
   }
+  clearPlacement();
   mapSelection.value = undefined;
   mapFocus.value = undefined;
 });
@@ -255,7 +281,7 @@ watch(open, (opening) => {
   }
 });
 
-watch([() => messages.value.length, () => operation.value === 'preview'], () => {
+watch([() => messages.value.length, typing], () => {
   const viewport = scroll.value?.viewport;
   if (!viewport || (narrower.value && view.value !== 'plan')) {
     return;
@@ -279,6 +305,23 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
       return message.originCity
         ? t('roadPlanReady', { from: message.originCity, to: message.city })
         : t('programReady', { city: message.city });
+    case 'directions':
+      return message.originCity
+        ? t('routeSummary', { from: message.originCity, to: message.city })
+        : t('walkSummary', { city: message.city });
+    case 'placeUpdated':
+      return t('placeUpdated', { day: message.day });
+    case 'clarifyRequest':
+    case 'clarifyPlace':
+    case 'requestUnsupported':
+    case 'dialogUnavailable':
+    case 'dialogCancelled':
+    case 'borderlessCancelled':
+    case 'borderDocuments':
+    case 'borderDataIncomplete':
+    case 'alreadyBorderless':
+    case 'borderlessReady':
+    case 'placeUpdateFailed':
     case 'clarify':
     case 'destinationNotFound':
     case 'locationUnavailable':
@@ -440,12 +483,12 @@ function sourceHref(source?: string) {
                   </PlannerMessage>
                 </template>
                 <PlannerMessage
-                  v-if="operation === 'preview'"
+                  v-if="typing"
                   :key="'pending'"
                   :author="t('plannerName')"
                   class="planner-typing"
                 >
-                  {{ t('loading') }}
+                  {{ typing }}
                 </PlannerMessage>
               </div>
 
