@@ -78,4 +78,14 @@ watch([open, () => props.emailTarget, rows], async ([showing, target, element]) 
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
+
+@media (max-width: 639px) {
+  .notification-settings-dialog {
+    block-size: min(27.5rem, var(--tk-dialog-max-height));
+  }
+
+  .notification-settings-dialog :deep(.tk-dialog-inner) {
+    block-size: 100%;
+  }
+}
 </style>
