@@ -55,7 +55,7 @@ const recordingBusy = ref(false);
 const attachmentPanel = ref<HTMLElement>();
 const attachmentButton = ref<InstanceType<typeof UiButton>>();
 const attachmentPanelId = useId();
-const attachmentMenu = useChatPopover(attachmentPanel, computed(() => attachmentButton.value?.$el as HTMLElement | undefined), true);
+const attachmentMenu = useChatPopover(attachmentPanel, computed(() => attachmentButton.value?.$el as HTMLElement | undefined), true, form);
 const fileInput = ref<HTMLInputElement>();
 const attaching = computed(() => props.canSend && props.active && !recordingBusy.value);
 const {

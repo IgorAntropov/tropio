@@ -7,7 +7,12 @@ import type { Ref } from 'vue';
 
 type Point = { x: number; y: number };
 
-export function useChatPopover(panel: Ref<HTMLElement | undefined>, trigger: Ref<HTMLElement | undefined>, preferAbove = false) {
+export function useChatPopover(
+  panel: Ref<HTMLElement | undefined>,
+  trigger: Ref<HTMLElement | undefined>,
+  preferAbove = false,
+  alignStartWithin?: Readonly<Ref<HTMLElement | undefined>>,
+) {
   const open = ref(false);
   let point: Point | undefined;
 
@@ -24,12 +29,17 @@ export function useChatPopover(panel: Ref<HTMLElement | undefined>, trigger: Ref
     const viewportHeight = viewport?.height ?? window.innerHeight;
     element.style.maxBlockSize = Math.max(0, viewportHeight - 16) + 'px';
     const { width, height } = element.getBoundingClientRect();
-    const x = point?.x ?? origin.right - width;
+    const minX = left + 8;
+    const maxX = left + viewportWidth - width - 8;
+    const boundary = alignStartWithin?.value?.getBoundingClientRect();
+    const alignStart = boundary && origin.left >= Math.max(minX, boundary.left)
+      && origin.left <= Math.min(maxX, boundary.right - width);
+    const x = point?.x ?? (alignStart ? origin.left : origin.right - width);
     const below = (point?.y ?? origin.bottom) + 8;
     const above = (point?.y ?? origin.top) - height - 8;
     const maxY = top + viewportHeight - height - 8;
     const y = preferAbove || below > maxY ? above : below;
-    element.style.left = Math.max(left + 8, Math.min(x, left + viewportWidth - width - 8)) + 'px';
+    element.style.left = Math.max(minX, Math.min(x, maxX)) + 'px';
     element.style.top = Math.max(top + 8, Math.min(y, maxY)) + 'px';
   }
 
