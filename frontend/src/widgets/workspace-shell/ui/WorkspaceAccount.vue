@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { PhBuildings } from '@phosphor-icons/vue';
 import { LogoutConfirmation } from '@fsd/features/confirm-logout';
 import {
   identityApi,
   IdentityResponseError,
+  organizationsApi,
   useIdentityAction,
 } from '@fsd/shared/api';
 import {
@@ -20,6 +22,7 @@ const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const menu = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const expanded = ref(false);
+const hasOrganization = ref(false);
 const confirmingLogout = ref(false);
 const { pending, message, reset, run } = useIdentityAction();
 
@@ -77,6 +80,19 @@ watch(() => route.path, () => {
 });
 
 onMounted(() => {
+  watch([expanded, () => member.value?.id], ([isOpen, viewer], _, cleanup) => {
+    hasOrganization.value = false;
+    if (!isOpen || !viewer) {
+      return;
+    }
+    const request = new AbortController();
+    cleanup(() => request.abort());
+    void organizationsApi.memberships(request.signal).then(({ items }) => {
+      if (!request.signal.aborted) {
+        hasOrganization.value = items.length > 0;
+      }
+    }).catch(() => undefined);
+  }, { flush: 'sync' });
   document.addEventListener('pointerdown', closeFromOutside);
   document.addEventListener('focusin', closeFromOutside);
 });
@@ -130,6 +146,15 @@ onBeforeUnmount(() => {
           <path d="M15.5 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0ZM5 20v-1a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v1Z" />
         </svg>
         {{ t('workspace.profile') }}
+      </NuxtLink>
+      <NuxtLink
+        v-if="hasOrganization"
+        class="workspace-account-action"
+        to="/trips/organizations"
+        @click="expanded = false"
+      >
+        <PhBuildings aria-hidden="true" />
+        {{ t('workspace.organizationCabinet') }}
       </NuxtLink>
       <button
         aria-haspopup="dialog"
