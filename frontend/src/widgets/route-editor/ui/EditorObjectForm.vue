@@ -23,9 +23,9 @@ import type {
   EditorTrackChange,
   EditorTransportMode,
 } from '../types';
+import EditorElevation from './EditorElevation.vue';
 import EditorIssue from './EditorIssue.vue';
 import EditorObjectPhotos from './EditorObjectPhotos.vue';
-import EditorTrackElevation from './EditorTrackElevation.vue';
 import {
   coordinateLabel,
   transportIcons,
@@ -386,7 +386,7 @@ function submit() {
             :options="buildOptions"
           />
         </div>
-        <EditorTrackElevation :track="object.track" />
+        <EditorElevation :profile="object.track.status === 'ready' ? object.track.elevation_profile : undefined" />
       </template>
 
       <EditorObjectPhotos

@@ -33,6 +33,16 @@ export type EditorTrack = {
   description?: string;
 };
 
+export type EditorElevationProfile = Pick<NonNullable<Track['elevation_profile']>,
+  'profile' | 'min_elevation_m' | 'max_elevation_m' | 'ascent_m' | 'descent_m'>;
+
+export type EditorElevationTrack = Pick<Track, 'distance_m' | 'status'> & { elevation_profile?: EditorElevationProfile };
+
+export type EditorDayElevation
+  = | { status: 'loading' }
+    | { status: 'error'; issue: string }
+    | { status: 'ready'; tracks: readonly EditorElevationTrack[] };
+
 export type EditorDraft = {
   points: readonly EditorPoint[];
   tracks: readonly EditorTrack[];
@@ -120,6 +130,8 @@ export type EditorProps = {
   canRedo?: boolean;
   canClear?: boolean;
   canFitRoute?: boolean;
+  canShowDayElevation?: boolean;
+  dayElevation?: EditorDayElevation | null;
   hasLocalVersion?: boolean;
   viewingLocal?: boolean;
   preview?: EditorPreview | null;

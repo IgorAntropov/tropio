@@ -310,6 +310,15 @@ body:has(.route-editor) {
   color: var(--tk-accent);
 }
 
+.editor-scheme-heading .editor-day-elevation-trigger {
+  --tk-control-font: var(--tk-text-sm);
+  --tk-control-padding: var(--tk-space-2);
+  inline-size: max-content;
+  margin-inline-start: calc(-1 * var(--tk-space-2));
+  color: var(--tk-accent);
+  white-space: nowrap;
+}
+
 .editor-scheme-heading nav {
   gap: 0;
   border: 1px solid var(--tk-line);

@@ -50,6 +50,7 @@ import {
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import '@fsd/shared/ui/kit/kit.css';
 import { useRouteDraftViewport } from '../model/use-route-draft-viewport';
+import { useRouteDayElevation } from '../model/use-route-day-elevation';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
@@ -123,6 +124,20 @@ watch(preparing, (pending) => {
   }
 }, { flush: 'sync' });
 const routeAvailable = computed(() => ready.value && !loading.value);
+const elevationRoute = computed(() => routeAvailable.value && !readOnly.value
+  ? overview.value ?? editor.confirmedRoute.value ?? undefined
+  : undefined);
+const canShowDayElevation = computed(() => {
+  const source = elevationRoute.value;
+  return Boolean(source && (!('tracks' in source) || source.tracks.length));
+});
+const dayElevation = useRouteDayElevation(elevationRoute, {
+  changed: reloadChangedRoute,
+  denied(error) {
+    viewport.clear();
+    showViewportError(error);
+  },
+});
 const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
 const canClear = computed(() => routeAvailable.value && canEdit.value && !poiBusy.value
   && (overview.value || draft.value.points.length > 0));
@@ -670,9 +685,11 @@ onBeforeUnmount(() => {
     :can-fit-route="canFitRoute"
     :can-redo="canRedo"
     :can-retry-photo="canRetryPhoto"
+    :can-show-day-elevation="canShowDayElevation"
     :can-undo="canUndo"
     :conflict="conflict"
     :day-date="activeDay?.local_date"
+    :day-elevation="dayElevation.state.value"
     :day-id="dayId"
     :day-label="dayLabel"
     :draft="shownDraft"
@@ -707,6 +724,7 @@ onBeforeUnmount(() => {
     @cancel-server="editor.cancelServer"
     @choose-alternative="editWorking(() => editor.chooseAlternative($event))"
     @clear-route="requestClear"
+    @close-day-elevation="dayElevation.close"
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
     @create-poi="createPoi"
@@ -715,6 +733,7 @@ onBeforeUnmount(() => {
     @load-server="editor.loadServer"
     @mode-change="setMode"
     @move-point="beginPositionEdit('point', $event)"
+    @open-day-elevation="dayElevation.open"
     @redo="editWorking(editor.redo)"
     @remove-point="editWorking(() => editor.dropPoint($event))"
     @retry="editor.retry"

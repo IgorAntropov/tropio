@@ -3,6 +3,7 @@ export type {
   EditorBuildMode,
   EditorConflict,
   EditorDay,
+  EditorDayElevation,
   EditorDraft,
   EditorMode,
   EditorPoint,

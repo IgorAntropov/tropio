@@ -671,6 +671,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   return {
     draft,
+    confirmedRoute: computed(() => saved.value),
     mode,
     selection,
     editing,

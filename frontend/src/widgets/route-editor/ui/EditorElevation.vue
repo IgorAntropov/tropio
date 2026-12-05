@@ -5,23 +5,22 @@ import {
   watch,
 } from 'vue';
 import { UiSkeleton } from '@fsd/shared/ui/kit';
-import type { EditorTrack } from '../types';
+import type { EditorElevationProfile } from '../types';
 import type { drawElevationChart } from './elevation-chart';
 import {
   distanceLabel,
   useEditorCopy,
 } from './presentation';
 
-const props = defineProps<{ track: EditorTrack }>();
+const props = defineProps<{ profile?: EditorElevationProfile; chartLabel?: string }>();
 const { t } = useEditorCopy();
 const plot = ref<HTMLDivElement>();
 const status = ref<'loading' | 'ready' | 'error'>('loading');
-const profile = computed(() => props.track.status === 'ready' ? props.track.elevation_profile : undefined);
-const hasElevation = computed(() => Boolean(profile.value?.profile.some(sample => sample.elevation_m !== null)));
+const hasElevation = computed(() => Boolean(props.profile?.profile.some(sample => sample.elevation_m !== null)));
 const formatElevation = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const range = computed(() => {
-  const low = profile.value?.min_elevation_m;
-  const high = profile.value?.max_elevation_m;
+  const low = props.profile?.min_elevation_m;
+  const high = props.profile?.max_elevation_m;
   if (low == null || high == null) {
     return '';
   }
@@ -30,14 +29,14 @@ const range = computed(() => {
   return start === end ? `${start} м` : `${start}–${end} м`;
 });
 const summary = computed(() => {
-  const up = profile.value?.ascent_m;
-  const down = profile.value?.descent_m;
-  return up == null || down == null || profile.value?.profile.some(sample => sample.elevation_m === null)
+  const up = props.profile?.ascent_m;
+  const down = props.profile?.descent_m;
+  return up == null || down == null || props.profile?.profile.some(sample => sample.elevation_m === null)
     ? t('elevationIncomplete')
     : t('elevation', { up: distanceLabel(up), down: distanceLabel(down) });
 });
 
-watch([plot, profile], async ([element, elevation], _old, onCleanup) => {
+watch([plot, () => props.profile], async ([element, elevation], _old, onCleanup) => {
   if (!element || !elevation) {
     return;
   }
@@ -98,7 +97,7 @@ watch([plot, profile], async ([element, elevation], _old, onCleanup) => {
         <div
           ref="plot"
           :aria-hidden="status !== 'ready' || undefined"
-          :aria-label="t('elevationChartLabel')"
+          :aria-label="chartLabel ?? t('elevationChartLabel')"
           class="editor-elevation-canvas"
           role="img"
         />

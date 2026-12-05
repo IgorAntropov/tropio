@@ -11,6 +11,7 @@ import {
 import type { ImageUpload } from '@fsd/shared/image-file';
 import {
   UiBackLink,
+  UiButton,
   UiSegmented,
   UiSelect,
   UiSkeleton,
@@ -30,6 +31,7 @@ import type {
   EditorTransportMode,
 } from '../types';
 import EditorConflict from './EditorConflict.vue';
+import EditorDayElevation from './EditorDayElevation.vue';
 import EditorIssue from './EditorIssue.vue';
 import EditorObjectForm from './EditorObjectForm.vue';
 import EditorObjectLoading from './EditorObjectLoading.vue';
@@ -53,6 +55,8 @@ const emit = defineEmits<{
   'select': [selection: EditorSelection, openDetails: boolean];
   'scheme-visible': [shown: boolean];
   'close-editor': [];
+  'open-day-elevation': [];
+  'close-day-elevation': [];
   'cancel-opening': [];
   'update-point': [change: EditorPointChange];
   'update-track': [change: EditorTrackChange];
@@ -84,6 +88,7 @@ const schemePanel = useTemplateRef<HTMLElement>('schemePanel');
 const schemeVisible = ref(false);
 const waitingScheme = computed(() => props.loading || props.loadingScheme);
 let objectInvoker: HTMLElement | undefined;
+let elevationInvoker: HTMLElement | undefined;
 let schemeObserver: ResizeObserver | undefined;
 
 onMounted(() => {
@@ -117,6 +122,20 @@ async function closeObjectForm() {
   }
   await nextTick();
   invoker?.focus({ preventScroll: true });
+}
+
+function showDayElevation(event: MouseEvent) {
+  if (event.currentTarget instanceof HTMLElement) {
+    elevationInvoker = event.currentTarget;
+  }
+  emit('open-day-elevation');
+}
+
+async function closeDayElevation() {
+  emit('close-day-elevation');
+  await nextTick();
+  elevationInvoker?.focus({ preventScroll: true });
+  elevationInvoker = undefined;
 }
 
 watch(() => props.editing, (editing) => {
@@ -394,6 +413,13 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
                 <template v-if="draft.trip_type"> · {{ t(draft.trip_type) }}</template>
               </template>
             </p>
+            <UiButton
+              v-if="canShowDayElevation"
+              class="editor-day-elevation-trigger"
+              :disabled="loading || busy"
+              variant="ghost"
+              @click="showDayElevation"
+            >{{ t('elevationProfile') }}</UiButton>
           </div>
           <nav v-if="otherDays && otherDays.length > 1 && dayIndex >= 0" :aria-label="t('dayNavigation')">
             <NuxtLink
@@ -495,6 +521,13 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     />
     <EditorPoiDetails v-else-if="activePoi" :poi="activePoi" @close="emit('close-poi')" />
     <EditorObjectLoading v-else-if="pendingObject" :kind="pendingObject" @close="closeObjectForm" />
+    <EditorDayElevation
+      v-else-if="dayElevation"
+      :day-label="dayLabel"
+      :state="dayElevation"
+      @close="closeDayElevation"
+      @retry="emit('open-day-elevation')"
+    />
     <EditorObjectForm
       v-else-if="editing && object"
       :key="selection?.id"
