@@ -62,7 +62,9 @@ onMounted(() => {
     previous.value = safeReturn(router.options.history.state.back);
   }, { immediate: true });
 });
-const returnTo = computed(() => safeReturn(route.query.returnTo) ?? safeReturn(previous.value) ?? '/catalog');
+const returnTarget = computed(() => safeReturn(route.query.returnTo) ?? safeReturn(previous.value));
+const returnTo = computed(() => returnTarget.value ?? '/catalog');
+const showCatalogAction = computed(() => !profile.value && !loadingProfile.value && unavailable.value && !returnTarget.value);
 function retry() {
   emit('retryPublic');
   progress.retry();
@@ -162,7 +164,7 @@ function closeAward() {
 
 <template>
   <div class="organization-profile">
-    <UiBackLink class="organization-profile-back" :to="returnTo">
+    <UiBackLink v-if="!showCatalogAction" class="organization-profile-back" :to="returnTo">
       <PhArrowLeft aria-hidden="true" />{{ t('organizationProfile.back') }}
     </UiBackLink>
 
@@ -289,7 +291,16 @@ function closeAward() {
     </article>
     <article v-else class="organization-profile-panel organization-profile-unavailable">
       <h1 ref="heading" tabindex="-1">{{ profileError }}</h1>
-      <p v-if="unavailable" class="tk-muted">{{ t('organizationProfile.unavailableHint') }}</p>
+      <template v-if="unavailable">
+        <p class="tk-muted">{{ t('organizationProfile.unavailableHint') }}</p>
+        <NuxtLink
+          v-if="showCatalogAction"
+          class="tk-button tk-ui-button organization-profile-catalog"
+          data-size="md"
+          data-variant="primary"
+          to="/catalog"
+        >{{ t('catalog.open') }}</NuxtLink>
+      </template>
       <UiButton v-else @click="retry">{{ t('catalog.retry') }}</UiButton>
     </article>
   </div>
@@ -362,6 +373,7 @@ function closeAward() {
 .organization-profile-award-details .achievement-artwork { inline-size: min(170px, 100%); }
 .organization-profile-award-details p { max-inline-size: 29ch; }
 .organization-profile-unavailable { display: grid; justify-items: start; gap: var(--tk-space-3); padding-block-start: 26px; }
+.organization-profile-catalog { margin-block-start: var(--tk-space-3); }
 
 @media (max-width: 760px) {
   .organization-profile { inline-size: calc(100% - 36px); }
