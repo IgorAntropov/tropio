@@ -359,7 +359,7 @@ function rememberEmail() {
         <strong>{{ email }}</strong>
         <span>{{ t('identity.register.sentBrowserHint') }}</span>
       </p>
-      <p v-else class="account-notice" role="status">{{ t('identity.recovery.sentHint') }}</p>
+      <p v-else class="account-notice" role="status">{{ t('identity.recovery.emailHint') }}</p>
       <p v-if="resent" class="account-notice" role="status">{{ t('identity.register.resent') }}</p>
       <div v-if="mode === 'register'" class="account-resend">
         <p v-if="resendSecondsLeft" class="account-notice" role="timer">
@@ -397,6 +397,7 @@ function rememberEmail() {
       <p v-if="mode === 'login' && friendInvitationReturnPath(returnTo)" class="account-notice">
         {{ t('identity.login.friendInvitationHint') }}
       </p>
+      <p v-else-if="mode === 'recovery'" class="account-notice">{{ t('identity.recovery.emailHint') }}</p>
       <UiTextField
         v-if="needsEmail"
         v-model="email"
