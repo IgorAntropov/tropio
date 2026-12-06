@@ -374,6 +374,19 @@ describe('Valhalla preview', () => {
     await expect(adapter(fetcher).preview(request)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
   });
 
+  it('reports an unavailable route when Valhalla rejects its distance', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+      error_code: 154,
+    }, { status: 400 }));
+
+    await expect(adapter(fetcher).preview(request)).resolves.toMatchObject({
+      status: 'unavailable',
+      geometry: null,
+      distance_m: null,
+      duration_s: null,
+    });
+  });
+
   it('calculates a manual segment independently of Valhalla', async () => {
     const fetcher = vi.fn<typeof fetch>();
     expect(await adapter(fetcher).preview({ ...request, build_mode: 'straight', transport_mode: 'foot' })).toMatchObject({

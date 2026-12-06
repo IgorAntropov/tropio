@@ -469,6 +469,9 @@ export class Valhalla {
     });
     const data = await responseData(response);
     if (response.status >= 400 && response.status < 500) {
+      if (data.error_code === 154) {
+        return unavailable;
+      }
       if (data.error_code === 171) {
         return { ...unavailable, reason: 'no_edge' };
       }
