@@ -942,6 +942,36 @@ describe('AI walking preview BFF', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it('rejects an older car plan with the Lena ice road before reissuing or saving it', async () => {
+    const east = { lon: 129.8895841, lat: 62.0175398 };
+    const west = { lon: 129.8765623, lat: 62.0272667 };
+    const versions = app.get(AiPreviewVersions);
+    const { version_token } = versions.issue('user', {
+      graphVersion: 'test-graph',
+      originCity: 'Томск',
+      city: 'Якутск',
+      days: [{
+        description: 'Переезд',
+        stops: [{ name: 'Старт', position: east }, { name: 'Финиш', position: west }],
+        sections: [{
+          transportMode: 'car',
+          borders: [],
+          geometry: [[east.lon, east.lat], [west.lon, west.lat]],
+          distance_m: 1400,
+          duration_s: 300,
+        }],
+      }],
+    });
+
+    for (const action of ['preview/avoid-borders', 'preview/confirm']) {
+      const response = await post({ version_token }, undefined, action);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'AI_PREVIEW_STALE' });
+    }
+    expect(reserve).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('does not start an expired import and still returns its existing completed trip', async () => {
     const { version_token, expires_at } = await (await post()).json() as { version_token: string; expires_at: string };
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expires_at) + 1);

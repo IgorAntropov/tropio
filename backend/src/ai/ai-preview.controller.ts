@@ -23,7 +23,11 @@ import { AiPlaceDetails } from './ai-place-details.js';
 import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
 import type { AiPreviewQuery } from './ai-preview-planner.js';
-import { AiPreviewVersions } from './ai-preview-versions.js';
+import {
+  AiPreviewVersions,
+  completeBorderData,
+  usesUnverifiedIceRoad,
+} from './ai-preview-versions.js';
 import type { AiPreviewSnapshot } from './ai-preview-versions.js';
 import type {
   AiInterest,
@@ -274,6 +278,9 @@ export class AiPreviewController {
   private async showPreview(ownerId: string, response: NodeResponse, plan: (signal: AbortSignal) => Promise<AiPreviewSnapshot>) {
     return withClientSignal(response, async (signal) => {
       const snapshot = await plan(signal);
+      if (usesUnverifiedIceRoad(snapshot.days)) {
+        throw new BffProblem('AI_PREVIEW_STALE');
+      }
       const version = this.versions.issue(ownerId, snapshot);
       const sections = snapshot.days.flatMap(day => day.sections);
       const borders = sections.flatMap(section => section.borders ?? []);
@@ -287,7 +294,7 @@ export class AiPreviewController {
         ...(snapshot.originCity ? { origin_city: snapshot.originCity } : {}),
         ...(snapshot.avoidBorders ? { avoid_borders: true } : {}),
         ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
-        ...(reportBorders ? { border_data: sections.some(section => section.borders === undefined) ? 'incomplete' : 'available', borders } : {}),
+        ...(reportBorders ? { border_data: sections.every(completeBorderData) ? 'available' : 'incomplete', borders } : {}),
         days: snapshot.days.map(({ description, endsAtHotel, stops, sections, suggestions }, index) => {
           const car = sections.filter(section => section.transportMode === 'car');
           const foot = sections.filter(section => section.transportMode !== 'car');

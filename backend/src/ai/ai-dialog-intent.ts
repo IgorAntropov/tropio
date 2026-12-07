@@ -2,6 +2,7 @@ import { BffProblem } from '../http/bff-problem.js';
 import type { AiPreviewSnapshot } from './ai-preview-versions.js';
 import {
   AiPreviewVersions,
+  completeBorderData,
   maxAiPreviewTokenLength,
 } from './ai-preview-versions.js';
 import type {
@@ -352,7 +353,7 @@ function countryStem(text: string): string {
 
 function canAvoidTransit(version: AiPreviewSnapshot | undefined, target: string): boolean {
   const sections = version?.days.flatMap(day => day.sections);
-  if (!version?.originCity || !sections?.length || sections.some(section => section.borders === undefined)) {
+  if (!version?.originCity || !sections?.length || !sections.every(completeBorderData)) {
     return false;
   }
   const crossings = sections.flatMap(section => section.borders ?? []);
@@ -370,7 +371,7 @@ function canAvoidTransit(version: AiPreviewSnapshot | undefined, target: string)
 
 function verifiedDomestic(version: AiPreviewSnapshot | undefined): boolean {
   const sections = version?.days.flatMap(day => day.sections);
-  return Boolean(sections?.length && sections.every(section => section.borders?.length === 0));
+  return Boolean(sections?.length && sections.every(section => completeBorderData(section) && section.borders?.length === 0));
 }
 
 export class AiDialogIntent {

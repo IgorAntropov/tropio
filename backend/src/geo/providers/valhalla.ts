@@ -1,6 +1,7 @@
 import { BffProblem } from '../../http/bff-problem.js';
 import {
   distanceBetween,
+  distanceFromPointToLine,
   lineDistance,
   validCoordinate,
 } from './geometry.js';
@@ -24,6 +25,7 @@ export type PreviewRequest = {
   graphVersion?: string;
   includeBorders?: boolean;
   avoidBorders?: boolean;
+  routeOnly?: boolean;
 };
 type Alternative = {
   build_mode: BuildMode;
@@ -49,6 +51,7 @@ export type Preview = {
   graph_version: string | null;
   alternatives: Alternative[];
   borders?: readonly BorderCrossing[];
+  distanceLimitExceeded?: true;
 };
 
 export type ValhallaOptions = {
@@ -67,6 +70,13 @@ const maxBorderBypassAttempts = 2;
 const maxExcludedBorderLocations = 16;
 const borderBypassCarTimeoutMs = 20_000;
 const maxResponseBytes = 2_097_152;
+const seasonalCrossingName = /(?:зимн|ледов|льдов).*переправ|(?:ice|winter)\s+(?:road|crossing)/iu;
+const lowerBestyakhYakutskIceRoad = { lon: 129.8836892, lat: 62.0224247 };
+const iceRoadProtectionRadiusM = 600;
+
+export function usesLowerBestyakhIceRoad(geometry: GeoLine) {
+  return distanceFromPointToLine(lowerBestyakhYakutskIceRoad, geometry) <= iceRoadProtectionRadiusM;
+}
 
 function unsetEndpoint(requested: LonLat): Endpoint {
   return { requested, snapped: null, distance_m: null };
@@ -264,7 +274,11 @@ type ValhallaResponse = {
   trip?: {
     status: number;
     summary?: ValhallaAdminSummary & { time: number; has_ferry?: boolean };
-    legs?: { shape: string; summary?: ValhallaAdminSummary & { has_ferry?: boolean } }[];
+    legs?: {
+      shape: string;
+      summary?: ValhallaAdminSummary & { has_ferry?: boolean };
+      maneuvers?: { street_names?: unknown }[];
+    }[];
   };
 };
 
@@ -339,7 +353,7 @@ export class Valhalla {
         throw new Error('Invalid Valhalla configuration');
       }
 
-      const fallback: Alternative[] = request.avoidBorders
+      const fallback: Alternative[] = request.avoidBorders || request.routeOnly
         ? []
         : [{
             build_mode: 'straight',
@@ -364,13 +378,13 @@ export class Valhalla {
 
       const routeUrl = new URL('route', `${url.replace(/\/+$/, '')}/`);
       const route = await this.route(request, routeUrl, snapLimit, unavailable);
-      if (!request.avoidBorders && route.status === 'available') {
+      if (!request.avoidBorders && !request.routeOnly && route.status === 'available') {
         const snapped = route.to.snapped;
         if (snapped && route.to.distance_m !== null && route.to.distance_m >= 1) {
           route.alternatives = await this.finishAlternatives(request, snapped, routeUrl, unavailable);
         }
       }
-      else if (!request.avoidBorders && transportMode !== 'foot') {
+      else if (!request.avoidBorders && !request.routeOnly && transportMode !== 'foot') {
         const foot = await this.route({ ...request, transport_mode: 'foot', includeBorders: false }, routeUrl, snapLimit, unavailable).catch(() => null);
         if (foot?.status === 'available' && foot.geometry !== null && foot.distance_m !== null) {
           route.alternatives = [...fallback, {
@@ -470,7 +484,7 @@ export class Valhalla {
     const data = await responseData(response);
     if (response.status >= 400 && response.status < 500) {
       if (data.error_code === 154) {
-        return unavailable;
+        return request.routeOnly ? { ...unavailable, distanceLimitExceeded: true } : unavailable;
       }
       if (data.error_code === 171) {
         return { ...unavailable, reason: 'no_edge' };
@@ -495,7 +509,11 @@ export class Valhalla {
     if (Math.max(from.distance_m!, to.distance_m!) > snapLimit) {
       return { ...result, reason: 'no_edge' };
     }
-    if (trip.summary.has_ferry || leg.summary?.has_ferry) {
+    const namedSeasonalCrossing = Array.isArray(leg.maneuvers) && leg.maneuvers.some(maneuver => Array.isArray(maneuver?.street_names)
+      && maneuver.street_names.some(name => typeof name === 'string' && seasonalCrossingName.test(name)));
+    const seasonalCrossing = request.routeOnly && request.transport_mode === 'car'
+      && (namedSeasonalCrossing || usesLowerBestyakhIceRoad(geometry));
+    if (trip.summary.has_ferry || leg.summary?.has_ferry || seasonalCrossing) {
       return { ...result, reason: 'disconnected' };
     }
     const legSummary = leg.summary;

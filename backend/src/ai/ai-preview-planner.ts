@@ -12,6 +12,7 @@ import type {
   AiImportDay,
   AiPreviewSnapshot,
 } from './ai-preview-versions.js';
+import { completeBorderData } from './ai-preview-versions.js';
 import {
   connectHotelWalk,
   planIntercityDays,
@@ -172,7 +173,7 @@ function sameDayFinish(previous: AiImportDay, next: AiImportDay) {
 }
 
 function hasNoBorderCrossings(day: AiImportDay) {
-  return day.sections.length > 0 && day.sections.every(section => section.borders?.length === 0);
+  return day.sections.length > 0 && day.sections.every(section => completeBorderData(section) && section.borders?.length === 0);
 }
 
 function requireNoBorderCrossings(days: readonly AiImportDay[]) {
@@ -316,6 +317,7 @@ export class AiPreviewPlanner {
             walk,
             (prior, next) => linkInitialWalkingDay(prior, next, walk, signal),
             signal,
+            { findWaypoints: this.providers.findDrivingWaypoints?.bind(this.providers) },
           )
         : undefined;
       const completed = intercityPlan?.days ?? days;
@@ -373,7 +375,7 @@ export class AiPreviewPlanner {
           walk,
           (previous, next) => linkWalkingDays(previous, next, walk, signal),
           signal,
-          { base },
+          { revision: { base }, findWaypoints: this.providers.findDrivingWaypoints?.bind(this.providers) },
         );
         days = intercity.days;
         overnightBaseUnavailable = intercity.overnightBaseUnavailable;

@@ -9,6 +9,7 @@ import {
   tripTitle,
 } from './ai-destinations.js';
 import type { AiPreviewVersions } from './ai-preview-versions.js';
+import { usesUnverifiedIceRoad } from './ai-preview-versions.js';
 
 type Version = ReturnType<AiPreviewVersions['read']>;
 
@@ -50,7 +51,7 @@ export class AiPreviewConfirmation {
       throw new BffProblem('NOT_FOUND');
     }
     const signal = AbortSignal.timeout(30_000);
-    if (await this.geo.routingGraph(signal) !== graphVersion) {
+    if (usesUnverifiedIceRoad(days) || await this.geo.routingGraph(signal) !== graphVersion) {
       return this.readyOrStale(userId, versionId);
     }
     const reserved = existing ?? await this.drafts.reserve(editor, versionId, days.length);

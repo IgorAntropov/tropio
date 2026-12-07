@@ -5,6 +5,7 @@ import {
 import type { DrivingRoute } from '../src/ai/driving-itinerary.js';
 import {
   buildDrivingItinerary,
+  drivingRouteDistanceLimit,
   maximumDailyDrivingSeconds,
 } from '../src/ai/driving-itinerary.js';
 import type { LonLat } from '../src/geo/providers/geometry.js';
@@ -32,7 +33,7 @@ it.each([
 ])('keeps a direct road of %d meters and %d driving seconds in one day', async (distanceM, durationS) => {
   const from = stop('Start', 0);
   const to = stop('Destination', 3);
-  const direct = { ...road(from.position, to.position, distanceM, durationS), borders: ['CZ', 'DE'] };
+  const direct = { ...road(from.position, to.position, distanceM, durationS), borders: [{ from: 'CZ', to: 'DE' }] };
   const days = await buildDrivingItinerary(from, to, async () => direct, hotelLookup, signal);
   expect(days).toEqual([{
     from,
@@ -66,6 +67,83 @@ it('splits a 3000 km road into verified hotel nights and carries each hotel into
       expect(day.from).toBe(days[index - 1]!.to);
     }
   }
+});
+
+it('plans overnight stops through verified waypoints when the graph rejects a long route', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 30);
+  const waypoint = stop('Road junction', 15).position;
+  const waypointSearches: LonLat[] = [];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    const distance = Math.round((to.lon - from.lon) * 100_000);
+    if (distance > 1_500_000) {
+      return drivingRouteDistanceLimit;
+    }
+    if (distance > 0) {
+      return road(from, to, distance, distance * 0.045);
+    }
+  }, async position => [stop('Hotel', position.lon)], signal, async (from, to) => {
+    expect(from).toEqual(start.position);
+    expect(to).toEqual(finish.position);
+    waypointSearches.push(waypoint);
+    return [waypoint];
+  });
+
+  expect(waypointSearches).toEqual([waypoint]);
+  expect(days.map(day => day.to.name)).toEqual(['Hotel', 'Hotel', 'Hotel', 'Destination']);
+  expect(days.every(day => day.route.duration_s <= maximumDailyDrivingSeconds)).toBe(true);
+  expect(days.slice(1).map(day => day.route.geometry[0])).toEqual(days.slice(0, -1).map(day => day.route.geometry.at(-1)));
+  expect(Math.round(days.reduce((total, day) => total + day.route.distance_m, 0))).toBe(3_000_000);
+});
+
+it('rejects a distance-limited route if the intermediate point cannot connect to the destination', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 30);
+  const waypoint = stop('Road junction', 15).position;
+  await expect(buildDrivingItinerary(start, finish, async (from, to) => {
+    if (from === start.position && to === finish.position) {
+      return drivingRouteDistanceLimit;
+    }
+    if (to === waypoint) {
+      return road(from, to, 1_500_000, 55_000);
+    }
+  }, hotelLookup, signal, async () => [waypoint])).rejects.toMatchObject({ code: 'ROUTE_BUILD_UNAVAILABLE' });
+});
+
+it('looks for a fresh waypoint when a saved one is unreachable from an overnight stop', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 30);
+  const searchedFrom: number[] = [];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    const distance = Math.round((to.lon - from.lon) * 100_000);
+    if (distance > 1_500_000) {
+      return drivingRouteDistanceLimit;
+    }
+    if (distance > 0 && !(from.lon > 0 && from.lon < 10 && to.lon === 15)) {
+      return road(from, to, distance, distance * 0.045);
+    }
+  }, async position => [stop('Hotel', position.lon)], signal, async (from) => {
+    searchedFrom.push(from.lon);
+    return [{ lon: from.lon === 0 ? 15 : 17, lat: 0 }];
+  });
+
+  expect(searchedFrom).toEqual([0, expect.closeTo(7.5, 2)]);
+  expect(days.at(-1)?.to).toBe(finish);
+});
+
+it('preserves a known crossing when the adjacent piece of road has incomplete border data', async () => {
+  const start = stop('Start', 0);
+  const waypoint = stop('Road junction', 8).position;
+  const finish = stop('Destination', 16);
+  const borders = [{ from: 'DE', to: 'AT' }];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    if (from === start.position && to === finish.position) {
+      return drivingRouteDistanceLimit;
+    }
+    return { ...road(from, to, 800_000, 18_000), ...(to === waypoint ? { borders } : {}) };
+  }, hotelLookup, signal, async () => [waypoint]);
+
+  expect(days[0]!.route).toMatchObject({ borders, borderDataIncomplete: true });
 });
 
 it('skips hotels when the timed driving leg is too long, unavailable or causes no forward progress', async () => {
@@ -163,7 +241,7 @@ it('rejects overnight stops on disconnected carriageways and joins the next day 
     }
     onwardStarts.push(from);
     const offset = from.lon < 6 ? 0.0001 : 0.00001;
-    return { ...road({ lon: from.lon + offset, lat: from.lat }, to, 400_000, 27_500), borders: ['DE', 'AT'] };
+    return { ...road({ lon: from.lon + offset, lat: from.lat }, to, 400_000, 27_500), borders: [{ from: 'DE', to: 'AT' }] };
   }, async () => [disconnected, hotel], signal);
 
   expect(onwardStarts).toEqual([{ lon: 5.00001, lat: 0 }, { lon: 6.00001, lat: 0 }]);
@@ -171,7 +249,7 @@ it('rejects overnight stops on disconnected carriageways and joins the next day 
   expect(days[1]!.from.position).toEqual({ lon: 6, lat: 0 });
   expect(days[0]!.route.geometry.at(-1)).toEqual([6.00001, 0]);
   expect(days[1]!.route.geometry[0]).toEqual(days[0]!.route.geometry.at(-1));
-  expect(days[1]!.route).toMatchObject({ borders: ['DE', 'AT'] });
+  expect(days[1]!.route).toMatchObject({ borders: [{ from: 'DE', to: 'AT' }] });
 });
 
 it('uses the pinned road point when splitting a later driving day again', async () => {

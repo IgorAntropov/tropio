@@ -11,6 +11,7 @@ import type {
   GeoLine,
   LonLat,
 } from '../geo/providers/index.js';
+import { usesLowerBestyakhIceRoad } from '../geo/providers/valhalla.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type { AiSuggestedPlace } from './preview-providers.js';
 
@@ -20,6 +21,11 @@ export interface AiPreviewSection {
   duration_s: number;
   transportMode?: 'car';
   borders?: readonly { from: string; to: string }[];
+  borderDataIncomplete?: true;
+}
+
+export function completeBorderData(section: AiPreviewSection) {
+  return section.borders !== undefined && !section.borderDataIncomplete;
 }
 
 export interface AiImportDay {
@@ -28,6 +34,10 @@ export interface AiImportDay {
   stops: readonly { name: string; sourceUrl?: string; position: LonLat; id?: string; category?: string }[];
   sections: readonly AiPreviewSection[];
   suggestions?: readonly AiSuggestedPlace[];
+}
+
+export function usesUnverifiedIceRoad(days: readonly AiImportDay[]) {
+  return days.some(day => day.sections.some(section => section.transportMode === 'car' && usesLowerBestyakhIceRoad(section.geometry)));
 }
 
 export interface AiPreviewSnapshot {

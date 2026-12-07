@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { distanceBetween } from '../geo/providers/geometry.js';
+import type { LonLat } from '../geo/providers/geometry.js';
+import {
+  distanceBetween,
+  distanceFromPointToLine,
+  wgs84,
+} from '../geo/providers/geometry.js';
 import type { GeoLine } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type {
@@ -52,6 +57,7 @@ export interface AiPreviewProviders {
   resolveOrigin?(city: string, country: string | undefined, signal: AbortSignal): Promise<AiCandidate>;
   findDistrictAlternatives?(destination: AiDestination, areaName: string, excludedSources: ReadonlySet<string>, signal: AbortSignal): Promise<AiCandidate[]>;
   findOvernightHotels?(center: AiArea['center'], signal: AbortSignal, radiusKm?: number): Promise<readonly AiCandidate[]>;
+  findDrivingWaypoints?(from: LonLat, to: LonLat, signal: AbortSignal): Promise<readonly LonLat[]>;
   resolveDestination?(city: string, country: string | undefined, interests: readonly AiInterest[], signal: AbortSignal): Promise<{
     destination: AiDestination;
     candidates: AiCandidate[];
@@ -87,9 +93,10 @@ const walkingCategories = new Set(['park', 'garden', 'square', 'viewpoint']);
 const cafeTags = new Map([['amenity:cafe', 'cafe']]);
 const hotelTags = new Map([['tourism:hotel', 'hotel']]);
 const overnightTags = new Map([...hotelTags, ['tourism:motel', 'hotel']]);
+const drivingWaypointTags = ['place:city', 'place:town'];
+const drivingWaypointRadiusKm = 400;
 const destinationHotelRadiusKm = 12;
 const coffeeName = /(?:кофейн|кофе(?:$|[^\p{L}])|кофей|coffee|coffeeshop|kahve|espresso|roastery|starbucks)/iu;
-const approximateMetersPerDegree = 111_195;
 const maxCafeOffsetMeters = 450;
 const groqEndpoint = 'https://api.groq.com/openai/v1/chat/completions';
 const zaiEndpoint = 'https://api.z.ai/api/paas/v4/chat/completions';
@@ -210,23 +217,6 @@ function diverseLandmarks(candidates: AiCandidate[], interests: readonly AiInter
     }
   }
   return [...firstByCategory.values(), ...rest].slice(0, maxCandidatesPerArea);
-}
-
-function routeOffset(point: AiCandidate['position'], line: GeoLine): number {
-  const lonScale = Math.cos(point.lat * Math.PI / 180);
-  let nearest = Infinity;
-  for (let index = 1; index < line.length; index += 1) {
-    const [fromLon, fromLat] = line[index - 1]!;
-    const [toLon, toLat] = line[index]!;
-    const x = (fromLon - point.lon) * lonScale;
-    const y = fromLat - point.lat;
-    const dx = (toLon - fromLon) * lonScale;
-    const dy = toLat - fromLat;
-    const lengthSquared = dx * dx + dy * dy;
-    const projection = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, -(x * dx + y * dy) / lengthSquared));
-    nearest = Math.min(nearest, Math.hypot(x + projection * dx, y + projection * dy));
-  }
-  return nearest * approximateMetersPerDegree;
 }
 
 function candidateQueries(interests: readonly AiInterest[]): string[] {
@@ -367,6 +357,30 @@ export class ConfiguredAiPreviewProviders implements AiPreviewProviders {
     });
   }
 
+  async findDrivingWaypoints(from: LonLat, to: LonLat, signal: AbortSignal) {
+    const line = wgs84.InverseLine(from.lat, from.lon, to.lat, to.lon);
+    const point = line.Position(line.s13 / 2);
+    if (point.lon2 === undefined || point.lat2 === undefined) {
+      return [];
+    }
+    const center = { lon: point.lon2, lat: point.lat2 };
+    const url = this.reverseUrl(center, drivingWaypointTags, 8, drivingWaypointRadiusKm);
+    url.searchParams.append('layer', 'city');
+    const features = await this.photonFeatures(url, signal);
+    return features.flatMap((feature) => {
+      try {
+        const { center: position } = photonCityAt([feature]);
+        return distanceBetween(position, center) <= drivingWaypointRadiusKm * 1000 ? [position] : [];
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'AI_DESTINATION_NOT_FOUND') {
+          throw error;
+        }
+        return [];
+      }
+    });
+  }
+
   private async assembleDestination(location: Awaited<ReturnType<typeof resolvePhotonCity>>, interests: readonly AiInterest[], signal: AbortSignal) {
     const area = { name: location.name, center: location.center, bounds: location.bounds };
     const destination: AiDestination = { ...location, areas: [] };
@@ -416,7 +430,7 @@ export class ConfiguredAiPreviewProviders implements AiPreviewProviders {
       const [lon, lat] = geometry[Math.floor(geometry.length / 2)]!;
       const candidates = await this.suggestionCandidates(city, area, { lon, lat }, cafeTags, signal);
       const nearby = candidates
-        .map(place => ({ place, offset: routeOffset(place.position, geometry) }))
+        .map(place => ({ place, offset: distanceFromPointToLine(place.position, geometry) }))
         .filter(({ offset }) => offset <= maxCafeOffsetMeters)
         .sort((a, b) => a.offset - b.offset)
         .map(({ place }) => place);

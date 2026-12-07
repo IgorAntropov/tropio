@@ -5,7 +5,14 @@ import type {
 } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type { AiImportDay } from './ai-preview-versions.js';
-import { buildDrivingItinerary } from './driving-itinerary.js';
+import {
+  buildDrivingItinerary,
+  drivingRouteDistanceLimit,
+} from './driving-itinerary.js';
+import type {
+  DrivingRoute,
+  FindDrivingWaypoints,
+} from './driving-itinerary.js';
 import type {
   AiCandidate,
   AiPreviewProviders,
@@ -17,6 +24,7 @@ import {
 
 const maximumCombinedDrivingSeconds = 4 * 60 * 60;
 type Stop = AiImportDay['stops'][number];
+const maximumCachedDrivingPreviews = 40;
 
 export function splitIntercityDays(days: readonly AiImportDay[], overnightBaseUnavailable?: true) {
   const start = days[0]?.stops[0];
@@ -52,16 +60,16 @@ export async function planIntercityDays(
   walk: GeoProviders['preview'],
   linkDays: (previous: AiImportDay, day: AiImportDay) => Promise<AiImportDay>,
   signal: AbortSignal,
-  revision?: { base?: Stop },
+  options: { revision?: { base?: Stop }; findWaypoints?: FindDrivingWaypoints } = {},
 ): Promise<{ days: readonly AiImportDay[]; overnightBaseUnavailable?: true }> {
+  const { revision, findWaypoints } = options;
+  const drivingPreviews = new Map<string, Awaited<ReturnType<GeoProviders['preview']>>>();
   const first = walkingDays[0]!;
   const walkingStart = first.stops[0]!;
   const hotels = revision?.base ? [revision.base] : await findHotels(walkingStart.position, signal);
   for (const target of hotels.slice(0, 3)) {
     try {
-      const legs = await buildDrivingItinerary<AiImportDay['stops'][number], NonNullable<Awaited<ReturnType<typeof drive>>>>(
-        start, target, drive, findHotels, signal,
-      );
+      const legs = await buildDrivingItinerary(start, target, drive, findHotels, signal, findWaypoints);
       const finalLeg = legs.at(-1)!;
       const transferDays = legs.map(({ from, to, route }) => ({
         description: `Переезд · ${to.name}`,
@@ -99,7 +107,8 @@ export async function planIntercityDays(
     }
   }
   const direct = await drive(start.position, walkingStart.position);
-  if (!direct || !Number.isFinite(direct.duration_s) || direct.duration_s <= 0 || direct.duration_s > maximumCombinedDrivingSeconds
+  if (!direct || direct === drivingRouteDistanceLimit
+    || !Number.isFinite(direct.duration_s) || direct.duration_s <= 0 || direct.duration_s > maximumCombinedDrivingSeconds
     || !Number.isFinite(direct.distance_m) || direct.distance_m <= 0) {
     throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
   }
@@ -124,16 +133,26 @@ export async function planIntercityDays(
   }
   return { days: linked, overnightBaseUnavailable: true };
 
-  async function drive(from: AiCandidate['position'], to: AiCandidate['position']) {
-    const route = await preview({
+  async function drive(from: AiCandidate['position'], to: AiCandidate['position']): Promise<DrivingRoute | typeof drivingRouteDistanceLimit | undefined> {
+    signal.throwIfAborted();
+    const key = `${from.lon},${from.lat}:${to.lon},${to.lat}`;
+    const cached = drivingPreviews.get(key);
+    const route = cached ?? await preview({
       from,
       to,
       transport_mode: 'car',
       build_mode: 'automatic',
       graphVersion,
       includeBorders: true,
+      routeOnly: true,
       signal,
     });
+    if (!cached && drivingPreviews.size < maximumCachedDrivingPreviews) {
+      drivingPreviews.set(key, route);
+    }
+    if (route.distanceLimitExceeded) {
+      return drivingRouteDistanceLimit;
+    }
     if (route.status !== 'available' || !route.geometry || route.distance_m === null || route.duration_s === null) {
       return;
     }

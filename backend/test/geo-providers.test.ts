@@ -379,11 +379,54 @@ describe('Valhalla preview', () => {
       error_code: 154,
     }, { status: 400 }));
 
-    await expect(adapter(fetcher).preview(request)).resolves.toMatchObject({
+    await expect(adapter(fetcher).preview({ ...request, routeOnly: true })).resolves.toMatchObject({
       status: 'unavailable',
+      distanceLimitExceeded: true,
       geometry: null,
       distance_m: null,
       duration_s: null,
+    });
+    expect(await adapter(fetcher).preview(request)).not.toHaveProperty('distanceLimitExceeded');
+  });
+
+  it('rejects a winter crossing marked as an ordinary road by Valhalla', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      trip: {
+        status: 0,
+        summary: { time: 170, has_ferry: false },
+        legs: [{
+          shape: polyline([[from.lon, from.lat], [to.lon, to.lat]]),
+          maneuvers: [{ street_names: ['Дорога к зимней переправе'] }],
+        }],
+      },
+    }));
+
+    await expect(adapter(fetcher).preview({ ...request, routeOnly: true })).resolves.toMatchObject({
+      status: 'unavailable',
+      geometry: null,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects the known Lena ice road when the response contains no crossing maneuver', async () => {
+    const east = { lon: 129.8895841, lat: 62.0175398 };
+    const west = { lon: 129.8765623, lat: 62.0272667 };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(result([[east.lon, east.lat], [west.lon, west.lat]]));
+    const valhalla = new Valhalla({
+      valhallaUrl: 'http://localhost:8002',
+      graphVersion: 'test-osm',
+      coverage: [],
+      fetcher,
+    });
+
+    await expect(valhalla.preview({
+      ...request,
+      from: east,
+      to: west,
+      routeOnly: true,
+    })).resolves.toMatchObject({
+      status: 'unavailable',
+      geometry: null,
     });
   });
 
