@@ -28,11 +28,13 @@ const identityRoutes = new Set([
 const aiDialogPost = 'POST ai/dialog/interpret';
 const aiAvoidBordersPost = 'POST ai/preview/avoid-borders';
 const aiPreviewPost = 'POST ai/preview';
+const aiPreviewPlacesPost = 'POST ai/preview/places';
 const aiRecalculatePost = 'POST ai/preview/recalculate';
 const aiConfirmationPost = 'POST ai/preview/confirm';
 
 const editorRoutes = new Set([
   aiPreviewPost,
+  aiPreviewPlacesPost,
   aiDialogPost,
   aiAvoidBordersPost,
   aiRecalculatePost,
@@ -219,7 +221,7 @@ function bodyLimit(methodPath: string) {
   if (methodPath === aiDialogPost) {
     return 384 * 1024;
   }
-  return [aiConfirmationPost, aiRecalculatePost, aiAvoidBordersPost].includes(methodPath) || routeReorderCommandPath.test(methodPath)
+  return [aiConfirmationPost, aiRecalculatePost, aiAvoidBordersPost, aiPreviewPlacesPost].includes(methodPath) || routeReorderCommandPath.test(methodPath)
     || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024
     : 8 * 1024;
@@ -459,7 +461,9 @@ export default defineEventHandler(async (event) => {
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   const binaryTransfer = binaryRead || binaryUpload;
   const reorder = routeReorderCommandPath.test(methodPath);
-  const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || reorder ? new AbortController() : undefined;
+  const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || methodPath === aiPreviewPlacesPost || reorder
+    ? new AbortController()
+    : undefined;
   const abortUpstream = () => clientAbort?.abort();
   if (clientAbort) {
     event.node.res.once('close', abortUpstream);

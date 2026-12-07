@@ -152,7 +152,7 @@ test('requires the selected Z.ai key and sends it only to the backend', async (t
   });
   await prepareRuntime({
     directory,
-    env: { ...zai, ZAI_API_KEY: 'test-zai-secret' },
+    env: { ...zai, ZAI_API_KEY: 'test-zai-secret', TROPIO_AI_OVERTURE_PATH: '/srv/trulala/shared/overture-tomsk.json' },
     postgres: () => {},
     clickhouse: () => {},
     configureKafka: () => {},
@@ -161,8 +161,11 @@ test('requires the selected Z.ai key and sends it only to the backend', async (t
   assert.equal(backend.TROPIO_AI_PROVIDER, 'zai');
   assert.equal(backend.ZAI_API_KEY, 'test-zai-secret');
   assert.equal(backend.GROQ_API_KEY, undefined);
+  assert.equal(backend.TROPIO_AI_OVERTURE_PATH, '/srv/trulala/shared/overture-tomsk.json');
   assert.equal((await readEnv(directory, 'nuxt.env')).ZAI_API_KEY, undefined);
   assert.equal((await readEnv(directory, 'events.env')).ZAI_API_KEY, undefined);
+  assert.equal((await readEnv(directory, 'nuxt.env')).TROPIO_AI_OVERTURE_PATH, undefined);
+  assert.equal((await readEnv(directory, 'events.env')).TROPIO_AI_OVERTURE_PATH, undefined);
 });
 
 for (const routing of routingConfigurations) {

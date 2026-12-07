@@ -1,6 +1,7 @@
 import process from 'node:process';
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { PoiService } from '../geo/pois/poi.service.js';
 import {
   externalValhalla,
   externalValhallaUrl,
@@ -10,6 +11,7 @@ import { AiRouteImports } from '../geo/routes/ai-route-imports.js';
 import { AiDraftImports } from '../travel/ai-draft-imports.js';
 import { AiDialogIntent } from './ai-dialog-intent.js';
 import { AiDialogController } from './ai-dialog.controller.js';
+import { AiPlaceDetails } from './ai-place-details.js';
 import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewController } from './ai-preview.controller.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
@@ -22,6 +24,8 @@ interface AiPreviewOptions {
   signingKey: Buffer;
   routing?: Pick<GeoProviders, 'preview' | 'routingGraph'>;
   routeIntervalMs?: number;
+  overturePath?: string;
+  placeDetails?: Pick<AiPlaceDetails, 'read'>;
 }
 
 @Module({})
@@ -59,6 +63,7 @@ export class AiPreviewModule {
       signingKey: Buffer.from(signingKey, 'base64url'),
       routing: aiRoutingUrl && !sameEndpoint ? externalValhalla(aiRoutingUrl) : undefined,
       routeIntervalMs: aiRoutingUrl || sharedLiveUrl ? 0 : undefined,
+      overturePath: process.env.TROPIO_AI_OVERTURE_PATH?.trim(),
     })];
   }
 
@@ -75,6 +80,11 @@ export class AiPreviewModule {
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
         { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },
+        {
+          provide: AiPlaceDetails,
+          inject: [{ token: PoiService, optional: true }],
+          useFactory: (pois?: PoiService) => options.placeDetails ?? new AiPlaceDetails(pois, { overturePath: options.overturePath }),
+        },
         {
           provide: AiPreviewConfirmation,
           inject: [AiPreviewVersions, AiDraftImports, AiRouteImports, GeoProviders],

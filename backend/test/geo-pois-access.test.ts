@@ -1,14 +1,21 @@
+import type { NodeRequest } from '@nestjs/platform-node';
 import {
   describe,
   expect,
   it,
   vi,
 } from 'vitest';
+import type { GeoAccess } from '../src/geo/geo-access.js';
+import { GeoController } from '../src/geo/geo.controller.js';
 import {
   canReadPoi,
   fitsTripScope,
 } from '../src/geo/pois/poi-access.js';
 import type { PoiRow } from '../src/geo/pois/poi-data.js';
+import type { PoiService } from '../src/geo/pois/poi.service.js';
+import type { GeoProviders } from '../src/geo/providers/index.js';
+import type { RouteService } from '../src/geo/routes/route.service.js';
+import { BffProblem } from '../src/http/bff-problem.js';
 
 const authorId = 'c11f4ebf-09b3-40e0-8ee3-139107feecb5';
 const otherId = '6ad3f12a-d53d-4e26-8f47-80fd5cc0ef7f';
@@ -65,5 +72,40 @@ describe('Current POI policy', () => {
     expect(await canReadPoi(privatePoi, otherId, checkTrip)).toBe(false);
     expect(await canReadPoi(privatePoi, null, checkTrip)).toBe(false);
     expect(checkTrip).not.toHaveBeenCalled();
+  });
+
+  it('AT-54 rechecks explicitly public POI and media without privileges from the current session', async () => {
+    let current = poi;
+    const readIfAllowed = async (viewer: string | null) => {
+      if (!await canReadPoi(current, viewer, async () => true)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return current;
+    };
+    const optionalViewer = vi.fn(async () => authorId);
+    const controller = new GeoController(
+      { optionalViewer } as unknown as GeoAccess,
+      {} as RouteService,
+      {
+        get: readIfAllowed,
+        media: async (viewer: string | null) => {
+          await readIfAllowed(viewer);
+          return { bytes: Buffer.of(1), contentType: 'image/png' };
+        },
+      } as unknown as PoiService,
+      {} as GeoProviders,
+    );
+    const request = {} as NodeRequest;
+    const mediaId = 'c0c3789d-6d51-49be-8048-b9d561d93cde';
+
+    await expect(controller.readPoi(request, poi.poi_id, 'global')).resolves.toMatchObject({ poi_id: poi.poi_id });
+    await expect(controller.readPoiMedia(request, poi.poi_id, mediaId, 'global')).resolves.toBeDefined();
+    current = { ...poi, scope_trip_id: tripId, visibility: 'trip' };
+    await expect(controller.readPoi(request, poi.poi_id, 'global')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(controller.readPoiMedia(request, poi.poi_id, mediaId, 'global')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(optionalViewer).not.toHaveBeenCalled();
+    await expect(controller.readPoi(request, poi.poi_id, undefined)).resolves.toBeDefined();
+    await expect(controller.readPoiMedia(request, poi.poi_id, mediaId, undefined)).resolves.toBeDefined();
+    await expect(controller.readPoi(request, poi.poi_id, ['global', 'global'])).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
   });
 });

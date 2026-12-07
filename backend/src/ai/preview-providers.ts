@@ -99,7 +99,7 @@ const maxCandidatesPerArea = 5;
 const maxCandidatesPerQuery = 2;
 const maxResponseBytes = 1_048_576;
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
@@ -113,7 +113,7 @@ function positiveRetryAfter(value: string | null): number | undefined {
   return seconds > 0 && seconds <= 3600 ? seconds : undefined;
 }
 
-async function responseJson(response: Response): Promise<unknown> {
+export async function responseJson(response: Response, maxBytes = maxResponseBytes): Promise<unknown> {
   if (!response.body) {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
@@ -128,7 +128,7 @@ async function responseJson(response: Response): Promise<unknown> {
         return JSON.parse(body + decoder.decode()) as unknown;
       }
       bytes += value.byteLength;
-      if (bytes > maxResponseBytes) {
+      if (bytes > maxBytes) {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
       body += decoder.decode(value, { stream: true });

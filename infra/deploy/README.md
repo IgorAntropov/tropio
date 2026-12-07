@@ -107,10 +107,11 @@ TROPIO_REGISTRATION_PRIVACY_URL=https://tru-la-la.ru/landing/privacy-policy-v1.t
 | `TROPIO_AI_PROVIDER` | `zai` выбирает бесплатную модель `glm-4.7-flash`. По умолчанию используется `groq`. |
 | `ZAI_API_KEY` | Отдельный Standard API Key Z.ai для `TROPIO_AI_PROVIDER=zai`. |
 | `GROQ_API_KEY` | Серверный ключ GroqCloud для `TROPIO_AI_PROVIDER=groq`. |
+| `TROPIO_AI_OVERTURE_PATH` | Необязательный абсолютный путь к локальному срезу Overture Maps Places в окружении backend. Отдельный ключ не требуется. [Подготовка среза](../../docs/travel/ai-preview.html#configuration). |
 | `TROPIO_AI_PREVIEW_SIGNING_KEY` | Постоянный секрет из 32 случайных байт в Base64URL без дополнения. |
 | `TROPIO_VALHALLA_LIVE_URL` | Адрес внешней Valhalla для редактора и Трули. |
 
-Для отдельного маршрутизатора Трули укажи `TROPIO_AI_VALHALLA_URL`. Для уже настроенного графа подходят `TROPIO_VALHALLA_URL` и `TROPIO_VALHALLA_GRAPH_VERSION`. Генератор окружения передаёт ключ выбранной модели и адреса только backend, а Nuxt получает флаг интерфейса. Сохраняй ключ подписи между выкладками, чтобы уже показанные версии можно было подтвердить до окончания их срока.
+Для отдельного маршрутизатора Трули укажи `TROPIO_AI_VALHALLA_URL`. Для уже настроенного графа подходят `TROPIO_VALHALLA_URL` и `TROPIO_VALHALLA_GRAPH_VERSION`. Генератор окружения передаёт ключ модели, адреса поставщиков и путь к срезу Overture только в backend. Nuxt получает флаг интерфейса. Сохраняй ключ подписи между выкладками, чтобы уже показанные версии можно было подтвердить до окончания их срока.
 
 В проверенной ревизии обнови установленный `trulala-activate-release` по инструкции подготовки VPS. Скрипт проверяет обязательные значения `stack.env` до остановки служб и миграций, если загружаемый релиз содержит проверку окружения. Проверка читает настройки и не обращается к хранилищам. При ошибке она выводит имя параметра.
 

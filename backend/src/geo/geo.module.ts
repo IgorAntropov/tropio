@@ -30,7 +30,7 @@ export class GeoModule {
         PoiAccess,
         PoiService,
       ],
-      exports: [AiRouteImports, GeoPublicationService, GeoProviders],
+      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PoiService],
     };
   }
 }

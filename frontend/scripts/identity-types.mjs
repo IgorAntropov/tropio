@@ -181,6 +181,7 @@ const editorOperations = [
   'avoidAiTripPreviewBorders',
   'confirmAiTripPreview',
   'recalculateAiTripPreview',
+  'readAiTripPreviewPlaces',
   'previewRouteTrack',
   'splitTrack',
   'mergeTracks',

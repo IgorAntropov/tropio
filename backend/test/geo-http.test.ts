@@ -873,7 +873,7 @@ describe('GIS-04 through the BFF', () => {
 
     let closed: { poi_revision_id: string };
     try {
-      const media = await send('GET', mediaPath, visitor);
+      const media = await send('GET', `${mediaPath}?scope=global`, visitor);
       expect(media.status).toBe(200);
       expect(media.headers.get('content-type')).toBe('image/png');
       expect(Buffer.from(await media.arrayBuffer())).toEqual(png);
@@ -882,6 +882,7 @@ describe('GIS-04 through the BFF', () => {
         visibility: 'private',
       }), 200);
       await problem(await send('GET', mediaPath, visitor), 'GET', '/pois/{poiId}/media/{mediaId}', 404, 'NOT_FOUND');
+      await problem(await send('GET', `${mediaPath}?scope=global`, owner), 'GET', '/pois/{poiId}/media/{mediaId}', 404, 'NOT_FOUND');
       expect(mediaGets).toBe(1);
     }
     finally {
@@ -890,6 +891,8 @@ describe('GIS-04 through the BFF', () => {
     }
 
     await problem(await send('GET', poiPath, visitor), 'GET', '/pois/{poiId}', 404, 'NOT_FOUND');
+    await problem(await send('GET', `${poiPath}?scope=global`, owner), 'GET', '/pois/{poiId}', 404, 'NOT_FOUND');
+    expect((await send('GET', poiPath, owner)).status).toBe(200);
     await problem(await send('PUT', attach, visitor), 'PUT', '/trips/{tripId}/pois/{poiId}', 404, 'NOT_FOUND');
     for (const query of ['scope=global&q=Томь', `scope=trip&trip_id=${visitorTrip.trip_id}`]) {
       const page = await json<{ items: Poi[] }>(await send('GET', `/pois?${query}`, visitor), 200);

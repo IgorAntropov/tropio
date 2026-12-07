@@ -9,7 +9,10 @@ import {
   watch,
 } from 'vue';
 import { browserSession } from '@fsd/shared/api';
-import type { AiTripSuggestedPlace } from '@fsd/shared/api';
+import type {
+  AiTripSuggestedPlace,
+  LonLat,
+} from '@fsd/shared/api';
 import { RouteMap } from '@fsd/shared/map';
 import type {
   MapFocus,
@@ -38,8 +41,11 @@ import type {
   PlannerMessage as Message,
   PlannedDraft,
 } from '../model/use-ai-trip-planner';
+import { usePlannerPlaceFacts } from '../model/use-planner-place-facts';
 import PlannerBorderNotice from './PlannerBorderNotice.vue';
 import PlannerMessage from './PlannerMessage.vue';
+import PlannerPlaceDetails from './PlannerPlaceDetails.vue';
+import PlannerPlaceFacts from './PlannerPlaceFacts.vue';
 import TrulyaAvatar from './TrulyaAvatar.vue';
 
 const props = defineProps<{ openDraft: (result: PlannedDraft) => Promise<void> }>();
@@ -91,7 +97,7 @@ const { t, locale } = useI18n({
       overnightBaseUnavailable: 'Не удалось подтвердить гостиницу в городе назначения.',
       drivingTime: 'За рулём {time}',
       walkingTime: 'Пешком {time}',
-      source: 'Источник в OpenStreetMap',
+      routeStop: 'Остановка маршрута',
       suggestions: 'Места рядом',
       emptySuggestions: 'Рядом с маршрутом пока нет подходящих мест.',
       category: { cafe: 'Кафе', coffee_shop: 'Кофейня', hotel: 'Отель' },
@@ -179,6 +185,19 @@ const view = ref('plan');
 const selectedDay = ref('all');
 const mapSelection = ref<MapSelection>();
 const mapFocus = ref<MapFocus>();
+const placeDetails = ref<{
+  id: string;
+  name: string;
+  category: string;
+  position: LonLat;
+  osmSource?: string;
+  kind: 'point' | 'poi';
+}>();
+const { placeFacts, nearbyState, stopState } = usePlannerPlaceFacts(
+  () => preview.value,
+  () => placeDetails.value?.kind === 'point' ? placeDetails.value.id : undefined,
+);
+const placeRequestState = computed(() => placeDetails.value?.kind === 'point' ? stopState.value : nearbyState.value);
 const mapPanel = useTemplateRef<HTMLElement>('mapPanel');
 const scroll = useTemplateRef('scroll');
 const transcript = useTemplateRef<HTMLElement>('transcript');
@@ -266,6 +285,7 @@ watch(preview, (result, previous) => {
     selectedDay.value = 'all';
   }
   clearPlacement();
+  placeDetails.value = undefined;
   mapSelection.value = undefined;
   mapFocus.value = undefined;
 });
@@ -278,6 +298,9 @@ watch(selectedDay, () => {
 watch(open, (opening) => {
   if (opening) {
     view.value = 'plan';
+  }
+  else {
+    placeDetails.value = undefined;
   }
 });
 
@@ -394,9 +417,47 @@ async function submitPlacement(event: SubmitEvent) {
   }
 }
 
+function openSuggestedPlace(place: AiTripSuggestedPlace) {
+  placeDetails.value = {
+    id: place.id,
+    name: place.name,
+    category: t('category.' + place.category),
+    position: place.position,
+    osmSource: sourceHref(place.source_url),
+    kind: 'poi',
+  };
+}
+
+function openRouteStop(stop: { id: string; name: string; position: LonLat; source_url?: string }) {
+  const osmSource = sourceHref(stop.source_url);
+  if (osmSource) {
+    placeDetails.value = {
+      id: stop.id,
+      name: stop.name,
+      category: t('routeStop'),
+      position: stop.position,
+      osmSource,
+      kind: 'point',
+    };
+  }
+}
+
 function selectPoint(selection: MapSelection) {
   if (selection.kind === 'point' || selection.kind === 'poi') {
     mapSelection.value = selection;
+  }
+  if (selection.kind === 'point') {
+    const [day, id] = selection.id.split(':');
+    const stop = shownDays.value.find(item => String(item.day) === day)?.stops.find(candidate => candidate.id === id);
+    if (stop) {
+      openRouteStop(stop);
+    }
+  }
+  else if (selection.kind === 'poi') {
+    const place = shownDays.value.flatMap(day => day.suggestions ?? []).find(candidate => candidate.id === selection.id);
+    if (place) {
+      openSuggestedPlace(place);
+    }
   }
 }
 
@@ -534,14 +595,16 @@ function sourceHref(source?: string) {
                   </header>
                   <ol class="planner-stops">
                     <li v-for="stop in day.stops" :key="stop.id">
-                      <a
+                      <UiButton
                         v-if="sourceHref(stop.source_url)"
-                        :href="sourceHref(stop.source_url)"
-                        rel="noopener noreferrer"
-                        target="_blank"
+                        aria-haspopup="dialog"
+                        class="planner-place-name"
+                        size="sm"
+                        variant="ghost"
+                        @click="openRouteStop(stop)"
                       >
-                        {{ stop.name }}<span class="tk-sr-only"> · {{ t('source') }}</span>
-                      </a>
+                        {{ stop.name }}
+                      </UiButton>
                       <span v-else>{{ stop.name }}</span>
                       <UiButton
                         v-if="stop.can_reposition"
@@ -560,16 +623,17 @@ function sourceHref(source?: string) {
                     <ul v-if="day.suggestions?.length" :aria-label="t('suggestions')" class="planner-suggestions">
                       <li v-for="place in day.suggestions" :key="place.id" class="planner-suggestion">
                         <div class="planner-suggestion-copy">
-                          <a
-                            v-if="sourceHref(place.source_url)"
-                            :href="sourceHref(place.source_url)"
-                            rel="noopener noreferrer"
-                            target="_blank"
+                          <UiButton
+                            aria-haspopup="dialog"
+                            class="planner-place-name"
+                            size="sm"
+                            variant="ghost"
+                            @click="openSuggestedPlace(place)"
                           >
-                            {{ place.name }}<span class="tk-sr-only"> · {{ t('source') }}</span>
-                          </a>
-                          <span v-else>{{ place.name }}</span>
+                            {{ place.name }}
+                          </UiButton>
                           <small class="tk-muted">{{ t('category.' + place.category) }}</small>
+                          <PlannerPlaceFacts compact :facts="placeFacts.get(place.id)" />
                         </div>
                         <UiButton
                           :aria-label="t('showPlace', { name: place.name })"
@@ -719,6 +783,17 @@ function sourceHref(source?: string) {
           {{ t(confirmation ? 'openDraft' : 'save') }}
         </UiButton>
       </footer>
+      <PlannerPlaceDetails
+        v-if="placeDetails"
+        :key="placeDetails.id"
+        :category="placeDetails.category"
+        :facts="placeFacts.get(placeDetails.id)"
+        :name="placeDetails.name"
+        :osm-source="placeDetails.osmSource"
+        :position="placeDetails.position"
+        :request-state="placeRequestState"
+        @close="placeDetails = undefined"
+      />
     </div>
   </UiDialog>
 </template>

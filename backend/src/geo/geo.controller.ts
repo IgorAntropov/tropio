@@ -194,8 +194,8 @@ export class GeoController {
   }
 
   @Get('pois/:poiId')
-  async readPoi(@Req() request: NodeRequest, @Param('poiId') poiId: string) {
-    return this.pois.get(await this.access.optionalViewer(request), id(poiId));
+  async readPoi(@Req() request: NodeRequest, @Param('poiId') poiId: string, @Query('scope') scope?: unknown) {
+    return this.pois.get(await this.poiViewer(request, scope), id(poiId));
   }
 
   @Post('pois')
@@ -239,8 +239,23 @@ export class GeoController {
   }
 
   @Get('pois/:poiId/media/:mediaId')
-  async readPoiMedia(@Req() request: NodeRequest, @Param('poiId') poiId: string, @Param('mediaId') mediaId: string) {
-    const media = await this.pois.media(await this.access.optionalViewer(request), id(poiId), id(mediaId));
+  async readPoiMedia(
+    @Req() request: NodeRequest,
+    @Param('poiId') poiId: string,
+    @Param('mediaId') mediaId: string,
+    @Query('scope') scope?: unknown,
+  ) {
+    const media = await this.pois.media(await this.poiViewer(request, scope), id(poiId), id(mediaId));
     return new StreamableFile(media.bytes, { type: media.contentType });
+  }
+
+  private poiViewer(request: NodeRequest, scope: unknown) {
+    if (scope === undefined) {
+      return this.access.optionalViewer(request);
+    }
+    if (scope !== 'global') {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return null;
   }
 }

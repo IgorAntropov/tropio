@@ -4489,6 +4489,32 @@ paths:
                       code: {const: ROUTE_BUILD_UNAVAILABLE}
         '429': {$ref: '#/components/responses/IdentityRateLimited'}
         '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /ai/preview/places:
+    post:
+      operationId: readAiTripPreviewPlaces
+      tags: [AI]
+      summary: Получить сведения о местах маршрута
+      description: Читает предложения выбранного дня, до девяти уникальных предложений всей версии или отдельное место по идентификатору. Использует действующую подписанную версию текущего пользователя. При отсутствии данных поля опускаются.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AiTripPreviewPlacesRequest'}
+      responses:
+        '200':
+          description: Сведения о местах маршрута.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiTripPreviewPlaces'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
   /ai/preview/confirm:
     post:
       operationId: confirmAiTripPreview
@@ -4673,6 +4699,8 @@ paths:
       operationId: getPoi
       tags: [Geo]
       summary: Получить доступную POI
+      parameters:
+        - $ref: '#/components/parameters/PoiPublicScope'
       security:
         - session: []
         - {}
@@ -4879,6 +4907,8 @@ paths:
       tags: [Geo]
       summary: Получить доступное изображение POI
       description: Доступ проверяется до выдачи байтов.
+      parameters:
+        - $ref: '#/components/parameters/PoiPublicScope'
       security:
         - session: []
         - {}
@@ -5866,6 +5896,12 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Uuid'
+    PoiPublicScope:
+      name: scope
+      in: query
+      required: false
+      description: Значение global ограничивает чтение публичными местами вне зависимости от прав текущего пользователя.
+      schema: {const: global}
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -8263,6 +8299,52 @@ components:
         after_stop_id:
           $ref: '#/components/schemas/Uuid'
           description: Остановка перед добавляемым или перемещаемым местом. Должна быть другой остановкой этого же дня в подписанной версии.
+    AiTripPreviewPlacesRequest:
+      type: object
+      additionalProperties: false
+      required: [version_token]
+      properties:
+        version_token: {type: string, minLength: 1, maxLength: 200000}
+        day: {type: integer, minimum: 1, maximum: 14}
+        place_id: {$ref: '#/components/schemas/Uuid', description: Идентификатор предложения или остановки с источником из подписанной версии.}
+    AiTripPreviewPlaces:
+      type: object
+      additionalProperties: false
+      required: [places]
+      properties:
+        places:
+          type: array
+          maxItems: 9
+          items:
+            type: object
+            additionalProperties: false
+            required: [id]
+            properties:
+              id: {$ref: '#/components/schemas/Uuid'}
+              poi_id: {$ref: '#/components/schemas/Uuid', description: UUID совпавшего публичного места Тру-ла-ла.}
+              overture_match:
+                type: object
+                additionalProperties: false
+                required: [release]
+                properties:
+                  release: {type: string, pattern: '^\d{4}-\d{2}-\d{2}\.\d+$', description: Выпуск открытых данных Overture Maps с однозначным совпадением.}
+                  status: {type: string, enum: [temporarily_closed, permanently_closed], description: Статус закрытия согласно этому выпуску Overture Maps.}
+              opening_hours: {type: string, maxLength: 500}
+              description: {type: string, maxLength: 1200}
+              description_source_url: {type: string, format: uri, description: Запись Wikidata с описанием.}
+              photos:
+                type: array
+                maxItems: 3
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [url, source_url, credit]
+                  properties:
+                    url: {type: string, format: uri}
+                    source_url: {type: string, format: uri}
+                    credit: {type: string, maxLength: 240}
+              source_url: {type: string, format: uri, description: Запись OpenStreetMap с часами работы, описанием или ссылкой на фото.}
+              checked_at: {type: string, format: date-time}
     AiTripPreviewConfirmationRequest:
       type: object
       additionalProperties: false

@@ -41,7 +41,7 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organ
   if (method === 'POST' && path === '/api/v1/ai/dialog/interpret') {
     return 'ai-dialog';
   }
-  if ((method === 'POST' && (/^\/api\/v1\/ai\/preview\/(?:confirm|recalculate|avoid-borders)$/u.test(path) || /^\/api\/v1\/trips\/[^/]+\/(?:days|publish)$/.test(path)))
+  if ((method === 'POST' && (/^\/api\/v1\/ai\/preview\/(?:confirm|recalculate|avoid-borders|places)$/u.test(path) || /^\/api\/v1\/trips\/[^/]+\/(?:days|publish)$/.test(path)))
     || (method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/reorder$/.test(path))
     || (method === 'PATCH' && /^\/api\/v1\/days\/[^/]+$/.test(path))
     || (method === 'PUT' && /^\/api\/v1\/(days\/[^/]+\/route|routes\/[^/]+)$/.test(path))) {

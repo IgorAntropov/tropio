@@ -102,6 +102,33 @@ it('sends place categories and recalculates only the selected day of the shown p
   ]);
 });
 
+it('reads details for the signed preview by day or for a specific map point', async () => {
+  const place = { id: tripId, overture_match: { release: '2026-11-18.0' } };
+  const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ places: [place] }));
+  vi.stubGlobal('fetch', request);
+  const signal = new AbortController().signal;
+  const body = { version_token: versionToken, day: 2, position: { lat: 55, lon: 85 } };
+
+  await expect(aiTripApi.readPlaces(body, { csrf: 'csrf', signal })).resolves.toEqual({ places: [place] });
+  expect(request).toHaveBeenNthCalledWith(1, '/api/v1/ai/preview/places', expect.objectContaining({
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal,
+    body: JSON.stringify({ version_token: versionToken, day: 2 }),
+  }));
+  expect(new Headers(request.mock.calls[0]?.[1]?.headers).get('x-csrf-token')).toBe('csrf');
+
+  await expect(aiTripApi.readPlaces({ version_token: versionToken }, { csrf: 'csrf', signal })).resolves.toEqual({ places: [place] });
+  expect(request).toHaveBeenNthCalledWith(2, '/api/v1/ai/preview/places', expect.objectContaining({
+    body: JSON.stringify({ version_token: versionToken }),
+  }));
+  await expect(aiTripApi.readPlaces({ version_token: versionToken, place_id: tripId }, { csrf: 'csrf', signal })).resolves.toEqual({ places: [place] });
+  expect(request).toHaveBeenNthCalledWith(3, '/api/v1/ai/preview/places', expect.objectContaining({
+    body: JSON.stringify({ version_token: versionToken, place_id: tripId }),
+  }));
+});
+
 it('sends the destination qualifier and exposes typed ambiguity options', async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
     code: 'AI_DESTINATION_AMBIGUOUS',

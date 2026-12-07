@@ -19,6 +19,7 @@ import type { identitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { mutationSession } from '../identity/identity-session.js';
 import { travelActor } from '../travel/travel-command-context.js';
+import { AiPlaceDetails } from './ai-place-details.js';
 import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
 import type { AiPreviewQuery } from './ai-preview-planner.js';
@@ -136,6 +137,31 @@ function readRecalculation(body: unknown) {
   };
 }
 
+function readPlaceDetailsRequest(body: unknown) {
+  const { version_token, day, place_id, ...extra } = readBody(body);
+  if (Object.keys(extra).length || typeof version_token !== 'string'
+    || (place_id !== undefined && (typeof place_id !== 'string' || !uuid.test(place_id)))
+    || (day !== undefined && (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > 14))) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { version_token, day, place_id };
+}
+
+async function withClientSignal<T>(response: NodeResponse, run: (signal: AbortSignal) => Promise<T>) {
+  const client = new AbortController();
+  const onClose = () => client.abort();
+  if (response.destroyed) {
+    onClose();
+  }
+  response.once('close', onClose);
+  try {
+    return await run(client.signal);
+  }
+  finally {
+    response.off('close', onClose);
+  }
+}
+
 @Controller('ai')
 export class AiPreviewController {
   constructor(
@@ -144,6 +170,7 @@ export class AiPreviewController {
     @Inject(AiPreviewPlanner) private readonly planner: AiPreviewPlanner,
     @Inject(AiPreviewVersions) private readonly versions: AiPreviewVersions,
     @Inject(AiPreviewConfirmation) private readonly confirmation: AiPreviewConfirmation,
+    @Inject(AiPlaceDetails) private readonly placeDetails: AiPlaceDetails,
   ) {}
 
   @Post('preview')
@@ -198,6 +225,42 @@ export class AiPreviewController {
     return this.showPreview(ownerId, response, signal => this.planner.recalculate(version, day, place_id, signal, after_stop_id));
   }
 
+  @Post('preview/places')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async places(
+    @Req() request: NodeRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    const ownerId = await this.identity.authenticate(mutationSession(request, this.settings.browserOrigin));
+    requireJson(request);
+    const { version_token, day, place_id } = readPlaceDetailsRequest(body);
+    const version = this.versions.read(version_token, ownerId);
+    const days = day === undefined ? version.days : version.days.slice(day - 1, day);
+    if (Date.now() >= version.expiresAt || !days.length) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const distinctPlaces = new Map(days.flatMap(({ suggestions }) =>
+      (suggestions ?? []).slice(0, aiPlaceTypes.length).map(place => [place.id, place] as const),
+    ));
+    if (place_id) {
+      const place = distinctPlaces.get(place_id) ?? days.flatMap(({ stops }) => stops).find(stop => stop.id === place_id);
+      if (!place?.sourceUrl) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const { sourceUrl } = place;
+      return withClientSignal(response, async signal => ({
+        places: await this.placeDetails.read([{ ...place, id: place_id, sourceUrl }], signal),
+      }));
+    }
+    const places = [...distinctPlaces.values()].slice(0, aiPlaceTypes.length * (day === undefined ? 3 : 1));
+    return withClientSignal(response, async signal => ({
+      places: await this.placeDetails.read(places, signal),
+    }));
+  }
+
   @Post('preview/confirm')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
@@ -209,14 +272,8 @@ export class AiPreviewController {
   }
 
   private async showPreview(ownerId: string, response: NodeResponse, plan: (signal: AbortSignal) => Promise<AiPreviewSnapshot>) {
-    const client = new AbortController();
-    const onClose = () => client.abort();
-    if (response.destroyed) {
-      onClose();
-    }
-    response.once('close', onClose);
-    try {
-      const snapshot = await plan(client.signal);
+    return withClientSignal(response, async (signal) => {
+      const snapshot = await plan(signal);
       const version = this.versions.issue(ownerId, snapshot);
       const sections = snapshot.days.flatMap(day => day.sections);
       const borders = sections.flatMap(section => section.borders ?? []);
@@ -271,9 +328,6 @@ export class AiPreviewController {
           });
         }),
       };
-    }
-    finally {
-      response.off('close', onClose);
-    }
+    });
   }
 }

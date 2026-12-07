@@ -18,6 +18,7 @@ import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
 import type {
   AiCandidate,
   AiPreviewProviders,
+  AiSuggestedPlace,
 } from '../src/ai/preview-providers.js';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import type {
@@ -67,6 +68,7 @@ const resolveNearby = vi.fn<NonNullable<AiPreviewProviders['resolveNearby']>>();
 const resolveOrigin = vi.fn<NonNullable<AiPreviewProviders['resolveOrigin']>>();
 const findOvernightHotels = vi.fn<NonNullable<AiPreviewProviders['findOvernightHotels']>>();
 const findSuggestions = vi.fn<NonNullable<AiPreviewProviders['findSuggestions']>>().mockResolvedValue([]);
+const placeDetails = vi.fn(async (places: readonly AiSuggestedPlace[]) => places.map(({ id }) => ({ id, opening_hours: '24/7' })));
 const routingGraph = vi.fn(async () => 'test-graph');
 const tripId = randomUUID();
 const reservation = {
@@ -283,6 +285,7 @@ describe('AI walking preview BFF', () => {
       },
       routeIntervalMs: 0,
       signingKey: Buffer.alloc(32, 1),
+      placeDetails: { read: placeDetails },
     }), new NodeAdapter(), { logger: false, abortOnError: false, bodyParser: false });
     app.useBodyParser('json', { limit: '8kb', inflate: false });
     app.setGlobalPrefix('api/v1');
@@ -310,6 +313,62 @@ describe('AI walking preview BFF', () => {
       body: JSON.stringify(body),
     });
   }
+
+  it('AT-54 serves only the requested day of the current owner’s signed preview', async () => {
+    const versions = app.get(AiPreviewVersions);
+    const suggestedPlace = (name: string, id: number): AiSuggestedPlace => ({
+      id: randomUUID(),
+      category: 'cafe',
+      name,
+      sourceUrl: `https://www.openstreetmap.org/node/${id}`,
+      position: { lon: 84.945, lat: 56.489 },
+    });
+    const first = suggestedPlace('Первое кафе', 12345);
+    const second = suggestedPlace('Второе кафе', 23456);
+    const stop = { ...suggestedPlace('Музей', 34567), category: 'museum' };
+    const start = { id: randomUUID(), name: 'Старт', position: first.position };
+    const snapshot = {
+      graphVersion: 'test-graph',
+      days: [first, second].map((place, index) => ({
+        description: 'Томск',
+        stops: index === 0 ? [start, stop] : [],
+        sections: [],
+        suggestions: [place],
+      })),
+    };
+    const issue = (owner: string) => versions.issue(owner, snapshot).version_token;
+
+    expect((await post({ version_token: issue('user'), day: 1 }, {}, 'preview/places')).status).toBe(401);
+    expect((await post({ version_token: issue('user'), day: 1 }, { cookie: `tropio_session=${cookie}`, origin }, 'preview/places')).status).toBe(403);
+    expect((await post({ version_token: issue('another-user'), day: 1 }, undefined, 'preview/places')).status).toBe(404);
+    expect((await post({ version_token: issue('user'), day: 3 }, undefined, 'preview/places')).status).toBe(404);
+    expect((await post({ version_token: issue('user'), day: 0 }, undefined, 'preview/places')).status).toBe(400);
+    expect((await post({ version_token: issue('user'), day: 2, place_id: 'invalid' }, undefined, 'preview/places')).status).toBe(400);
+    expect((await post({ version_token: issue('user'), day: 2, place_id: first.id }, undefined, 'preview/places')).status).toBe(404);
+    expect((await post({ version_token: issue('user'), place_id: start.id }, undefined, 'preview/places')).status).toBe(404);
+    const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(Date.now() - 3_600_001);
+    const expired = issue('user');
+    clock.mockRestore();
+    expect((await post({ version_token: expired, day: 2 }, undefined, 'preview/places')).status).toBe(404);
+    expect(placeDetails).not.toHaveBeenCalled();
+
+    const response = await post({ version_token: issue('user'), day: 2 }, undefined, 'preview/places');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toStrictEqual({ places: [{ id: second.id, opening_hours: '24/7' }] });
+    expect(placeDetails).toHaveBeenCalledExactlyOnceWith([second], expect.any(AbortSignal));
+    const allDays = await post({ version_token: issue('user') }, undefined, 'preview/places');
+    expect(allDays.status).toBe(200);
+    expect(await allDays.json()).toStrictEqual({
+      places: [first, second].map(({ id }) => ({ id, opening_hours: '24/7' })),
+    });
+    expect(placeDetails).toHaveBeenLastCalledWith([first, second], expect.any(AbortSignal));
+    const single = await post({ version_token: issue('user'), place_id: stop.id }, undefined, 'preview/places');
+    expect(single.status).toBe(200);
+    expect(await single.json()).toStrictEqual({ places: [{ id: stop.id, opening_hours: '24/7' }] });
+    expect(placeDetails).toHaveBeenLastCalledWith([stop], expect.any(AbortSignal));
+    expect(reserve).not.toHaveBeenCalled();
+  });
 
   it('authenticates, builds three optimized days with sources and never needs a Travel writer', async () => {
     const response = await post();

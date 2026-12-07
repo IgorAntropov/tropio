@@ -31,6 +31,7 @@ export type AiDialogInterpretation = Output<'interpretAiTripDialog'>;
 export type AiTripPreviewRequest = Input<'previewAiTrip'>;
 export type AiTripPreview = Output<'previewAiTrip'>;
 export type AiTripSuggestedPlace = NonNullable<AiTripPreview['days'][number]['suggestions']>[number];
+export type AiTripPlaceFacts = Output<'readAiTripPreviewPlaces'>['places'][number];
 
 export type TravelDraft = Schemas['TripDraft'];
 export type TripCompletion = Schemas['TripCompletion'];
@@ -261,6 +262,8 @@ export const aiTripApi = {
         ...(after_stop_id === undefined ? {} : { after_stop_id }),
       },
     }),
+  readPlaces: ({ version_token, day, place_id }: Input<'readAiTripPreviewPlaces'>, options: EditorRequest) =>
+    call<Output<'readAiTripPreviewPlaces'>>('/ai/preview/places', { ...options, method: 'POST', body: { version_token, day, place_id } }),
   confirm: ({ version_token }: Input<'confirmAiTripPreview'>, options: EditorRequest) =>
     call<Output<'confirmAiTripPreview'>>('/ai/preview/confirm', {
       ...options,
@@ -405,6 +408,7 @@ export const editorApi = {
     call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/restore`, { ...command, method: 'POST', body }),
   listPoiCategories: (signal?: AbortSignal) => call<PoiCategories>('/poi-categories', { signal }),
   listPois: (query: PoiListQuery, signal?: AbortSignal) => call<PoiPage>(queryPath('/pois', query), { signal }),
-  getPoi: (poiId: string, signal?: AbortSignal) => call<Poi>(`/pois/${encodeURIComponent(poiId)}`, { signal }),
+  getPoi: (poiId: string, signal?: AbortSignal, scope?: NonNullable<operations['getPoi']['parameters']['query']>['scope']) =>
+    call<Poi>(queryPath(`/pois/${encodeURIComponent(poiId)}`, { scope }), { signal }),
   createPoi: (body: CreatePoiRequest, command: EditorCommand) => call<Poi>('/pois', { ...command, method: 'POST', body }),
 };

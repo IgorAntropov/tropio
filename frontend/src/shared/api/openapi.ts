@@ -744,6 +744,31 @@ export interface components {
             place_id: components["schemas"]["Uuid"];
             after_stop_id?: components["schemas"]["Uuid"];
         };
+        AiTripPreviewPlacesRequest: {
+            version_token: string;
+            day?: number;
+            place_id?: components["schemas"]["Uuid"];
+        };
+        AiTripPreviewPlaces: {
+            places: {
+                id: components["schemas"]["Uuid"];
+                poi_id?: components["schemas"]["Uuid"];
+                overture_match?: {
+                    release: string;
+                    status?: "temporarily_closed" | "permanently_closed";
+                };
+                opening_hours?: string;
+                description?: string;
+                description_source_url?: string;
+                photos?: {
+                    url: string;
+                    source_url: string;
+                    credit: string;
+                }[];
+                source_url?: string;
+                checked_at?: string;
+            }[];
+        };
         AiTripPreviewConfirmationRequest: {
             version_token: string;
         };
@@ -2609,6 +2634,7 @@ export interface components {
         CatalogPublicationId: components["schemas"]["Uuid"];
         CatalogRouteRevisionId: components["schemas"]["Uuid"];
         PoiId: components["schemas"]["Uuid"];
+        PoiPublicScope: "global";
         IdempotencyKey: components["schemas"]["Uuid"];
         CsrfToken: string;
         Bbox: number[];
@@ -7467,6 +7493,35 @@ export interface operations {
             503: components["responses"]["GeoUnavailable"];
         };
     };
+    readAiTripPreviewPlaces: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiTripPreviewPlacesRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripPreviewPlaces"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+        };
+    };
     previewRouteTrack: {
         parameters: {
             query?: never;
@@ -7688,7 +7743,9 @@ export interface operations {
     };
     getPoi: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: components["parameters"]["PoiPublicScope"];
+            };
             header?: never;
             path: {
                 poiId: components["parameters"]["PoiId"];

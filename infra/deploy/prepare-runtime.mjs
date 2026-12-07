@@ -94,8 +94,7 @@ function aiRuntimeEnvironment(env) {
     TROPIO_AI_PHOTON_URL: photonUrl,
     TROPIO_AI_PREVIEW_SIGNING_KEY: signingKey,
     [keyName]: modelKey,
-    ...copyEnvironment(env, 'TROPIO_AI_', ['PROVIDER']),
-    ...copyEnvironment(env, 'TROPIO_AI_', ['VALHALLA_URL']),
+    ...copyEnvironment(env, 'TROPIO_AI_', ['PROVIDER', 'VALHALLA_URL', 'OVERTURE_PATH']),
   };
 }
 
