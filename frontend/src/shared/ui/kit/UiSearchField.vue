@@ -78,7 +78,7 @@ defineExpose({ focus: (options?: FocusOptions) => input.value?.focus(options) })
 </template>
 
 <style scoped>
-.tk-search-field { --tk-text-start: var(--tk-target); --tk-text-color: var(--tk-line); }
+.tk-search-field { --tk-text-start: var(--tk-target); }
 .tk-search-field-clearable { --tk-text-end: var(--tk-target); }
 .tk-search-field .tk-text-input { min-block-size: var(--tk-target); padding-block: calc(9px - var(--tk-text-border)); }
 .tk-search-field .tk-text-input::-webkit-search-cancel-button { display: none; }
