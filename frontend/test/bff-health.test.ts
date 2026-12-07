@@ -42,6 +42,7 @@ const friendInvitationRead = `/api/v1/trip-friend-invitations/${invitationId}`;
 const applicationEmailPath = '/api/v1/notifications/email/preferences';
 const chatEmailPath = '/api/v1/notifications/chat-email/preferences';
 const aiPreviewPath = '/api/v1/ai/preview';
+const aiRoadTripPath = '/api/v1/ai/preview/road-trip';
 const aiConfirmPath = '/api/v1/ai/preview/confirm';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
@@ -105,7 +106,7 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
-  if (request.method === 'POST' && (request.url === aiPreviewPath || request.url === aiConfirmPath)) {
+  if (request.method === 'POST' && (request.url === aiPreviewPath || request.url === aiRoadTripPath || request.url === aiConfirmPath)) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
@@ -1102,6 +1103,7 @@ it('proxies only the allowed AI preview operations with session, origin and CSRF
       transport_mode: 'foot',
       interests: ['culture'],
     })],
+    [aiRoadTripPath, JSON.stringify({ road_trip_token: 'payload.signature' })],
     [aiConfirmPath, JSON.stringify({ version_token: 'a'.repeat(199_996) + '.sig' })],
   ] as const) {
     const response = await fetch(url, { method: 'POST', headers, body });
@@ -1123,8 +1125,10 @@ it('proxies only the allowed AI preview operations with session, origin and CSRF
   for (const [url, method, status, body] of [
     [aiConfirmPath, 'POST', 400, JSON.stringify({ version_token: 'a'.repeat(256 * 1024) })],
     [aiPreviewPath, 'POST', 400, JSON.stringify({ unexpected: 'a'.repeat(8192) })],
+    [aiRoadTripPath, 'POST', 400, JSON.stringify({ road_trip_token: 'a'.repeat(8192) })],
     [aiConfirmPath, 'GET', 404, undefined],
     [aiPreviewPath, 'GET', 404, undefined],
+    [aiRoadTripPath, 'GET', 404, undefined],
     [aiConfirmPath + '/extra', 'POST', 404, '{}'],
   ] as const) {
     const response = await fetch(url, { method, headers, body });

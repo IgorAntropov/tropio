@@ -26,6 +26,34 @@ const result = {
   transport_mode: 'foot',
   days: [{ day: 1 }, { day: 2 }, { day: 3 }],
 } as Awaited<ReturnType<typeof aiTripApi.preview>>;
+const roadDetails: NonNullable<typeof result.road_trip> = {
+  round_trip: true,
+  detours: [],
+  budget: {
+    limit: false,
+    status: 'partial',
+    nights: 2,
+    lines: [],
+  },
+};
+const roadPreview = {
+  ...result,
+  version_id: 'road-version',
+  version_token: 'road-preview-token',
+  city: 'Челябинск',
+  origin_city: 'Томск',
+  road_trip: roadDetails,
+};
+const readyRoadTrip = {
+  action: 'road_trip',
+  context_token: 'road-token-2',
+  context: {
+    origin: 'Томск',
+    destination: 'Челябинск',
+    round_trip: true,
+    budget_open: true,
+  },
+} as const;
 let scope: ReturnType<typeof effectScope>;
 
 beforeEach(() => {
@@ -40,7 +68,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('retains the road-trip context for later answers, removes an old preview and keeps save disabled', async () => {
+it.each(['budget', 'duration'] as const)('retains the road-trip context, replaces the old preview and disables save for %s', async (saveUnavailable) => {
   const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce({ ...result, version_token: 'old-preview' });
   const confirm = vi.spyOn(aiTripApi, 'confirm');
   const context = { duration_days: 10, max_detour_km: 20 };
@@ -57,6 +85,8 @@ it('retains the road-trip context for later answers, removes an old preview and 
     budget_open: true,
   } } as const;
   const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  const blockedRoad = { ...roadPreview, road_trip: { ...roadDetails, save_unavailable: saveUnavailable } };
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(blockedRoad);
   const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
 
   await chat.send('Прага');
@@ -64,6 +94,7 @@ it('retains the road-trip context for later answers, removes an old preview and 
   await chat.send('Придумай автопутешествие на десять дней');
   expect(chat.preview.value).toBeNull();
   expect(chat.canSave.value).toBe(false);
+  expect(previewRoad).not.toHaveBeenCalled();
   expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', context, question: 'return' });
   expect(interpret.mock.calls[0]?.[0]).toHaveProperty('version_token', 'old-preview');
 
@@ -74,11 +105,115 @@ it('retains the road-trip context for later answers, removes an old preview and 
   });
   expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('version_token');
   expect(interpret.mock.calls[1]?.[1]).toMatchObject({ csrf: 'csrf', signal: expect.any(AbortSignal) });
-  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', context: second.context });
-  expect(chat.messages.value.at(-1)).not.toHaveProperty('context_token');
+  expect(previewRoad).toHaveBeenCalledWith({ road_trip_token: 'road-token-2' }, { csrf: 'csrf', signal: expect.any(AbortSignal) });
+  expect(chat.preview.value).toEqual(blockedRoad);
+  expect(chat.canSave.value).toBe(false);
+  expect(chat.messages.value.at(-2)).toMatchObject({ reply: 'roadTrip', context: second.context });
+  expect(chat.messages.value.at(-2)).not.toHaveProperty('context_token');
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripReady' });
   await chat.save();
   expect(preview).toHaveBeenCalledOnce();
   expect(confirm).not.toHaveBeenCalled();
+});
+
+it('allows saving an eligible road preview and recalculates through a fresh chat context', async () => {
+  const updated = { ...roadPreview, version_id: 'next-road-version', version_token: 'next-road-preview-token' };
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'road-token-3', context: { ...readyRoadTrip.context, max_detour_km: 30 } });
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(roadPreview).mockResolvedValueOnce(updated);
+  const roadEdit = vi.spyOn(aiTripApi, 'recalculate');
+  const confirm = vi.spyOn(aiTripApi, 'confirm').mockRejectedValueOnce(new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' }));
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.collectingRoadTrip.value).toBe(false);
+  expect(chat.canSave.value).toBe(true);
+  expect(chat.canAdd.value).toBe(false);
+  await chat.placeAfter(1, 'stop', 'anchor');
+  expect(roadEdit).not.toHaveBeenCalled();
+
+  await chat.send('Увеличь отклонение до 30 км');
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({
+    road_trip_token: 'road-token-2',
+    messages: [{ role: 'user', text: 'Увеличь отклонение до 30 км' }],
+  });
+  expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('version_token');
+  expect(previewRoad.mock.calls[1]?.[0]).toEqual({ road_trip_token: 'road-token-3' });
+  expect(chat.preview.value).toEqual(updated);
+  await chat.save();
+  expect(confirm).toHaveBeenCalledWith({ version_token: updated.version_token }, { csrf: 'csrf', signal: expect.any(AbortSignal) });
+});
+
+it('keeps the existing itinerary when a reply changes no road trip conditions', async () => {
+  vi.spyOn(aiTripApi, 'interpret').mockResolvedValue(readyRoadTrip);
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  await chat.send('Спасибо');
+  expect(previewRoad).toHaveBeenCalledOnce();
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripUnchanged' });
+});
+
+it('ignores a cancelled road calculation and can retry the same context', async () => {
+  const pending = Promise.withResolvers<typeof roadPreview>();
+  vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce(readyRoadTrip);
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockReturnValueOnce(pending.promise).mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  const sending = chat.send('Придумай автопутешествие');
+  await vi.waitFor(() => expect(previewRoad).toHaveBeenCalledOnce());
+  chat.cancel();
+  await chat.build();
+  pending.resolve({ ...roadPreview, version_id: 'late-version' });
+  await sending;
+  expect(previewRoad.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+  expect(previewRoad.mock.calls[1]?.[0]).toEqual({ road_trip_token: 'road-token-2' });
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.messages.value.filter(message => 'reply' in message && message.reply === 'roadTripReady')).toHaveLength(1);
+});
+
+it('discards an old road calculation after closing and reopening the chat', async () => {
+  const pending = Promise.withResolvers<typeof roadPreview>();
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'fresh-road-token', question: 'duration' });
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockReturnValueOnce(pending.promise);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  const sending = chat.send('Придумай автопутешествие');
+  await vi.waitFor(() => expect(previewRoad).toHaveBeenCalledOnce());
+  open.value = false;
+  open.value = true;
+  await chat.send('Придумай ещё одно автопутешествие');
+  pending.resolve(roadPreview);
+  await sending;
+
+  expect(previewRoad.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+  expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('road_trip_token');
+  expect(chat.preview.value).toBeNull();
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', question: 'duration' });
+});
+
+it('keeps the context for a chat correction if the requested duration is too short', async () => {
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'longer-road-token', context: { ...readyRoadTrip.context, duration_days: 10 } });
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip')
+    .mockRejectedValueOnce(new EditorResponseError(422, { code: 'AI_TRIP_DURATION_TOO_SHORT' }))
+    .mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripDurationTooShort' });
+  expect(chat.preview.value).toBeNull();
+  await chat.send('Давай десять дней');
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({ road_trip_token: 'road-token-2' });
+  expect(previewRoad.mock.calls[1]?.[0]).toEqual({ road_trip_token: 'longer-road-token' });
+  expect(chat.preview.value).toEqual(roadPreview);
 });
 
 it.each(['restart', 'close'])('starts a new context after %s', async (action) => {

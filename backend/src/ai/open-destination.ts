@@ -105,6 +105,10 @@ function countryCodeFor(input: string): string | undefined {
   }
 }
 
+export function isPhotonCityQualifier(value: string) {
+  return /(?:^|\s)(?:область|край|округ|республика|район)(?:\s|$)/iu.test(value) || Boolean(countryCodeFor(value));
+}
+
 function qualifierMatches(match: CityMatch, qualifiers: readonly string[]): boolean {
   const { country, sourceCountry, countryCode, state, county } = match;
   const aliases = new Set([sourceCountry, country, englishCountry.of(countryCode), countryCode, state, county]

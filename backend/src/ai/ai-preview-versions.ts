@@ -18,6 +18,7 @@ import type {
   AiProgramTransport,
 } from './ai-program-options.js';
 import type { AiSuggestedPlace } from './preview-providers.js';
+import type { AiRoadTripPreviewDetails } from './ai-road-trip-planner.js';
 
 export interface AiPreviewSection {
   geometry: GeoLine;
@@ -55,6 +56,7 @@ export interface AiPreviewSnapshot {
   transportMode?: AiProgramTransport;
   requestedDays?: number;
   durationScope?: AiDurationScope;
+  roadTrip?: AiRoadTripPreviewDetails;
   graphVersion: string;
   days: readonly AiImportDay[];
 }

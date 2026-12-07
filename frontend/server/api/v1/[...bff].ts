@@ -28,12 +28,14 @@ const identityRoutes = new Set([
 const aiDialogPost = 'POST ai/dialog/interpret';
 const aiAvoidBordersPost = 'POST ai/preview/avoid-borders';
 const aiPreviewPost = 'POST ai/preview';
+const aiRoadTripPost = 'POST ai/preview/road-trip';
 const aiPreviewPlacesPost = 'POST ai/preview/places';
 const aiRecalculatePost = 'POST ai/preview/recalculate';
 const aiConfirmationPost = 'POST ai/preview/confirm';
 
 const editorRoutes = new Set([
   aiPreviewPost,
+  aiRoadTripPost,
   aiPreviewPlacesPost,
   aiDialogPost,
   aiAvoidBordersPost,
@@ -336,7 +338,7 @@ export default defineEventHandler(async (event) => {
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
   const ai = path === 'ai' || path.startsWith('ai/');
-  const aiRouting = [aiPreviewPost, aiAvoidBordersPost, aiRecalculatePost].includes(methodPath);
+  const aiRouting = [aiPreviewPost, aiRoadTripPost, aiAvoidBordersPost, aiRecalculatePost].includes(methodPath);
   const participation = methodPath === 'GET catalog/participation';
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
@@ -476,7 +478,7 @@ export default defineEventHandler(async (event) => {
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const routeTimeout = methodPath === aiPreviewPost || methodPath === aiAvoidBordersPost ? 155_000 : aiRouting ? 90_000 : methodPath === aiConfirmationPost || reorder ? 45_000 : undefined;
+    const routeTimeout = [aiPreviewPost, aiRoadTripPost, aiAvoidBordersPost].includes(methodPath) ? 155_000 : aiRouting ? 90_000 : methodPath === aiConfirmationPost || reorder ? 45_000 : undefined;
     const deadline = AbortSignal.timeout(routeTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,

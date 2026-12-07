@@ -173,6 +173,39 @@
   border-color: var(--tk-accent);
 }
 
+.planner-budget-warning {
+  color: var(--tk-warning);
+}
+
+.planner-budget-lines {
+  display: grid;
+  gap: var(--tk-space-2);
+  margin: var(--tk-space-2) 0;
+  font-size: var(--tk-text-sm);
+}
+
+.planner-budget-lines > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: var(--tk-space-2);
+}
+
+.planner-budget-lines dd {
+  display: grid;
+  justify-items: end;
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.planner-budget-lines .tk-text-link {
+  color: var(--tk-accent);
+}
+
+.planner-stop-detour {
+  display: block;
+}
+
 .planner-day-header {
   display: flex;
   align-items: start;

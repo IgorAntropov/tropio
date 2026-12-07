@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.31.0
+  version: 0.32.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4337,6 +4337,49 @@ paths:
           $ref: '#/components/responses/GeoCsrfRejected'
         '404':
           $ref: '#/components/responses/GeoNotFound'
+  /ai/preview/road-trip:
+    post:
+      operationId: previewAiRoadTrip
+      tags: [AI]
+      summary: Рассчитать автопутешествие по собранным условиям
+      description: Читает подписанный контекст владельца, проверяет автомобильные перегоны и допустимые заезды на текущем графе, возвращает предварительную смету. Применение версии требует отдельного подтверждения.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [road_trip_token]
+              properties:
+                road_trip_token: {type: string, minLength: 1, maxLength: 6000}
+      responses:
+        '200':
+          description: Проверенная дорога, остановки и предварительная смета.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AiTripPreview'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '422':
+          description: Город не определён однозначно, срок слишком короткий или дорога не подтверждена.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      code: {enum: [AI_DESTINATION_NOT_FOUND, AI_DESTINATION_AMBIGUOUS, AI_TRIP_DURATION_TOO_SHORT, ROUTE_BUILD_UNAVAILABLE]}
+        '429': {$ref: '#/components/responses/IdentityRateLimited'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /ai/preview/avoid-borders:
     post:
       operationId: avoidAiTripPreviewBorders
@@ -4564,6 +4607,16 @@ paths:
                     properties:
                       status: {const: 409}
                       code: {const: AI_PREVIEW_STALE}
+        '422':
+          description: Автопутешествие доступно для предпросмотра, но не проходит условия импорта.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      code: {const: AI_ROAD_TRIP_PREVIEW_ONLY}
         '503':
           description: Импорт или обязательная зависимость временно недоступны.
           content:
@@ -8285,6 +8338,7 @@ components:
         center: {$ref: '#/components/schemas/LonLat'}
         transport_mode: {type: string, enum: [foot, bicycle], description: Профиль программы в городе назначения и его окрестностях.}
         origin_city: {type: string, description: Подтверждённое название города старта.}
+        road_trip: {$ref: '#/components/schemas/AiRoadTripPreviewDetails'}
         overnight_base_unavailable: {const: true, description: Короткий переезд и прогулки построены без подтверждённой гостиницы назначения.}
         avoid_borders: {const: true, description: Для всех участков подтверждено отсутствие пересечений государственных границ.}
         border_data:
@@ -8310,13 +8364,13 @@ components:
         days:
           type: array
           minItems: 1
-          maxItems: 14
+          maxItems: 30
           items:
             type: object
             additionalProperties: false
             required: [day, area, stops, geometry, distance_m, duration_s, graph_version]
             properties:
-              day: {type: integer, minimum: 1, maximum: 14}
+              day: {type: integer, minimum: 1, maximum: 30}
               area: {type: string}
               stops:
                 type: array
@@ -8356,6 +8410,52 @@ components:
                   properties:
                     transport_mode: {type: string, enum: [car, foot, bicycle]}
                     geometry: {$ref: '#/components/schemas/GeoCoordinates'}
+    AiRoadTripPreviewDetails:
+      type: object
+      additionalProperties: false
+      required: [round_trip, detours, budget]
+      properties:
+        requested_days: {type: integer, minimum: 1}
+        round_trip: {type: boolean}
+        sightseeing_requested: {const: true}
+        save_unavailable: {type: string, enum: [duration, budget]}
+        detours:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [place_id, distance_from_route_m, added_distance_m]
+            properties:
+              place_id: {$ref: '#/components/schemas/Uuid'}
+              distance_from_route_m: {type: number, minimum: 0, description: Большая из дорожных длин от базового маршрута до места и обратно.}
+              added_distance_m: {type: number, minimum: 0}
+        budget:
+          type: object
+          additionalProperties: false
+          required: [limit, status, nights, lines]
+          properties:
+            currency: {type: string, enum: [RUB, USD, EUR]}
+            requested_amount: {type: number, minimum: 0}
+            limit: {type: boolean}
+            status: {type: string, enum: [partial, over_limit, limit_unverified]}
+            nights: {type: integer, minimum: 0}
+            estimated_subtotal: {type: number, minimum: 0, description: Сумма известных оценок без расходов с неизвестными ценами.}
+            lines:
+              type: array
+              maxItems: 5
+              items:
+                type: object
+                additionalProperties: false
+                required: [category, status]
+                properties:
+                  category: {type: string, enum: [fuel, accommodation, food, visits, road_fees]}
+                  status: {type: string, enum: [unknown, estimated, excluded]}
+                  amount: {type: number, minimum: 0}
+                  quantity: {type: number, minimum: 0}
+                  unit: {type: string, enum: [l, kwh]}
+                  source_url: {type: string, format: uri}
+                  checked_at: {type: string, format: date-time}
     AiTripPreviewRecalculationRequest:
       type: object
       additionalProperties: false
@@ -8373,7 +8473,7 @@ components:
       required: [version_token]
       properties:
         version_token: {type: string, minLength: 1, maxLength: 200000}
-        day: {type: integer, minimum: 1, maximum: 14}
+        day: {type: integer, minimum: 1, maximum: 30}
         place_id: {$ref: '#/components/schemas/Uuid', description: Идентификатор предложения или остановки с источником из подписанной версии.}
     AiTripPreviewPlaces:
       type: object

@@ -26,6 +26,9 @@ export class AiPreviewConfirmation {
 
   async confirm(editor: TravelEditor, token: string) {
     const version = this.versions.read(token, editor.userId);
+    if (version.roadTrip?.save_unavailable) {
+      throw new BffProblem('AI_ROAD_TRIP_PREVIEW_ONLY');
+    }
     const existing = this.active.get(version.versionId);
     if (existing) {
       return { trip_id: await existing, version_id: version.versionId };

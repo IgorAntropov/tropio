@@ -68,6 +68,7 @@ const resolveDestination = vi.fn<NonNullable<AiPreviewProviders['resolveDestinat
 const resolveNearby = vi.fn<NonNullable<AiPreviewProviders['resolveNearby']>>();
 const resolveOrigin = vi.fn<NonNullable<AiPreviewProviders['resolveOrigin']>>();
 const resolveRoadTripOrigin = vi.fn<NonNullable<AiPreviewProviders['resolveRoadTripOrigin']>>();
+const resolveRoadTripCity = vi.fn<NonNullable<AiPreviewProviders['resolveRoadTripCity']>>();
 type RoadTripReply = NonNullable<Awaited<ReturnType<AiRoadTripDialog['interpret']>>>;
 const findOvernightHotels = vi.fn<NonNullable<AiPreviewProviders['findOvernightHotels']>>();
 const findSuggestions = vi.fn<NonNullable<AiPreviewProviders['findSuggestions']>>().mockResolvedValue([]);
@@ -284,6 +285,7 @@ describe('AI walking preview BFF', () => {
         resolveNearby,
         resolveOrigin,
         resolveRoadTripOrigin,
+        resolveRoadTripCity,
         findOvernightHotels,
         findSuggestions,
       },
@@ -414,6 +416,49 @@ describe('AI walking preview BFF', () => {
       const completed = await firstLookup;
       expect(await completed.json()).toMatchObject({ question: 'confirm_origin', origin_suggestion: 'Томск' });
     }
+  });
+
+  it('calculates only a complete owner-bound road context and blocks applying an unverified hard budget', async () => {
+    const interpret = (text: string) => post({ messages: [{ role: 'user', text }] }, undefined, 'dialog/interpret');
+    const unready = await (await interpret('Придумай автопутешествие на десять дней')).json() as RoadTripReply;
+    expect((await post({ road_trip_token: unready.context_token }, undefined, 'preview/road-trip')).status).toBe(400);
+    expect(resolveRoadTripCity).not.toHaveBeenCalled();
+
+    const ready = await (await interpret('Автопутешествие из Томска до Кемерово. Бюджет до 50000 рублей. Топливо отдельно.')).json() as RoadTripReply;
+    expect(ready.question).toBeUndefined();
+    const body = { road_trip_token: ready.context_token };
+    authenticate.mockResolvedValueOnce('other');
+    expect((await post(body, undefined, 'preview/road-trip')).status).toBe(404);
+    expect((await post({ ...body, duration_days: 10 }, undefined, 'preview/road-trip')).status).toBe(400);
+    expect(resolveRoadTripCity).not.toHaveBeenCalled();
+
+    const city = (name: string, lon: number) => ({
+      id: randomUUID(),
+      name,
+      area: name,
+      category: 'city',
+      country: 'Россия',
+      countryCode: 'RU',
+      position: { lon, lat: 56 },
+      sourceUrl: `https://www.openstreetmap.org/node/${lon}`,
+    });
+    resolveRoadTripCity.mockResolvedValueOnce(city('Томск', 85)).mockResolvedValueOnce(city('Кемерово', 86));
+    preview.mockImplementationOnce(availableWalk);
+    const response = await post(body, undefined, 'preview/road-trip');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    const result = await response.json() as { version_token: string };
+    expect(result).toMatchObject({
+      city: 'Кемерово',
+      origin_city: 'Томск',
+      road_trip: { budget: { status: 'limit_unverified' }, save_unavailable: 'budget' },
+    });
+    expect((await post({ version_token: result.version_token }, undefined, 'preview/avoid-borders')).status).toBe(400);
+    const confirmation = await post({ version_token: result.version_token }, undefined, 'preview/confirm');
+    expect(confirmation.status).toBe(422);
+    expect(await confirmation.json()).toMatchObject({ code: 'AI_ROAD_TRIP_PREVIEW_ONLY' });
+    expect(assignDays).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
   });
 
   it('AT-54 serves only the requested day of the current owner’s signed preview', async () => {

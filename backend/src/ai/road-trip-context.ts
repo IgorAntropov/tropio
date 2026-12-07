@@ -1,3 +1,5 @@
+import { isPhotonCityQualifier } from './open-destination.js';
+
 export type RoadTripContext = {
   origin?: string;
   destination?: string;
@@ -37,8 +39,8 @@ const pairedPlaces = /(?:^|[\s,])(?<!не )(?:из|от)\s+([^;,!?()]+?)\s+(?:в
 const journeyLead = /(?:^\s*(?:(?:теперь|тогда|лучше|давай)\s+)*$|(?:путешеств\p{L}*|поездк\p{L}*|тур|маршрут|едем|поедем|поеду|вые[зж]\p{L}*|ехать|доехать|добраться|старт\p{L}*)\s*$)/iu;
 const correctedOrigin = /(?:^|[\s,])не\s+(?:из|от)\s+[^;!?]+?(?:[,—]?\s+а)\s+(?:из|от)\s+([^;,!?()]+)/iu;
 const arrows = /(?:^|[,:]\s*)([^,:;!?()]+?)\s*(?:→|->|\s[—–]\s)\s*([^;,!?()]+)/u;
-const originPrefix = /^(?:(?:нет|да),?\s+)?(?:из|от)\s+([^,;!?.()]+)|(?:^|[\s,])(?:старт(?:уем)?|отправление|отправля(?:юсь|емся)|начинаем|начн[её]м|выезжа(?:ем|ю))(?:\s*[:—-]|(?:\s+(?:из|от|в|во|меняем\s+на))?)\s+([^,;!?.()]+)/iu;
-const destinationPrefix = /(?:^|[\s,])(?:финиш|конечная точка|пункт назначения)(?:\s*[:—-]|(?:\s+(?:в|во|до))?)\s+([^,;!?.()]+)|(?:(?:^|[\s,])(?:доед\p{L}*|поед\p{L}*|ед(?:у|ем))\s+|^)(?:в|во|до)\s+([^,;!?.()]+)/iu;
+const originPrefix = /^(?:(?:нет|да),?\s+)?(?:из|от)\s+([^;!?.()]+)|(?:^|[\s,])(?:старт(?:уем)?|отправление|отправля(?:юсь|емся)|начинаем|начн[её]м|выезжа(?:ем|ю))(?:\s*[:—-]|(?:\s+(?:из|от|в|во|меняем\s+на))?)\s+([^;!?.()]+)/iu;
+const destinationPrefix = /(?:^|[\s,])(?:финиш|конечная точка|пункт назначения)(?:\s*[:—-]|(?:\s+(?:в|во|до))?)\s+([^;!?.()]+)|(?:(?:^|[\s,])(?:доед\p{L}*|поед\p{L}*|ед(?:у|ем))\s+|^)(?:в|во|до)\s+([^;!?.()]+)/iu;
 const numberText = new Map([
   ['один', 1], ['одного', 1], ['одному', 1], ['одну', 1], ['два', 2], ['две', 2], ['двух', 2],
   ['три', 3], ['трех', 3], ['четыре', 4], ['четырех', 4], ['пять', 5], ['пяти', 5],
@@ -107,7 +109,21 @@ function label(text: string | undefined) {
 }
 
 function placeFromClause(text: string | undefined) {
-  return label(text?.split(locationTail, 1)[0]);
+  const [city, ...suffix] = text?.split(locationTail, 1)[0]?.split(',') ?? [];
+  const place = label(city);
+  if (!place) {
+    return;
+  }
+  const qualifiers: string[] = [];
+  for (const candidate of suffix.slice(0, 2)) {
+    const qualifier = label(candidate);
+    if (!qualifier || (!isPhotonCityQualifier(qualifier) && !/^\p{Lu}/u.test(qualifier))) {
+      break;
+    }
+    qualifiers.push(qualifier);
+  }
+  const qualified = [place, ...qualifiers].join(', ');
+  return qualified.length <= 80 ? qualified : place;
 }
 
 function places(text: string) {
@@ -294,7 +310,7 @@ export function updateRoadTrip(
   }
   const { origin, destination } = places(raw);
   const repliedOrigin = question === 'origin' || question === 'confirm_origin'
-    ? label(raw.replace(/^(?:(?:нет|да),?\s+)?(?:(?:я|мы)\s+(?:сейчас\s+)?в(?:о)?\s+)?/iu, ''))
+    ? placeFromClause(raw.replace(/^(?:(?:нет|да),?\s+)?(?:(?:я|мы)\s+(?:сейчас\s+)?в(?:о)?\s+)?/iu, ''))
     : undefined;
   const approvedOrigin = question === 'confirm_origin' && yesOrNo(value) === true ? label(originSuggestion) : undefined;
   const newOrigin = origin ?? approvedOrigin ?? repliedOrigin;

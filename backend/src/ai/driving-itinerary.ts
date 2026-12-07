@@ -225,6 +225,7 @@ export async function buildDrivingItinerary<T extends DrivingStop, TRoute extend
   findHotels: FindHotels<T>,
   signal: AbortSignal,
   findWaypoints?: FindDrivingWaypoints,
+  maximumDays = maximumDrivingDays,
 ): Promise<DrivingDay<T, TRoute>[]> {
   const findRoad = roadFinder(route, signal, findWaypoints);
   const direct = await findRoad(from.position, to.position);
@@ -236,7 +237,7 @@ export async function buildDrivingItinerary<T extends DrivingStop, TRoute extend
   let start = from;
   let pinned: LonLat | undefined;
   let remaining = direct;
-  while (remaining.route.duration_s > maximumDailyDrivingSeconds && days.length < maximumDrivingDays - 1) {
+  while (remaining.route.duration_s > maximumDailyDrivingSeconds && days.length < maximumDays - 1) {
     const split = await findOvernightSplit({ requested: start.position, pinned }, to, remaining, findRoad, findHotels, visited, signal);
     if (!split) {
       throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');

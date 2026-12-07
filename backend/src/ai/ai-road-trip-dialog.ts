@@ -23,6 +23,17 @@ export class AiRoadTripDialog {
 
   constructor(private readonly signingKey: Buffer, private readonly resolveOrigin?: ResolveOrigin) {}
 
+  readyContext(ownerId: string, token: string) {
+    if (!token || token.length > maximumRoadTripTokenLength) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const { context } = this.read(token, ownerId);
+    if (nextRoadTripQuestion(context)) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return context;
+  }
+
   async interpret(ownerId: string, input: AiDialogInput, signal: AbortSignal) {
     const text = input.messages.at(-1)!.text;
     if (!input.roadTripToken && !startsRoadTrip(text)) {

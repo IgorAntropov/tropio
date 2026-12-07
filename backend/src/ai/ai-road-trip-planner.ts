@@ -1,0 +1,394 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type {
+  GeoProviders,
+  LonLat,
+} from '../geo/providers/index.js';
+import {
+  distanceBetween,
+  validCoordinate,
+} from '../geo/providers/geometry.js';
+import { BffProblem } from '../http/bff-problem.js';
+import type {
+  AiImportDay,
+  AiPreviewSnapshot,
+} from './ai-preview-versions.js';
+import {
+  buildDrivingItinerary,
+  drivingRouteDistanceLimit,
+  maximumDailyDrivingSeconds,
+} from './driving-itinerary.js';
+import type {
+  DrivingDay,
+  DrivingRoute,
+} from './driving-itinerary.js';
+import type {
+  AiCandidate,
+  AiPreviewProviders,
+  AiRoadTripCity,
+} from './preview-providers.js';
+import { estimateRoadTripBudget } from './road-trip-budget.js';
+import type {
+  RoadTripBudget,
+  RoadTripFuelPrice,
+} from './road-trip-budget.js';
+import type { RoadTripContext } from './road-trip-context.js';
+import { addRoadTripDetour } from './road-trip-detours.js';
+
+export const maximumRoadTripPreviewDays = 30;
+export const maximumRoadTripImportDays = 14;
+const maximumCandidateCities = 6;
+const maximumRouteRequests = 180;
+const maximumDaysWithDetourSearch = 8;
+const maximumSnapDifferenceM = 2;
+const defaultDetourKm = 10;
+const settlementRank = { city: 2, town: 1 } as const;
+
+type Drive = (from: LonLat, to: LonLat) => Promise<DrivingRoute | typeof drivingRouteDistanceLimit | undefined>;
+type RoadTripProviders = Pick<AiPreviewProviders, 'resolveRoadTripCity' | 'findRoadTripDestinations'
+  | 'findRoadTripLandmarks' | 'findOvernightHotels' | 'findDrivingWaypoints'>;
+type FuelPrice = (context: RoadTripContext, signal: AbortSignal) => Promise<RoadTripFuelPrice | undefined>;
+type RoadDay = DrivingDay<AiCandidate>;
+
+export interface AiRoadTripPreviewDetails {
+  requested_days?: number;
+  round_trip: boolean;
+  sightseeing_requested?: true;
+  detours: readonly { place_id: string; distance_from_route_m: number; added_distance_m: number }[];
+  budget: RoadTripBudget;
+  save_unavailable?: 'duration' | 'budget';
+}
+
+function continuousDays(legs: readonly RoadDay[]): AiImportDay[] {
+  const days: AiImportDay[] = [];
+  let end: DrivingRoute['geometry'][number] | undefined;
+  for (const { from, to, route, overnight } of legs) {
+    const [lon, lat] = route.geometry[0]!;
+    if (end && distanceBetween({ lon: end[0], lat: end[1] }, { lon, lat }) > maximumSnapDifferenceM) {
+      throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+    }
+    const section = {
+      ...route,
+      geometry: end ? [end, ...route.geometry.slice(1)] : route.geometry,
+      transportMode: 'car' as const,
+    };
+    days.push({
+      description: `Переезд · ${to.name}`,
+      stops: [from, to],
+      sections: [section],
+      ...(overnight ? { endsAtHotel: true } : {}),
+    });
+    end = route.geometry.at(-1);
+  }
+  return days;
+}
+
+function appendSameDay(days: AiImportDay[], continuationIndex: number, description: string) {
+  const first = days[continuationIndex - 1]!;
+  const next = days[continuationIndex]!;
+  days.splice(continuationIndex - 1, 2, {
+    ...next,
+    description,
+    stops: [...first.stops, ...next.stops.slice(1)],
+    sections: [...first.sections, ...next.sections],
+  });
+  return days;
+}
+
+function cityRadiusKm(context: RoadTripContext) {
+  const legs = context.round_trip ? 2 : 1;
+  return Math.min(1_600, Math.max(100, (context.duration_days ?? 1) * 170 / legs));
+}
+
+function geometryEnd(route: DrivingRoute): LonLat {
+  const [lon, lat] = route.geometry.at(-1)!;
+  return { lon, lat };
+}
+
+export class AiRoadTripPlanner {
+  private active = false;
+
+  constructor(
+    private readonly providers: RoadTripProviders,
+    private readonly geo: Pick<GeoProviders, 'preview' | 'routingGraph'>,
+    private readonly routeIntervalMs = 1100,
+    private readonly priceFuel?: FuelPrice,
+  ) {}
+
+  async preview(context: RoadTripContext, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
+    if (this.active) {
+      throw new BffProblem('RATE_LIMITED');
+    }
+    this.active = true;
+    const signal = AbortSignal.any([clientSignal, AbortSignal.timeout(150_000)]);
+    try {
+      return await this.build(context, signal);
+    }
+    catch (error) {
+      clientSignal.throwIfAborted();
+      if (signal.aborted) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      throw error;
+    }
+    finally {
+      this.active = false;
+    }
+  }
+
+  private async build(context: RoadTripContext, signal: AbortSignal): Promise<AiPreviewSnapshot> {
+    const { providers, geo } = this;
+    const resolve = providers.resolveRoadTripCity?.bind(providers);
+    if (!context.origin || !resolve) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const verifiedCity = (city: string, role: 'Старт' | 'Финиш') => resolve(city, signal).catch((error: unknown) => {
+      if (error instanceof BffProblem && error.code === 'AI_DESTINATION_AMBIGUOUS' && error.details?.destinationOptions) {
+        throw new BffProblem(error.code, { destinationOptions: error.details.destinationOptions.map(option => `${role} ${option}`) });
+      }
+      throw error;
+    });
+    const start = await verifiedCity(context.origin, 'Старт');
+    const destinations = context.destination
+      ? [await verifiedCity(context.destination, 'Финиш')]
+      : await this.openDestinations(start, context, signal);
+    const graphVersion = await geo.routingGraph(signal);
+    const drive = this.driver(graphVersion, signal);
+    let short = false;
+    for (const destination of destinations) {
+      const reachable = await this.itinerary(start, destination, context, drive, signal).catch((error: unknown) => {
+        if (!(error instanceof BffProblem) || !['AI_TRIP_DURATION_TOO_SHORT', 'ROUTE_BUILD_UNAVAILABLE'].includes(error.code)) {
+          throw error;
+        }
+        short ||= error.code === 'AI_TRIP_DURATION_TOO_SHORT';
+        return undefined;
+      });
+      if (!reachable) {
+        continue;
+      }
+      const { days, detours } = await this.enrich(reachable, context, drive, graphVersion, signal);
+      if (await geo.routingGraph(signal) !== graphVersion) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      const sections = days.flatMap(day => day.sections);
+      const distance = sections.reduce((total, section) => total + section.distance_m, 0);
+      const withinRussia = start.countryCode === 'RU' && destination.countryCode === 'RU'
+        && sections.every(section => !section.borderDataIncomplete && section.borders?.length === 0);
+      const fuelPrice = withinRussia && context.fuel_in_budget && this.priceFuel ? await this.priceFuel(context, signal) : undefined;
+      const budget = estimateRoadTripBudget(context, distance, days.filter(day => day.endsAtHotel).length, fuelPrice);
+      const saveUnavailable = days.length > maximumRoadTripImportDays ? 'duration' : budget.limit ? 'budget' : undefined;
+      signal.throwIfAborted();
+      return {
+        originCity: start.name,
+        city: destination.name,
+        country: destination.country,
+        center: destination.position,
+        graphVersion,
+        linkedDays: true,
+        days,
+        roadTrip: {
+          ...(context.duration_days === undefined ? {} : { requested_days: context.duration_days }),
+          round_trip: context.round_trip ?? false,
+          ...(context.sightseeing === true ? { sightseeing_requested: true } : {}),
+          detours,
+          budget,
+          ...(saveUnavailable ? { save_unavailable: saveUnavailable } : {}),
+        },
+      };
+    }
+    throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+  }
+
+  private async openDestinations(start: AiRoadTripCity, context: RoadTripContext, signal: AbortSignal) {
+    const radius = cityRadiusKm(context);
+    const cities = await this.providers.findRoadTripDestinations?.(start, radius, signal) ?? [];
+    const sorted = cities.map(city => ({ city, distance: distanceBetween(start.position, city.position) }))
+      .filter(({ distance }) => distance >= 20_000 && distance <= radius * 1000)
+      .sort((a, b) => Number(b.city.countryCode === start.countryCode) - Number(a.city.countryCode === start.countryCode)
+        || (b.city.settlement ? settlementRank[b.city.settlement] : 0) - (a.city.settlement ? settlementRank[a.city.settlement] : 0)
+        || Math.abs(a.distance - radius * 700) - Math.abs(b.distance - radius * 700))
+      .map(({ city }) => city);
+    const selected: AiRoadTripCity[] = [];
+    for (const city of sorted) {
+      if (selected.every(other => distanceBetween(city.position, other.position) > radius * 100)) {
+        selected.push(city);
+      }
+      if (selected.length >= maximumCandidateCities - 2) {
+        break;
+      }
+    }
+    const sameCountry = sorted.filter(city => city.countryCode === start.countryCode);
+    const fallback = sameCountry.length ? sameCountry : sorted;
+    const nearby = [...fallback].sort((a, b) => distanceBetween(start.position, a.position) - distanceBetween(start.position, b.position));
+    return [...new Set([...selected, nearby[Math.floor(nearby.length / 2)], nearby[0], ...sorted])]
+      .filter((city): city is AiRoadTripCity => city !== undefined).slice(0, maximumCandidateCities);
+  }
+
+  private async itinerary(start: AiRoadTripCity, destination: AiRoadTripCity, context: RoadTripContext, drive: Drive, signal: AbortSignal) {
+    const { providers } = this;
+    if (distanceBetween(start.position, destination.position) < 1000) {
+      return;
+    }
+    const findHotels = (center: LonLat, lookupSignal: AbortSignal, radiusKm?: number) => providers.findOvernightHotels?.(center, lookupSignal, radiusKm) ?? Promise.resolve([]);
+    const waypoints = providers.findDrivingWaypoints?.bind(providers);
+    const build = (from: AiCandidate, to: AiCandidate) => buildDrivingItinerary(from, to, drive, findHotels, signal, waypoints, maximumRoadTripPreviewDays);
+    const availableDays = Math.min(context.duration_days ?? maximumRoadTripPreviewDays, maximumRoadTripPreviewDays);
+    const home = { ...start, id: randomUUID() };
+    if (!context.round_trip) {
+      const legs = await build(start, destination);
+      if (legs.length > availableDays) {
+        throw new BffProblem('AI_TRIP_DURATION_TOO_SHORT');
+      }
+      return continuousDays(legs);
+    }
+    const outbound = await drive(start.position, destination.position);
+    const inbound = outbound && outbound !== drivingRouteDistanceLimit
+      ? await drive(geometryEnd(outbound), start.position)
+      : undefined;
+    if (outbound && outbound !== drivingRouteDistanceLimit && inbound && inbound !== drivingRouteDistanceLimit
+      && outbound.duration_s + inbound.duration_s <= maximumDailyDrivingSeconds) {
+      return appendSameDay(continuousDays([
+        {
+          from: start,
+          to: destination,
+          route: outbound,
+          overnight: false,
+        },
+        {
+          from: destination,
+          to: home,
+          route: inbound,
+          overnight: false,
+        },
+      ]), 1, 'Поездка с возвращением');
+    }
+    const outward = await build(start, destination);
+    if (outward.length >= availableDays) {
+      throw new BffProblem('AI_TRIP_DURATION_TOO_SHORT');
+    }
+    const hotels = await findHotels(destination.position, signal);
+    let short = false;
+    for (const hotel of hotels.slice(0, 3)) {
+      try {
+        const hotelApproach = await drive(geometryEnd(outward.at(-1)!.route), hotel.position);
+        if (!hotelApproach || hotelApproach === drivingRouteDistanceLimit
+          || outward.at(-1)!.route.duration_s + hotelApproach.duration_s > maximumDailyDrivingSeconds) {
+          continue;
+        }
+        const parked = { ...hotel, position: geometryEnd(hotelApproach) };
+        const inward = await build(parked, home);
+        if (outward.length + inward.length > availableDays) {
+          short = true;
+          continue;
+        }
+        return appendSameDay(continuousDays([
+          ...outward,
+          {
+            from: destination,
+            to: parked,
+            route: hotelApproach,
+            overnight: true,
+          },
+          ...inward,
+        ]), outward.length, `Переезд · ${destination.name}`);
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE') {
+          throw error;
+        }
+      }
+    }
+    throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+  }
+
+  private driver(graphVersion: string, signal: AbortSignal): Drive {
+    type Result = Awaited<ReturnType<Drive>>;
+    const cached = new Map<string, Result>();
+    return async (from, to) => {
+      signal.throwIfAborted();
+      const key = `${from.lon},${from.lat}:${to.lon},${to.lat}`;
+      if (cached.has(key)) {
+        return cached.get(key);
+      }
+      if (cached.size >= maximumRouteRequests) {
+        throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+      }
+      if (cached.size && this.routeIntervalMs > 0) {
+        await delay(this.routeIntervalMs, undefined, { signal });
+      }
+      const result = await this.geo.preview({
+        from,
+        to,
+        transport_mode: 'car',
+        build_mode: 'automatic',
+        graphVersion,
+        includeBorders: true,
+        routeOnly: true,
+        signal,
+      });
+      if (result.distanceLimitExceeded) {
+        cached.set(key, drivingRouteDistanceLimit);
+        return drivingRouteDistanceLimit;
+      }
+      if (result.status !== 'available' || !result.geometry || result.geometry.length < 2
+        || !result.distance_m || result.distance_m <= 0 || !result.duration_s || result.duration_s <= 0
+        || !result.geometry.every(([lon, lat]) => validCoordinate({ lon, lat }))) {
+        cached.set(key, undefined);
+        return;
+      }
+      if (result.graph_version !== graphVersion) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      const route = {
+        geometry: result.geometry,
+        distance_m: result.distance_m,
+        duration_s: result.duration_s,
+        graph_version: graphVersion,
+        borders: result.borders,
+      };
+      cached.set(key, route);
+      return route;
+    };
+  }
+
+  private async enrich(days: AiImportDay[], context: RoadTripContext, drive: Drive, graphVersion: string, signal: AbortSignal) {
+    const find = this.providers.findRoadTripLandmarks?.bind(this.providers);
+    const maxDetourM = (context.max_detour_km ?? defaultDetourKm) * 1000;
+    const detours: AiRoadTripPreviewDetails['detours'][number][] = [];
+    if (context.sightseeing === false || !find || maxDetourM <= 0) {
+      return { days, detours };
+    }
+    const optional = AbortSignal.any([signal, AbortSignal.timeout(22_000)]);
+    const visited = new Set<string>();
+    const cityVisits = new Map<string, number>();
+    const stride = Math.max(1, Math.ceil(days.length / maximumDaysWithDetourSearch));
+    const routeWithDeadline: Drive = async (from, to) => optional.aborted ? undefined : drive(from, to);
+    for (let index = 0; index < days.length && !optional.aborted; index += stride) {
+      const day = days[index]!;
+      const route = day.sections[0]!;
+      const anchors = [route.geometry[Math.floor(route.geometry.length / 2)]!, route.geometry.at(-1)!];
+      for (const [lon, lat] of new Set(anchors)) {
+        if (optional.aborted) {
+          break;
+        }
+        const found = await find({ lon, lat }, Math.min(maxDetourM / 1000, 30), optional).catch(() => []);
+        const candidates = found.filter(place => !visited.has(place.sourceUrl)
+          && (!place.area || (cityVisits.get(place.area) ?? 0) < (context.max_city_days ?? 30)));
+        const planned = await addRoadTripDetour(day, candidates, routeWithDeadline, maxDetourM, graphVersion);
+        if (!planned.detour) {
+          continue;
+        }
+        days[index] = planned.day;
+        detours.push(planned.detour);
+        const chosen = candidates.find(place => place.id === planned.detour!.place_id)!;
+        visited.add(chosen.sourceUrl);
+        if (chosen.area) {
+          cityVisits.set(chosen.area, (cityVisits.get(chosen.area) ?? 0) + 1);
+        }
+        break;
+      }
+    }
+    signal.throwIfAborted();
+    return { days, detours };
+  }
+}

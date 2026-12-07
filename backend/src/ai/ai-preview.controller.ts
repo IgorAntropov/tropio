@@ -31,6 +31,11 @@ import {
 } from './ai-preview-versions.js';
 import type { AiPreviewSnapshot } from './ai-preview-versions.js';
 import { maximumAiProgramDays } from './ai-program-options.js';
+import { AiRoadTripDialog } from './ai-road-trip-dialog.js';
+import {
+  AiRoadTripPlanner,
+  maximumRoadTripPreviewDays,
+} from './ai-road-trip-planner.js';
 import type {
   AiInterest,
   AiPlaceType,
@@ -153,7 +158,7 @@ function readPlaceDetailsRequest(body: unknown) {
   const { version_token, day, place_id, ...extra } = readBody(body);
   if (Object.keys(extra).length || typeof version_token !== 'string'
     || (place_id !== undefined && (typeof place_id !== 'string' || !uuid.test(place_id)))
-    || (day !== undefined && (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > 14))) {
+    || (day !== undefined && (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > maximumRoadTripPreviewDays))) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return { version_token, day, place_id };
@@ -168,6 +173,8 @@ export class AiPreviewController {
     @Inject(AiPreviewVersions) private readonly versions: AiPreviewVersions,
     @Inject(AiPreviewConfirmation) private readonly confirmation: AiPreviewConfirmation,
     @Inject(AiPlaceDetails) private readonly placeDetails: AiPlaceDetails,
+    @Inject(AiRoadTripDialog) private readonly roadTripDialog: AiRoadTripDialog,
+    @Inject(AiRoadTripPlanner) private readonly roadTripPlanner: AiRoadTripPlanner,
   ) {}
 
   @Post('preview')
@@ -185,6 +192,25 @@ export class AiPreviewController {
     return this.showPreview(ownerId, response, signal => this.planner.preview(query, signal));
   }
 
+  @Post('preview/road-trip')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Vary', 'Cookie')
+  async previewRoadTrip(
+    @Req() request: NodeRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    const ownerId = await this.identity.authenticate(mutationSession(request, this.settings.browserOrigin));
+    requireJson(request);
+    const { road_trip_token: token, ...extra } = readBody(body);
+    if (typeof token !== 'string' || Object.keys(extra).length) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const context = this.roadTripDialog.readyContext(ownerId, token);
+    return this.showPreview(ownerId, response, signal => this.roadTripPlanner.preview(context, signal));
+  }
+
   @Post('preview/avoid-borders')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
@@ -199,6 +225,9 @@ export class AiPreviewController {
     const version = this.versions.read(readVersionToken(body), ownerId);
     if (Date.now() >= version.expiresAt) {
       throw new BffProblem('NOT_FOUND');
+    }
+    if (version.roadTrip) {
+      throw new BffProblem('INVALID_REQUEST');
     }
     return this.showPreview(ownerId, response, signal => this.planner.rebuildWithoutBorders(version, signal));
   }
@@ -218,6 +247,9 @@ export class AiPreviewController {
     const version = this.versions.read(version_token, ownerId);
     if (Date.now() >= version.expiresAt) {
       throw new BffProblem('NOT_FOUND');
+    }
+    if (version.roadTrip) {
+      throw new BffProblem('INVALID_REQUEST');
     }
     return this.showPreview(ownerId, response, signal => this.planner.recalculate(version, day, place_id, signal, after_stop_id));
   }
@@ -285,6 +317,7 @@ export class AiPreviewController {
         center: snapshot.center,
         transport_mode: snapshot.transportMode ?? 'foot',
         ...(snapshot.originCity ? { origin_city: snapshot.originCity } : {}),
+        ...(snapshot.roadTrip ? { road_trip: snapshot.roadTrip } : {}),
         ...(snapshot.avoidBorders ? { avoid_borders: true } : {}),
         ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
         ...(reportBorders ? { border_data: sections.every(completeBorderData) ? 'available' : 'incomplete', borders } : {}),
@@ -301,8 +334,8 @@ export class AiPreviewController {
               category,
               position,
               source_url: sourceUrl,
-              can_insert_after: endsAtHotel && stopIndex === stops.length - 1 ? false : undefined,
-              can_reposition: !(endsAtHotel && stopIndex === stops.length - 1)
+              can_insert_after: snapshot.roadTrip || (endsAtHotel && stopIndex === stops.length - 1) ? false : undefined,
+              can_reposition: !snapshot.roadTrip && !(endsAtHotel && stopIndex === stops.length - 1)
                 && stopIndex >= (car.length ? 2 : snapshot.linkedDays && index > 0 ? 1 : 0) && isNearbyPlaceCategory(category)
                 ? true
                 : undefined,

@@ -1,0 +1,134 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { estimateRoadTripBudget } from '../src/ai/road-trip-budget.js';
+import type { RoadTripFuelPrice } from '../src/ai/road-trip-budget.js';
+import type { RoadTripContext } from '../src/ai/road-trip-context.js';
+
+const fuelPrice: RoadTripFuelPrice = {
+  amount: 65,
+  currency: 'RUB',
+  source_url: 'https://prices.example/fuel',
+  checked_at: '2026-12-06T09:00:00.000Z',
+  valid_until: '2026-12-08T09:00:00.000Z',
+};
+const withFuel: RoadTripContext = {
+  fuel_in_budget: true,
+  fuel_type: 'gasoline',
+  consumption_per_100km: 8.5,
+};
+
+describe('road trip budget', () => {
+  beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('uses the checked unit price and labels the sum as a subtotal', () => {
+    const budget = estimateRoadTripBudget(withFuel, 500_000, 2, fuelPrice);
+
+    expect(budget).toEqual({
+      currency: 'RUB',
+      limit: false,
+      status: 'partial',
+      nights: 2,
+      lines: [
+        {
+          category: 'fuel',
+          status: 'estimated',
+          amount: 2762.5,
+          quantity: 42.5,
+          unit: 'l',
+          source_url: fuelPrice.source_url,
+          checked_at: fuelPrice.checked_at,
+        },
+        { category: 'accommodation', status: 'unknown' },
+        { category: 'food', status: 'unknown' },
+        { category: 'visits', status: 'unknown' },
+        { category: 'road_fees', status: 'unknown' },
+      ],
+      estimated_subtotal: 2762.5,
+    });
+  });
+
+  it.each<Partial<RoadTripFuelPrice>>([
+    { valid_until: '2026-12-07T09:00:00.000Z' },
+    { checked_at: '2026-12-07T10:00:00.000Z' },
+    { checked_at: 'invalid' },
+    { currency: 'USD' },
+    { source_url: 'http://prices.example/fuel' },
+    { source_url: 'https://someone:password@prices.example/fuel' },
+    { amount: Number.NaN },
+    { amount: -1 },
+  ])('keeps mileage-based quantity when the unit price cannot be used: %o', (invalid) => {
+    const budget = estimateRoadTripBudget({ ...withFuel, budget_currency: 'RUB' }, 100_000, 1, { ...fuelPrice, ...invalid });
+
+    expect(budget.lines[0]).toEqual({
+      category: 'fuel',
+      status: 'unknown',
+      quantity: 8.5,
+      unit: 'l',
+    });
+    expect(budget).not.toHaveProperty('estimated_subtotal');
+  });
+
+  it('reports EV consumption in kWh and preserves a soft budget', () => {
+    const budget = estimateRoadTripBudget({
+      fuel_in_budget: true,
+      fuel_type: 'electric',
+      consumption_per_100km: 20,
+      budget_amount: 10_000,
+      budget_currency: 'RUB',
+    }, 200_000, 0);
+
+    expect(budget).toMatchObject({ requested_amount: 10_000, limit: false, status: 'partial' });
+    expect(budget.lines[0]).toEqual({
+      category: 'fuel',
+      status: 'unknown',
+      quantity: 40,
+      unit: 'kwh',
+    });
+    expect(budget.lines[1]).toEqual({ category: 'accommodation', status: 'excluded' });
+  });
+
+  it('does not infer consumption or a zero subtotal from missing data', () => {
+    const budget = estimateRoadTripBudget({
+      fuel_in_budget: true,
+      fuel_type: 'diesel',
+      consumption_estimate: true,
+    }, 200_000, 1, fuelPrice);
+
+    expect(budget.lines[0]).toEqual({ category: 'fuel', status: 'unknown' });
+    expect(budget).not.toHaveProperty('estimated_subtotal');
+  });
+
+  it('respects fuel paid separately and leaves visits out when sightseeing was declined', () => {
+    const budget = estimateRoadTripBudget({ ...withFuel, fuel_in_budget: false, sightseeing: false }, 200_000, 1, fuelPrice);
+
+    expect(budget.lines[0]).toEqual({ category: 'fuel', status: 'excluded' });
+    expect(budget.lines[3]).toEqual({ category: 'visits', status: 'excluded' });
+    expect(budget).not.toHaveProperty('estimated_subtotal');
+  });
+
+  it.each([
+    [3000, 'limit_unverified'],
+    [1000, 'over_limit'],
+  ])('never marks a hard limit of %i as confirmed', (budget_amount, status) => {
+    const budget = estimateRoadTripBudget({
+      ...withFuel,
+      budget_amount,
+      budget_currency: 'RUB',
+      budget_limit: true,
+    }, 500_000, 2, fuelPrice);
+
+    expect(budget).toMatchObject({ limit: true, status, estimated_subtotal: 2762.5 });
+  });
+});

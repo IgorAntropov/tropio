@@ -236,6 +236,8 @@ export const aiTripApi = {
     call<AiDialogInterpretation>('/ai/dialog/interpret', { ...options, method: 'POST', body }),
   avoidBorders: (body: Input<'avoidAiTripPreviewBorders'>, options: EditorRequest) =>
     call<AiTripPreview>('/ai/preview/avoid-borders', { ...options, method: 'POST', body }),
+  previewRoadTrip: ({ road_trip_token }: Input<'previewAiRoadTrip'>, options: EditorRequest) =>
+    call<AiTripPreview>('/ai/preview/road-trip', { ...options, method: 'POST', body: { road_trip_token } }),
   preview: ({ city, country, origin, days, duration_scope, transport_mode, interests, place_types, avoid_borders }: AiTripPreviewRequest, options: EditorRequest) =>
     call<AiTripPreview>('/ai/preview', {
       ...options,

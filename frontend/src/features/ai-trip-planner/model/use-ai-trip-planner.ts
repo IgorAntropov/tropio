@@ -42,18 +42,19 @@ export type PlannerRoadTripReply = {
 };
 
 type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'borderlessUnavailable'
-  | 'durationTooShort' | 'rateLimited' | 'cancelled';
+  | 'durationTooShort' | 'roadTripDurationTooShort' | 'roadTripContextInvalid' | 'rateLimited' | 'cancelled';
 type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'clarifyPlace' | 'destinationNotFound'
   | 'clarifyDuration' | 'clarifyIntercityBicycle'
   | 'locationUnavailable' | 'requestUnsupported' | 'dialogUnavailable' | 'alreadyBorderless' | 'borderlessReady' | 'placeUpdateFailed'
-  | 'borderDocuments' | 'borderDataIncomplete' | 'dialogCancelled' | 'borderlessCancelled'; }
+  | 'borderDocuments' | 'borderDataIncomplete' | 'dialogCancelled' | 'borderlessCancelled' | 'roadTripUnchanged'; }
   | { reply: 'directions'; city: string; originCity?: string }
   | { reply: 'placeUpdated'; day: number }
-  | { reply: 'destinationAmbiguous'; options: string[] }
+  | { reply: 'destinationAmbiguous'; options: string[]; roadTrip?: true }
   | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode }
+  | { reply: 'roadTripReady'; city: string; originCity?: string; days: number; roundTrip?: boolean }
   | PlannerRoadTripReply;
 export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
-type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'recalculate' | 'save';
+type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'roadTripPreview' | 'recalculate' | 'save';
 type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
   | 'recalculateFailed' | 'recalculateRateLimited' | 'recalculateCancelled';
 
@@ -72,16 +73,20 @@ export function useAiTripPlanner(
   const touched = ref(false);
   const sessionBlocked = ref(false);
   const roadTripToken = shallowRef<string>();
-  const collectingRoadTrip = computed(() => Boolean(roadTripToken.value));
+  const roadTripReady = ref(false);
+  const isRoadTrip = computed(() => Boolean(roadTripToken.value));
+  const collectingRoadTrip = computed(() => isRoadTrip.value && !preview.value);
   const confirmation = shallowRef<{ tripId: string; dayId?: string }>();
   const canSend = computed(() => Boolean(prompt.value.trim()) && prompt.value.length <= plannerPromptLimit
     && !operation.value && !confirmation.value && !sessionBlocked.value);
-  const canSave = computed(() => Boolean(preview.value) && !collectingRoadTrip.value && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
-  const canAdd = computed(() => canSave.value && !confirmation.value);
+  const canSave = computed(() => Boolean(preview.value) && !preview.value?.road_trip?.save_unavailable
+    && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
+  const canAdd = computed(() => canSave.value && !confirmation.value && !isRoadTrip.value);
   let shownIntent: PlannerIntent | undefined;
   let owner: string | undefined;
   let request: AbortController | undefined;
   let roadTripLocationAttempted = false;
+  let roadTripContext: RoadTripInterpretation['context'] | undefined;
   let dialogRevision = 0;
 
   function finish(controller: AbortController) {
@@ -115,6 +120,7 @@ export function useAiTripPlanner(
         reply({ reply: 'borderlessCancelled' });
         break;
       case 'preview':
+      case 'roadTripPreview':
         previewFailed('cancelled');
         break;
       case 'recalculate':
@@ -133,7 +139,9 @@ export function useAiTripPlanner(
     recalculatedDay.value = undefined;
     confirmation.value = undefined;
     roadTripToken.value = undefined;
+    roadTripReady.value = false;
     roadTripLocationAttempted = false;
+    roadTripContext = undefined;
     feedback.value = undefined;
     touched.value = false;
   }
@@ -187,7 +195,14 @@ export function useAiTripPlanner(
   }
 
   async function build() {
-    if (!open() || operation.value || sessionBlocked.value || confirmation.value || !intent.value) {
+    if (!open() || operation.value || sessionBlocked.value || confirmation.value) {
+      return;
+    }
+    if (roadTripToken.value && roadTripReady.value) {
+      await buildRoadTrip(roadTripToken.value);
+      return;
+    }
+    if (!intent.value) {
       return;
     }
     const plan = intent.value;
@@ -274,6 +289,57 @@ export function useAiTripPlanner(
     }
   }
 
+  async function buildRoadTrip(token: string) {
+    preview.value = null;
+    const controller = begin('roadTripPreview');
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(165_000)]);
+    try {
+      const csrf = await csrfForOwner(signal);
+      const result = await aiTripApi.previewRoadTrip({ road_trip_token: token }, { csrf, signal });
+      signal.throwIfAborted();
+      preview.value = result;
+      reply({
+        reply: 'roadTripReady',
+        city: result.city,
+        originCity: result.origin_city,
+        days: result.days.length,
+        roundTrip: result.road_trip?.round_trip,
+      });
+    }
+    catch (error) {
+      if (request !== controller) {
+        return;
+      }
+      if (isSessionFailure(error)) {
+        sessionChanged();
+      }
+      else if (error instanceof EditorResponseError && error.status === 429) {
+        previewFailed('rateLimited');
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_DESTINATION_AMBIGUOUS') {
+        reply({ reply: 'destinationAmbiguous', options: error.destinationOptions, roadTrip: true });
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_DESTINATION_NOT_FOUND') {
+        reply({ reply: 'destinationNotFound' });
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_TRIP_DURATION_TOO_SHORT') {
+        previewFailed('roadTripDurationTooShort');
+      }
+      else if (error instanceof EditorResponseError && error.code === 'ROUTE_BUILD_UNAVAILABLE') {
+        previewFailed('intercityUnavailable');
+      }
+      else if (error instanceof EditorResponseError && (error.status === 400 || error.status === 404)) {
+        previewFailed('roadTripContextInvalid');
+      }
+      else {
+        previewFailed('previewFailed');
+      }
+    }
+    finally {
+      finish(controller);
+    }
+  }
+
   async function rebuildWithoutBorders(shown: AiTripPreview, plan: PlannerIntent) {
     const controller = begin('avoidBorders');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(160_000)]);
@@ -327,8 +393,9 @@ export function useAiTripPlanner(
         : { role: 'assistant' as const, text: replyText(message).slice(0, plannerPromptLimit) });
       const result = await aiTripApi.interpret({
         messages: turns,
-        ...(preview.value ? { version_token: preview.value.version_token } : {}),
-        ...(roadTripToken.value ? { road_trip_token: roadTripToken.value } : {}),
+        ...(roadTripToken.value
+          ? { road_trip_token: roadTripToken.value }
+          : preview.value ? { version_token: preview.value.version_token } : {}),
       }, { csrf, signal });
       signal.throwIfAborted();
       if (result.action === 'road_trip' && result.question === 'origin' && !roadTripLocationAttempted) {
@@ -381,7 +448,14 @@ export function useAiTripPlanner(
   async function applyInterpretation(result: AiDialogInterpretation) {
     switch (result.action) {
       case 'road_trip': {
+        const sameContext = roadTripReady.value && !result.question && JSON.stringify(roadTripContext) === JSON.stringify(result.context);
         roadTripToken.value = result.context_token;
+        roadTripReady.value = !result.question;
+        roadTripContext = result.context;
+        if (sameContext) {
+          reply({ reply: 'roadTripUnchanged' });
+          return;
+        }
         intent.value = null;
         shownIntent = undefined;
         preview.value = null;
@@ -393,10 +467,18 @@ export function useAiTripPlanner(
           question: result.question,
           originSuggestion: result.origin_suggestion,
         });
+        if (roadTripReady.value) {
+          await build();
+        }
         return;
       }
       case 'plan': {
+        if (isRoadTrip.value) {
+          preview.value = null;
+        }
         roadTripToken.value = undefined;
+        roadTripReady.value = false;
+        roadTripContext = undefined;
         const preferences = {
           interests: result.interests ?? [],
           placeTypes: result.place_types ?? plannerPlaceTypes,
@@ -634,6 +716,7 @@ export function useAiTripPlanner(
     canSend,
     canSave,
     canAdd,
+    isRoadTrip,
     collectingRoadTrip,
     send,
     build,

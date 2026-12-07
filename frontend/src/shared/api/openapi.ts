@@ -737,6 +737,7 @@ export interface components {
             center?: components["schemas"]["LonLat"];
             transport_mode: "foot" | "bicycle";
             origin_city?: string;
+            road_trip?: components["schemas"]["AiRoadTripPreviewDetails"];
             overnight_base_unavailable?: true;
             avoid_borders?: true;
             border_data?: "available" | "incomplete";
@@ -772,6 +773,34 @@ export interface components {
                     geometry: components["schemas"]["GeoCoordinates"];
                 }[];
             }[];
+        };
+        AiRoadTripPreviewDetails: {
+            requested_days?: number;
+            round_trip: boolean;
+            sightseeing_requested?: true;
+            save_unavailable?: "duration" | "budget";
+            detours: {
+                place_id: components["schemas"]["Uuid"];
+                distance_from_route_m: number;
+                added_distance_m: number;
+            }[];
+            budget: {
+                currency?: "RUB" | "USD" | "EUR";
+                requested_amount?: number;
+                limit: boolean;
+                status: "partial" | "over_limit" | "limit_unverified";
+                nights: number;
+                estimated_subtotal?: number;
+                lines: {
+                    category: "fuel" | "accommodation" | "food" | "visits" | "road_fees";
+                    status: "unknown" | "estimated" | "excluded";
+                    amount?: number;
+                    quantity?: number;
+                    unit?: "l" | "kwh";
+                    source_url?: string;
+                    checked_at?: string;
+                }[];
+            };
         };
         AiTripPreviewRecalculationRequest: {
             version_token: string;
@@ -7318,6 +7347,49 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
         };
     };
+    previewAiRoadTrip: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    road_trip_token: string;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiTripPreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        code?: "AI_DESTINATION_NOT_FOUND" | "AI_DESTINATION_AMBIGUOUS" | "AI_TRIP_DURATION_TOO_SHORT" | "ROUTE_BUILD_UNAVAILABLE";
+                    };
+                };
+            };
+            429: components["responses"]["IdentityRateLimited"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
     previewAiTrip: {
         parameters: {
             query?: never;
@@ -7462,6 +7534,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         status?: 409;
                         code?: "AI_PREVIEW_STALE";
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        code?: "AI_ROAD_TRIP_PREVIEW_ONLY";
                     };
                 };
             };

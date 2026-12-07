@@ -86,6 +86,9 @@ const { t, locale } = useI18n({
       borderlessCancelled: 'Поиск обхода границ отменён. На карте остался прежний маршрут.',
       destinationAmbiguous: 'Есть несколько городов с таким названием. Напиши город и страну или область через запятую.',
       destinationAmbiguousWithOptions: 'Есть несколько городов с таким названием:\n{options}\nНапиши город и страну или область через запятую.',
+      roadTripAmbiguousWithOptions: 'Нашла несколько городов с таким названием:\n{options}\nНапиши подходящий вариант целиком, со словом «Старт» или «Финиш».',
+      roadTripAmbiguous: 'Напиши «Старт» или «Финиш», название города и его страну или регион через запятую.',
+      roadTripUnchanged: 'Условия поездки остались прежними. Если хочешь изменить маршрут, напиши, что поменять.',
       locationUnavailable: 'Не получилось определить, где ты сейчас. Разреши геопозицию и напиши «рядом» ещё раз, или укажи город.',
       destinationNotFound: 'Не удалось найти этот город. Проверь название или напиши город и страну через запятую.',
       roadTripQuestion: {
@@ -100,7 +103,6 @@ const { t, locale } = useI18n({
         consumption: 'Какой расход у машины на 100 км?',
       },
       roadTripCollected: 'Собрала условия автопутешествия.',
-      roadTripPlanningUnavailable: 'Расчёт автопутешествия пока недоступен.',
       roadTripDeparture: 'Старт — «{city}».',
       roadTripDestination: 'Конечная точка — «{city}».',
       roadTripOpenDestination: 'Направление нужно подобрать.',
@@ -129,6 +131,44 @@ const { t, locale } = useI18n({
       roadTripConsumptionEstimate: 'Расход для сметы будет ориентировочным.',
       roadTripFuelUnit: 'л',
       roadTripElectricUnit: 'кВт·ч',
+      roadTripLoading: 'Рассчитываю дорогу, остановки и смету…',
+      roadTripReady: 'Составила маршрут {from} → {to} на {days}. Программа и смета доступны в плане.',
+      roadTripReadyRound: 'Составила маршрут {from} → {to} на {days} с возвращением к месту старта. Программа и смета доступны в плане.',
+      roadTripReadyWithoutOrigin: 'Маршрут до «{city}» рассчитан на {days}. Программа доступна в плане.',
+      roadTripRequestedDays: 'Запрошенный срок — {days}.',
+      roadTripBudgetTitle: 'Смета',
+      roadTripNoVerifiedDetours: 'По указанным условиям не нашла подходящих заездов.',
+      roadTripDetourAvailability: 'Дорога к остановкам проверена. Часы работы смотри в карточках мест.',
+      roadTripBudgetNights: 'Ночёвок по маршруту · {count}',
+      roadTripBudgetStatus: {
+        partial: 'Смета неполная. Часть расходов ещё неизвестна.',
+        over_limit: 'Известные расходы уже превышают лимит.',
+        limit_unverified: 'Данных пока недостаточно, чтобы проверить лимит.',
+      },
+      roadTripBudgetCategory: {
+        fuel: 'Топливо и зарядка',
+        accommodation: 'Ночлег',
+        food: 'Питание',
+        visits: 'Посещение мест',
+        road_fees: 'Дорожные сборы',
+      },
+      roadTripBudgetLine: {
+        unknown: 'Цена неизвестна',
+        excluded: 'Вне бюджета',
+        notNeeded: 'Не требуется',
+        estimated: '≈ {amount}',
+      },
+      roadTripBudgetKnownTotal: 'Известные расходы · около {amount}',
+      roadTripBudgetSource: 'Источник цены',
+      roadTripBudgetSourceLabel: 'Источник цены · {category}',
+      roadTripBudgetChecked: 'Проверено {date}',
+      roadTripBudgetQuantity: '{amount} {unit}',
+      roadTripDetourDetail: '{fromRoute} от основной дороги · {extra} дополнительного пути',
+      roadTripSaveUnavailable: {
+        duration: 'Сохранение недоступно для поездок длиннее 14 дней.',
+        budget: 'Сохранение недоступно. Лимит бюджета пока не подтверждён.',
+        overBudget: 'Сохранение недоступно. Расходы превышают лимит.',
+      },
       input: 'Сообщение',
       inputRequired: 'Напиши сообщение.',
       inputTooLong: 'Сообщение должно быть не длиннее {limit} символов.',
@@ -213,6 +253,8 @@ const { t, locale } = useI18n({
         borderlessUnavailable: 'Не удалось подтвердить маршрут без пересечения границ.',
         intercityUnavailable: 'Не удалось проложить весь маршрут между городами. Можно повторить расчёт.',
         durationTooShort: 'Переезд занимает весь запрошенный срок. Укажи больше дней, чтобы успеть погулять или покататься на месте.',
+        roadTripDurationTooShort: 'Дорога не укладывается в этот срок. Укажи больше дней или выбери более близкий город.',
+        roadTripContextInvalid: 'Не удалось открыть условия поездки. Начни новый диалог и опиши поездку ещё раз.',
         rateLimited: 'Расчёт пока недоступен. Попробуй через несколько секунд.',
         saveFailed: 'Не удалось подтвердить сохранение. Можно повторить с тем же планом.',
         editorFailed: 'Черновик сохранён. Попробуй ещё раз открыть редактор.',
@@ -223,7 +265,7 @@ const { t, locale } = useI18n({
 
 const {
   prompt, messages, preview, recalculatedDay, operation, feedback, touched, sessionBlocked, confirmation,
-  canSend, canSave, canAdd, collectingRoadTrip, build, placeAfter, send, save, cancel, reset,
+  canSend, canSave, canAdd, isRoadTrip, collectingRoadTrip, build, placeAfter, send, save, cancel, reset,
 } = useAiTripPlanner(() => open.value, props.openDraft, replyText);
 const { public: { routeMapStyle } } = useRuntimeConfig();
 const workspaceMember = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
@@ -231,6 +273,9 @@ const member = computed(() => browserSession?.profile.value ?? workspaceMember.v
 const plural = computed(() => new Intl.PluralRules(locale.value));
 
 const mapCenter = computed(() => preview.value?.center ?? preview.value?.days[0]?.stops[0]?.position);
+const roadTrip = computed(() => preview.value?.road_trip);
+const roadBudget = computed(() => roadTrip.value?.budget);
+const roadDetours = computed(() => new Map(roadTrip.value?.detours.map(detour => [detour.place_id, detour])));
 const planTitle = computed(() => {
   const plan = preview.value;
   if (!plan) {
@@ -299,8 +344,8 @@ const points = computed<MapPoint[]>(() => shownDays.value.flatMap(({ day, stops 
   label: t('mapPoint', { day, order: index + 1, name: stop.name }),
   routeGroup: day,
 }))));
-const tracks = computed<MapTrack[]>(() => shownDays.value.flatMap(({ day, geometry, segments }) => (segments ?? [{ transport_mode: preview.value?.transport_mode ?? 'foot', geometry }]).map(segment => ({
-  id: `${day}:${segment.transport_mode}`,
+const tracks = computed<MapTrack[]>(() => shownDays.value.flatMap(({ day, geometry, segments }) => (segments ?? [{ transport_mode: isRoadTrip.value ? 'car' : (preview.value?.transport_mode ?? 'foot'), geometry }]).map((segment, index) => ({
+  id: `${day}:${segment.transport_mode}:${index}`,
   coordinates: segment.geometry,
   routeGroup: day,
   transportMode: segment.transport_mode,
@@ -316,6 +361,7 @@ const typing = computed(() => {
     case 'interpret': return t('interpreting');
     case 'avoidBorders': return t('borderlessLoading');
     case 'preview': return t('loading');
+    case 'roadTripPreview': return t('roadTripLoading');
     case 'recalculate': return t('recalculating');
     default: return '';
   }
@@ -329,7 +375,14 @@ const status = computed(() => {
   if (operation.value === 'save') {
     return t(confirmation.value ? 'opening' : 'saving');
   }
-  if (feedback.value === 'durationTooShort' && (!narrower.value || view.value === 'plan')) {
+  if (roadTrip.value?.save_unavailable) {
+    const reason = roadTrip.value.save_unavailable === 'budget' && roadTrip.value.budget.status === 'over_limit'
+      ? 'overBudget'
+      : roadTrip.value.save_unavailable;
+    return t('roadTripSaveUnavailable.' + reason);
+  }
+  if ((feedback.value === 'durationTooShort' || feedback.value === 'roadTripDurationTooShort' || feedback.value === 'roadTripContextInvalid')
+    && (!narrower.value || view.value === 'plan')) {
     return '';
   }
   return feedback.value && !canRetryPreview.value && !expired.value ? t('feedback.' + feedback.value) : '';
@@ -486,7 +539,7 @@ function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadT
     lines.push(t('roadTripOpenBudget'));
   }
   else if (context.budget_amount !== undefined && context.budget_currency) {
-    const amount = new Intl.NumberFormat(locale.value, { style: 'currency', currency: context.budget_currency }).format(context.budget_amount);
+    const amount = currencyAmount(context.budget_amount, context.budget_currency);
     lines.push(t(context.budget_limit ? 'roadTripBudgetLimit' : 'roadTripBudget', { amount }));
   }
   if (context.fuel_in_budget !== undefined) {
@@ -507,7 +560,6 @@ function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadT
       unit: t(context.fuel_type === 'electric' ? 'roadTripElectricUnit' : 'roadTripFuelUnit'),
     }));
   }
-  lines.push(t('roadTripPlanningUnavailable'));
   return lines.join('\n');
 }
 
@@ -515,10 +567,14 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
   switch (message.reply) {
     case 'roadTrip':
       return roadTripReplyText(message);
+    case 'roadTripReady':
+      return message.originCity
+        ? t(message.roundTrip ? 'roadTripReadyRound' : 'roadTripReady', { from: message.originCity, to: message.city, days: dayCount(message.days) })
+        : t('roadTripReadyWithoutOrigin', { city: message.city, days: dayCount(message.days) });
     case 'destinationAmbiguous':
       return message.options.length
-        ? t('destinationAmbiguousWithOptions', { options: message.options.join('\n') })
-        : t('destinationAmbiguous');
+        ? t(message.roadTrip ? 'roadTripAmbiguousWithOptions' : 'destinationAmbiguousWithOptions', { options: message.options.join('\n') })
+        : t(message.roadTrip ? 'roadTripAmbiguous' : 'destinationAmbiguous');
     case 'programReady':
       return message.originCity
         ? t(message.transportMode === 'bicycle' ? 'roadBicyclePlanReady' : 'roadPlanReady', { from: message.originCity, to: message.city, days: dayCount(message.days) })
@@ -687,6 +743,33 @@ function distance(meters: number) {
   }).format(useKilometers ? meters / 1000 : meters);
 }
 
+function currencyAmount(amount: number, currency: string) {
+  return new Intl.NumberFormat(locale.value, { style: 'currency', currency }).format(amount);
+}
+
+function budgetSourceHref(source?: string) {
+  if (!source || !URL.canParse(source)) {
+    return undefined;
+  }
+  const url = new URL(source);
+  return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
+}
+
+function budgetCheckedDate(value?: string) {
+  const timestamp = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(timestamp) ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(timestamp) : undefined;
+}
+
+function detourText(placeId: string) {
+  const detour = roadDetours.value.get(placeId);
+  return detour
+    ? t('roadTripDetourDetail', {
+        fromRoute: distance(detour.distance_from_route_m),
+        extra: distance(detour.added_distance_m),
+      })
+    : undefined;
+}
+
 function duration(seconds: number) {
   const minutes = Math.max(1, Math.round(seconds / 60));
   return minutes >= 60
@@ -823,7 +906,12 @@ function sourceHref(source?: string) {
                 >
                   <header>
                     <p v-if="preview.country" class="tk-muted">{{ preview.country }}</p>
-                    <p class="tk-muted">{{ t(preview.origin_city ? 'estimatedDrive' : preview.transport_mode === 'bicycle' ? 'estimatedBicycle' : 'estimate') }}</p>
+                    <p v-if="roadTrip?.requested_days !== undefined && roadTrip.requested_days !== preview.days.length" class="tk-muted">
+                      {{ t('roadTripRequestedDays', { days: dayCount(roadTrip.requested_days) }) }}
+                    </p>
+                    <p v-if="roadTrip?.detours.length" class="tk-muted">{{ t('roadTripDetourAvailability') }}</p>
+                    <p v-else-if="roadTrip?.sightseeing_requested" class="tk-muted">{{ t('roadTripNoVerifiedDetours') }}</p>
+                    <p class="tk-muted">{{ t(isRoadTrip || preview.origin_city ? 'estimatedDrive' : preview.transport_mode === 'bicycle' ? 'estimatedBicycle' : 'estimate') }}</p>
                     <p v-if="preview.overnight_base_unavailable" class="tk-muted">{{ t('overnightBaseUnavailable') }}</p>
                   </header>
                   <PlannerBorderNotice
@@ -832,6 +920,46 @@ function sourceHref(source?: string) {
                     :borders="preview.borders ?? []"
                     :incomplete="preview.border_data === 'incomplete'"
                   />
+                  <section v-if="roadBudget" class="planner-day planner-road-budget">
+                    <h4>{{ t('roadTripBudgetTitle') }}</h4>
+                    <p v-if="roadBudget.requested_amount !== undefined && roadBudget.currency">
+                      {{ t(roadBudget.limit ? 'roadTripBudgetLimit' : 'roadTripBudget', { amount: currencyAmount(roadBudget.requested_amount, roadBudget.currency) }) }}
+                    </p>
+                    <p>{{ t('roadTripBudgetNights', { count: roadBudget.nights }) }}</p>
+                    <p :class="roadBudget.status === 'partial' ? 'tk-muted' : 'planner-budget-warning'">
+                      {{ t('roadTripBudgetStatus.' + roadBudget.status) }}
+                    </p>
+                    <dl class="planner-budget-lines">
+                      <div v-for="line in roadBudget.lines" :key="line.category">
+                        <dt>{{ t('roadTripBudgetCategory.' + line.category) }}</dt>
+                        <dd>
+                          <span v-if="line.status === 'estimated' && line.amount !== undefined && roadBudget.currency">
+                            {{ t('roadTripBudgetLine.estimated', { amount: currencyAmount(line.amount, roadBudget.currency) }) }}
+                          </span>
+                          <span v-else class="tk-muted">{{ t(line.status === 'excluded'
+                            ? (line.category === 'fuel' ? 'roadTripBudgetLine.excluded' : 'roadTripBudgetLine.notNeeded')
+                            : 'roadTripBudgetLine.unknown') }}</span>
+                          <small v-if="line.quantity !== undefined && line.unit" class="tk-muted">
+                            {{ t('roadTripBudgetQuantity', { amount: new Intl.NumberFormat(locale).format(line.quantity), unit: t(line.unit === 'kwh' ? 'roadTripElectricUnit' : 'roadTripFuelUnit') }) }}
+                          </small>
+                          <small v-if="budgetCheckedDate(line.checked_at)" class="tk-muted">
+                            {{ t('roadTripBudgetChecked', { date: budgetCheckedDate(line.checked_at) }) }}
+                          </small>
+                          <a
+                            v-if="budgetSourceHref(line.source_url)"
+                            :aria-label="t('roadTripBudgetSourceLabel', { category: t('roadTripBudgetCategory.' + line.category) })"
+                            class="tk-text-link"
+                            :href="budgetSourceHref(line.source_url)"
+                            rel="noreferrer noopener"
+                            target="_blank"
+                          >{{ t('roadTripBudgetSource') }}</a>
+                        </dd>
+                      </div>
+                    </dl>
+                    <p v-if="roadBudget.estimated_subtotal !== undefined && roadBudget.currency">
+                      <strong>{{ t('roadTripBudgetKnownTotal', { amount: currencyAmount(roadBudget.estimated_subtotal, roadBudget.currency) }) }}</strong>
+                    </p>
+                  </section>
                   <section
                     v-for="day in preview.days"
                     :key="day.day"
@@ -867,8 +995,11 @@ function sourceHref(source?: string) {
                           {{ stop.name }}
                         </UiButton>
                         <span v-else>{{ stop.name }}</span>
+                        <small v-if="roadDetours.has(stop.id)" class="planner-stop-detour tk-muted">
+                          {{ detourText(stop.id) }}
+                        </small>
                         <UiButton
-                          v-if="stop.can_reposition"
+                          v-if="stop.can_reposition && !isRoadTrip"
                           :aria-label="t('movePlace', { name: stop.name })"
                           :disabled="!canAdd"
                           size="sm"
@@ -906,6 +1037,7 @@ function sourceHref(source?: string) {
                             <UiIcon name="mapPin" />
                           </UiButton>
                           <UiButton
+                            v-if="!isRoadTrip"
                             :aria-label="t('addPlace', { name: place.name })"
                             :disabled="!canAdd"
                             icon-only
@@ -919,7 +1051,7 @@ function sourceHref(source?: string) {
                       <p v-else class="tk-muted">{{ t('emptySuggestions') }}</p>
                     </div>
                     <form
-                      v-if="placement?.day === day.day"
+                      v-if="!isRoadTrip && placement?.day === day.day"
                       ref="placementForm"
                       class="planner-placement"
                       @submit.prevent="submitPlacement"

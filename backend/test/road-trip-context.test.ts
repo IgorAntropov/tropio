@@ -263,6 +263,13 @@ describe('road trip context', () => {
     });
   });
 
+  it('keeps the country or region supplied to disambiguate a stop', () => {
+    expect(updateRoadTrip({ origin: 'Владивостока', destination: 'Калининграда' }, 'Старт Владивосток, Россия'))
+      .toMatchObject({ origin: 'Владивосток, Россия', destination: 'Калининграда' });
+    expect(updateRoadTrip({}, 'Заринск, Алтайский край', 'origin')).toEqual({ origin: 'Заринск, Алтайский край' });
+    expect(updateRoadTrip({}, 'Финиш Заринск, Россия, бюджет 10000 рублей')).toMatchObject({ destination: 'Заринск, Россия', budget_amount: 10_000 });
+  });
+
   it.each([
     ['Владивосток — Калининград с заездами до 20 км', 'Владивосток', 'Калининград'],
     ['Автомобильное путешествие из Уфы к Белому морю', 'Уфы', 'Белому морю'],

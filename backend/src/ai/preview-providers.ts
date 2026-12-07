@@ -4,6 +4,7 @@ import type { LonLat } from '../geo/providers/geometry.js';
 import {
   distanceBetween,
   distanceFromPointToLine,
+  validCoordinate,
   wgs84,
 } from '../geo/providers/geometry.js';
 import type { GeoLine } from '../geo/providers/index.js';
@@ -36,6 +37,8 @@ export interface AiCandidate {
   sourceUrl: string;
 }
 
+export type AiRoadTripCity = AiCandidate & { countryCode: string; country: string; settlement?: 'city' | 'town' };
+
 export const aiPlaceTypes = ['cafe', 'coffee_shop', 'hotel'] as const;
 export type AiPlaceType = typeof aiPlaceTypes[number];
 export type AiSuggestedPlace = Omit<AiCandidate, 'area' | 'category'> & { category: AiPlaceType };
@@ -63,6 +66,9 @@ export interface AiPreviewProviders {
   }>;
   resolveOrigin?(city: string, country: string | undefined, signal: AbortSignal): Promise<AiCandidate>;
   resolveRoadTripOrigin?(center: LonLat, signal: AbortSignal): Promise<string | undefined>;
+  resolveRoadTripCity?(city: string, signal: AbortSignal): Promise<AiRoadTripCity>;
+  findRoadTripDestinations?(start: AiRoadTripCity, radiusKm: number, signal: AbortSignal): Promise<readonly AiRoadTripCity[]>;
+  findRoadTripLandmarks?(center: LonLat, radiusKm: number, signal: AbortSignal): Promise<readonly AiCandidate[]>;
   findDistrictAlternatives?(destination: AiDestination, areaName: string, excludedSources: ReadonlySet<string>, signal: AbortSignal): Promise<AiCandidate[]>;
   findOvernightHotels?(center: AiArea['center'], signal: AbortSignal, radiusKm?: number): Promise<readonly AiCandidate[]>;
   findDrivingWaypoints?(from: LonLat, to: LonLat, signal: AbortSignal): Promise<readonly LonLat[]>;
@@ -103,6 +109,10 @@ const hotelTags = new Map([['tourism:hotel', 'hotel']]);
 const overnightTags = new Map([...hotelTags, ['tourism:motel', 'hotel']]);
 const drivingWaypointTags = ['place:city', 'place:town'];
 const drivingWaypointRadiusKm = 400;
+const roadTripDestinationBearings = [0, 120, 240];
+const roadTripDestinationRadiusKm = 1_500;
+const roadTripLandmarkRadiusKm = 100;
+const roadTripLandmarkResultLimit = 12;
 const destinationHotelRadiusKm = 12;
 const coffeeName = /(?:кофейн|кофе(?:$|[^\p{L}])|кофей|coffee|coffeeshop|kahve|espresso|roastery|starbucks)/iu;
 const maxCafeOffsetMeters = 450;
@@ -203,6 +213,48 @@ function candidateIdentity(candidate: AiCandidate): string {
 
 function candidateName(candidate: AiCandidate): string {
   return candidate.name.toLocaleLowerCase('ru').replace(/\s+/gu, ' ');
+}
+
+function roadTripCityFromPhoton(location: ReturnType<typeof photonCityAt>): AiRoadTripCity {
+  const [osmType, osmId] = location.osmKey.split('/');
+  return {
+    id: randomUUID(),
+    name: location.name,
+    area: location.name,
+    category: 'city',
+    position: location.center,
+    sourceUrl: `https://www.openstreetmap.org/${osmTypes.get(osmType!)!}/${osmId}`,
+    countryCode: location.countryCode,
+    country: location.country,
+  };
+}
+
+function possibleCityNames(city: string) {
+  if (!/^[\p{Script=Cyrillic} -]+$/u.test(city)) {
+    return [];
+  }
+  const words = city.split(' ');
+  const noun = words.pop()!;
+  const modifiers = words.map(word => word.replace(/(?:его|ему)$/iu, 'ий')
+    .replace(/(?<=[гкхжчшщ])(?:ого|ому)$/iu, 'ий').replace(/(?:ого|ому)$/iu, 'ый'));
+  const endings: readonly [RegExp, readonly string[]][] = [
+    [/а$/iu, ['', 'о']], [/я$/iu, ['ь', 'й']], [/ы$/iu, ['а']],
+    [/(?<=[гкхжчшщ])и$/iu, ['а', 'ь']], [/и$/iu, ['ь', 'я']], [/е$/iu, ['а', 'я']],
+    [/у$/iu, ['', 'а']], [/ю$/iu, ['ь', 'й']],
+  ];
+  const rule = endings.find(([suffix]) => suffix.test(noun));
+  return rule?.[1].map(ending => [...modifiers, noun.replace(rule[0], ending)].join(' ')).filter(Boolean) ?? [];
+}
+
+function roadTripLandmarkArea(feature: unknown) {
+  const properties = record(record(feature)?.properties);
+  for (const candidate of [properties?.city, properties?.town, properties?.village, properties?.locality]) {
+    const name = typeof candidate === 'string' ? candidate.normalize('NFKC').trim() : '';
+    if (name.length > 0 && name.length <= 80 && !/[<>\p{C}]/u.test(name)) {
+      return name;
+    }
+  }
+  return '';
 }
 
 function diverseLandmarks(candidates: AiCandidate[], interests: readonly AiInterest[]): AiCandidate[] {
@@ -337,6 +389,108 @@ export class ConfiguredAiPreviewProviders implements AiPreviewProviders {
       position: location.center,
       sourceUrl: `https://www.openstreetmap.org/${osmTypes.get(osmType!)!}/${osmId}`,
     };
+  }
+
+  async resolveRoadTripCity(label: string, signal: AbortSignal): Promise<AiRoadTripCity> {
+    const [city, ...parts] = label.split(',').map(part => part.trim());
+    if (!city || label.length > 160 || /[<>\p{C}]/u.test(label) || parts.some(part => !part)) {
+      throw new BffProblem('AI_DESTINATION_NOT_FOUND');
+    }
+    const qualifiers = parts.length ? parts.join(', ') : undefined;
+    const lookup = (name: string) => resolvePhotonCity(this.photonEndpoint, name, qualifiers, url => this.photonFeatures(url, signal));
+    try {
+      return roadTripCityFromPhoton(await lookup(city));
+    }
+    catch (error) {
+      if (!(error instanceof BffProblem) || error.code !== 'AI_DESTINATION_NOT_FOUND') {
+        throw error;
+      }
+    }
+    const matches = new Map<string, AiRoadTripCity>();
+    for (const hypothesis of possibleCityNames(city)) {
+      try {
+        const found = roadTripCityFromPhoton(await lookup(hypothesis));
+        matches.set(found.sourceUrl, found);
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'AI_DESTINATION_NOT_FOUND') {
+          throw error;
+        }
+      }
+    }
+    if (matches.size > 1) {
+      throw new BffProblem('AI_DESTINATION_AMBIGUOUS', { destinationOptions: [...matches.values()].map(match => match.name) });
+    }
+    const match = matches.values().next().value;
+    if (!match) {
+      throw new BffProblem('AI_DESTINATION_NOT_FOUND');
+    }
+    return match;
+  }
+
+  async findRoadTripDestinations(start: AiRoadTripCity, radiusKm: number, signal: AbortSignal): Promise<readonly AiRoadTripCity[]> {
+    if (!validCoordinate(start.position) || !Number.isFinite(radiusKm) || radiusKm <= 0) {
+      return [];
+    }
+    const outerRadius = Math.min(roadTripDestinationRadiusKm, radiusKm);
+    const innerRadius = Math.min(outerRadius * 0.1, 25);
+    const destinations = new Map<string, AiRoadTripCity>();
+    for (const bearing of roadTripDestinationBearings) {
+      const { lon2: lon, lat2: lat } = wgs84.Direct(start.position.lat, start.position.lon, bearing, outerRadius * 580);
+      if (lon === undefined || lat === undefined) {
+        continue;
+      }
+      const url = this.reverseUrl({ lon, lat }, drivingWaypointTags, 16, Math.ceil(outerRadius * 0.88));
+      url.searchParams.append('layer', 'city');
+      const features = await this.photonFeatures(url, signal);
+      for (const feature of features.slice(0, 16)) {
+        try {
+          const city = roadTripCityFromPhoton(photonCityAt([feature]));
+          const properties = record(record(feature)?.properties);
+          const type = properties?.osm_value;
+          if (type === 'city' || type === 'town') {
+            city.settlement = type;
+          }
+          else if (properties?.type === 'city' && properties.osm_key === 'boundary') {
+            city.settlement = 'city';
+          }
+          const distance = distanceBetween(start.position, city.position) / 1000;
+          if (city.sourceUrl !== start.sourceUrl && distance >= innerRadius && distance <= outerRadius
+            && !destinations.has(city.sourceUrl)) {
+            destinations.set(city.sourceUrl, city);
+          }
+        }
+        catch (error) {
+          if (!(error instanceof BffProblem) || error.code !== 'AI_DESTINATION_NOT_FOUND') {
+            throw error;
+          }
+        }
+      }
+    }
+    return [...destinations.values()];
+  }
+
+  async findRoadTripLandmarks(center: LonLat, radiusKm: number, signal: AbortSignal): Promise<readonly AiCandidate[]> {
+    if (!validCoordinate(center) || !Number.isFinite(radiusKm) || radiusKm <= 0) {
+      return [];
+    }
+    const radius = Math.min(radiusKm, roadTripLandmarkRadiusKm);
+    const url = this.reverseUrl(center, landmarkTags, roadTripLandmarkResultLimit, radius);
+    const features = await this.photonFeatures(url, signal);
+    const visited = new Set<string>();
+    return features.slice(0, roadTripLandmarkResultLimit).flatMap((feature) => {
+      const area: AiArea = {
+        name: roadTripLandmarkArea(feature),
+        center,
+        bounds: [-180, -90, 180, 90],
+      };
+      const candidate = photonCandidate(feature, area, undefined);
+      if (!candidate || visited.has(candidate.sourceUrl) || distanceBetween(center, candidate.position) > radius * 1000) {
+        return [];
+      }
+      visited.add(candidate.sourceUrl);
+      return [candidate];
+    });
   }
 
   async findDistrictAlternatives(destination: AiDestination, areaName: string, excludedSources: ReadonlySet<string>, signal: AbortSignal) {
