@@ -159,12 +159,19 @@ onBeforeUnmount(() => request.abort());
         <div v-if="draft" class="trip-workspace__actions">
           <OpenConversationButton
             v-if="chatTripId && ownerId"
+            class="trip-workspace__chat"
             kind="trip"
             :target-id="chatTripId"
             :viewer-id="ownerId"
           />
-          <UiButton class="trip-workspace__settings" :disabled="publication?.locked" @click="editing = true">
-            {{ t('tripDrafts.settings') }}
+          <UiButton
+            :aria-label="t('tripDrafts.settings')"
+            class="trip-workspace__settings"
+            :disabled="publication?.locked"
+            @click="editing = true"
+          >
+            <span class="trip-workspace__settings-title">{{ t('tripDrafts.settings') }}</span>
+            <span class="trip-workspace__settings-short">{{ t('tripDrafts.settingsShort') }}</span>
           </UiButton>
         </div>
       </header>
@@ -259,6 +266,7 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__header { align-items: center; margin-block-end: var(--tk-space-5); }
 .trip-workspace__actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-start; gap: var(--tk-space-2); }
 .trip-workspace__settings { inline-size: auto; max-inline-size: 100%; }
+.trip-workspace__settings-short { display: none; }
 .trip-workspace__placeholder { display: grid; align-content: start; gap: var(--tk-space-3); padding: var(--tk-space-4); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .trip-workspace__loading { align-items: start; }
 .trip-workspace__skeleton-title { inline-size: min(100%, 26rem); block-size: 1.16em; }
@@ -275,8 +283,30 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__list p { margin: .35rem 0 0; white-space: pre-wrap; color: var(--tk-muted); }
 .trip-workspace :deep(a.tk-button) { text-decoration: none; }
 .trip-workspace__message { color: var(--tk-danger); }
+@container (max-width: 35rem) or (min-width: 60rem) {
+  .trip-workspace__chat:has(> button) :deep(.tk-field-error) {
+    contain: inline-size;
+    inline-size: 100%;
+  }
+}
+@container (max-width: 35rem) {
+  .trip-workspace__actions:has(> .trip-workspace__chat > button) > :is(.trip-workspace__chat, .trip-workspace__settings) {
+    flex: 1 0 auto;
+    max-inline-size: 100%;
+  }
+  .trip-workspace__actions:has(> .trip-workspace__chat > button) :deep(.tk-ui-button) {
+    --tk-control-padding: var(--tk-space-2);
+  }
+  .trip-workspace__actions:has(> .trip-workspace__chat > button) .trip-workspace__settings-title { display: none; }
+  .trip-workspace__actions:has(> .trip-workspace__chat > button) .trip-workspace__settings-short { display: inline; }
+}
 @container (min-width: 60rem) {
   .trip-workspace__header, .trip-workspace__layout { grid-template-columns: minmax(0, 1fr) minmax(23rem, 26rem); gap: var(--tk-space-5); }
   .trip-workspace__layout[data-organization-draft] { grid-template-columns: minmax(0, 1fr); }
+  .trip-workspace__actions > :is(.trip-workspace__chat, .trip-workspace__settings) {
+    flex: 1 0 auto;
+    max-inline-size: 100%;
+  }
+  .trip-workspace__skeleton-settings { inline-size: 100%; }
 }
 </style>
