@@ -63,7 +63,7 @@ export class AiDraftImports {
 
   async reserve(editor: TravelEditor, versionId: string, dayCount = 3): Promise<AiImportReservation> {
     const id = travelUuid(versionId);
-    if (!Number.isInteger(dayCount) || dayCount < 3 || dayCount > 14) {
+    if (!Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14) {
       throw new BffProblem('INVALID_REQUEST');
     }
     return this.database.transaction(async (client) => {

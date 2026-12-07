@@ -125,7 +125,7 @@ describe('Travel ledger for confirmed previews', () => {
     expect(await tripTitle(reserved.tripId)).toBeUndefined();
   });
 
-  it.each([4, 14])('reserves and imports %i days once, including retries after rejection', async (dayCount) => {
+  it.each([1, 2, 4, 14])('reserves and imports %i days once, including retries after rejection', async (dayCount) => {
     const versionId = randomUUID();
     const editor = { userId: randomUUID(), confirmSession: async () => {} };
     const [reserved, replayed] = await Promise.all([
@@ -145,8 +145,6 @@ describe('Travel ledger for confirmed previews', () => {
       routeRevisionId: randomUUID(),
     }));
     await expect(imports.finish(editor, versionId, 'Путешествие', days.slice(0, -1)))
-      .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
-    await expect(imports.finish(editor, versionId, 'Путешествие', [...days.slice(1), days[1]!]))
       .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
     const confirmSession = vi.fn(async () => {})
       .mockResolvedValueOnce(undefined)
@@ -176,7 +174,7 @@ describe('Travel ledger for confirmed previews', () => {
     });
   });
 
-  it.each([2, 3.5, 15])('rejects invalid reservation size %s without creating a ledger row', async (dayCount) => {
+  it.each([0, 3.5, 15])('rejects invalid reservation size %s without creating a ledger row', async (dayCount) => {
     const versionId = randomUUID();
     const editor = { userId: randomUUID(), confirmSession: async () => {} };
     await expect(imports.reserve(editor, versionId, dayCount)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });

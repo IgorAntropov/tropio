@@ -13,13 +13,17 @@ import type {
 } from '../geo/providers/index.js';
 import { usesLowerBestyakhIceRoad } from '../geo/providers/valhalla.js';
 import { BffProblem } from '../http/bff-problem.js';
+import type {
+  AiDurationScope,
+  AiProgramTransport,
+} from './ai-program-options.js';
 import type { AiSuggestedPlace } from './preview-providers.js';
 
 export interface AiPreviewSection {
   geometry: GeoLine;
   distance_m: number;
   duration_s: number;
-  transportMode?: 'car';
+  transportMode?: 'car' | 'bicycle';
   borders?: readonly { from: string; to: string }[];
   borderDataIncomplete?: true;
 }
@@ -48,6 +52,9 @@ export interface AiPreviewSnapshot {
   avoidBorders?: true;
   originCity?: string;
   overnightBaseUnavailable?: true;
+  transportMode?: AiProgramTransport;
+  requestedDays?: number;
+  durationScope?: AiDurationScope;
   graphVersion: string;
   days: readonly AiImportDay[];
 }

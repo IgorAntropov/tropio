@@ -61,6 +61,7 @@ const problems = {
   ROUTE_BUILD_UNAVAILABLE: [422, 'Route build unavailable'],
   AI_DESTINATION_NOT_FOUND: [422, 'Destination not found'],
   AI_DESTINATION_AMBIGUOUS: [422, 'Destination is ambiguous'],
+  AI_TRIP_DURATION_TOO_SHORT: [422, 'The trip duration is too short for the transfer and destination program'],
   SNAP_CONFIRMATION_REQUIRED: [422, 'Snap confirmation required'],
   POI_SCOPE_RESTRICTED: [422, 'POI scope restricted'],
   INVALID_POI_CATEGORY: [422, 'Invalid POI category'],

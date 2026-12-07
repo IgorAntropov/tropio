@@ -7,6 +7,7 @@ import type {
   AiArea,
   AiDestination,
 } from './ai-destinations.js';
+import { defaultAiProgramDays } from './ai-destinations.js';
 import type { AiCandidate } from './preview-providers.js';
 
 type CityLanguage = 'default' | 'en';
@@ -43,6 +44,7 @@ const countryAliases = new Map([['сша', 'US'], ['usa', 'US'], ['велико�
 const countryCodes = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const degreesPerKm = 1 / 111.195;
 const groupRadiusKm = 1.2;
+const maximumGroupingProbes = 10_000;
 const cityRadiusKm = 4;
 const duplicateDisplayDistanceM = 500;
 const maxQualifierLength = 80;
@@ -274,11 +276,11 @@ export function photonCityAt(features: readonly unknown[]): CityMatch {
   throw new BffProblem('AI_DESTINATION_NOT_FOUND');
 }
 
-function preferredGroups(city: CityMatch, places: readonly AiCandidate[], nearby: Neighborhoods, selectLandmarks: (neighbors: AiCandidate[]) => AiCandidate[]) {
+function preferredGroups(city: CityMatch, places: readonly AiCandidate[], nearby: Neighborhoods, selectLandmarks: (neighbors: AiCandidate[]) => AiCandidate[], days: number) {
   const available = new Set(places);
   const groups: WalkingGroup[] = [];
-  for (let day = 0; day < 3; day += 1) {
-    const remaining = (2 - day) * 3;
+  for (let day = 0; day < days; day += 1) {
+    const remaining = (days - day - 1) * 3;
     const anchorDistance = (anchor: AiCandidate) => day
       ? -Math.min(...groups.map(group => distanceBetween(group.anchor.position, anchor.position)))
       : distanceBetween(city.center, anchor.position);
@@ -298,42 +300,57 @@ function preferredGroups(city: CityMatch, places: readonly AiCandidate[], nearby
   return groups;
 }
 
-function fitNearbyTriples(places: readonly AiCandidate[], nearby: Neighborhoods): WalkingGroup[] | undefined {
+function fitNearbyTriples(places: readonly AiCandidate[], nearby: Neighborhoods, days: number): WalkingGroup[] | undefined {
   const triples = places.flatMap((anchor) => {
     const neighbors = nearby.get(anchor)!.filter(place => place !== anchor).slice(0, 3);
     return neighbors.flatMap((first, index) => neighbors.slice(index + 1).map(second => ({ anchor, members: [anchor, first, second] })));
   });
-  for (const [firstIndex, first] of triples.entries()) {
-    for (let index = firstIndex + 1; index < triples.length; index += 1) {
-      const second = triples[index]!;
-      if (second.members.some(place => first.members.includes(place))) {
+  let probes = 0;
+  function choose(start: number, selected: readonly WalkingGroup[], used: ReadonlySet<AiCandidate>): WalkingGroup[] | undefined {
+    if (selected.length === days) {
+      return [...selected];
+    }
+    for (let index = start; index < triples.length && ++probes <= maximumGroupingProbes; index += 1) {
+      const group = triples[index]!;
+      if (group.members.some(place => used.has(place))) {
         continue;
       }
-      const used = new Set([...first.members, ...second.members]);
-      const third = triples.find((group, candidateIndex) => candidateIndex > index && group.members.every(place => !used.has(place)));
-      if (third) {
-        const groups = [first, second, third];
-        const available = new Set(places.filter(place => groups.every(group => !group.members.includes(place))));
-        for (const group of groups) {
-          const reserves = nearby.get(group.anchor)!.filter(place => available.has(place)).slice(0, 2);
-          group.members.push(...reserves);
-          for (const place of reserves) {
-            available.delete(place);
-          }
-        }
-        return groups;
+      const fitted = choose(index + 1, [...selected, group], new Set([...used, ...group.members]));
+      if (fitted) {
+        return fitted;
       }
     }
   }
+  const groups = choose(0, [], new Set());
+  if (!groups) {
+    return;
+  }
+  const available = new Set(places.filter(place => groups.every(group => !group.members.includes(place))));
+  return groups.map(({ anchor, members }) => {
+    const reserves = nearby.get(anchor)!.filter(place => available.has(place)).slice(0, 2);
+    for (const place of reserves) {
+      available.delete(place);
+    }
+    return { anchor, members: [...members, ...reserves] };
+  });
 }
 
-export function walkingGroups(city: CityMatch, places: readonly AiCandidate[], selectLandmarks: (neighbors: AiCandidate[]) => AiCandidate[]) {
+export function walkingGroups(
+  city: CityMatch,
+  places: readonly AiCandidate[],
+  selectLandmarks: (neighbors: AiCandidate[]) => AiCandidate[],
+  days = defaultAiProgramDays,
+  minimumDays = days,
+) {
   const nearby = new Map(places.map((anchor) => {
     const neighbors = places.map(place => ({ place, distance: distanceBetween(anchor.position, place.position) }))
       .filter(({ distance }) => distance <= groupRadiusKm * 1000).sort((a, b) => a.distance - b.distance).map(({ place }) => place);
     return [anchor, neighbors] as const;
   }));
-  const groups = preferredGroups(city, places, nearby, selectLandmarks) ?? fitNearbyTriples(places, nearby);
+  let groups: WalkingGroup[] | undefined;
+  for (let count = Math.min(days, Math.floor(places.length / 3)); !groups && count >= minimumDays; count -= 1) {
+    groups = preferredGroups(city, places, nearby, selectLandmarks, count) ?? fitNearbyTriples(places, nearby, count);
+  }
   if (!groups) {
     throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
   }

@@ -652,11 +652,17 @@ export interface components {
             interests?: ("culture" | "city_walks")[];
             place_types?: components["schemas"]["AiPlaceType"][];
             avoid_borders?: boolean;
+            days?: number;
+            duration_scope?: "trip" | "destination";
+            transport_mode?: "foot" | "bicycle";
         } | {
             action: "update";
             interests?: ("culture" | "city_walks")[];
             place_types?: components["schemas"]["AiPlaceType"][];
             avoid_borders?: boolean;
+            days?: number;
+            duration_scope?: "trip" | "destination";
+            transport_mode?: "foot" | "bicycle";
         } | {
             action: "add_place";
             day: number;
@@ -664,7 +670,7 @@ export interface components {
             after_stop_id: components["schemas"]["Uuid"];
         } | {
             action: "clarify";
-            reason: "destination" | "place" | "request";
+            reason: "destination" | "place" | "request" | "duration" | "intercity_bicycle";
         } | {
             action: "answer";
             reason: "directions" | "border_documents";
@@ -683,8 +689,9 @@ export interface components {
             };
             city?: string;
             country?: string;
-            days: 3;
-            transport_mode: "foot";
+            days: number;
+            duration_scope?: "trip" | "destination";
+            transport_mode: "foot" | "bicycle";
             avoid_borders?: boolean;
             interests: ("culture" | "city_walks")[];
             place_types?: components["schemas"]["AiPlaceType"][];
@@ -701,7 +708,7 @@ export interface components {
             city: string;
             country?: string;
             center?: components["schemas"]["LonLat"];
-            transport_mode: "foot";
+            transport_mode: "foot" | "bicycle";
             origin_city?: string;
             overnight_base_unavailable?: true;
             avoid_borders?: true;
@@ -732,8 +739,9 @@ export interface components {
                 graph_version: string;
                 driving_duration_s?: number;
                 walking_duration_s?: number;
+                cycling_duration_s?: number;
                 segments?: {
-                    transport_mode: "car" | "foot";
+                    transport_mode: "car" | "foot" | "bicycle";
                     geometry: components["schemas"]["GeoCoordinates"];
                 }[];
             }[];
@@ -7317,7 +7325,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
                         status?: 422;
-                        code?: "AI_DESTINATION_NOT_FOUND" | "AI_DESTINATION_AMBIGUOUS" | "ROUTE_BUILD_UNAVAILABLE";
+                        code?: "AI_DESTINATION_NOT_FOUND" | "AI_DESTINATION_AMBIGUOUS" | "ROUTE_BUILD_UNAVAILABLE" | "AI_TRIP_DURATION_TOO_SHORT";
                     };
                 };
             };
@@ -7375,7 +7383,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 422;
+                        code?: "ROUTE_BUILD_UNAVAILABLE" | "AI_TRIP_DURATION_TOO_SHORT";
+                    };
                 };
             };
             429: components["responses"]["IdentityRateLimited"];

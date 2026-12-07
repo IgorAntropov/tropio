@@ -7,12 +7,20 @@ import type {
   PreviewRequest,
 } from '../geo/providers/index.js';
 import { BffProblem } from '../http/bff-problem.js';
-import { aiCities } from './ai-destinations.js';
+import {
+  aiCities,
+  defaultAiProgramDays,
+} from './ai-destinations.js';
 import type {
   AiImportDay,
   AiPreviewSnapshot,
 } from './ai-preview-versions.js';
 import { completeBorderData } from './ai-preview-versions.js';
+import type {
+  AiDurationScope,
+  AiProgramTransport,
+} from './ai-program-options.js';
+import { maximumAiProgramDays } from './ai-program-options.js';
 import {
   connectHotelWalk,
   planIntercityDays,
@@ -44,6 +52,9 @@ export interface AiPreviewQuery {
   interests: readonly AiInterest[];
   placeTypes?: readonly AiPlaceType[];
   avoidBorders?: boolean;
+  days?: number;
+  durationScope?: AiDurationScope;
+  transportMode?: AiProgramTransport;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -52,9 +63,9 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function selectedDays(raw: unknown, candidates: ReadonlyMap<string, AiCandidate>) {
+function selectedDays(raw: unknown, candidates: ReadonlyMap<string, AiCandidate>, count: number) {
   const plan = record(raw);
-  if (!plan || Object.keys(plan).length !== 1 || !Array.isArray(plan.days) || plan.days.length !== 3) {
+  if (!plan || Object.keys(plan).length !== 1 || !Array.isArray(plan.days) || plan.days.length !== count) {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
   const areas = new Set<string>();
@@ -83,6 +94,16 @@ function selectedDays(raw: unknown, candidates: ReadonlyMap<string, AiCandidate>
     areas.add(area);
     return { day: index + 1, area, stops };
   });
+}
+
+function withProgramProfile(day: AiImportDay, transportMode: AiProgramTransport): AiImportDay {
+  if (transportMode === 'foot') {
+    return day;
+  }
+  return {
+    ...day,
+    sections: day.sections.map(section => section.transportMode === 'car' ? section : { ...section, transportMode }),
+  };
 }
 
 async function linkWalkingDays(previous: AiImportDay, day: AiImportDay, walk: GeoProviders['preview'], signal: AbortSignal) {
@@ -204,105 +225,51 @@ export class AiPreviewPlanner {
   ) {}
 
   preview(query: AiPreviewQuery, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
-    const { city, country, interests, origin, avoidBorders } = query;
+    const { city, country, interests, origin, avoidBorders, durationScope, transportMode = 'foot' } = query;
+    const requestedDays = query.days ?? defaultAiProgramDays;
+    if (!Number.isInteger(requestedDays) || requestedDays < 1 || requestedDays > maximumAiProgramDays) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const { providers, geo, routeIntervalMs } = this;
     return this.run(clientSignal, origin && 'city' in origin ? Math.max(this.timeoutMs, 150_000) : this.timeoutMs, async (signal) => {
       signal.throwIfAborted();
       const nearby = origin && 'position' in origin ? origin.position : undefined;
       const intercity = origin && 'city' in origin ? origin : undefined;
-      const pilot = country || !city ? undefined : aiCities.find(name => name.toLowerCase() === city.toLowerCase());
+      const totalTrip = Boolean(intercity && durationScope === 'trip');
+      const pilot = country || !city || requestedDays > defaultAiProgramDays
+        ? undefined
+        : aiCities.find(name => name.toLowerCase() === city.toLowerCase());
+      const search = requestedDays === defaultAiProgramDays && !totalTrip
+        ? [] as const
+        : [{ days: requestedDays, ...(totalTrip ? { minimumDays: 1 } : {}) }] as const;
       const resolved = nearby
-        ? await this.providers.resolveNearby?.(nearby, interests, signal)
-        : !pilot && city ? await this.providers.resolveDestination?.(city, country, interests, signal) : undefined;
-      const destination = resolved?.destination ?? pilot;
-      if (!destination) {
+        ? await this.providers.resolveNearby?.(nearby, interests, signal, ...search)
+        : !pilot && city ? await this.providers.resolveDestination?.(city, country, interests, signal, ...search) : undefined;
+      const verifiedDestination = resolved?.destination ?? pilot;
+      if (!verifiedDestination) {
         throw new BffProblem('AI_DESTINATION_NOT_FOUND');
       }
+      const destination = verifiedDestination;
       const placeTypes = query.placeTypes ?? (resolved ? aiPlaceTypes : []);
       const found = resolved?.candidates ?? await this.providers.findCandidates(interests, signal, pilot);
-      const byId = new Map(found.map(place => [place.id, place]));
-      const counts = new Map<string, number>();
-      for (const place of byId.values()) {
-        counts.set(place.area, (counts.get(place.area) ?? 0) + 1);
-      }
-      if (counts.size !== 3 || [...counts.values()].some(count => count < 3)) {
+      const anchor = found[0];
+      if (!anchor) {
         throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
       }
-      signal.throwIfAborted();
-      const plan = selectedDays(await this.providers.assignDays([...byId.values()], interests, signal, destination), byId);
-      const plannedIds = new Set(plan.flatMap(day => day.stops.map(stop => stop.id)));
-      const usedPlannedSources = new Set(plan.flatMap(day => day.stops.map(stop => stop.sourceUrl)));
+      const candidates = new Map(found.map(place => [place.id, place]));
+      const counts = new Map<string, number>();
+      for (const place of candidates.values()) {
+        counts.set(place.area, (counts.get(place.area) ?? 0) + 1);
+      }
+      const eligible = [...candidates.values()].filter(place => counts.get(place.area)! >= 3);
+      const numberOfAreas = new Set(eligible.map(place => place.area)).size;
+      if (!totalTrip && numberOfAreas < requestedDays) {
+        throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+      }
       const graphVersion = await this.geo.routingGraph(signal);
-      const walk = this.walk(graphVersion, signal, avoidBorders);
-      const days: AiImportDay[] = [];
-      for (const { area, stops } of plan) {
-        const reserves = [...byId.values()].filter(candidate => candidate.area === area && !plannedIds.has(candidate.id));
-        const optimize = () => optimizeWalkingOrder(stops.map(stop => stop.position), walk, signal, reserves.map(stop => stop.position));
-        const route = await optimize().catch(async (error: unknown) => {
-          if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE' || !resolved || !this.providers.findDistrictAlternatives) {
-            throw error;
-          }
-          const reservedSources = new Set([...reserves.map(stop => stop.sourceUrl), ...usedPlannedSources]);
-          const extra = await this.providers.findDistrictAlternatives(resolved.destination, area, reservedSources, signal);
-          if (!extra.length) {
-            throw error;
-          }
-          reserves.push(...extra);
-          return optimize();
-        });
-        if (route.graph_version !== graphVersion) {
-          throw new BffProblem('DEPENDENCY_UNAVAILABLE');
-        }
-        const day = {
-          description: area,
-          sections: route.sections,
-          stops: route.order.map(index => index < stops.length ? stops[index]! : reserves[index - stops.length]!),
-          suggestions: [],
-        };
-        day.stops.forEach(stop => usedPlannedSources.add(stop.sourceUrl));
-        const previous = days.at(-1);
-        if (previous && !intercity) {
-          days.push(await linkInitialWalkingDay(previous, day, walk, signal));
-        }
-        else if (nearby) {
-          const stop = {
-            id: randomUUID(),
-            category: 'current_location',
-            name: 'Твоя геопозиция',
-            position: nearby,
-          };
-          days.push(await startInitialWalkingDay(stop, day, walk, signal));
-        }
-        else {
-          days.push(day);
-        }
-      }
-      await delay(this.routeIntervalMs, undefined, { signal });
-      if (await this.geo.routingGraph(signal) !== graphVersion) {
-        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
-      }
-
-      if (placeTypes.length && this.providers.findSuggestions) {
-        const excludedSources = days.flatMap(day => day.stops.flatMap(stop => stop.sourceUrl ?? []));
-        const suggestionSignal = AbortSignal.any([signal, AbortSignal.timeout(18_000)]);
-        for (const [index, day] of days.entries()) {
-          if (suggestionSignal.aborted) {
-            break;
-          }
-          try {
-            day.suggestions = await this.providers.findSuggestions({
-              city: destination,
-              area: day.description,
-              geometry: summarizeWalkingSections(day.sections.slice(index > 0 && !intercity ? 1 : 0)).geometry,
-              placeTypes,
-              excludedSources,
-            }, suggestionSignal);
-            excludedSources.push(...day.suggestions.map(place => place.sourceUrl));
-          }
-          catch {
-            clientSignal.throwIfAborted();
-          }
-        }
-      }
+      const walk = this.walk(graphVersion, signal, avoidBorders, transportMode);
+      const programs = new Map<number, Promise<AiImportDay[]>>();
+      const program = totalTrip ? { anchor, totalDays: requestedDays, build: getProgram } : await getProgram(requestedDays);
       const start = intercity ? await this.providers.resolveOrigin?.(intercity.city, intercity.country, signal) : undefined;
       if (intercity && !start) {
         throw new BffProblem('AI_DESTINATION_NOT_FOUND');
@@ -310,7 +277,7 @@ export class AiPreviewPlanner {
       const intercityPlan = start
         ? await planIntercityDays(
             start,
-            days,
+            program,
             graphVersion,
             request => this.previewRoute(request, avoidBorders),
             (position, lookupSignal, radiusKm) => this.providers.findOvernightHotels?.(position, lookupSignal, radiusKm) ?? Promise.resolve([]),
@@ -320,7 +287,7 @@ export class AiPreviewPlanner {
             { findWaypoints: this.providers.findDrivingWaypoints?.bind(this.providers) },
           )
         : undefined;
-      const completed = intercityPlan?.days ?? days;
+      const completed = intercityPlan?.days ?? await getProgram(requestedDays);
       if (avoidBorders) {
         requireNoBorderCrossings(completed);
       }
@@ -335,20 +302,115 @@ export class AiPreviewPlanner {
         center: resolved?.destination.center,
         linkedDays: true,
         ...(avoidBorders ? { avoidBorders: true } : {}),
+        ...(transportMode === 'bicycle' ? { transportMode } : {}),
+        ...(durationScope ? { durationScope, requestedDays } : {}),
         originCity: start?.name,
         overnightBaseUnavailable: intercityPlan?.overnightBaseUnavailable,
         graphVersion,
-        days: completed.map(day => ({
+        days: completed.map(day => withProgramProfile({
           ...day,
           suggestions: day.suggestions?.filter(place => !usedSources.has(place.sourceUrl)),
-        })),
+        }, transportMode)),
       };
+
+      function getProgram(count: number) {
+        let pending = programs.get(count);
+        if (!pending) {
+          pending = buildProgram(count);
+          programs.set(count, pending);
+        }
+        return pending;
+      }
+
+      async function buildProgram(this: void, count: number): Promise<AiImportDay[]> {
+        if (numberOfAreas < count) {
+          throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+        }
+        signal.throwIfAborted();
+        const byId = new Map(eligible.map(place => [place.id, place]));
+        const selection = count === defaultAiProgramDays && transportMode === 'foot'
+          ? [] as const
+          : [{ days: count, transportMode }] as const;
+        const plan = selectedDays(await providers.assignDays([...byId.values()], interests, signal, destination, ...selection), byId, count);
+        const plannedIds = new Set(plan.flatMap(day => day.stops.map(stop => stop.id)));
+        const usedPlannedSources = new Set(plan.flatMap(day => day.stops.map(stop => stop.sourceUrl)));
+        const days: AiImportDay[] = [];
+        for (const { area, stops } of plan) {
+          const reserves = [...byId.values()].filter(candidate => candidate.area === area && !plannedIds.has(candidate.id));
+          const optimize = () => optimizeWalkingOrder(stops.map(stop => stop.position), walk, signal, reserves.map(stop => stop.position));
+          const route = await optimize().catch(async (error: unknown) => {
+            if (!(error instanceof BffProblem) || error.code !== 'ROUTE_BUILD_UNAVAILABLE' || !resolved || !providers.findDistrictAlternatives) {
+              throw error;
+            }
+            const reservedSources = new Set([...reserves.map(stop => stop.sourceUrl), ...usedPlannedSources]);
+            const extra = await providers.findDistrictAlternatives(resolved.destination, area, reservedSources, signal);
+            if (!extra.length) {
+              throw error;
+            }
+            reserves.push(...extra);
+            return optimize();
+          });
+          if (route.graph_version !== graphVersion) {
+            throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+          }
+          const day = {
+            description: area,
+            sections: route.sections,
+            stops: route.order.map(index => index < stops.length ? stops[index]! : reserves[index - stops.length]!),
+            suggestions: [],
+          };
+          day.stops.forEach(stop => usedPlannedSources.add(stop.sourceUrl));
+          const previous = days.at(-1);
+          if (previous && !intercity) {
+            days.push(await linkInitialWalkingDay(previous, day, walk, signal));
+          }
+          else if (nearby && !previous) {
+            const stop = {
+              id: randomUUID(),
+              category: 'current_location',
+              name: 'Твоя геопозиция',
+              position: nearby,
+            };
+            days.push(await startInitialWalkingDay(stop, day, walk, signal));
+          }
+          else {
+            days.push(day);
+          }
+        }
+        await delay(routeIntervalMs, undefined, { signal });
+        if (await geo.routingGraph(signal) !== graphVersion) {
+          throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+        }
+        if (placeTypes.length && providers.findSuggestions) {
+          const excludedSources = days.flatMap(day => day.stops.flatMap(stop => stop.sourceUrl ?? []));
+          const suggestionSignal = AbortSignal.any([signal, AbortSignal.timeout(18_000)]);
+          for (const [index, day] of days.entries()) {
+            if (suggestionSignal.aborted) {
+              break;
+            }
+            try {
+              day.suggestions = await providers.findSuggestions({
+                city: destination,
+                area: day.description,
+                geometry: summarizeWalkingSections(day.sections.slice(index > 0 && !intercity ? 1 : 0)).geometry,
+                placeTypes,
+                excludedSources,
+              }, suggestionSignal);
+              excludedSources.push(...day.suggestions.map(place => place.sourceUrl));
+            }
+            catch {
+              clientSignal.throwIfAborted();
+            }
+          }
+        }
+        return days;
+      }
     });
   }
 
   rebuildWithoutBorders(snapshot: AiPreviewSnapshot, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
     return this.run(clientSignal, snapshot.originCity ? Math.max(this.timeoutMs, 150_000) : this.timeoutMs, async (signal) => {
-      const { graphVersion } = snapshot;
+      const { graphVersion, transportMode = 'foot' } = snapshot;
       if (await this.geo.routingGraph(signal) !== graphVersion) {
         throw new BffProblem('AI_PREVIEW_STALE');
       }
@@ -357,18 +419,27 @@ export class AiPreviewPlanner {
         return { ...snapshot, avoidBorders: true };
       }
 
-      const walk = this.walk(graphVersion, signal, true);
+      const walk = this.walk(graphVersion, signal, true, transportMode);
       let days: readonly AiImportDay[];
       let overnightBaseUnavailable = snapshot.overnightBaseUnavailable;
       if (snapshot.originCity) {
         const { start, base, walkingDays } = splitIntercityDays(snapshot.days, overnightBaseUnavailable);
-        const verifiedWalks: AiImportDay[] = [];
-        for (const day of walkingDays) {
-          verifiedWalks.push(await verifyWalkingDay(day, walk, signal));
-        }
+        const build = async (count: number) => {
+          if (count > walkingDays.length) {
+            throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
+          }
+          const verified: AiImportDay[] = [];
+          for (const day of walkingDays.slice(0, count)) {
+            verified.push(await verifyWalkingDay(day, walk, signal));
+          }
+          return verified;
+        };
+        const program = snapshot.durationScope === 'trip' && snapshot.requestedDays
+          ? { anchor: walkingDays[0]!.stops[0]!, totalDays: snapshot.requestedDays, build }
+          : await build(walkingDays.length);
         const intercity = await planIntercityDays(
           start,
-          verifiedWalks,
+          program,
           graphVersion,
           request => this.previewRoute(request, true),
           (position, lookupSignal, radiusKm) => this.providers.findOvernightHotels?.(position, lookupSignal, radiusKm) ?? Promise.resolve([]),
@@ -400,10 +471,10 @@ export class AiPreviewPlanner {
         ...snapshot,
         avoidBorders: true,
         overnightBaseUnavailable,
-        days: days.map(day => ({
+        days: days.map(day => withProgramProfile({
           ...day,
           suggestions: day.suggestions?.filter(place => !usedSources.has(place.sourceUrl)),
-        })),
+        }, transportMode)),
       };
     });
   }
@@ -444,11 +515,11 @@ export class AiPreviewPlanner {
       : [...priorStops.slice(0, anchorIndex + 1), place, ...priorStops.slice(anchorIndex + 1)];
 
     return this.run(clientSignal, 45_000, async (signal) => {
-      const { graphVersion } = snapshot;
+      const { graphVersion, transportMode = 'foot' } = snapshot;
       if (await this.geo.routingGraph(signal) !== graphVersion) {
         throw new BffProblem('AI_PREVIEW_STALE');
       }
-      const walk = this.walk(graphVersion, signal, snapshot.avoidBorders);
+      const walk = this.walk(graphVersion, signal, snapshot.avoidBorders, transportMode);
       const route = afterStopId === undefined
         ? await addWalkingStop(priorStops.map(stop => stop.position), place.position, walk, signal)
         : await buildWalkingOrder(stops.map(stop => stop.position), walk, signal);
@@ -493,14 +564,20 @@ export class AiPreviewPlanner {
       if (snapshot.avoidBorders) {
         requireNoBorderCrossings(days);
       }
-      return { ...snapshot, days };
+      return { ...snapshot, days: days.map(day => withProgramProfile(day, transportMode)) };
     });
   }
 
-  private walk(graphVersion: string, signal: AbortSignal, avoidBorders?: boolean): GeoProviders['preview'] {
+  private walk(graphVersion: string, signal: AbortSignal, avoidBorders: boolean | undefined, transportMode: AiProgramTransport): GeoProviders['preview'] {
     return async (request) => {
       await delay(this.routeIntervalMs, undefined, { signal });
-      return this.previewRoute({ ...request, signal, graphVersion }, avoidBorders);
+      return this.previewRoute({
+        ...request,
+        transport_mode: transportMode,
+        ...(transportMode === 'bicycle' ? { routeOnly: true } : {}),
+        signal,
+        graphVersion,
+      }, avoidBorders);
     };
   }
 

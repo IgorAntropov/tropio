@@ -19,7 +19,13 @@ import {
 vi.mock('@fsd/shared/api', () => import('../src/shared/api'));
 
 const open = ref(true);
-const result = { version_id: 'v1', city: 'Прага', country: 'Чехия' } as Awaited<ReturnType<typeof aiTripApi.preview>>;
+const result = {
+  version_id: 'v1',
+  city: 'Прага',
+  country: 'Чехия',
+  transport_mode: 'foot',
+  days: [{ day: 1 }, { day: 2 }, { day: 3 }],
+} as Awaited<ReturnType<typeof aiTripApi.preview>>;
 let scope: ReturnType<typeof effectScope>;
 
 beforeEach(() => {
@@ -58,7 +64,13 @@ it('keeps past replies in order while a new calculation runs and after it comple
   ]);
   calculation.resolve(result);
   await following;
-  expect(chat.messages.value).toEqual([...firstTurns, { author: 'trulya', reply: 'programReady', city: 'Прага' }]);
+  expect(chat.messages.value).toEqual([...firstTurns, {
+    author: 'trulya',
+    reply: 'programReady',
+    city: 'Прага',
+    days: 3,
+    transportMode: 'foot',
+  }]);
   chat.reset();
   expect(chat.messages.value).toEqual([]);
 });
@@ -89,6 +101,112 @@ it('offers a retry instead of suggesting changing walking interests when interci
   await chat.send('томск челябинск');
   expect(chat.messages.value.at(-1)).toEqual({ author: 'trulya', reply: 'intercityUnavailable' });
   expect(chat.feedback.value).toBe('intercityUnavailable');
+});
+
+it('keeps the duration and bicycle profile when the traveler changes interests', async () => {
+  const bicyclePlan = {
+    ...result,
+    city: 'Томск',
+    transport_mode: 'bicycle' as const,
+    days: result.days.slice(0, 2),
+  };
+  const walkingPlan = { ...result, city: 'Томск', days: result.days.slice(0, 1) };
+  const preview = vi.spyOn(aiTripApi, 'preview')
+    .mockResolvedValueOnce(bicyclePlan)
+    .mockResolvedValueOnce(bicyclePlan)
+    .mockResolvedValueOnce(walkingPlan);
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'plan',
+      city: 'Томск',
+      days: 2,
+      duration_scope: 'destination',
+      transport_mode: 'bicycle',
+    })
+    .mockResolvedValueOnce({ action: 'update', interests: ['culture'] })
+    .mockResolvedValueOnce({
+      action: 'update',
+      days: 1,
+      duration_scope: 'destination',
+      transport_mode: 'foot',
+    });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Томск на 2 дня на велосипеде');
+  await chat.send('Добавь музеи');
+
+  expect(interpret.mock.calls[0]?.[0].messages.at(-1)?.text).toBe('Томск на 2 дня на велосипеде');
+  expect(preview.mock.calls[0]?.[0]).toMatchObject({ days: 2, duration_scope: 'destination', transport_mode: 'bicycle' });
+  expect(preview.mock.calls[1]?.[0]).toMatchObject({
+    days: 2,
+    duration_scope: 'destination',
+    transport_mode: 'bicycle',
+    interests: ['culture'],
+  });
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'programReady', days: 2, transportMode: 'bicycle' });
+
+  await chat.send('Сделай на один день пешком');
+  expect(preview.mock.calls[2]?.[0]).toMatchObject({
+    days: 1,
+    duration_scope: 'destination',
+    transport_mode: 'foot',
+    interests: ['culture'],
+  });
+  expect(chat.preview.value).toBe(walkingPlan);
+});
+
+it('interprets the full duration of an explicit intercity request and accepts a longer stay after a short-duration error', async () => {
+  const roadPlan = {
+    ...result,
+    city: 'Челябинск',
+    origin_city: 'Томск',
+    days: [...result.days, { ...result.days[2]!, day: 4 }],
+  };
+  const preview = vi.spyOn(aiTripApi, 'preview')
+    .mockRejectedValueOnce(new EditorResponseError(422, { code: 'AI_TRIP_DURATION_TOO_SHORT' }))
+    .mockResolvedValueOnce(roadPlan);
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'plan',
+      city: 'Челябинск',
+      origin: { city: 'Томск' },
+      days: 3,
+      duration_scope: 'trip',
+      transport_mode: 'foot',
+    })
+    .mockResolvedValueOnce({ action: 'update', days: 4, duration_scope: 'trip' });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Из Томска в Челябинск на три дня пешком');
+  expect(interpret).toHaveBeenCalledOnce();
+  expect(preview.mock.calls[0]?.[0]).toMatchObject({ days: 3, duration_scope: 'trip', origin: { city: 'Томск' } });
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'durationTooShort' });
+  expect(chat.canSave.value).toBe(false);
+
+  await chat.send('Тогда на 4 дня');
+  expect(preview.mock.calls[1]?.[0]).toMatchObject({ days: 4, duration_scope: 'trip', origin: { city: 'Томск' } });
+  expect(chat.preview.value).toBe(roadPlan);
+});
+
+it('rebuilds the whole preview when a borderless follow-up also changes its duration', async () => {
+  const first = { ...result, version_token: 'signed-plan' };
+  const withBorderAvoidance = { ...first, avoid_borders: true as const, days: first.days.slice(0, 1) };
+  const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce(first).mockResolvedValueOnce(withBorderAvoidance);
+  const reroute = vi.spyOn(aiTripApi, 'avoidBorders');
+  vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({
+    action: 'update',
+    avoid_borders: true,
+    days: 1,
+    duration_scope: 'destination',
+  });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Прага');
+  await chat.send('Сделай на один день без пересечения границ');
+
+  expect(reroute).not.toHaveBeenCalled();
+  expect(preview.mock.calls[1]?.[0]).toMatchObject({ days: 1, duration_scope: 'destination', avoid_borders: true });
+  expect(chat.preview.value).toBe(withBorderAvoidance);
 });
 
 it('uses the dialogue and the displayed version to apply a borderless follow-up', async () => {

@@ -43,6 +43,38 @@ function destination(name: string, country: string, countrycode: string, region:
 }
 
 describe('AI preview provider adapters', () => {
+  it('forms up to five program days from distinct verified places and can return fewer before a timed transfer', async () => {
+    const lon = 14.42;
+    const lat = 50.09;
+    const places = Array.from({ length: 5 }, (_, area) => Array.from({ length: 3 }, (_, stop) =>
+      feature(lon + area * 0.008 + stop * 0.0007, lat, {
+        name: `Landmark ${area}-${stop}`,
+        city: 'Prague',
+        countrycode: 'CZ',
+        osm_id: area * 100 + stop + 10,
+      }))).flat();
+    const fetcher = vi.fn<typeof fetch>(async input => Response.json({
+      features: new URL(String(input)).pathname === '/api/'
+        ? [destination('Prague', 'Czechia', 'CZ', 'Prague', lon, lat)]
+        : places,
+    }));
+    const providers = new ConfiguredAiPreviewProviders({
+      photonUrl,
+      groqApiKey: 'test-secret',
+      requestIntervalMs: 0,
+      fetcher,
+    });
+
+    const full = await providers.resolveDestination('Prague', 'Чехия', [], signal, { days: 5 });
+    expect(full.destination.areas).toHaveLength(5);
+    expect(new Set(full.candidates.map(item => item.sourceUrl)).size).toBe(15);
+
+    places.splice(6);
+    const shorter = await providers.resolveDestination('Prague', 'Чехия', [], signal, { days: 5, minimumDays: 1 });
+    expect(shorter.destination.areas).toHaveLength(2);
+    expect(new Set(shorter.candidates.map(item => item.sourceUrl)).size).toBe(6);
+  });
+
   it('looks for named hotels and motels in the wider overnight corridor and rejects results beyond it', async () => {
     const center = { lon: 80, lat: 55 };
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ features: [
@@ -544,6 +576,19 @@ describe('AI preview provider adapters', () => {
     expect(body).toMatchObject({ model: 'glm-4.7-flash', thinking: { type: 'disabled' }, max_tokens: 1200 });
     expect(body.response_format).toBeUndefined();
     expect(body.messages[0].content).toContain('"stop_ids"');
+  });
+
+  it('passes the requested bicycle program duration in structured model data', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: '{"days":[]}' } }],
+    }));
+    const providers = new ConfiguredAiPreviewProviders({ photonUrl, groqApiKey: 'test-secret', fetcher });
+
+    await providers.assignDays([], ['city_walks'], signal, 'Томск', { days: 5, transportMode: 'bicycle' });
+
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body));
+    expect(JSON.parse(body.messages[1].content)).toMatchObject({ duration_days: 5, transport: 'bicycle' });
+    expect(body.response_format.json_schema.schema.properties.days.items.properties.day.enum).toEqual([1, 2, 3, 4, 5]);
   });
 
   it.each(['Казань', 'Стамбул', {

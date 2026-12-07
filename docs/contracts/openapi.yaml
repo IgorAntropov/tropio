@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.29.0
+  version: 0.30.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4372,10 +4372,16 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '422':
-          description: Не удалось подтвердить вариант без пересечения границ.
+          description: Не удалось подтвердить вариант без пересечения границ или переезд занимает всю запрошенную поездку.
           content:
             application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 422}
+                      code: {enum: [ROUTE_BUILD_UNAVAILABLE, AI_TRIP_DURATION_TOO_SHORT]}
         '429':
           $ref: '#/components/responses/IdentityRateLimited'
         '503':
@@ -4387,8 +4393,8 @@ paths:
     post:
       operationId: previewAiTrip
       tags: [AI]
-      summary: Построить предпросмотр прогулок и переезда
-      description: Возвращает три связанных пеших дня, а по запросу также автомобильные перегоны с ночёвками. Подписанная версия доступна без записи поездки.
+      summary: Построить предпросмотр пешей или велосипедной программы и переезда
+      description: Возвращает связанную программу в городе или окрестностях, а по запросу также автомобильные перегоны с ночёвками. Подписанная версия доступна без записи поездки.
       security:
         - session: []
           csrf: []
@@ -4416,7 +4422,7 @@ paths:
         '404':
           $ref: '#/components/responses/GeoNotFound'
         '422':
-          description: Город не подтверждён, требуется уточнение направления, недостаточно проверенных мест или отсутствует проходимый маршрут.
+          description: Город не подтверждён, требуется уточнение направления, недостаточно проверенных мест, отсутствует проходимый маршрут или переезд занимает всю запрошенную поездку.
           content:
             application/problem+json:
               schema:
@@ -4425,7 +4431,7 @@ paths:
                   - type: object
                     properties:
                       status: {const: 422}
-                      code: {enum: [AI_DESTINATION_NOT_FOUND, AI_DESTINATION_AMBIGUOUS, ROUTE_BUILD_UNAVAILABLE]}
+                      code: {enum: [AI_DESTINATION_NOT_FOUND, AI_DESTINATION_AMBIGUOUS, ROUTE_BUILD_UNAVAILABLE, AI_TRIP_DURATION_TOO_SHORT]}
         '429':
           $ref: '#/components/responses/IdentityRateLimited'
         '503':
@@ -4443,7 +4449,7 @@ paths:
     post:
       operationId: recalculateAiTripPreview
       tags: [AI]
-      summary: Выбрать позицию предложенного места и пересчитать пеший день
+      summary: Выбрать позицию предложенного места и пересчитать программу дня
       description: Добавляет предложение или перемещает ранее добавленное место сразу после указанной остановки этого дня в подписанной версии. Без указания остановки добавление использует автоматический подбор позиции. При изменении финиша обновляет начало и соединительный участок следующего дня. Черновик создаётся при отдельном подтверждении.
       security:
         - session: []
@@ -4477,7 +4483,7 @@ paths:
                       status: {const: 409}
                       code: {const: AI_PREVIEW_STALE}
         '422':
-          description: Не удалось проложить непрерывный пеший маршрут между остановками в заданном порядке.
+          description: Не удалось проложить непрерывный маршрут между остановками в заданном порядке с выбранным профилем.
           content:
             application/problem+json:
               schema:
@@ -4519,7 +4525,7 @@ paths:
     post:
       operationId: confirmAiTripPreview
       tags: [AI]
-      summary: Подтвердить версию пешего плана и создать личный черновик
+      summary: Подтвердить версию плана и создать личный черновик
       description: Принимает подписанную версию от предпросмотра в действующей сессии того же владельца. Возвращает UUID готового личного черновика после записи всех дней показанной версии с маршрутами. Повтор завершённого подтверждения возвращает тот же UUID. После частичного сбоя повтор продолжает тот же импорт.
       security:
         - session: []
@@ -8116,6 +8122,9 @@ components:
               type: array
               items: {$ref: '#/components/schemas/AiPlaceType'}
             avoid_borders: {type: boolean}
+            days: {type: integer, minimum: 1, maximum: 5}
+            duration_scope: {type: string, enum: [trip, destination]}
+            transport_mode: {type: string, enum: [foot, bicycle]}
         - type: object
           additionalProperties: false
           required: [action]
@@ -8128,6 +8137,9 @@ components:
               type: array
               items: {$ref: '#/components/schemas/AiPlaceType'}
             avoid_borders: {type: boolean}
+            days: {type: integer, minimum: 1, maximum: 5}
+            duration_scope: {type: string, enum: [trip, destination]}
+            transport_mode: {type: string, enum: [foot, bicycle]}
         - type: object
           additionalProperties: false
           required: [action, day, place_id, after_stop_id]
@@ -8141,7 +8153,7 @@ components:
           required: [action, reason]
           properties:
             action: {const: clarify}
-            reason: {type: string, enum: [destination, place, request]}
+            reason: {type: string, enum: [destination, place, request, duration, intercity_bicycle]}
         - type: object
           additionalProperties: false
           required: [action, reason]
@@ -8180,8 +8192,9 @@ components:
                 position: {$ref: '#/components/schemas/LonLat'}
         city: {type: string, minLength: 1, maxLength: 80, description: Название населённого пункта для проверки источником.}
         country: {type: string, minLength: 1, maxLength: 80, description: Страна или регион для уточнения одноимённого города.}
-        days: {const: 3}
-        transport_mode: {const: foot}
+        days: {type: integer, minimum: 1, maximum: 5}
+        duration_scope: {type: string, enum: [trip, destination], description: В режиме trip дни включают автомобильный переезд. В режиме destination и при отсутствии поля дни относятся к программе в городе назначения.}
+        transport_mode: {type: string, enum: [foot, bicycle], description: Профиль программы в городе назначения и его окрестностях. Междугородный переезд выполняется на автомобиле.}
         avoid_borders: {type: boolean, description: Требовать подтверждение отсутствия пересечений государственных границ.}
         interests:
           type: array
@@ -8216,7 +8229,7 @@ components:
         city: {type: string, minLength: 1, maxLength: 80}
         country: {type: string, minLength: 1, maxLength: 80}
         center: {$ref: '#/components/schemas/LonLat'}
-        transport_mode: {const: foot, description: Профиль прогулок в городе назначения.}
+        transport_mode: {type: string, enum: [foot, bicycle], description: Профиль программы в городе назначения и его окрестностях.}
         origin_city: {type: string, description: Подтверждённое название города старта.}
         overnight_base_unavailable: {const: true, description: Короткий переезд и прогулки построены без подтверждённой гостиницы назначения.}
         avoid_borders: {const: true, description: Для всех участков подтверждено отсутствие пересечений государственных границ.}
@@ -8242,7 +8255,7 @@ components:
         expires_at: {type: string, format: date-time, description: Срок начала импорта.}
         days:
           type: array
-          minItems: 3
+          minItems: 1
           maxItems: 14
           items:
             type: object
@@ -8278,6 +8291,7 @@ components:
               graph_version: {type: string}
               driving_duration_s: {type: number, exclusiveMinimum: 0, maximum: 36000}
               walking_duration_s: {type: number, minimum: 0}
+              cycling_duration_s: {type: number, exclusiveMinimum: 0}
               segments:
                 type: array
                 minItems: 1
@@ -8286,7 +8300,7 @@ components:
                   type: object
                   required: [transport_mode, geometry]
                   properties:
-                    transport_mode: {type: string, enum: [car, foot]}
+                    transport_mode: {type: string, enum: [car, foot, bicycle]}
                     geometry: {$ref: '#/components/schemas/GeoCoordinates'}
     AiTripPreviewRecalculationRequest:
       type: object

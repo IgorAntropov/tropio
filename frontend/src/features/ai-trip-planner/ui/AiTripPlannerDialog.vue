@@ -38,6 +38,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
 import { plannerPromptLimit } from '../model/planner-prompt';
+import type { PlannerTransportMode } from '../model/planner-prompt';
 import { useAiTripPlanner } from '../model/use-ai-trip-planner';
 import type {
   PlannerMessage as Message,
@@ -57,23 +58,25 @@ const { t, locale } = useI18n({
     ru: {
       plannerName: 'Труля',
       traveler: 'Путешественник',
-      welcome: 'Напиши название города. Составлю три пеших дня и подберу кафе и отели рядом с маршрутом.',
+      welcome: 'Напиши название города. Можно указать от одного до пяти дней и способ передвижения. Например, «Томск на 2 дня на велосипеде».',
       destinations: {
         Томск: 'Томску',
         Казань: 'Казани',
         Стамбул: 'Стамбулу',
       },
-      clarify: 'Напиши название города. Могу построить маршрут на три пеших дня и учесть пожелания к прогулкам.',
+      clarify: 'Напиши название города. По умолчанию составлю три пеших дня.',
       clarifyRequest: 'Не поняла, что нужно сделать. Можешь переформулировать?',
       clarifyPlace: 'Уточни, какое место добавить и после какой остановки.',
-      requestUnsupported: 'Я могу перестроить маршрут с учётом интересов, обойти пограничные переходы или добавить предложенное место.',
+      clarifyDuration: 'Укажи от одного до пяти дней.',
+      clarifyIntercityBicycle: 'Могу построить веломаршрут по городу и окрестностям. Укажи, где хочешь поехать на велосипеде.',
+      requestUnsupported: 'Я могу изменить длительность, построить пеший или веломаршрут, учесть интересы или добавить место.',
       dialogUnavailable: 'Не получилось обработать сообщение. Попробуй отправить его ещё раз.',
       alreadyBorderless: 'Этот маршрут уже проходит без пересечения государственных границ.',
       borderlessReady: 'Пересчитала маршрут. Все участки проходят без пересечения государственных границ.',
       placeUpdated: 'Обновила маршрут дня {day}.',
       placeUpdateFailed: 'Не получилось добавить место. Можешь выбрать другую остановку.',
       routeSummary: 'На карте показан маршрут {from} → {to}. Дни и остановки — под перепиской.',
-      walkSummary: 'На карте показаны прогулки по городу {city}. Дни и остановки — под перепиской.',
+      citySummary: 'На карте показан маршрут по городу {city}. Дни и остановки — под перепиской.',
       borderDocuments: 'Переходы и сведения о документах собрала в разделе «Границы и документы» под перепиской.',
       borderDataIncomplete: 'Для этой версии не хватает данных, чтобы подтвердить все пересечения границ.',
       interpreting: 'Разбираю уточнение…',
@@ -89,15 +92,33 @@ const { t, locale } = useI18n({
       inputTooLong: 'Сообщение должно быть не длиннее {limit} символов.',
       send: 'Отправить',
       transcript: 'Текущий диалог',
-      tripPlan: 'Три пеших дня · {city}',
-      pilotTripPlan: 'Три пеших дня по {city}',
-      roadPlanReady: 'Составила маршрут {from} → {to}. Ниже переезды, прогулки и места для остановок.',
-      programReady: 'Составила три пеших дня · {city}. Ниже план с остановками и местами рядом.',
+      tripPlan: '{program} · {city}',
+      pilotTripPlan: '{program} по {city}',
+      roadPlanTitle: '{from} → {to} · {days}',
+      roadPlanReady: 'Составила маршрут {from} → {to} на {days}. Ниже программа с переездами и остановками.',
+      roadBicyclePlanReady: 'Составила маршрут {from} → {to} на {days}. Ниже переезды и веломаршруты.',
+      programReady: 'Готов план · {city}, {program}. В программе — остановки и места рядом.',
+      dayCount: {
+        one: '{count} день',
+        few: '{count} дня',
+        many: '{count} дней',
+        other: '{count} дня',
+      },
+      walkingDays: {
+        one: '{count} пеший день',
+        few: '{count} пеших дня',
+        many: '{count} пеших дней',
+        other: '{count} пеших дня',
+      },
+      defaultWalkingDays: 'три пеших дня',
+      bicycleDays: '{days} на велосипеде',
       estimate: 'Время указано для ходьбы между остановками.',
+      estimatedBicycle: 'Время указано для езды на велосипеде между остановками.',
       estimatedDrive: 'Время за рулём не включает остановки и пограничный контроль.',
       overnightBaseUnavailable: 'Не удалось подтвердить гостиницу в городе назначения.',
       drivingTime: 'За рулём {time}',
       walkingTime: 'Пешком {time}',
+      cyclingTime: 'На велосипеде {time}',
       routeStop: 'Остановка маршрута',
       suggestions: 'Места рядом',
       emptySuggestions: 'Рядом с маршрутом пока нет подходящих мест.',
@@ -119,7 +140,7 @@ const { t, locale } = useI18n({
       duration: '{minutes} мин',
       durationHours: '{hours} ч {minutes} мин',
       map: 'Карта',
-      unavailableMap: 'Карта недоступна. Остановки и время ходьбы указаны в плане.',
+      unavailableMap: 'Карта недоступна. Остановки и время в пути указаны в плане.',
       mapEmpty: 'Здесь появятся маршруты.',
       plan: 'План',
       viewPicker: 'План или карта',
@@ -146,9 +167,10 @@ const { t, locale } = useI18n({
         session: 'Сессия изменилась. Войди в аккаунт и открой ассистента снова.',
         previewUnavailable: 'Сейчас ассистент недоступен.',
         previewFailed: 'Не удалось рассчитать маршрут. Попробуй ещё раз.',
-        routeUnavailable: 'Не удалось построить все три пеших дня. Попробуй изменить интересы.',
+        routeUnavailable: 'Не удалось построить маршрут на все запрошенные дни. Попробуй изменить длительность или интересы.',
         borderlessUnavailable: 'Не удалось подтвердить маршрут без пересечения границ.',
         intercityUnavailable: 'Не удалось проложить весь маршрут между городами. Можно повторить расчёт.',
+        durationTooShort: 'Переезд занимает весь запрошенный срок. Укажи больше дней, чтобы успеть погулять или покататься на месте.',
         rateLimited: 'Расчёт пока недоступен. Попробуй через несколько секунд.',
         saveFailed: 'Не удалось подтвердить сохранение. Можно повторить с тем же планом.',
         editorFailed: 'Черновик сохранён. Попробуй ещё раз открыть редактор.',
@@ -164,19 +186,22 @@ const {
 const { public: { routeMapStyle } } = useRuntimeConfig();
 const workspaceMember = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const member = computed(() => browserSession?.profile.value ?? workspaceMember.value);
+const plural = computed(() => new Intl.PluralRules(locale.value));
 
 const mapCenter = computed(() => preview.value?.center ?? preview.value?.days[0]?.stops[0]?.position);
 const planTitle = computed(() => {
-  const city = preview.value?.city;
-  if (!city) {
+  const plan = preview.value;
+  if (!plan) {
     return '';
   }
-  if (preview.value?.origin_city) {
-    return `${preview.value.origin_city} → ${city}`;
+  const { city, days, origin_city: originCity, transport_mode: transportMode } = plan;
+  if (originCity) {
+    return t('roadPlanTitle', { from: originCity, to: city, days: dayCount(days.length) });
   }
-  return ['Томск', 'Казань', 'Стамбул'].includes(city)
-    ? t('pilotTripPlan', { city: t('destinations.' + city) })
-    : t('tripPlan', { city });
+  const program = programDuration(days.length, transportMode).replace(/^\p{L}/u, first => first.toLocaleUpperCase(locale.value));
+  return transportMode === 'foot' && ['Томск', 'Казань', 'Стамбул'].includes(city)
+    ? t('pilotTripPlan', { program, city: t('destinations.' + city) })
+    : t('tripPlan', { program, city });
 });
 const mapLabel = computed(() => preview.value
   ? t('cityMapRegion', { city: [preview.value.city, preview.value.country].filter(Boolean).join(', ') })
@@ -232,14 +257,14 @@ const points = computed<MapPoint[]>(() => shownDays.value.flatMap(({ day, stops 
   label: t('mapPoint', { day, order: index + 1, name: stop.name }),
   routeGroup: day,
 }))));
-const tracks = computed<MapTrack[]>(() => shownDays.value.flatMap(({ day, geometry, segments }) => (segments ?? [{ transport_mode: 'foot', geometry }]).map(segment => ({
+const tracks = computed<MapTrack[]>(() => shownDays.value.flatMap(({ day, geometry, segments }) => (segments ?? [{ transport_mode: preview.value?.transport_mode ?? 'foot', geometry }]).map(segment => ({
   id: `${day}:${segment.transport_mode}`,
   coordinates: segment.geometry,
   routeGroup: day,
   transportMode: segment.transport_mode,
   interactive: false,
 }))));
-const pois = computed<MapPoi[]>(() => selectedDay.value === 'all'
+const pois = computed<MapPoi[]>(() => selectedDay.value === 'all' && preview.value?.days.length !== 1
   ? []
   : shownDays.value.flatMap(({ suggestions }) =>
       (suggestions ?? []).map(({ id, position, name }) => ({ id, position, label: name }))));
@@ -261,6 +286,9 @@ const calculationMessage = computed(() => typing.value || ((expired.value || can
 const status = computed(() => {
   if (operation.value === 'save') {
     return t(confirmation.value ? 'opening' : 'saving');
+  }
+  if (feedback.value === 'durationTooShort' && (!narrower.value || view.value === 'plan')) {
+    return '';
   }
   return feedback.value && !canRetryPreview.value && !expired.value ? t('feedback.' + feedback.value) : '';
 });
@@ -375,16 +403,18 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
         : t('destinationAmbiguous');
     case 'programReady':
       return message.originCity
-        ? t('roadPlanReady', { from: message.originCity, to: message.city })
-        : t('programReady', { city: message.city });
+        ? t(message.transportMode === 'bicycle' ? 'roadBicyclePlanReady' : 'roadPlanReady', { from: message.originCity, to: message.city, days: dayCount(message.days) })
+        : t('programReady', { city: message.city, program: programDuration(message.days, message.transportMode) });
     case 'directions':
       return message.originCity
         ? t('routeSummary', { from: message.originCity, to: message.city })
-        : t('walkSummary', { city: message.city });
+        : t('citySummary', { city: message.city });
     case 'placeUpdated':
       return t('placeUpdated', { day: message.day });
     case 'clarifyRequest':
     case 'clarifyPlace':
+    case 'clarifyDuration':
+    case 'clarifyIntercityBicycle':
     case 'requestUnsupported':
     case 'dialogUnavailable':
     case 'dialogCancelled':
@@ -416,9 +446,12 @@ async function showDay(day: number) {
   selectedDay.value = String(day);
   mapFocus.value = undefined;
   view.value = 'map';
+  await nextTick();
+  const tab = mapPanel.value?.querySelector<HTMLInputElement>('.planner-days input:checked');
+  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (narrower.value) {
-    await nextTick();
-    mapPanel.value?.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true });
+    const target = tab ?? plannerShell.value?.querySelector<HTMLInputElement>('.planner-view input:checked');
+    target?.focus({ preventScroll: true });
   }
 }
 
@@ -543,6 +576,31 @@ function duration(seconds: number) {
     : t('duration', { minutes });
 }
 
+function dayCount(count: number) {
+  return t('dayCount.' + plural.value.select(count), { count });
+}
+
+function programDuration(days: number, transportMode: PlannerTransportMode) {
+  if (transportMode === 'bicycle') {
+    return t('bicycleDays', { days: dayCount(days) });
+  }
+  return days === 3 ? t('defaultWalkingDays') : t('walkingDays.' + plural.value.select(days), { count: days });
+}
+
+function dayDuration(day: NonNullable<typeof preview.value>['days'][number]) {
+  const times = [];
+  if (day.driving_duration_s) {
+    times.push(t('drivingTime', { time: duration(day.driving_duration_s) }));
+  }
+  if (day.walking_duration_s) {
+    times.push(t('walkingTime', { time: duration(day.walking_duration_s) }));
+  }
+  if (day.cycling_duration_s || (!times.length && preview.value?.transport_mode === 'bicycle')) {
+    times.push(t('cyclingTime', { time: duration(day.cycling_duration_s ?? day.duration_s) }));
+  }
+  return times.length ? times.join(' · ') : duration(day.duration_s);
+}
+
 function sourceHref(source?: string) {
   if (!source || !URL.canParse(source)) {
     return undefined;
@@ -647,7 +705,7 @@ function sourceHref(source?: string) {
                 >
                   <header>
                     <p v-if="preview.country" class="tk-muted">{{ preview.country }}</p>
-                    <p class="tk-muted">{{ t(preview.origin_city ? 'estimatedDrive' : 'estimate') }}</p>
+                    <p class="tk-muted">{{ t(preview.origin_city ? 'estimatedDrive' : preview.transport_mode === 'bicycle' ? 'estimatedBicycle' : 'estimate') }}</p>
                     <p v-if="preview.overnight_base_unavailable" class="tk-muted">{{ t('overnightBaseUnavailable') }}</p>
                   </header>
                   <PlannerBorderNotice
@@ -667,8 +725,7 @@ function sourceHref(source?: string) {
                       <div class="planner-day-copy">
                         <h4 tabindex="-1">{{ t('day', { day: day.day }) }} · {{ day.area }}</h4>
                         <p class="tk-muted">
-                          {{ distance(day.distance_m) }} · {{ day.driving_duration_s ? t('drivingTime', { time: duration(day.driving_duration_s) }) : duration(day.duration_s) }}
-                          <template v-if="day.walking_duration_s"> · {{ t('walkingTime', { time: duration(day.walking_duration_s) }) }}</template>
+                          {{ distance(day.distance_m) }} · {{ dayDuration(day) }}
                         </p>
                       </div>
                       <UiButton
@@ -704,7 +761,7 @@ function sourceHref(source?: string) {
                         </UiButton>
                       </li>
                     </ol>
-                    <div v-if="day.walking_duration_s !== 0" class="planner-nearby">
+                    <div v-if="!day.driving_duration_s || day.walking_duration_s || day.cycling_duration_s" class="planner-nearby">
                       <h5>{{ t('suggestions') }}</h5>
                       <ul v-if="day.suggestions?.length" :aria-label="t('suggestions')" class="planner-suggestions">
                         <li v-for="place in day.suggestions" :key="place.id" class="planner-suggestion">
@@ -811,7 +868,7 @@ function sourceHref(source?: string) {
           class="planner-map"
         >
           <UiSegmented
-            v-if="preview"
+            v-if="preview && preview.days.length > 1"
             v-model="selectedDay"
             class="planner-days"
             :label="t('dayPicker')"

@@ -26,6 +26,12 @@ const maximumCombinedDrivingSeconds = 4 * 60 * 60;
 type Stop = AiImportDay['stops'][number];
 const maximumCachedDrivingPreviews = 40;
 
+type TimedProgram = {
+  anchor: Stop;
+  totalDays: number;
+  build: (programDays: number) => Promise<readonly AiImportDay[]>;
+};
+
 export function splitIntercityDays(days: readonly AiImportDay[], overnightBaseUnavailable?: true) {
   const start = days[0]?.stops[0];
   const finalDrive = days.findLast(day => day.sections[0]?.transportMode === 'car');
@@ -53,7 +59,7 @@ export function splitIntercityDays(days: readonly AiImportDay[], overnightBaseUn
 
 export async function planIntercityDays(
   start: Stop,
-  walkingDays: readonly AiImportDay[],
+  program: readonly AiImportDay[] | TimedProgram,
   graphVersion: string,
   preview: GeoProviders['preview'],
   findHotels: NonNullable<AiPreviewProviders['findOvernightHotels']>,
@@ -64,13 +70,26 @@ export async function planIntercityDays(
 ): Promise<{ days: readonly AiImportDay[]; overnightBaseUnavailable?: true }> {
   const { revision, findWaypoints } = options;
   const drivingPreviews = new Map<string, Awaited<ReturnType<GeoProviders['preview']>>>();
-  const first = walkingDays[0]!;
-  const walkingStart = first.stops[0]!;
+  const timed = 'build' in program ? program : undefined;
+  const walkingStart = 'build' in program ? program.anchor : program[0]!.stops[0]!;
+  const programFor = async (separateDrivingDays: number) => 'build' in program
+    ? program.build(program.totalDays - separateDrivingDays)
+    : program;
   const hotels = revision?.base ? [revision.base] : await findHotels(walkingStart.position, signal);
+  let noProgramTime = false;
+  let hasProgramTime = false;
   for (const target of hotels.slice(0, 3)) {
     try {
       const legs = await buildDrivingItinerary(start, target, drive, findHotels, signal, findWaypoints);
       const finalLeg = legs.at(-1)!;
+      const combined = finalLeg.route.duration_s <= maximumCombinedDrivingSeconds;
+      const separateDrivingDays = legs.length - Number(combined);
+      if (timed && separateDrivingDays >= timed.totalDays) {
+        noProgramTime = true;
+        continue;
+      }
+      hasProgramTime = true;
+      const walkingDays = await programFor(separateDrivingDays);
       const transferDays = legs.map(({ from, to, route }) => ({
         description: `Переезд · ${to.name}`,
         stops: [from, to],
@@ -90,7 +109,7 @@ export async function planIntercityDays(
         }
       }
       const [firstWalk, ...rest] = walks;
-      if (finalLeg.route.duration_s <= maximumCombinedDrivingSeconds) {
+      if (combined) {
         return { days: checkedDays([...transferDays.slice(0, -1), {
           ...firstWalk!,
           stops: [arrival.stops[0]!, ...firstWalk!.stops],
@@ -106,10 +125,14 @@ export async function planIntercityDays(
       }
     }
   }
-  const direct = await drive(start.position, walkingStart.position);
-  if (!direct || direct === drivingRouteDistanceLimit
-    || !Number.isFinite(direct.duration_s) || direct.duration_s <= 0 || direct.duration_s > maximumCombinedDrivingSeconds
-    || !Number.isFinite(direct.distance_m) || direct.distance_m <= 0) {
+  const potentialDirect = await drive(start.position, walkingStart.position);
+  if (!canCombine(potentialDirect)) {
+    throw new BffProblem(noProgramTime && !hasProgramTime ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+  }
+  const walkingDays = await programFor(0);
+  const first = walkingDays[0]!;
+  const direct = timed ? await drive(start.position, first.stops[0]!.position) : potentialDirect;
+  if (!canCombine(direct)) {
     throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
   }
   const [lon, lat] = direct.geometry.at(-1)!;
@@ -167,6 +190,12 @@ export async function planIntercityDays(
       borders: route.borders,
     };
   }
+}
+
+function canCombine(route: DrivingRoute | typeof drivingRouteDistanceLimit | undefined): route is DrivingRoute {
+  return Boolean(route && route !== drivingRouteDistanceLimit
+    && Number.isFinite(route.duration_s) && route.duration_s > 0 && route.duration_s <= maximumCombinedDrivingSeconds
+    && Number.isFinite(route.distance_m) && route.distance_m > 0);
 }
 
 export async function connectHotelWalk(

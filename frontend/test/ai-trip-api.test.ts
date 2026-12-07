@@ -43,6 +43,27 @@ it('sends only the structured constraints and uses both supported interests by d
   expect(new Headers(request.mock.calls[0]?.[1]?.headers).get('x-csrf-token')).toBe('csrf');
 });
 
+it('preserves the duration scope and bicycle profile across the API boundary', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ version_id: versionId }));
+  vi.stubGlobal('fetch', request);
+  await aiTripApi.preview({
+    city: 'Челябинск',
+    origin: { city: 'Томск' },
+    days: 4,
+    duration_scope: 'trip',
+    transport_mode: 'bicycle',
+    interests: ['culture'],
+  }, { csrf: 'csrf', signal: new AbortController().signal });
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({
+    city: 'Челябинск',
+    origin: { city: 'Томск' },
+    days: 4,
+    duration_scope: 'trip',
+    transport_mode: 'bicycle',
+    interests: ['culture'],
+  });
+});
+
 it('submits the original signed token and invalidates the overview after a valid confirmation', async () => {
   const response = { version_id: versionId, trip_id: tripId };
   const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(response));

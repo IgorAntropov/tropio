@@ -38,7 +38,7 @@ interface ImportSegment {
   geometry: GeoLine;
   distance_m: number;
   duration_s: number;
-  transportMode?: 'car';
+  transportMode?: 'car' | 'bicycle';
 }
 
 export interface AiRouteImport {
@@ -57,7 +57,8 @@ function readSegment(segment: ImportSegment): ImportSegment {
     || !segment.geometry.every(point => Array.isArray(point) && point.length === 2
       && validCoordinate({ lon: point[0], lat: point[1] }))
     || !Number.isFinite(segment.distance_m) || segment.distance_m <= 0
-    || !Number.isFinite(segment.duration_s) || segment.duration_s <= 0 || Math.round(segment.duration_s) > 2_147_483_647) {
+    || !Number.isFinite(segment.duration_s) || segment.duration_s <= 0 || Math.round(segment.duration_s) > 2_147_483_647
+    || (segment.transportMode !== undefined && segment.transportMode !== 'car' && segment.transportMode !== 'bicycle')) {
     throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
   }
   return segment;

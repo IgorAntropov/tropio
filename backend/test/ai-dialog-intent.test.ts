@@ -64,6 +64,82 @@ function dialog(...texts: string[]) {
 
 describe('AI current dialog', () => {
   it.each([
+    ['Томск на 2 дня на велосипеде', {
+      city: 'Томск',
+      days: 2,
+      duration_scope: 'trip',
+      transport_mode: 'bicycle',
+    }],
+    ['Из Томска в Челябинск на 4 дня', {
+      city: 'Челябинск',
+      origin: { city: 'Томск' },
+      days: 4,
+      duration_scope: 'trip',
+    }],
+    ['4 дня в Челябинске', { city: 'Челябинск', days: 4, duration_scope: 'destination' }],
+    ['Из Томска в Кемерово на машине, потом на велосипеде', { city: 'Кемерово', origin: { city: 'Томск' }, transport_mode: 'bicycle' }],
+  ])('plans the requested duration and profile for %s', (text, expected) => {
+    expect(interpreter.interpret(ownerId, { messages: dialog(text) })).toEqual({ action: 'plan', ...expected });
+  });
+
+  it('updates the city duration without discarding its current transfer', () => {
+    expect(interpreter.interpret(ownerId, {
+      messages: dialog('Из Томска в Челябинск на 4 дня', 'Составила маршрут', '4 дня в Челябинске'),
+    })).toEqual({ action: 'update', days: 4, duration_scope: 'destination' });
+  });
+
+  it('changes the duration and profile in a follow-up', () => {
+    expect(interpreter.interpret(ownerId, {
+      messages: dialog('Томск на 2 дня на велосипеде', 'Составила программу', 'Сделай на один день пешком'),
+    })).toEqual({
+      action: 'update',
+      days: 1,
+      duration_scope: 'trip',
+      transport_mode: 'foot',
+    });
+  });
+
+  it.each(['Томск на 6 дней', 'Томск на 0 дней', 'Томск на два дня или на четыре дня'])('clarifies an invalid duration for %s', (text) => {
+    expect(interpreter.interpret(ownerId, { messages: dialog(text) })).toEqual({ action: 'clarify', reason: 'duration' });
+  });
+
+  it.each([
+    'Из Томска в Кемерово на велосипеде',
+    'Из Томска в Кемерово на велосипеде, по городу пешком',
+    'Из Томска в Кемерово на велосипеде, по городу на велосипеде',
+    'Из Томска в Кемерово на велосипеде по городу пешком',
+    'Из Томска в Кемерово на велосипеде по городу на велосипеде',
+  ])('clarifies an intercity bicycle request instead of turning it into a car transfer: %s', (text) => {
+    expect(interpreter.interpret(ownerId, {
+      messages: dialog(text),
+    })).toEqual({ action: 'clarify', reason: 'intercity_bicycle' });
+  });
+
+  it('keeps the city and bicycle mode when the person corrects an invalid duration', () => {
+    expect(interpreter.interpret(ownerId, {
+      messages: dialog('Томск на 7 дней на велосипеде', 'Укажи от одного до пяти дней', 'На 5 дней'),
+    })).toEqual({
+      action: 'plan',
+      city: 'Томск',
+      days: 5,
+      duration_scope: 'trip',
+      transport_mode: 'bicycle',
+    });
+  });
+
+  it('uses the explicitly named city even when it matches an older signed preview', () => {
+    expect(interpreter.interpret(ownerId, {
+      messages: dialog('Екатеринбург', 'Составила программу', 'Казань', 'Маршрут пока недоступен', '4 дня в Екатеринбурге'),
+      version_token: versionToken,
+    })).toEqual({
+      action: 'plan',
+      city: 'Екатеринбург',
+      days: 4,
+      duration_scope: 'destination',
+    });
+  });
+
+  it.each([
     'а можно проложить маршрут без пересечения границ?',
     'Перестрой его так, чтобы не выезжать из России',
     'хочу остаться в пределах одной страны',

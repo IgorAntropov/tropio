@@ -1,5 +1,6 @@
 export const aiCities = ['Томск', 'Казань', 'Стамбул'] as const;
 export type AiCity = typeof aiCities[number];
+export const defaultAiProgramDays = 3;
 
 export interface AiArea {
   name: string;

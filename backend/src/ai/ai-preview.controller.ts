@@ -29,6 +29,7 @@ import {
   usesUnverifiedIceRoad,
 } from './ai-preview-versions.js';
 import type { AiPreviewSnapshot } from './ai-preview-versions.js';
+import { maximumAiProgramDays } from './ai-program-options.js';
 import type {
   AiInterest,
   AiPlaceType,
@@ -85,8 +86,11 @@ function readOrigin(value: unknown): AiPreviewQuery['origin'] {
 
 function readPreviewQuery(body: unknown): AiPreviewQuery {
   const input = readBody(body);
-  if (Object.keys(input).some(key => !['city', 'country', 'days', 'transport_mode', 'interests', 'place_types', 'origin', 'avoid_borders'].includes(key))
-    || input.days !== 3 || input.transport_mode !== 'foot'
+  const { days, duration_scope: durationScope, transport_mode: transportMode } = input;
+  if (Object.keys(input).some(key => !['city', 'country', 'days', 'duration_scope', 'transport_mode', 'interests', 'place_types', 'origin', 'avoid_borders'].includes(key))
+    || typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > maximumAiProgramDays
+    || (transportMode !== 'foot' && transportMode !== 'bicycle')
+    || (durationScope !== undefined && durationScope !== 'trip' && durationScope !== 'destination')
     || (input.avoid_borders !== undefined && typeof input.avoid_borders !== 'boolean')) {
     throw new BffProblem('INVALID_REQUEST');
   }
@@ -109,6 +113,9 @@ function readPreviewQuery(body: unknown): AiPreviewQuery {
     city: nearby ? undefined : destinationText(input.city, cityText),
     country: input.country === undefined ? undefined : destinationText(input.country, countryText),
     origin,
+    days,
+    durationScope,
+    transportMode,
     interests: (input.interests ?? allowedInterests) as readonly AiInterest[],
     placeTypes: input.place_types as readonly AiPlaceType[] | undefined,
     ...(input.avoid_borders === true ? { avoidBorders: true } : {}),
@@ -290,14 +297,15 @@ export class AiPreviewController {
         city: snapshot.city,
         country: snapshot.country,
         center: snapshot.center,
-        transport_mode: 'foot',
+        transport_mode: snapshot.transportMode ?? 'foot',
         ...(snapshot.originCity ? { origin_city: snapshot.originCity } : {}),
         ...(snapshot.avoidBorders ? { avoid_borders: true } : {}),
         ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
         ...(reportBorders ? { border_data: sections.every(completeBorderData) ? 'available' : 'incomplete', borders } : {}),
         days: snapshot.days.map(({ description, endsAtHotel, stops, sections, suggestions }, index) => {
           const car = sections.filter(section => section.transportMode === 'car');
-          const foot = sections.filter(section => section.transportMode !== 'car');
+          const bicycle = sections.filter(section => section.transportMode === 'bicycle');
+          const foot = sections.filter(section => !section.transportMode);
           return ({
             day: index + 1,
             area: description,
@@ -321,12 +329,13 @@ export class AiPreviewController {
               source_url: sourceUrl,
             })),
             ...summarizeWalkingSections(sections),
-            ...(car.length
+            ...(car.length || bicycle.length
               ? {
-                  driving_duration_s: summarizeWalkingSections(car).duration_s,
-                  walking_duration_s: summarizeWalkingSections(foot).duration_s,
+                  ...(car.length ? { driving_duration_s: summarizeWalkingSections(car).duration_s, walking_duration_s: summarizeWalkingSections(foot).duration_s } : {}),
+                  ...(bicycle.length ? { cycling_duration_s: summarizeWalkingSections(bicycle).duration_s } : {}),
                   segments: [
-                    { transport_mode: 'car', geometry: summarizeWalkingSections(car).geometry },
+                    ...(car.length ? [{ transport_mode: 'car', geometry: summarizeWalkingSections(car).geometry }] : []),
+                    ...(bicycle.length ? [{ transport_mode: 'bicycle', geometry: summarizeWalkingSections(bicycle).geometry }] : []),
                     ...(foot.length ? [{ transport_mode: 'foot', geometry: summarizeWalkingSections(foot).geometry }] : []),
                   ],
                 }

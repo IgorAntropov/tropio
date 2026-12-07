@@ -29,6 +29,15 @@ it.each([
   expect(resolvePlannerPrompt(prompt, null)).toEqual({ city, interests: [], placeTypes: [] });
 });
 
+it.each([
+  'Томск на три дня пешком',
+  'Томск на 2 дня на велосипеде',
+  'Из Томска в Челябинск на три дня пешком',
+  'Веломаршрут Томск',
+])('uses server interpretation for explicit route preferences in “%s”', (prompt) => {
+  expect(resolvePlannerPrompt(prompt, null, { defaultsOnly: true })).toBeNull();
+});
+
 it('uses the current route for focused follow-ups and preserves explicitly added interests', () => {
   expect(resolvePlannerPrompt('Больше культуры', null)).toBeNull();
   const context = resolvePlannerPrompt('Три дня пешком по Стамбулу', null);

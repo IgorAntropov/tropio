@@ -582,6 +582,48 @@ describe('AI preview import through the BFF', () => {
     expect(await geoRevisions()).toEqual(previousRevisions);
   });
 
+  it.each([1, 2])('imports a signed %i-day cycling draft and preserves its route revisions on retry', async (dayCount) => {
+    graph = 1;
+    const stops = Array.from({ length: dayCount + 1 }, (_, index) => ({
+      id: randomUUID(),
+      name: `Остановка ${index + 1}`,
+      position: { lon: 84.95 + index * 0.001, lat: 56.48 },
+      sourceUrl: `https://www.openstreetmap.org/node/${7000 + index}`,
+    }));
+    const days = stops.slice(1).map((stop, index) => {
+      const start = stops[index]!;
+      const geometry: GeoLine = [[start.position.lon, start.position.lat], [stop.position.lon, stop.position.lat]];
+      return {
+        description: `Веломаршрут ${index + 1}`,
+        stops: [start, stop],
+        sections: [{
+          geometry,
+          distance_m: 60,
+          duration_s: 30,
+          transportMode: 'bicycle' as const,
+        }],
+      };
+    });
+    const before = await geoRevisions();
+    const signed = app.get(AiPreviewVersions).issue(visitor.id, {
+      city: 'Томск',
+      linkedDays: true,
+      transportMode: 'bicycle',
+      graphVersion: 'http-test-osm/1',
+      days,
+    });
+    const responses = await Promise.all([confirm(signed.version_token, visitor), confirm(signed.version_token, visitor)]);
+    const [saved, repeated] = await Promise.all(responses.map(response => json<Confirmation>(response, 200)));
+    expect(repeated).toEqual(saved);
+    expect(saved?.version_id).toBe(signed.version_id);
+    const draft = await json<Draft>(await send('GET', `/trips/${saved!.trip_id}/draft`, visitor), 200);
+    expect(draft.days.map(day => day.position)).toEqual(days.map((_, index) => index + 1));
+    const routes = await Promise.all(draft.days.map(day => send('GET', `/routes/${day.route_id}`, visitor).then(response => json<Route>(response, 200))));
+    expect(routes.map(route => route.tracks.map(track => track.transport_mode))).toEqual(days.map(() => ['bicycle']));
+    expect(routes.map(route => route.tracks[0]?.geometry.coordinates)).toEqual(days.map(day => day.sections[0]?.geometry));
+    expect((await geoRevisions()).filter(row => !before.some(previous => previous.revision_id === row.revision_id))).toHaveLength(dayCount);
+  });
+
   it('imports all four signed days with repeated hotel visits and preserves each track mode on retry', async () => {
     graph = 1;
     const stops = Array.from({ length: 8 }, (_, index) => ({

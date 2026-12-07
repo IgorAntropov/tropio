@@ -23,18 +23,23 @@ import {
   plannerPromptLimit,
   resolvePlannerPrompt,
 } from './planner-prompt';
-import type { PlannerIntent } from './planner-prompt';
+import type {
+  PlannerIntent,
+  PlannerTransportMode,
+} from './planner-prompt';
 
 export type PlannedDraft = { tripId: string; dayId: string };
 
-type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'borderlessUnavailable' | 'rateLimited' | 'cancelled';
+type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'borderlessUnavailable'
+  | 'durationTooShort' | 'rateLimited' | 'cancelled';
 type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'clarifyPlace' | 'destinationNotFound'
+  | 'clarifyDuration' | 'clarifyIntercityBicycle'
   | 'locationUnavailable' | 'requestUnsupported' | 'dialogUnavailable' | 'alreadyBorderless' | 'borderlessReady' | 'placeUpdateFailed'
   | 'borderDocuments' | 'borderDataIncomplete' | 'dialogCancelled' | 'borderlessCancelled'; }
   | { reply: 'directions'; city: string; originCity?: string }
   | { reply: 'placeUpdated'; day: number }
   | { reply: 'destinationAmbiguous'; options: string[] }
-  | { reply: 'programReady'; city: string; originCity?: string };
+  | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode };
 export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
 type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'recalculate' | 'save';
 type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
@@ -210,13 +215,18 @@ export function useAiTripPlanner(
         ...(!nearby && plan.country ? { country: plan.country } : {}),
         ...(position ? { origin: { position } } : {}),
         ...(plan.origin?.kind === 'city' ? { origin: { city: plan.origin.city, country: plan.origin.country } } : {}),
-        days: 3,
-        transport_mode: 'foot',
+        days: plan.days ?? 3,
+        ...(plan.durationScope ? { duration_scope: plan.durationScope } : {}),
+        transport_mode: plan.transportMode ?? 'foot',
         interests: plan.interests,
         place_types: plan.placeTypes,
         ...(plan.avoidBorders ? { avoid_borders: true } : {}),
       }, { csrf, signal });
       signal.throwIfAborted();
+      const exactDayCount = plan.days !== undefined && (plan.durationScope === 'trip' || plan.origin?.kind !== 'city');
+      if (result.transport_mode !== (plan.transportMode ?? 'foot') || (exactDayCount && result.days.length !== plan.days)) {
+        throw new Error('Preview travel preferences mismatch');
+      }
       intent.value = {
         ...plan,
         city: result.city,
@@ -228,7 +238,13 @@ export function useAiTripPlanner(
         reply({ reply: 'borderlessReady' });
       }
       else {
-        reply({ reply: 'programReady', city: result.city, ...(result.origin_city ? { originCity: result.origin_city } : {}) });
+        reply({
+          reply: 'programReady',
+          city: result.city,
+          days: result.days.length,
+          transportMode: result.transport_mode,
+          ...(result.origin_city ? { originCity: result.origin_city } : {}),
+        });
       }
     }
     catch (error) {
@@ -250,6 +266,9 @@ export function useAiTripPlanner(
       else if (error instanceof EditorResponseError && error.code === 'AI_DESTINATION_NOT_FOUND') {
         reply({ reply: 'destinationNotFound' });
       }
+      else if (error instanceof EditorResponseError && error.code === 'AI_TRIP_DURATION_TOO_SHORT') {
+        previewFailed('durationTooShort');
+      }
       else if (error instanceof EditorResponseError && error.code === 'ROUTE_BUILD_UNAVAILABLE') {
         previewFailed(plan.avoidBorders ? 'borderlessUnavailable' : plan.origin?.kind === 'city' ? 'intercityUnavailable' : 'routeUnavailable');
       }
@@ -270,7 +289,8 @@ export function useAiTripPlanner(
       const result = await aiTripApi.avoidBorders({ version_token: shown.version_token }, { csrf, signal });
       signal.throwIfAborted();
       if (result.avoid_borders !== true || result.border_data !== 'available' || result.borders?.length !== 0
-        || result.city !== shown.city || result.origin_city !== shown.origin_city || result.version_id === shown.version_id) {
+        || result.city !== shown.city || result.origin_city !== shown.origin_city || result.version_id === shown.version_id
+        || result.transport_mode !== shown.transport_mode || (plan.durationScope === 'trip' && result.days.length !== shown.days.length)) {
         previewFailed('borderlessUnavailable');
         return;
       }
@@ -290,6 +310,10 @@ export function useAiTripPlanner(
       else if (isExpired(error)) {
         intent.value = { ...plan, avoidBorders: true };
         feedback.value = 'expired';
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_TRIP_DURATION_TOO_SHORT') {
+        intent.value = { ...plan, avoidBorders: true };
+        previewFailed('durationTooShort');
       }
       else {
         previewFailed('borderlessUnavailable');
@@ -338,7 +362,14 @@ export function useAiTripPlanner(
   async function applyInterpretation(result: AiDialogInterpretation) {
     switch (result.action) {
       case 'plan': {
-        const preferences = { interests: result.interests ?? [], placeTypes: result.place_types ?? plannerPlaceTypes, avoidBorders: result.avoid_borders };
+        const preferences = {
+          interests: result.interests ?? [],
+          placeTypes: result.place_types ?? plannerPlaceTypes,
+          avoidBorders: result.avoid_borders,
+          days: result.days,
+          durationScope: result.duration_scope,
+          transportMode: result.transport_mode,
+        };
         if (result.origin && 'nearby' in result.origin) {
           intent.value = { ...preferences, origin: { kind: 'nearby' } };
         }
@@ -358,12 +389,13 @@ export function useAiTripPlanner(
         return;
       }
       case 'update': {
-        const plan = shownIntent ?? intent.value;
+        const plan = intent.value ?? shownIntent;
         if (!plan) {
           reply({ reply: 'clarify' });
           return;
         }
-        if (result.avoid_borders === true && !result.interests && !result.place_types && preview.value) {
+        if (result.avoid_borders === true && !result.interests && !result.place_types && result.days === undefined
+          && !result.duration_scope && !result.transport_mode && plan === shownIntent && preview.value) {
           await rebuildWithoutBorders(preview.value, plan);
           return;
         }
@@ -372,6 +404,9 @@ export function useAiTripPlanner(
           interests: result.interests ?? plan.interests,
           placeTypes: result.place_types ?? plan.placeTypes,
           avoidBorders: result.avoid_borders ?? plan.avoidBorders,
+          days: result.days ?? plan.days,
+          durationScope: result.duration_scope ?? plan.durationScope,
+          transportMode: result.transport_mode ?? plan.transportMode,
         };
         await build();
         return;
@@ -405,8 +440,16 @@ export function useAiTripPlanner(
       case 'unsupported':
         reply({ reply: 'requestUnsupported' });
         return;
-      case 'clarify':
-        reply({ reply: result.reason === 'place' ? 'clarifyPlace' : result.reason === 'destination' ? 'clarify' : 'clarifyRequest' });
+      case 'clarify': {
+        const replies = {
+          destination: 'clarify',
+          duration: 'clarifyDuration',
+          intercity_bicycle: 'clarifyIntercityBicycle',
+          place: 'clarifyPlace',
+          request: 'clarifyRequest',
+        } as const;
+        reply({ reply: replies[result.reason] });
+      }
     }
   }
 
@@ -415,7 +458,7 @@ export function useAiTripPlanner(
     if (!open() || !message || text.length > plannerPromptLimit || operation.value || confirmation.value || sessionBlocked.value) {
       return;
     }
-    const requested = messages.value.length === 0 ? resolvePlannerPrompt(message, null) : null;
+    const requested = messages.value.length === 0 ? resolvePlannerPrompt(message, null, { defaultsOnly: true }) : null;
     messages.value.push({ author: 'user', text: message });
     prompt.value = '';
     touched.value = false;
@@ -457,6 +500,7 @@ export function useAiTripPlanner(
       signal.throwIfAborted();
       const stops = result.days.find(item => item.day === day)?.stops;
       if (result.version_id === shown.version_id || result.city !== shown.city || result.country !== shown.country
+        || result.transport_mode !== shown.transport_mode || result.days.length !== shown.days.length
         || stops?.length !== expectedOrder.length || stops.some((stop, index) => stop.id !== expectedOrder[index])) {
         throw new Error('Recalculated preview mismatch');
       }

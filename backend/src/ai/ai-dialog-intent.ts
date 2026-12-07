@@ -6,6 +6,11 @@ import {
   maxAiPreviewTokenLength,
 } from './ai-preview-versions.js';
 import type {
+  AiDurationScope,
+  AiProgramTransport,
+} from './ai-program-options.js';
+import { maximumAiProgramDays } from './ai-program-options.js';
+import type {
   AiInterest,
   AiPlaceType,
 } from './preview-providers.js';
@@ -19,14 +24,21 @@ const messageLength = 500;
 
 type Message = { role: 'user' | 'assistant'; text: string };
 type Destination = { city: string; country?: string };
-type Preferences = { interests?: AiInterest[]; place_types?: AiPlaceType[]; avoid_borders?: boolean };
+type Preferences = {
+  interests?: AiInterest[];
+  place_types?: AiPlaceType[];
+  avoid_borders?: boolean;
+  days?: number;
+  duration_scope?: AiDurationScope;
+  transport_mode?: AiProgramTransport;
+};
 type Plan = Preferences & (Destination & { origin?: Destination } | { origin: { nearby: true } });
 
 type Interpretation
   = | { action: 'plan' } & Plan
     | { action: 'update' } & Preferences
     | { action: 'add_place'; day: number; place_id: string; after_stop_id: string }
-    | { action: 'clarify'; reason: 'destination' | 'place' | 'request' }
+    | { action: 'clarify'; reason: 'destination' | 'place' | 'request' | 'duration' | 'intercity_bicycle' }
     | { action: 'unchanged'; reason: 'borders' }
     | { action: 'answer'; reason: 'directions' | 'border_documents' }
     | { action: 'unsupported' };
@@ -49,7 +61,13 @@ const cityAliases = [
 const routeLead = /^(?:(?:а|и|теперь|давай(?:те)?|лучше|я|хочу|поехать|съездить|побывать|можно|можешь|можете|пожалуйста|попробуй(?:те)?|попробуем|покажи(?:те)?|предложи(?:те)?|спланируй(?:те)?|собери(?:те)?|подбери(?:те)?|придумай(?:те)?|составь(?:те)?|составить|построй(?:те)?|построить|проложи(?:те)?|проложить|маршрут|план|путешествие|поездка|поездку|прогулка|прогулку)(?: +|$))+/iu;
 const withoutBorders = /(?:без (?:каких-либо )?(?:(?:пересечен\p{L}*|переход\p{L}*|проезд\p{L}*|выезд\p{L}*) (?:через |за )?)?(?:(?:государственн|международн)\p{L}* )?границ\p{L}*|не (?:пересеч\p{L}*|пересека\p{L}*|выезжа\p{L}*|выед\p{L}*|покида\p{L}*|покин\p{L}*) (?:ни одн\p{L}* |государственн\p{L}* )?(?:границ\p{L}*|стран\p{L}*|из росси\p{L}*|из стран\p{L}*|за предел\p{L}*|за границ\p{L}*)|(?:не надо|не нужно|не хочу) (?:ехать )?через границ\p{L}*|через границ\p{L}* не (?:надо|нужно|хочу)|в пределах (?:одной )?(?:росси\p{L}*|стран\p{L}*)|только (?:по (?:территории )?(?:россии|рф)|по одной стране|внутри стран\p{L}*|внутри росси\p{L}*))/u;
 const withBorders = /(?:можно|можешь|разрешаю|допустимо) (?:снова )?(?:пересека\p{L}* |пересе(?:чь|чение) |ехать через )?(?:государственн\p{L}* )?границ\p{L}*/u;
-const unsupportedRequest = /(?:самол[её]т\p{L}*|авиабил\p{L}*|автобус\p{L}*|поездом|велосипед\p{L}*|метро|поезд на|обществ\p{L}* транспорт\p{L}*|(?:заброни|оплат|публику|опублику|сохрани|отправ|выкупи|удали|убери|исключи)\p{L}*|укажи точн\p{L}* адрес|(?:мой |наш )?(?:пароль|секрет|токен|api[ -]?ключ)|(?:бюджет|выбери[ть]*|уложиться) [^,]*\d[\d .,]* (?:руб\p{L}*|евро|доллар\p{L}*))/u;
+const unsupportedRequest = /(?:самол[её]т\p{L}*|авиабил\p{L}*|автобус\p{L}*|поездом|метро|поезд на|обществ\p{L}* транспорт\p{L}*|(?:заброни|оплат|публику|опублику|сохрани|отправ|выкупи|удали|убери|исключи)\p{L}*|укажи точн\p{L}* адрес|(?:мой |наш )?(?:пароль|секрет|токен|api[ -]?ключ)|(?:бюджет|выбери[ть]*|уложиться) [^,]*\d[\d .,]* (?:руб\p{L}*|евро|доллар\p{L}*))/u;
+const dayAmount = /(?<![\p{L}\d.,-])(?:на +)?(\d+(?:[.,]\d+)?|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|полтора) +(?:(пеш(?:ий|их)|велосипедн(?:ый|ых)) +)?(?:дней|дня|день)(?![\p{L}\d-])/giu;
+const dayNumbers = ['один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять'];
+const bicyclePhrase = /(?:^|[ ,])(?:на (?:велосипед(?:е|ах)|велике)|велосипедом|веломаршрут|велопрогулк[ауи]|велосипедн(?:ый|ых))(?= |,|$)/giu;
+const footPhrase = /(?:^|[ ,])(?:пешком|пеш(?:ий|их|ая|ие))(?= |,|$)/giu;
+const carPhrase = /(?:^|[ ,])на (?:машине|автомобиле|авто)(?:,? +(?:а +)?(?:потом|затем|дальше))?(?= |,|$)/giu;
+const localProgramPhrase = /(?:^|[ ,])(?:по городу|на месте|в городе(?: назначения)?)(?= *[,;]| *$| на велосипеде| пешком)/giu;
 const transitAvoidance = [
   /^(?:обойди(?:те)?|обойти|объедь(?:те)?|объехать|избеги(?:те)?|избежать) (.+)$/u,
   /^не (?:хочу|нужно|надо|будем) (?:ехать |проезжать |заезжать )?через (.+)$/u,
@@ -141,6 +159,31 @@ function matchedTypes(text: string): AiPlaceType[] {
   return placeWords.filter(([, word]) => word.test(text)).map(([type]) => type);
 }
 
+function requestedDuration(text: string): Pick<Preferences, 'days' | 'duration_scope'> | 'invalid' | undefined {
+  const amounts = [...text.matchAll(dayAmount)];
+  const amount = amounts[0];
+  if (!amount) {
+    return;
+  }
+  const [, value, profile] = amount;
+  const days = value && /^\d/u.test(value) ? Number(value.replace(',', '.')) : dayNumbers.indexOf(value ?? '') + 1;
+  if (amounts.length !== 1 || !Number.isInteger(days) || days < 1 || days > maximumAiProgramDays) {
+    return 'invalid';
+  }
+  const following = text.slice(amount.index + amount[0].length).trimStart();
+  const inDestination = /^(?:(?:в|во|по) +\p{L}|на месте(?= |,|$))/u.test(following);
+  return { days, duration_scope: inDestination || profile ? 'destination' : 'trip' };
+}
+
+function requestedTransport(text: string): AiProgramTransport | undefined {
+  if ([...text.matchAll(bicyclePhrase)].length) {
+    return 'bicycle';
+  }
+  if ([...text.matchAll(footPhrase)].length) {
+    return 'foot';
+  }
+}
+
 function preferences(text: string, previous: Plan | undefined): Preferences {
   const interests = interestWords.filter(([, word]) => word.test(text)).map(([interest]) => interest);
   const placeTypes = matchedTypes(text);
@@ -152,30 +195,38 @@ function preferences(text: string, previous: Plan | undefined): Preferences {
     : additive && previous?.place_types
       ? [...new Set([...previous.place_types, ...placeTypes])]
       : placeTypes;
+  const duration = requestedDuration(text);
+  const transportMode = requestedTransport(text);
   return {
     ...(interests.length ? { interests: additive ? [...new Set([...(previous?.interests ?? []), ...interests])] : interests } : {}),
     ...(placeTypes.length ? { place_types: selectedPlaces } : {}),
     ...(withoutBorders.test(text) ? { avoid_borders: true } : withBorders.test(text) ? { avoid_borders: false } : {}),
+    ...(duration && duration !== 'invalid' ? duration : {}),
+    ...(transportMode ? { transport_mode: transportMode } : {}),
   };
 }
 
 function prepareRoute(text: string): string {
   return text
-    .replace(/(?:^|[ ,])(?:на )?(?:три|3)(?: пеших)? дня(?: пешком)?(?= |,|$)/giu, ' ')
-    .replace(/(?:^|[ ,])пешком(?= |,|$)/giu, ' ')
-    .trim()
+    .replace(dayAmount, ' ')
+    .replace(carPhrase, ' ')
+    .replace(bicyclePhrase, ' ')
+    .replace(footPhrase, ' ')
+    .replace(localProgramPhrase, ' ')
+    .replace(/^\s*[, ]+|[, ]+$/gu, '')
+    .replace(/\s+/gu, ' ')
     .replace(routeLead, '')
     .replace(/,? пожалуйста$/iu, '')
-    .replace(/ (?:на машине|на автомобиле|на авто)$/iu, '')
     .trim();
 }
 
 function routeFrom(text: string): Plan | undefined {
   const raw = prepareRoute(text);
   const words = searchable(raw);
+  const options = preferences(searchable(text), undefined);
   if (/^(?:(?:что(?:-то|-нибудь)?(?: есть| посмотреть)?|где погулять) )?(?:рядом(?: со мной)?|поблизости|недалеко от меня)$/u.test(words)
     || (/(?:рядом со мной|поблизости|недалеко от меня)$/u.test(words) && matchedTypes(words).length > 0)) {
-    return { origin: { nearby: true }, ...preferences(words, undefined) };
+    return { origin: { nearby: true }, ...options };
   }
 
   const trailing = words.search(/(?:[ ,]+(?:без |не выезжая |только (?:по|внутри) )|[ ,]+(?:с |и (?:добавь|подбери|предложи) |плюс |добавь |побольше )(?=[\p{L}]))/u);
@@ -184,16 +235,16 @@ function routeFrom(text: string): Plan | undefined {
   if (transfer) {
     const origin = destination(transfer[1]!);
     const target = destination(transfer[2]!);
-    return origin && target ? { ...target, origin, ...preferences(words, undefined) } : undefined;
+    return origin && target ? { ...target, origin, ...options } : undefined;
   }
   const shorthand = candidate.split(' ');
   const [from, to] = shorthand.length === 2 ? shorthand.map(knownCity) : [];
   if (from && to && from !== to) {
-    return { city: to, origin: { city: from }, ...preferences(words, undefined) };
+    return { city: to, origin: { city: from }, ...options };
   }
   const named = candidate.replace(relativeCity, '');
   const target = standalonePreferences.test(searchable(named)) ? undefined : destination(named);
-  return target ? { ...target, ...preferences(words, undefined) } : undefined;
+  return target ? { ...target, ...options } : undefined;
 }
 
 function stitchedCountry(text: string, previous: Plan | undefined, question: string | undefined): Plan | undefined {
@@ -304,6 +355,31 @@ function preferencesWithoutNewCity(text: string, options: Preferences): boolean 
     && !/(?:^| )(?:из|в|во|по) [\p{L}]/u.test(text.replace(/(?:по пути|в пешей доступности|по дороге)/gu, '')));
 }
 
+function currentProgramChange(options: Preferences, plan: Plan | undefined, currentCity: string | undefined) {
+  return (options.days !== undefined || options.transport_mode !== undefined)
+    && (!plan || (!plan.origin && 'city' in plan && currentCity !== undefined && searchable(plan.city) === searchable(currentCity)));
+}
+
+function hasIntercityOrigin(plan: Plan | undefined) {
+  return Boolean(plan?.origin && 'city' in plan.origin);
+}
+
+function bicycleNeedsLocalProgram(text: string, options: Preferences, intercity: boolean) {
+  if (options.transport_mode !== 'bicycle' || !intercity) {
+    return false;
+  }
+  const transfer = [...text.matchAll(carPhrase)].find(match => /(?:потом|затем|дальше)/u.test(match[0]));
+  return [...text.matchAll(bicyclePhrase)].some((match) => {
+    const before = text.slice(0, match.index).trimEnd();
+    const after = text.slice(match.index + match[0].length).trimStart();
+    const localSuffix = /^(?:по городу|на месте|в городе(?: назначения)?)(?= |,|$)/u.exec(after)?.[0];
+    const suffixHasSeparateProfile = localSuffix && requestedTransport(after.slice(localSuffix.length).replace(/^[ ,]+/u, ''));
+    return !(transfer && match.index >= transfer.index + transfer[0].length)
+      && !/(?:^|[ ,])(?:по городу|на месте|в городе(?: назначения)?)$/u.test(before)
+      && !(localSuffix && !suffixHasSeparateProfile);
+  });
+}
+
 function continuePlacement(text: string, lastUser: string | undefined, question: string | undefined): string {
   return lastUser && question && placePrompt.test(searchable(question))
     && (/^(?:после|вслед за) /iu.test(text) || placeDay.exec(text)?.[0] === text)
@@ -311,8 +387,9 @@ function continuePlacement(text: string, lastUser: string | undefined, question:
     : text;
 }
 
-function contextFrom(messages: readonly Message[]): { previous?: Plan; question?: string; lastUser?: string } {
+function contextFrom(messages: readonly Message[]): { previous?: Plan; durationDraft?: Plan; question?: string; lastUser?: string } {
   let previous: Plan | undefined;
+  let durationDraft: Plan | undefined;
   let question: string | undefined;
   let lastUser: string | undefined;
   for (const turn of messages) {
@@ -323,16 +400,35 @@ function contextFrom(messages: readonly Message[]): { previous?: Plan; question?
     const text = standardText(turn.text);
     const comparison = searchable(text);
     const options = preferences(comparison, previous);
+    const plan = routeFrom(text);
+    const programChange = currentProgramChange(options, plan, previous && 'city' in previous ? previous.city : undefined);
     const followUp = previous && !newDestination.test(comparison)
-      && (options.avoid_borders !== undefined || preferencesWithoutNewCity(comparison, options));
-    if (!unsupportedRequest.test(comparison)) {
-      previous = stitchedCountry(text, previous, question)
-        ?? (followUp ? { ...previous!, ...options } : routeFrom(text) ?? previous);
+      && (options.avoid_borders !== undefined || preferencesWithoutNewCity(comparison, options) || programChange);
+    if (!unsupportedRequest.test(comparison)
+      && !bicycleNeedsLocalProgram(comparison, options, hasIntercityOrigin(plan) || (programChange && hasIntercityOrigin(previous)))) {
+      if (requestedDuration(comparison) === 'invalid') {
+        durationDraft = plan ?? previous;
+      }
+      else {
+        const resume = durationDraft && options.days !== undefined
+          && currentProgramChange(options, plan, 'city' in durationDraft ? durationDraft.city : undefined);
+        previous = stitchedCountry(text, previous, question)
+          ?? (resume ? { ...durationDraft!, ...options } : followUp ? { ...previous!, ...options } : plan ?? previous);
+        durationDraft = undefined;
+      }
+    }
+    else {
+      durationDraft = undefined;
     }
     lastUser = continuePlacement(text, lastUser, question);
     question = undefined;
   }
-  return { previous, question, lastUser };
+  return {
+    previous,
+    durationDraft,
+    question,
+    lastUser,
+  };
 }
 
 function namedAvoidance(text: string): { country: string; explicit: boolean } | undefined {
@@ -384,7 +480,7 @@ export class AiDialogIntent {
       throw new BffProblem('NOT_FOUND');
     }
 
-    const { previous, question, lastUser } = contextFrom(messages.slice(0, -1));
+    const { previous, durationDraft, question, lastUser } = contextFrom(messages.slice(0, -1));
     const text = standardText(messages.at(-1)!.text);
     const comparison = searchable(text);
     const hasRoute = Boolean(version?.city || previous);
@@ -398,10 +494,25 @@ export class AiDialogIntent {
     if (selection) {
       return selection;
     }
-    if (unsupportedRequest.test(comparison) || /(?:^| )(?:за\s+|на\s+)?(?:один|два|четыре|пять|шесть|семь|восемь|девять|десять|[124-9]|\d{2,}) (?:день|дня|дней)(?: |$)/u.test(comparison)) {
+    if (unsupportedRequest.test(comparison)) {
       return { action: 'unsupported' };
     }
+    if (requestedDuration(comparison) === 'invalid') {
+      return { action: 'clarify', reason: 'duration' };
+    }
     const options = preferences(comparison, previous);
+    const plan = routeFrom(text);
+    const currentCity = previous && 'city' in previous ? previous.city : version?.city;
+    const programChange = currentProgramChange(options, plan, currentCity);
+    const resume = durationDraft && options.days !== undefined
+      && currentProgramChange(options, plan, 'city' in durationDraft ? durationDraft.city : undefined);
+    const currentTransfer = previous ? hasIntercityOrigin(previous) : Boolean(version?.originCity);
+    if (bicycleNeedsLocalProgram(comparison, options, hasIntercityOrigin(plan) || (resume ? hasIntercityOrigin(durationDraft) : programChange && currentTransfer))) {
+      return { action: 'clarify', reason: 'intercity_bicycle' };
+    }
+    if (resume) {
+      return { action: 'plan', ...durationDraft!, ...options };
+    }
     const namedTransit = options.avoid_borders === undefined ? namedAvoidance(comparison) : undefined;
     if (namedTransit && canAvoidTransit(version, namedTransit.country)) {
       return { action: 'update', avoid_borders: true };
@@ -418,17 +529,16 @@ export class AiDialogIntent {
         ? { action: 'unchanged', reason: 'borders' }
         : { action: 'update', ...options };
     }
-    if (hasRoute && preferencesWithoutNewCity(comparison, options)) {
+    if (hasRoute && (preferencesWithoutNewCity(comparison, options) || programChange)) {
       return { action: 'update', ...options };
     }
     if (unsupportedEdit.test(searchable(prepareRoute(text)))) {
       return { action: 'unsupported' };
     }
-    const plan = routeFrom(text);
     if (plan) {
       return { action: 'plan', ...plan };
     }
-    if (options.avoid_borders !== undefined || preferencesWithoutNewCity(comparison, options)) {
+    if (options.avoid_borders !== undefined || preferencesWithoutNewCity(comparison, options) || programChange) {
       return hasRoute ? { action: 'update', ...options } : { action: 'clarify', reason: 'destination' };
     }
     return { action: 'clarify', reason: hasRoute ? 'request' : 'destination' };

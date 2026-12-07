@@ -403,6 +403,64 @@ describe('AI walking preview BFF', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it('uses the requested bicycle profile for two linked days, a place change and confirmation', async () => {
+    const place = {
+      id: randomUUID(),
+      name: 'Кофейня по пути',
+      category: 'cafe' as const,
+      position: { lon: 84.95, lat: 56.48 },
+      sourceUrl: 'https://www.openstreetmap.org/node/9001',
+    };
+    findCandidates.mockResolvedValueOnce(candidates.slice(0, 6));
+    assignDays.mockResolvedValueOnce({ days: validDays.slice(0, 2) });
+    findSuggestions.mockResolvedValueOnce([place]);
+    const result = await post({
+      ...request,
+      days: 2,
+      duration_scope: 'destination',
+      transport_mode: 'bicycle',
+      place_types: ['cafe'],
+    });
+    expect(result.status).toBe(200);
+    const initial = await result.json() as OpenPreview;
+    expect(initial).toMatchObject({ transport_mode: 'bicycle' });
+    expect(initial.days).toHaveLength(2);
+    expectLinkedDays(initial.days);
+    expect(initial.days[0]).toMatchObject({
+      cycling_duration_s: expect.any(Number),
+      segments: [{ transport_mode: 'bicycle', geometry: initial.days[0]!.geometry }],
+    });
+
+    const updated = await post({
+      day: 1,
+      place_id: place.id,
+      after_stop_id: initial.days[0]!.stops[0]!.id,
+      version_token: initial.version_token,
+    }, undefined, 'preview/recalculate');
+    expect(updated.status).toBe(200);
+    const revised = await updated.json() as OpenPreview;
+    expectLinkedDays(revised.days);
+    expect(revised.days[0]!.stops[1]).toMatchObject({ id: place.id, can_reposition: true });
+    expect(preview.mock.calls.every(([query]) => query.transport_mode === 'bicycle')).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+
+    const confirmed = await post({ version_token: revised.version_token }, undefined, 'preview/confirm');
+    expect(confirmed.status).toBe(200);
+    expect(reserve).toHaveBeenCalledWith(expect.anything(), revised.version_id, 2);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls).toEqual(expect.arrayContaining([
+      [expect.objectContaining({ segments: expect.arrayContaining([expect.objectContaining({ transportMode: 'bicycle' })]) })],
+    ]));
+  });
+
+  it.each([{ days: 0 }, { days: 6 }, { days: 2.5 }, { days: '2' }, { duration_scope: 'unknown' }, { transport_mode: 'car' }])(
+    'rejects invalid planning fields before invoking route providers: %j', async (invalid) => {
+      expect((await post({ ...request, ...invalid })).status).toBe(400);
+      expect(findCandidates).not.toHaveBeenCalled();
+      expect(preview).not.toHaveBeenCalled();
+    },
+  );
+
   it('starts a nearby plan at the provided position and keeps it out of the model input', async () => {
     const position = { lon: 84.946, lat: 56.465 };
     const destination = {

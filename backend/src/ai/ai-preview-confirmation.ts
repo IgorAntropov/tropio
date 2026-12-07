@@ -78,7 +78,13 @@ export class AiPreviewConfirmation {
     }
     const city = version.city ?? 'Томск';
     const pilot = aiCities.find(item => item === city);
-    const title = version.originCity ? `${version.originCity} → ${city}` : pilot ? tripTitle(pilot) : `Три пеших дня · ${city}`;
+    const title = version.originCity
+      ? `${version.originCity} → ${city}`
+      : version.transportMode === 'bicycle'
+        ? `Веломаршрут · ${city}`
+        : days.length === 3 && pilot
+          ? tripTitle(pilot)
+          : days.length === 3 ? `Три пеших дня · ${city}` : `Пеший маршрут · ${city}`;
     return this.drafts.finish(editor, versionId, title.slice(0, 120), confirmedDays);
   }
 
