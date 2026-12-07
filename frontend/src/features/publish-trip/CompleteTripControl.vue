@@ -73,12 +73,14 @@ onBeforeUnmount(() => request?.abort());
 
 <template>
   <template v-if="draft.publication_id && draft.visibility === 'public'">
-    <UiButton
-      v-if="draft.lifecycle === 'planned' || draft.lifecycle === 'in_progress'"
-      :disabled="disabled"
-      @click="issue = ''; confirming = true"
-    >{{ t('tripCompletion.action') }}</UiButton>
-    <p v-else-if="draft.lifecycle === 'completed'" class="trip-completed" role="status">{{ t('tripCompletion.done') }}</p>
+    <div v-if="draft.lifecycle === 'planned' || draft.lifecycle === 'in_progress' || draft.lifecycle === 'completed'" class="trip-completion">
+      <p v-if="draft.lifecycle === 'completed'" class="trip-completed" role="status">{{ t('tripCompletion.done') }}</p>
+      <UiButton
+        v-else
+        :disabled="disabled"
+        @click="issue = ''; confirming = true"
+      >{{ t('tripCompletion.action') }}</UiButton>
+    </div>
     <UiDialog
       v-model="confirming"
       layout="confirmation"
@@ -96,6 +98,7 @@ onBeforeUnmount(() => request?.abort());
 </template>
 
 <style scoped>
+.trip-completion { margin-block-start: var(--tk-space-1); padding-block-start: var(--tk-space-2); border-block-start: 1px solid var(--tk-line); }
 .trip-completion-actions { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }
 .trip-completion-error { color: var(--tk-danger); }
 .trip-completed { color: var(--tk-muted); font-size: var(--tk-text-sm); }

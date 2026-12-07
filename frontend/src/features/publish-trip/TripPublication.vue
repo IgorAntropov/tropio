@@ -150,20 +150,23 @@ const publishLabel = computed(() => {
             type="button"
             @click="prepared = null"
           >{{ t('publication.close') }}</button>
-          <button
-            v-if="draft.publication_id || operation"
-            class="tk-button"
-            :disabled="busy || completing || !!action"
-            type="button"
-            @click="confirmation = 'withdraw'"
-          >{{ t(operation && !draft.publication_id ? 'publication.cancel' : 'publication.withdraw') }}</button>
-          <button
-            v-if="!operation && !prepared"
-            class="tk-button tk-button-text"
-            :disabled="lockedForChanges"
-            type="button"
-            @click="confirmation = 'private'"
-          >{{ t('publication.makePrivate') }}</button>
+          <div v-if="draft.publication_id || operation || !prepared" class="publication-visibility-actions">
+            <button
+              v-if="draft.publication_id || operation"
+              class="tk-button"
+              :disabled="busy || completing || !!action"
+              type="button"
+              @click="confirmation = 'withdraw'"
+            >{{ t(operation && !draft.publication_id ? 'publication.cancel' : 'publication.withdraw') }}</button>
+            <button
+              v-if="!operation && !prepared"
+              class="tk-button"
+              :class="{ 'tk-button-text': !draft.publication_id }"
+              :disabled="lockedForChanges"
+              type="button"
+              @click="confirmation = 'private'"
+            >{{ t('publication.makePrivate') }}</button>
+          </div>
         </template>
       </template>
       <CompleteTripControl
@@ -202,6 +205,8 @@ const publishLabel = computed(() => {
 .publication-pois label { display: flex; gap: .45rem; align-items: center; min-height: 44px; }
 .publication-pois input { accent-color: var(--tk-accent); }
 .publication-actions { flex-wrap: wrap; }
-.publication-controls { display: grid; gap: var(--tk-space-3); }
+.publication-controls, .publication-visibility-actions { display: grid; gap: var(--tk-space-2); }
+.publication-visibility-actions:has(> .tk-button + .tk-button) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.publication-visibility-actions:has(> .tk-button + .tk-button) > .tk-button { padding-inline: var(--tk-space-2); text-wrap: balance; }
 .publication-issue { color: var(--tk-danger); }
 </style>
