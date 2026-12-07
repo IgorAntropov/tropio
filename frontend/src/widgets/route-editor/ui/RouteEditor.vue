@@ -325,9 +325,24 @@ function escapeMapTool(event: KeyboardEvent) {
 }
 
 const tools = [
-  { mode: 'view', label: 'view', icon: 'hand' },
-  { mode: 'draw', label: 'draw', icon: 'route' },
-  { mode: 'poi', label: 'poi', icon: 'addLocation' },
+  {
+    mode: 'view',
+    label: 'view',
+    shortLabel: 'viewShort',
+    icon: 'hand',
+  },
+  {
+    mode: 'draw',
+    label: 'draw',
+    shortLabel: 'drawShort',
+    icon: 'route',
+  },
+  {
+    mode: 'poi',
+    label: 'poi',
+    shortLabel: 'poi',
+    icon: 'addLocation',
+  },
 ] as const;
 const statusTones: Record<EditorStatus, 'success' | 'pending' | 'muted' | 'warning' | 'danger'> = {
   idle: 'muted',
@@ -632,7 +647,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :key="tool.mode"
             :aria-label="t(tool.label)"
             :aria-pressed="mode === tool.mode"
-            class="tk-button tk-icon-button editor-tool"
+            class="tk-button tk-icon-button editor-tool editor-tool-mode"
             :class="{ 'editor-tool-active': mode === tool.mode }"
             :disabled="tool.mode !== 'view' && blocked"
             :title="t(tool.label)"
@@ -640,6 +655,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             @click="selectMapMode(tool.mode)"
           >
             <UiIcon :name="tool.icon" />
+            <span aria-hidden="true" class="editor-tool-label">{{ t(tool.shortLabel) }}</span>
           </button>
           <UiButton
             ref="measureButton"

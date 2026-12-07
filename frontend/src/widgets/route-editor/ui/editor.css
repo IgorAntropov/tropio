@@ -378,6 +378,10 @@ body:has(.route-editor) {
   inline-size: var(--tk-target);
 }
 
+.editor-tool-label {
+  display: none;
+}
+
 .editor-tools .editor-tool-active, .editor-tools .editor-tool-active:hover:not(:disabled) {
   background: var(--tk-accent);
   color: var(--tk-on-accent);
@@ -819,6 +823,7 @@ body:has(.route-editor) {
     inset: auto auto calc(var(--editor-tools-bottom) + var(--tk-target) + var(--tk-space-2)) 12px;
     flex-direction: column;
     flex-wrap: nowrap;
+    align-items: flex-start;
     justify-content: flex-start;
     gap: var(--tk-space-1);
     max-block-size: calc(100% - var(--editor-tools-bottom) - var(--tk-target) - 16px);
@@ -838,11 +843,29 @@ body:has(.route-editor) {
     transform: none;
   }
 
+  .editor-tools > .editor-tool-mode {
+    inline-size: 10.5rem;
+    justify-content: flex-start;
+    gap: var(--tk-space-2);
+    padding-inline: var(--tk-space-2);
+    border-radius: var(--tk-radius);
+  }
+
+  .editor-tool-mode .tk-icon {
+    flex: 0 0 1.75rem;
+  }
+
+  .editor-tool-label {
+    display: block;
+    font-size: var(--tk-text-sm);
+    white-space: nowrap;
+  }
+
   .editor-tools-rule {
     display: block;
-    inline-size: 25px;
+    inline-size: calc(100% - var(--tk-space-2));
     block-size: 1px;
-    margin: 3px 0;
+    margin: 3px var(--tk-space-1);
   }
 
   @media (prefers-reduced-motion: reduce) {
