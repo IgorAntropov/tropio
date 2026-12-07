@@ -66,6 +66,7 @@ body:has(.workspace-shell) {
 }
 
 .workspace-sidebar .workspace-brand {
+  --tk-brand-logo-max-block-size: calc(var(--workspace-top-bar) - var(--tk-space-1) - 2 * var(--tk-space-2));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
@@ -455,6 +456,10 @@ body:has(.workspace-shell) {
   .workspace-header-brand {
     display: inline-flex;
     margin-inline-start: 0;
+  }
+
+  [data-theme="dark"] .workspace-header-brand {
+    min-inline-size: 0;
   }
 
   .workspace-create {

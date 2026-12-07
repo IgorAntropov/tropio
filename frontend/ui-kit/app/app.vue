@@ -291,6 +291,13 @@ function openForm(mode: 'track' | 'trip') {
               </div>
               <p aria-live="polite" class="example-meta tk-muted">{{ lastCompactAction }}</p>
             </article>
+            <article class="sample">
+              <h3 id="brand-logos-heading">Логотип и знак</h3>
+              <div aria-labelledby="brand-logos-heading" class="showcase-logos" role="group">
+                <UiBrandLogo alt="Тру-ла-ла" :height="64" />
+                <UiBrandLogo alt="Компактный знак Тру-ла-ла" compact :height="64" />
+              </div>
+            </article>
           </div>
         </section>
 
@@ -385,7 +392,7 @@ body { margin: 0; }
   background: var(--tk-surface);
 }
 .wordmark { display: flex; align-items: center; }
-[data-theme="dark"] .wordmark { border-radius: var(--tk-radius); background: #fff; }
+.showcase-logos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-3); }
 .theme-switch { font-size: var(--tk-text-sm); }
 .theme-switch .tk-segment > span { padding-inline: var(--tk-space-3); }
 .skip-link:not(:focus) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
