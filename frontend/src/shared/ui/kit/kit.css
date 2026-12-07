@@ -216,6 +216,26 @@
   translate: -50% -50%;
 }
 
+.tk-compact-button-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tk-compact-button-gap, var(--tk-space-1));
+}
+
+.tk-compact-button-group > .tk-ui-button[data-icon-only][data-size="sm"] {
+  flex: none;
+  inline-size: var(--tk-button-height-sm);
+}
+
+@media (any-pointer: coarse) {
+  .tk-compact-button-group {
+    --tk-compact-hit-overhang: max(0px, var(--tk-target) - var(--tk-button-height-sm));
+    gap: max(var(--tk-space-3), var(--tk-compact-hit-overhang));
+    padding: calc(var(--tk-compact-hit-overhang) / 2);
+  }
+}
+
 .tk-ui-button-content { display: inline-flex; min-inline-size: 0; align-items: center; justify-content: center; gap: var(--tk-space-2); }
 .tk-ui-button[data-loading] .tk-ui-button-content { opacity: 0; }
 .tk-ui-button .tk-ui-button-spinner { position: absolute; inset: 0; margin: auto; }

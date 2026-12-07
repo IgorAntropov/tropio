@@ -249,7 +249,7 @@ defineExpose({ focus });
       <p v-if="pickingLocation" role="status">{{ t('chats.locationLoading') }}</p>
       <div v-if="locationIssue" class="chat-location-notice">
         <p role="status">{{ t(locationIssue === 'denied' ? 'chats.locationDenied' : 'chats.locationUnavailable') }}</p>
-        <div class="chat-location-notice-actions">
+        <div class="tk-compact-button-group chat-location-notice-actions">
           <UiButton
             :aria-label="t('chats.retryLocation')"
             :disabled="!attaching || !canAddLocation"

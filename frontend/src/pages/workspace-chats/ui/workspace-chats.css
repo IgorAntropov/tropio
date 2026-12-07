@@ -294,9 +294,8 @@ button.chat-quote:focus-visible { outline: 2px solid var(--tk-focus); outline-of
 .chat-compose-quote { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-column: 1 / -1; align-items: center; gap: 8px; }
 .chat-compose-notice { grid-column: 1 / -1; margin: 0; color: var(--tk-muted); font-size: var(--tk-text-sm); }
 .chat-compose-notice p, .chat-attachment-issues { margin: 0; padding: 0; list-style: none; }
-.chat-location-notice, .chat-location-notice-actions { display: flex; align-items: center; gap: var(--tk-space-2); }
-.chat-location-notice { flex-wrap: wrap; row-gap: 0; }
-.chat-location-notice-actions { flex: none; }
+.chat-location-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--tk-space-2); }
+.chat-location-notice-actions { --tk-compact-button-gap: var(--tk-space-2); flex: none; }
 .chat-compose-attachments {
   display: grid;
   grid-column: 1 / -1;

@@ -13,6 +13,7 @@ import {
   UiStatus,
   UiTextField,
 } from '@kit';
+import { UiIcon } from '../../src/shared/ui/icon';
 
 const themes = [{ value: 'light', label: 'Светлая' }, { value: 'dark', label: 'Тёмная' }];
 const views = [{ value: 'map', label: 'Карта' }, { value: 'list', label: 'Список' }];
@@ -80,6 +81,12 @@ const buttonSizes = [
   { value: 'lg', label: 'L' },
 ] as const;
 const formButtonSize = ref<(typeof buttonSizes)[number]['value']>('md');
+const compactActions = [
+  { label: 'Поиск', icon: 'search', variant: 'secondary' },
+  { label: 'Закрыть', icon: 'close', variant: 'secondary' },
+  { label: 'Удалить', icon: 'trash', variant: 'danger' },
+] as const;
+const lastCompactAction = ref('');
 const sections = [
   { id: 'controls', label: 'Управление' },
   { id: 'feedback', label: 'Состояния' },
@@ -268,6 +275,21 @@ function openForm(mode: 'track' | 'trip') {
                 <UiButton @click="openForm('trip')">Новое путешествие</UiButton>
               </div>
               <p v-if="formSaved" class="save-confirmation"><UiStatus tone="success">Пример сохранён</UiStatus></p>
+            </article>
+            <article class="sample">
+              <h3 id="compact-buttons-heading">Компактные кнопки</h3>
+              <div aria-labelledby="compact-buttons-heading" class="tk-compact-button-group" role="group">
+                <UiButton
+                  v-for="action in compactActions"
+                  :key="action.label"
+                  :aria-label="action.label"
+                  icon-only
+                  size="sm"
+                  :variant="action.variant"
+                  @click="lastCompactAction = action.label"
+                ><UiIcon :name="action.icon" /></UiButton>
+              </div>
+              <p aria-live="polite" class="example-meta tk-muted">{{ lastCompactAction }}</p>
             </article>
           </div>
         </section>
