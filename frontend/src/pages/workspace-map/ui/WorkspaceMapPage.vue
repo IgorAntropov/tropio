@@ -17,6 +17,7 @@ const { t, n } = useI18n({
       mapLabel: 'Карта маршрута',
       trip: 'Путешествие',
       day: 'День путешествия',
+      dayShort: 'День',
       dayNumber: 'День {number}',
       chooseTrip: 'Выбрать путешествие',
       pointNumber: 'Точка {number}',
@@ -94,8 +95,13 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
       </template>
 
       <template v-else>
-        <div v-if="tripOptions.length" class="workspace-map__selectors">
+        <div
+          v-if="tripOptions.length"
+          class="workspace-map__selectors"
+          :class="{ 'workspace-map__selectors--with-day': dayOptions.length }"
+        >
           <UiSelect
+            class="workspace-map__trip-select"
             :label="t('trip')"
             :model-value="tripSelection"
             :options="tripOptions"
@@ -109,7 +115,13 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
             :model-value="daySelection"
             :options="dayOptions"
             @update:model-value="selectDay($event[0])"
-          />
+          >
+            <template #label>
+              <span class="tk-sr-only">{{ t('day') }}</span>
+              <span aria-hidden="true" class="workspace-map__day-label">{{ t('day') }}</span>
+              <span aria-hidden="true" class="workspace-map__day-label-short">{{ t('dayShort') }}</span>
+            </template>
+          </UiSelect>
         </div>
 
         <UiStatus v-if="listLoading && !trips.length" tone="pending">{{ t('loadingTrips') }}</UiStatus>
@@ -227,6 +239,8 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
   grid-template-columns: minmax(0, 1fr);
 }
 
+.workspace-map__day-label-short { display: none; }
+
 .workspace-map__route {
   padding-top: var(--tk-space-3);
   border-top: 1px solid var(--tk-line);
@@ -265,6 +279,22 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
     border-inline-width: 0;
     border-radius: 0;
   }
+}
+
+@media (width < 36rem) {
+  .workspace-map__selectors--with-day {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) clamp(6.75rem, 31vw, 7.5rem);
+    align-items: end;
+    gap: var(--tk-space-2);
+  }
+
+  .workspace-map__selectors--with-day .workspace-map__trip-select :deep(.tk-select-anchor) {
+    position: static;
+  }
+
+  .workspace-map__day-label { display: none; }
+  .workspace-map__day-label-short { display: inline; }
 }
 
 @media (min-width: 36rem) and (max-width: 63.999rem) {

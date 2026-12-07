@@ -33,6 +33,8 @@ const props = withDefaults(defineProps<{
   error?: string;
 }>(), { placeholder: 'Выбрать', error: undefined });
 
+defineSlots<{ label?(): unknown }>();
+
 const model = defineModel<readonly string[]>({ default: () => [] });
 const { $i18n } = useNuxtApp();
 const noResults = computed(() => $i18n?.t('select.empty') ?? 'Ничего не найдено');
@@ -242,7 +244,9 @@ watch(() => props.disabled || props.pending, (blocked) => {
     @keydown.esc="onEscape"
     @pointercancel="internalPointer = false"
   >
-    <span :id="`${id}-label`" :class="labelHidden ? 'tk-sr-only' : 'tk-label'">{{ label }}</span>
+    <span :id="`${id}-label`" :class="labelHidden ? 'tk-sr-only' : 'tk-label'">
+      <slot name="label">{{ label }}</slot>
+    </span>
     <div class="tk-select-anchor">
       <button
         ref="trigger"
