@@ -361,6 +361,13 @@ button.route-scheme-row:hover {
   visibility: visible;
 }
 
+@media (any-pointer: coarse) {
+  .route-scheme-edit {
+    visibility: visible;
+    color: var(--tk-accent);
+  }
+}
+
 .route-scheme-icon {
   z-index: 1;
   display: grid;
