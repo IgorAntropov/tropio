@@ -100,7 +100,7 @@ const filters = ref<readonly string[]>([]);
 const building = ref<readonly string[]>(['follow']);
 const trackName = ref('');
 const tripName = ref('');
-const submitted = ref(false);
+const tripNameTouched = ref(false);
 const dialogOpen = ref(false);
 const dialogExamples = [
   {
@@ -145,11 +145,11 @@ const dialogExample = computed(() => dialogExamples.find(example => example.valu
 const formMode = ref<'track' | 'trip'>('track');
 const formSaved = ref(false);
 const tripResults = computed(() => filters.value.length ? trips.filter(trip => filters.value.includes(trip.type)) : trips);
-const fieldError = computed(() => submitted.value && formMode.value === 'trip' && !tripName.value.trim() ? 'Укажи название путешествия.' : undefined);
+const canSaveExample = computed(() => formMode.value === 'track' || tripName.value.trim().length > 0);
+const fieldError = computed(() => tripNameTouched.value && !canSaveExample.value ? 'Укажи название путешествия.' : undefined);
 
 function saveExample() {
-  submitted.value = true;
-  if (fieldError.value) {
+  if (!canSaveExample.value) {
     return;
   }
   formSaved.value = true;
@@ -158,7 +158,7 @@ function saveExample() {
 
 function openForm(mode: 'track' | 'trip') {
   formMode.value = mode;
-  submitted.value = false;
+  tripNameTouched.value = false;
   formSaved.value = false;
   dialogOpen.value = true;
 }
@@ -358,10 +358,16 @@ function openForm(mode: 'track' | 'trip') {
           name="tripName"
           placeholder="Например, Новый год у реки"
           required
+          @blur="tripNameTouched = true"
         />
         <div class="dialog-actions">
           <UiButton :size="formButtonSize" @click="dialogOpen = false">Отмена</UiButton>
-          <UiButton :size="formButtonSize" type="submit" variant="primary">Сохранить пример</UiButton>
+          <UiButton
+            :disabled="!canSaveExample"
+            :size="formButtonSize"
+            type="submit"
+            variant="primary"
+          >Сохранить пример</UiButton>
         </div>
       </form>
     </UiDialog>
