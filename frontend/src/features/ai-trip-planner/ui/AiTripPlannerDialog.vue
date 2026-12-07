@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { PhCaretUp } from '@phosphor-icons/vue';
 import {
   computed,
   nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
+  useId,
   useTemplateRef,
   watch,
 } from 'vue';
@@ -46,7 +48,6 @@ import PlannerBorderNotice from './PlannerBorderNotice.vue';
 import PlannerMessage from './PlannerMessage.vue';
 import PlannerPlaceDetails from './PlannerPlaceDetails.vue';
 import PlannerPlaceFacts from './PlannerPlaceFacts.vue';
-import TrulyaAvatar from './TrulyaAvatar.vue';
 
 const props = defineProps<{ openDraft: (result: PlannedDraft) => Promise<void> }>();
 const open = defineModel<boolean>({ required: true });
@@ -182,6 +183,9 @@ const mapLabel = computed(() => preview.value
   : t('mapRegion'));
 const narrower = ref(false);
 const view = ref('plan');
+const programExpanded = ref(false);
+const programPanelId = useId();
+const programTitleId = useId();
 const selectedDay = ref('all');
 const mapSelection = ref<MapSelection>();
 const mapFocus = ref<MapFocus>();
@@ -198,9 +202,13 @@ const { placeFacts, nearbyState, stopState } = usePlannerPlaceFacts(
   () => placeDetails.value?.kind === 'point' ? placeDetails.value.id : undefined,
 );
 const placeRequestState = computed(() => placeDetails.value?.kind === 'point' ? stopState.value : nearbyState.value);
+const plannerShell = useTemplateRef<HTMLElement>('plannerShell');
 const mapPanel = useTemplateRef<HTMLElement>('mapPanel');
 const scroll = useTemplateRef('scroll');
 const transcript = useTemplateRef<HTMLElement>('transcript');
+const programHeading = useTemplateRef<HTMLHeadingElement>('programHeading');
+const programPanel = useTemplateRef<HTMLElement>('programPanel');
+let scrollToNewMessage = false;
 const placement = ref<{ day: number; placeId: string; name: string; moving: boolean }>();
 const placementForm = useTemplateRef<HTMLElement[]>('placementForm');
 const afterStop = ref<readonly string[]>([]);
@@ -241,19 +249,20 @@ const typing = computed(() => {
     case 'interpret': return t('interpreting');
     case 'avoidBorders': return t('borderlessLoading');
     case 'preview': return t('loading');
+    case 'recalculate': return t('recalculating');
     default: return '';
   }
 });
-const calculating = computed(() => Boolean(typing.value) || operation.value === 'recalculate');
-const canRetryPreview = computed(() => feedback.value && ['cancelled', 'expired', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'intercityUnavailable', 'rateLimited'].includes(feedback.value));
+const canRetryPreview = computed(() => !operation.value && feedback.value && ['cancelled', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'intercityUnavailable', 'rateLimited'].includes(feedback.value));
+const expired = computed(() => !operation.value && feedback.value === 'expired');
+const cancellationAction = computed(() => ({ label: t('stop'), icon: 'close' as const }));
+const retryAction = computed(() => ({ label: t(expired.value ? 'refresh' : 'retry'), icon: 'retry' as const }));
+const calculationMessage = computed(() => typing.value || ((expired.value || canRetryPreview.value) ? t('feedback.' + feedback.value) : ''));
 const status = computed(() => {
   if (operation.value === 'save') {
     return t(confirmation.value ? 'opening' : 'saving');
   }
-  if (operation.value === 'recalculate') {
-    return t('recalculating');
-  }
-  return feedback.value && (!canRetryPreview.value || feedback.value === 'expired') ? t('feedback.' + feedback.value) : '';
+  return feedback.value && !canRetryPreview.value && !expired.value ? t('feedback.' + feedback.value) : '';
 });
 const statusTone = computed(() => operation.value
   ? 'pending'
@@ -280,8 +289,11 @@ onMounted(() => {
 onBeforeUnmount(() => narrowScreen?.removeEventListener('change', trackNarrowScreen));
 
 watch(preview, (result, previous) => {
-  if (!result || !previous || result.city !== previous.city || result.origin_city !== previous.origin_city
-    || (selectedDay.value !== 'all' && !result.days.some(day => String(day.day) === selectedDay.value))) {
+  if (!result || !previous || result.city !== previous.city || result.origin_city !== previous.origin_city || result.country !== previous.country) {
+    programExpanded.value = false;
+    selectedDay.value = 'all';
+  }
+  else if (selectedDay.value !== 'all' && !result.days.some(day => String(day.day) === selectedDay.value)) {
     selectedDay.value = 'all';
   }
   clearPlacement();
@@ -304,19 +316,56 @@ watch(open, (opening) => {
   }
 });
 
-watch([() => messages.value.length, typing], () => {
+function showLatestMessage() {
   const viewport = scroll.value?.viewport;
-  if (!viewport || (narrower.value && view.value !== 'plan')) {
-    return;
-  }
-  const latest = transcript.value?.lastElementChild;
-  if (preview.value && latest) {
-    viewport.scrollTop += latest.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-  }
-  else {
+  if (viewport && (!narrower.value || view.value === 'plan')) {
     viewport.scrollTop = viewport.scrollHeight;
+    scrollToNewMessage = false;
+  }
+}
+
+watch([() => messages.value.length, typing, expired], () => {
+  scrollToNewMessage = true;
+  showLatestMessage();
+}, { flush: 'post' });
+
+watch(view, () => {
+  if (scrollToNewMessage) {
+    showLatestMessage();
   }
 }, { flush: 'post' });
+
+watch(programExpanded, async (_, __, onCleanup) => {
+  const viewport = scroll.value?.viewport;
+  if (!viewport || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) {
+    return;
+  }
+  let interrupted = false;
+  onCleanup(() => {
+    interrupted = true;
+  });
+  await nextTick();
+  const animations = programPanel.value?.getAnimations() ?? [];
+  await Promise.allSettled(animations.map(animation => animation.finished));
+  if (!interrupted) {
+    showLatestMessage();
+  }
+});
+
+watch([typing, canRetryPreview, expired], async () => {
+  const region = narrower.value && view.value === 'map' ? mapPanel.value : transcript.value;
+  if (!region?.contains(document.activeElement) || !document.activeElement?.closest('.planner-message-action')) {
+    return;
+  }
+  await nextTick();
+  if (document.activeElement === document.body) {
+    const target = region.querySelector<HTMLButtonElement>('.planner-message-action button')
+      ?? (region === transcript.value
+        ? programHeading.value?.querySelector('button') ?? composer.value?.querySelector('input')
+        : mapPanel.value?.querySelector('input:checked') ?? plannerShell.value?.querySelector('.planner-view input:checked'));
+    target?.focus({ preventScroll: true });
+  }
+});
 
 function replyText(message: Extract<Message, { author: 'trulya' }>) {
   switch (message.reply) {
@@ -351,6 +400,15 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
       return t(message.reply);
     default:
       return t('feedback.' + message.reply);
+  }
+}
+
+function actOnCalculationMessage() {
+  if (typing.value) {
+    cancel();
+  }
+  else {
+    void build();
   }
 }
 
@@ -506,7 +564,7 @@ function sourceHref(source?: string) {
     size="xlarge"
     :title="$t('workspace.aiAssistant')"
   >
-    <div v-if="open" class="planner-shell">
+    <div v-if="open" ref="plannerShell" class="planner-shell">
       <UiSegmented
         v-if="narrower"
         v-model="view"
@@ -522,172 +580,200 @@ function sourceHref(source?: string) {
           class="planner-chat"
         >
           <UiScrollArea ref="scroll" class="planner-scroll">
-            <div class="planner-conversation">
-              <div
-                ref="transcript"
-                :aria-label="t('transcript')"
-                class="planner-messages"
-                role="log"
-              >
-                <PlannerMessage :author="t('plannerName')">{{ t('welcome') }}</PlannerMessage>
-                <template v-for="(message, index) in messages" :key="index">
-                  <PlannerMessage
-                    v-if="message.author === 'user'"
-                    :author="member?.display_name || t('traveler')"
-                    :avatar-url="member?.avatar?.url"
-                    own
-                  >
-                    {{ message.text }}
-                  </PlannerMessage>
-                  <PlannerMessage v-else :author="t('plannerName')">
-                    {{ replyText(message) }}
-                  </PlannerMessage>
-                </template>
+            <div
+              ref="transcript"
+              :aria-label="t('transcript')"
+              class="planner-messages"
+              role="log"
+            >
+              <PlannerMessage :author="t('plannerName')">{{ t('welcome') }}</PlannerMessage>
+              <template v-for="(message, index) in messages" :key="index">
                 <PlannerMessage
-                  v-if="typing"
-                  :key="'pending'"
-                  :author="t('plannerName')"
-                  class="planner-typing"
+                  v-if="message.author === 'user'"
+                  :author="member?.display_name || t('traveler')"
+                  :avatar-url="member?.avatar?.url"
+                  own
                 >
-                  {{ typing }}
+                  {{ message.text }}
                 </PlannerMessage>
-              </div>
-
-              <article v-if="preview" class="planner-program">
-                <header>
-                  <div class="planner-program-author">
-                    <TrulyaAvatar />
-                    <strong>{{ t('plannerName') }}</strong>
-                  </div>
-                  <h3>{{ planTitle }}</h3>
-                  <p v-if="preview.country" class="tk-muted">{{ preview.country }}</p>
-                  <p class="tk-muted">{{ t(preview.origin_city ? 'estimatedDrive' : 'estimate') }}</p>
-                  <p v-if="preview.overnight_base_unavailable" class="tk-muted">{{ t('overnightBaseUnavailable') }}</p>
-                </header>
-                <PlannerBorderNotice
-                  v-if="preview.borders?.length || preview.border_data === 'incomplete'"
-                  :key="preview.version_id"
-                  :borders="preview.borders ?? []"
-                  :incomplete="preview.border_data === 'incomplete'"
-                />
-                <section
-                  v-for="day in preview.days"
-                  :key="day.day"
-                  :aria-label="t('day', { day: day.day })"
-                  class="planner-day"
-                  :data-active="selectedDay === String(day.day) || undefined"
+                <PlannerMessage
+                  v-else
+                  :action="canRetryPreview && index === messages.length - 1 && message.reply === feedback ? retryAction : undefined"
+                  :author="t('plannerName')"
+                  @action="build"
                 >
-                  <header class="planner-day-header">
-                    <div class="planner-day-copy">
-                      <h4 tabindex="-1">{{ t('day', { day: day.day }) }} · {{ day.area }}</h4>
-                      <p class="tk-muted">
-                        {{ distance(day.distance_m) }} · {{ day.driving_duration_s ? t('drivingTime', { time: duration(day.driving_duration_s) }) : duration(day.duration_s) }}
-                        <template v-if="day.walking_duration_s"> · {{ t('walkingTime', { time: duration(day.walking_duration_s) }) }}</template>
-                      </p>
-                    </div>
-                    <UiButton
-                      :aria-label="t('dayMap', { day: day.day })"
-                      variant="ghost"
-                      @click="showDay(day.day)"
-                    >
-                      {{ t('onMap') }}
-                    </UiButton>
-                  </header>
-                  <ol class="planner-stops">
-                    <li v-for="stop in day.stops" :key="stop.id">
-                      <UiButton
-                        v-if="sourceHref(stop.source_url)"
-                        aria-haspopup="dialog"
-                        class="planner-place-name"
-                        size="sm"
-                        variant="ghost"
-                        @click="openRouteStop(stop)"
-                      >
-                        {{ stop.name }}
-                      </UiButton>
-                      <span v-else>{{ stop.name }}</span>
-                      <UiButton
-                        v-if="stop.can_reposition"
-                        :aria-label="t('movePlace', { name: stop.name })"
-                        :disabled="!canAdd"
-                        size="sm"
-                        variant="ghost"
-                        @click="choosePosition(day.day, stop, true, $event)"
-                      >
-                        {{ t('move') }}
-                      </UiButton>
-                    </li>
-                  </ol>
-                  <div v-if="day.walking_duration_s !== 0" class="planner-nearby">
-                    <h5>{{ t('suggestions') }}</h5>
-                    <ul v-if="day.suggestions?.length" :aria-label="t('suggestions')" class="planner-suggestions">
-                      <li v-for="place in day.suggestions" :key="place.id" class="planner-suggestion">
-                        <div class="planner-suggestion-copy">
-                          <UiButton
-                            aria-haspopup="dialog"
-                            class="planner-place-name"
-                            size="sm"
-                            variant="ghost"
-                            @click="openSuggestedPlace(place)"
-                          >
-                            {{ place.name }}
-                          </UiButton>
-                          <small class="tk-muted">{{ t('category.' + place.category) }}</small>
-                          <PlannerPlaceFacts compact :facts="placeFacts.get(place.id)" />
-                        </div>
-                        <UiButton
-                          :aria-label="t('showPlace', { name: place.name })"
-                          icon-only
-                          :title="t('showPlace', { name: place.name })"
-                          variant="ghost"
-                          @click="showPlace(day.day, place)"
-                        >
-                          <UiIcon name="mapPin" />
-                        </UiButton>
-                        <UiButton
-                          :aria-label="t('addPlace', { name: place.name })"
-                          :disabled="!canAdd"
-                          icon-only
-                          :title="t('addPlace', { name: place.name })"
-                          @click="choosePosition(day.day, place, false, $event)"
-                        >
-                          <UiIcon name="plus" />
-                        </UiButton>
-                      </li>
-                    </ul>
-                    <p v-else class="tk-muted">{{ t('emptySuggestions') }}</p>
-                  </div>
-                  <form
-                    v-if="placement?.day === day.day"
-                    ref="placementForm"
-                    class="planner-placement"
-                    @submit.prevent="submitPlacement"
-                  >
-                    <strong>{{ placement.name }}</strong>
-                    <UiSelect
-                      v-model="afterStop"
-                      :disabled="Boolean(operation)"
-                      :label="t('afterStop')"
-                      :options="stopOptions(day)"
-                      :placeholder="t('chooseStop')"
-                    />
-                    <div class="planner-placement-actions">
-                      <UiButton :disabled="Boolean(operation)" variant="ghost" @click="clearPlacement(true)">
-                        {{ t('dismissPlacement') }}
-                      </UiButton>
-                      <UiButton :disabled="!canAdd || !afterStop.length" type="submit" variant="primary">
-                        {{ t(placement.moving ? 'move' : 'add') }}
-                      </UiButton>
-                    </div>
-                  </form>
-                  <p aria-live="polite" class="planner-recalculated tk-muted">
-                    {{ recalculatedDay === day.day ? t('recalculated', { day: day.day }) : '' }}
-                  </p>
-                </section>
-              </article>
-
+                  {{ replyText(message) }}
+                </PlannerMessage>
+              </template>
+              <PlannerMessage
+                v-if="typing || expired"
+                :action="typing ? cancellationAction : retryAction"
+                :author="t('plannerName')"
+                :class="{ 'planner-typing': typing }"
+                @action="actOnCalculationMessage"
+              >
+                {{ calculationMessage }}
+              </PlannerMessage>
             </div>
           </UiScrollArea>
+
+          <section v-if="preview" class="planner-program" :data-expanded="programExpanded">
+            <h3 :id="programTitleId" ref="programHeading">
+              <UiButton
+                :aria-controls="programPanelId"
+                :aria-expanded="programExpanded"
+                class="planner-program-toggle"
+                variant="ghost"
+                @click="programExpanded = !programExpanded"
+              >
+                <span>{{ planTitle }}</span>
+                <template #trailing>
+                  <PhCaretUp aria-hidden="true" class="planner-program-caret" />
+                </template>
+              </UiButton>
+            </h3>
+            <div
+              :id="programPanelId"
+              ref="programPanel"
+              class="planner-program-panel"
+              :inert="!programExpanded"
+            >
+              <div class="planner-program-clip">
+                <UiScrollArea
+                  :aria-labelledby="programTitleId"
+                  class="planner-program-details"
+                  role="region"
+                  tabindex="0"
+                >
+                  <header>
+                    <p v-if="preview.country" class="tk-muted">{{ preview.country }}</p>
+                    <p class="tk-muted">{{ t(preview.origin_city ? 'estimatedDrive' : 'estimate') }}</p>
+                    <p v-if="preview.overnight_base_unavailable" class="tk-muted">{{ t('overnightBaseUnavailable') }}</p>
+                  </header>
+                  <PlannerBorderNotice
+                    v-if="preview.borders?.length || preview.border_data === 'incomplete'"
+                    :key="preview.version_id"
+                    :borders="preview.borders ?? []"
+                    :incomplete="preview.border_data === 'incomplete'"
+                  />
+                  <section
+                    v-for="day in preview.days"
+                    :key="day.day"
+                    :aria-label="t('day', { day: day.day })"
+                    class="planner-day"
+                    :data-active="selectedDay === String(day.day) || undefined"
+                  >
+                    <header class="planner-day-header">
+                      <div class="planner-day-copy">
+                        <h4 tabindex="-1">{{ t('day', { day: day.day }) }} · {{ day.area }}</h4>
+                        <p class="tk-muted">
+                          {{ distance(day.distance_m) }} · {{ day.driving_duration_s ? t('drivingTime', { time: duration(day.driving_duration_s) }) : duration(day.duration_s) }}
+                          <template v-if="day.walking_duration_s"> · {{ t('walkingTime', { time: duration(day.walking_duration_s) }) }}</template>
+                        </p>
+                      </div>
+                      <UiButton
+                        :aria-label="t('dayMap', { day: day.day })"
+                        variant="ghost"
+                        @click="showDay(day.day)"
+                      >
+                        {{ t('onMap') }}
+                      </UiButton>
+                    </header>
+                    <ol class="planner-stops">
+                      <li v-for="stop in day.stops" :key="stop.id">
+                        <UiButton
+                          v-if="sourceHref(stop.source_url)"
+                          aria-haspopup="dialog"
+                          class="planner-place-name"
+                          size="sm"
+                          variant="ghost"
+                          @click="openRouteStop(stop)"
+                        >
+                          {{ stop.name }}
+                        </UiButton>
+                        <span v-else>{{ stop.name }}</span>
+                        <UiButton
+                          v-if="stop.can_reposition"
+                          :aria-label="t('movePlace', { name: stop.name })"
+                          :disabled="!canAdd"
+                          size="sm"
+                          variant="ghost"
+                          @click="choosePosition(day.day, stop, true, $event)"
+                        >
+                          {{ t('move') }}
+                        </UiButton>
+                      </li>
+                    </ol>
+                    <div v-if="day.walking_duration_s !== 0" class="planner-nearby">
+                      <h5>{{ t('suggestions') }}</h5>
+                      <ul v-if="day.suggestions?.length" :aria-label="t('suggestions')" class="planner-suggestions">
+                        <li v-for="place in day.suggestions" :key="place.id" class="planner-suggestion">
+                          <div class="planner-suggestion-copy">
+                            <UiButton
+                              aria-haspopup="dialog"
+                              class="planner-place-name"
+                              size="sm"
+                              variant="ghost"
+                              @click="openSuggestedPlace(place)"
+                            >
+                              {{ place.name }}
+                            </UiButton>
+                            <small class="tk-muted">{{ t('category.' + place.category) }}</small>
+                            <PlannerPlaceFacts compact :facts="placeFacts.get(place.id)" />
+                          </div>
+                          <UiButton
+                            :aria-label="t('showPlace', { name: place.name })"
+                            icon-only
+                            :title="t('showPlace', { name: place.name })"
+                            variant="ghost"
+                            @click="showPlace(day.day, place)"
+                          >
+                            <UiIcon name="mapPin" />
+                          </UiButton>
+                          <UiButton
+                            :aria-label="t('addPlace', { name: place.name })"
+                            :disabled="!canAdd"
+                            icon-only
+                            :title="t('addPlace', { name: place.name })"
+                            @click="choosePosition(day.day, place, false, $event)"
+                          >
+                            <UiIcon name="plus" />
+                          </UiButton>
+                        </li>
+                      </ul>
+                      <p v-else class="tk-muted">{{ t('emptySuggestions') }}</p>
+                    </div>
+                    <form
+                      v-if="placement?.day === day.day"
+                      ref="placementForm"
+                      class="planner-placement"
+                      @submit.prevent="submitPlacement"
+                    >
+                      <strong>{{ placement.name }}</strong>
+                      <UiSelect
+                        v-model="afterStop"
+                        :disabled="Boolean(operation)"
+                        :label="t('afterStop')"
+                        :options="stopOptions(day)"
+                        :placeholder="t('chooseStop')"
+                      />
+                      <div class="planner-placement-actions">
+                        <UiButton :disabled="Boolean(operation)" variant="ghost" @click="clearPlacement(true)">
+                          {{ t('dismissPlacement') }}
+                        </UiButton>
+                        <UiButton :disabled="!canAdd || !afterStop.length" type="submit" variant="primary">
+                          {{ t(placement.moving ? 'move' : 'add') }}
+                        </UiButton>
+                      </div>
+                    </form>
+                    <p aria-live="polite" class="planner-recalculated tk-muted">
+                      {{ recalculatedDay === day.day ? t('recalculated', { day: day.day }) : '' }}
+                    </p>
+                  </section>
+                </UiScrollArea>
+              </div>
+            </div>
+          </section>
 
           <form
             ref="composer"
@@ -751,17 +837,24 @@ function sourceHref(source?: string) {
             <UiSkeleton v-else-if="operation === 'preview'" class="planner-map-skeleton" />
             <p v-else class="planner-map-note">{{ t('mapEmpty') }}</p>
           </div>
+          <div v-if="narrower" aria-live="polite" class="planner-map-feedback">
+            <PlannerMessage
+              v-if="calculationMessage"
+              :action="typing ? cancellationAction : retryAction"
+              :author="t('plannerName')"
+              :class="{ 'planner-typing': typing }"
+              @action="actOnCalculationMessage"
+            >
+              {{ calculationMessage }}
+            </PlannerMessage>
+          </div>
         </section>
       </div>
 
-      <div v-if="status || calculating || canRetryPreview" class="planner-actions-context">
-        <UiStatus v-if="status" :tone="statusTone">
+      <div v-if="status" class="planner-actions-context">
+        <UiStatus :tone="statusTone">
           {{ status }}
         </UiStatus>
-        <UiButton v-if="calculating" variant="ghost" @click="cancel">{{ t('stop') }}</UiButton>
-        <UiButton v-else-if="canRetryPreview" variant="ghost" @click="build">
-          {{ t(feedback === 'expired' ? 'refresh' : 'retry') }}
-        </UiButton>
       </div>
       <footer class="planner-actions">
         <UiButton

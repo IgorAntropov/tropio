@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { UiAvatar } from '@fsd/shared/ui/kit';
+import { PhArrowClockwise } from '@phosphor-icons/vue';
+import { UiIcon } from '@fsd/shared/ui/icon';
+import {
+  UiAvatar,
+  UiButton,
+} from '@fsd/shared/ui/kit';
 import TrulyaAvatar from './TrulyaAvatar.vue';
 
 defineProps<{
+  action?: { label: string; icon: 'close' | 'retry' };
   author: string;
   avatarUrl?: string;
   own?: boolean;
 }>();
+const emit = defineEmits<{ action: [] }>();
 </script>
 
 <template>
@@ -22,6 +29,18 @@ defineProps<{
     <div class="planner-bubble">
       <strong class="planner-message-author">{{ author }}</strong>
       <p><slot /></p>
+      <div v-if="action" class="planner-message-action">
+        <UiButton
+          :aria-label="action.label"
+          icon-only
+          :title="action.label"
+          variant="ghost"
+          @click="emit('action')"
+        >
+          <UiIcon v-if="action.icon === 'close'" name="close" />
+          <PhArrowClockwise v-else aria-hidden="true" />
+        </UiButton>
+      </div>
     </div>
   </div>
 </template>
@@ -45,6 +64,9 @@ defineProps<{
 }
 
 .planner-bubble {
+  --planner-author-line-height: calc(1.5 * var(--tk-text-xs));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   box-sizing: border-box;
   justify-self: start;
   max-inline-size: 95%;
@@ -66,15 +88,25 @@ defineProps<{
 }
 
 .planner-message-author {
-  display: block;
+  grid-column: 1;
   margin-block-end: var(--tk-space-1);
   color: var(--tk-accent);
   font-size: var(--tk-text-xs);
+  line-height: var(--planner-author-line-height);
 }
 
 .planner-bubble p {
+  grid-column: 1;
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.45;
+}
+
+.planner-message-action {
+  grid-area: 1 / 2 / span 2;
+  align-self: start;
+  inline-size: var(--tk-target);
+  margin-block-start: calc((var(--planner-author-line-height) - var(--tk-target)) / 2);
+  margin-inline-start: var(--tk-space-2);
 }
 </style>
