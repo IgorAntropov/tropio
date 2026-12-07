@@ -191,6 +191,7 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
   position: relative;
   z-index: 1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-self: start;
   align-content: start;
   gap: var(--tk-space-3);
@@ -219,6 +220,11 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 .workspace-map__route {
   display: grid;
   gap: var(--tk-space-3);
+}
+
+.workspace-map__selectors,
+.workspace-map__selectors > .tk-field {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .workspace-map__route {
