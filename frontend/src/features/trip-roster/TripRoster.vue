@@ -264,7 +264,7 @@ onBeforeUnmount(() => {
     :data-scroll-pending="!roster && !readError || undefined"
   >
     <div class="trip-roster-heading">
-      <div>
+      <div class="trip-roster-summary">
         <h2 class="tk-section-title">{{ t('tripRoster.title') }}</h2>
         <span v-if="roster" class="trip-roster-capacity">{{ roster.capacity === null
           ? t('tripRoster.occupied', { n: roster.occupied_slots })
@@ -419,6 +419,28 @@ onBeforeUnmount(() => {
 .trip-roster-actions { display: grid; grid-auto-columns: max-content; grid-auto-flow: column; justify-content: end; gap: var(--tk-space-2); }
 .trip-roster-loading { display: grid; gap: var(--tk-space-2); }
 .trip-roster-loading > span { block-size: var(--tk-target); }
+@container (min-width: 60rem) {
+  .trip-roster-heading:has(.trip-roster-invitation .tk-button + .tk-button) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trip-roster-heading:has(.trip-roster-invitation .tk-button + .tk-button) .trip-roster-summary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--tk-space-1) var(--tk-space-2);
+  }
+  .trip-roster-invitation:has(.tk-button + .tk-button) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .trip-roster-invitation:has(.tk-button + .tk-button) > .tk-button {
+    --tk-control-padding: var(--tk-space-2);
+    flex: 1 0 auto;
+    inline-size: auto;
+    max-inline-size: 100%;
+  }
+}
 @media (max-width: 35rem) {
   .trip-roster-heading:has(.trip-roster-invitation .tk-button + .tk-button) { grid-template-columns: minmax(0, 1fr); }
   .trip-roster-invitation { display: flex; flex-wrap: wrap; }
