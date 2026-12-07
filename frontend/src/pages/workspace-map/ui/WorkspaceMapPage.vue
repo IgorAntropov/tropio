@@ -30,6 +30,7 @@ const { t, n } = useI18n({
       noRoute: 'На этот день маршрут ещё не построен.',
       routeRestricted: 'Геометрия маршрута недоступна.',
       distance: 'Длина маршрута',
+      distanceShort: 'Длина',
       loadMore: 'Показать ещё путешествия',
       retry: 'Повторить',
       openEditor: 'Открыть редактор',
@@ -166,10 +167,18 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
             </UiEmptyState>
             <template v-else>
               <dl v-if="distance !== null" class="workspace-map__distance">
-                <dt>{{ t('distance') }}</dt>
+                <dt>
+                  <span class="tk-sr-only">{{ t('distance') }}</span>
+                  <span aria-hidden="true" class="workspace-map__distance-label">{{ t('distance') }}</span>
+                  <span aria-hidden="true" class="workspace-map__distance-label-short">{{ t('distanceShort') }}</span>
+                </dt>
                 <dd>{{ distance }}</dd>
               </dl>
-              <NuxtLink v-if="editorPath" class="tk-button tk-button-primary" :to="editorPath">{{ t('openEditor') }}</NuxtLink>
+              <NuxtLink
+                v-if="editorPath"
+                class="tk-button tk-button-primary workspace-map__editor"
+                :to="editorPath"
+              >{{ t('openEditor') }}</NuxtLink>
             </template>
           </template>
         </div>
@@ -264,6 +273,8 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
   font-weight: 650;
 }
 
+.workspace-map__distance-label-short { display: none; }
+
 .workspace-map__canvas {
   isolation: isolate;
   min-width: 0;
@@ -295,6 +306,25 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 
   .workspace-map__day-label { display: none; }
   .workspace-map__day-label-short { display: inline; }
+
+  .workspace-map__route:has(> .workspace-map__distance + .workspace-map__editor) {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: var(--tk-space-2);
+  }
+
+  .workspace-map__distance:has(+ .workspace-map__editor) {
+    display: grid;
+    min-inline-size: 0;
+    gap: 2px;
+  }
+
+  .workspace-map__distance:has(+ .workspace-map__editor) .workspace-map__distance-label { display: none; }
+  .workspace-map__distance:has(+ .workspace-map__editor) .workspace-map__distance-label-short { display: inline; }
+
+  .workspace-map__distance + .workspace-map__editor {
+    padding-inline: var(--tk-space-3);
+  }
 }
 
 @media (min-width: 36rem) and (max-width: 63.999rem) {
