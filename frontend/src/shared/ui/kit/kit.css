@@ -73,6 +73,11 @@
   color: var(--tk-muted);
 }
 
+.tk-section-title {
+  margin: 0;
+  font-size: var(--tk-text-lg);
+}
+
 .tk-text-link {
   text-decoration-line: underline;
   text-decoration-thickness: 1px;

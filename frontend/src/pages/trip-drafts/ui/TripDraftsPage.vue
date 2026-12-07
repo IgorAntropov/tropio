@@ -5,6 +5,7 @@ import {
   onMounted,
   ref,
   shallowRef,
+  useId,
   useTemplateRef,
 } from 'vue';
 import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
@@ -43,6 +44,7 @@ import '@fsd/shared/ui/kit/kit.css';
 const props = defineProps<{ tripId: string }>();
 const { t } = useI18n();
 const route = useRoute();
+const programHeadingId = useId();
 const draft = shallowRef<TravelDraft | null>(null);
 const organizationRestricted = computed(() => Boolean(draft.value?.organization_id && !draft.value.organization_publication_available));
 const returnToOrganization = computed(() => organizationReturnPath(route.query.returnTo));
@@ -201,8 +203,8 @@ onBeforeUnmount(() => request.abort());
       <div v-else-if="draft" class="trip-workspace__layout" :data-organization-draft="organizationRestricted || undefined">
         <div class="trip-workspace__column">
           <OfflineTripDownload v-if="offlineTrip" :key="offlineTrip.publicationId" v-bind="offlineTrip" />
-          <section aria-label="Программа по дням">
-            <h2 class="tk-sr-only">Программа по дням</h2>
+          <section :aria-labelledby="programHeadingId" class="trip-workspace__program">
+            <h2 :id="programHeadingId" class="tk-section-title">{{ t('catalog.program') }}</h2>
             <ul v-if="draft.days.length" class="trip-workspace__list">
               <li v-for="day in draft.days" :key="day.day_id">
                 <div>
@@ -267,6 +269,7 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__skeleton-control { block-size: var(--tk-target); }
 .trip-workspace__back { color: var(--tk-accent); font-weight: 650; text-decoration: none; }
 .trip-workspace__back + .trip-workspace__header { margin-block-start: var(--tk-space-3); }
+.trip-workspace__program { display: grid; gap: var(--tk-space-2); }
 .trip-workspace__list { list-style: none; display: grid; gap: .75rem; margin: 0; padding: 0; }
 .trip-workspace__list li { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .75rem; padding: 1rem; border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-surface); }
 .trip-workspace__list p { margin: .35rem 0 0; white-space: pre-wrap; color: var(--tk-muted); }

@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
   >
     <div class="trip-roster-heading">
       <div>
-        <h2>{{ t('tripRoster.title') }}</h2>
+        <h2 class="tk-section-title">{{ t('tripRoster.title') }}</h2>
         <span v-if="roster" class="trip-roster-capacity">{{ roster.capacity === null
           ? t('tripRoster.occupied', { n: roster.occupied_slots })
           : t('tripRoster.capacity', { n: roster.occupied_slots, limit: roster.capacity }) }}</span>
@@ -400,8 +400,7 @@ onBeforeUnmount(() => {
 .trip-roster-invitation { display: grid; justify-items: end; gap: var(--tk-space-2); }
 .trip-roster-list li, .trip-roster-person { display: flex; align-items: center; gap: var(--tk-space-2); }
 .trip-roster-list li { justify-content: space-between; flex-wrap: wrap; }
-.trip-roster-heading h2, .trip-roster p { margin: 0; }
-.trip-roster-heading h2 { font-size: var(--tk-text-lg); }
+.trip-roster p { margin: 0; }
 .trip-roster-capacity, .trip-roster-note, .trip-roster-feedback { color: var(--tk-muted); font-size: var(--tk-text-sm); }
 .trip-roster-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .trip-roster-tabs :deep(.tk-segment > span) { padding-inline: var(--tk-space-2); font-size: var(--tk-text-sm); text-align: center; }
