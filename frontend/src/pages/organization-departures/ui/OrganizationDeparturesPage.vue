@@ -250,7 +250,7 @@ function acceptDeparture(departure: OrganizationDeparture) {
           <p v-if="unpublishedChanges" class="tk-muted">{{ t('organizations.unpublishedCalendarChanges') }}</p>
           <div class="organization-departure-tools">
             <NuxtLink
-              class="tk-button"
+              class="tk-button tk-button-primary"
               :to="{ path: `/trips/${selected.id}`, query: { returnTo: router.resolve(chooseDeparture(selected.id)).fullPath } }"
             >{{ t(selected.status === 'published' ? 'organizations.openDeparture' : 'organizations.openDraft') }}</NuxtLink>
             <UiButton v-if="selected.price_editable" @click="editPrice(selected)">{{ t('organizations.editPrice') }}</UiButton>
@@ -317,10 +317,12 @@ function acceptDeparture(departure: OrganizationDeparture) {
 .organization-date-caret, .organization-sales-period svg { color: var(--tk-accent); flex-shrink: 0; }
 .organization-departures-list .tk-button[aria-current="true"] { border-color: var(--tk-accent); background: var(--tk-raised); }
 .organization-departure-skeleton { block-size: 3.75rem; }
-.organization-departure-details { border-inline-start: 1px solid var(--tk-line); }
+.organization-departure-details { container-type: inline-size; border-inline-start: 1px solid var(--tk-line); }
 .organization-departure-details header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--tk-space-2); }
-.organization-departure-tools { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }
-.organization-departure-tools .tk-button { inline-size: auto; text-decoration: none; }
+.organization-departure-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--tk-space-2); }
+.organization-departure-tools > .tk-button { inline-size: 100%; text-align: center; text-decoration: none; text-wrap: balance; }
+.organization-departure-tools > .tk-ui-button { --tk-control-padding: var(--tk-space-2); }
+.organization-departure-tools > a, .organization-departure-tools > button:only-of-type { grid-column: 1 / -1; }
 .organization-sales-period { display: flex; align-items: center; gap: var(--tk-space-2); }
 .organization-departure-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); background: var(--tk-raised); }
 .organization-departure-facts > div { padding: var(--tk-space-3); }
@@ -328,6 +330,11 @@ function acceptDeparture(departure: OrganizationDeparture) {
 .organization-departure-facts dt { color: var(--tk-muted); font-size: var(--tk-text-sm); }
 .organization-departure-facts dd { margin: var(--tk-space-1) 0 0; font-weight: 700; }
 .organization-departure-back { display: none; }
+@container (min-width: 33rem) {
+  .organization-departure-tools { display: flex; flex-wrap: wrap; }
+  .organization-departure-tools > .tk-button { flex: 1 0 auto; inline-size: auto; max-inline-size: 100%; }
+  .organization-departure-tools > a { flex-grow: 2; }
+}
 @media (max-width: 639px) {
   .organization-departures-layout { grid-template-columns: minmax(0, 1fr); }
   .organization-departures:not([data-viewing-departure]) .organization-departure-details,
