@@ -62,6 +62,7 @@ export interface AiPreviewProviders {
     candidates: AiCandidate[];
   }>;
   resolveOrigin?(city: string, country: string | undefined, signal: AbortSignal): Promise<AiCandidate>;
+  resolveRoadTripOrigin?(center: LonLat, signal: AbortSignal): Promise<string | undefined>;
   findDistrictAlternatives?(destination: AiDestination, areaName: string, excludedSources: ReadonlySet<string>, signal: AbortSignal): Promise<AiCandidate[]>;
   findOvernightHotels?(center: AiArea['center'], signal: AbortSignal, radiusKm?: number): Promise<readonly AiCandidate[]>;
   findDrivingWaypoints?(from: LonLat, to: LonLat, signal: AbortSignal): Promise<readonly LonLat[]>;
@@ -310,11 +311,19 @@ export class ConfiguredAiPreviewProviders implements AiPreviewProviders {
   }
 
   async resolveNearby(center: AiArea['center'], interests: readonly AiInterest[], signal: AbortSignal, search?: DestinationSearch) {
+    const location = await this.cityAt(center, signal);
+    return this.assembleDestination(location, interests, signal, search);
+  }
+
+  async resolveRoadTripOrigin(center: LonLat, signal: AbortSignal) {
+    return (await this.cityAt(center, signal)).name;
+  }
+
+  private async cityAt(center: LonLat, signal: AbortSignal) {
     const coarse = { lon: Number(center.lon.toFixed(3)), lat: Number(center.lat.toFixed(3)) };
     const url = this.reverseUrl(coarse, [], 5, 15);
     url.searchParams.append('layer', 'city');
-    const location = photonCityAt(await this.photonFeatures(url, signal));
-    return this.assembleDestination(location, interests, signal, search);
+    return photonCityAt(await this.photonFeatures(url, signal));
   }
 
   async resolveOrigin(city: string, country: string | undefined, signal: AbortSignal): Promise<AiCandidate> {

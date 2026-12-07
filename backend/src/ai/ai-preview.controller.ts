@@ -19,6 +19,7 @@ import type { identitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { mutationSession } from '../identity/identity-session.js';
 import { travelActor } from '../travel/travel-command-context.js';
+import { withClientSignal } from './ai-client-signal.js';
 import { AiPlaceDetails } from './ai-place-details.js';
 import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
@@ -156,21 +157,6 @@ function readPlaceDetailsRequest(body: unknown) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return { version_token, day, place_id };
-}
-
-async function withClientSignal<T>(response: NodeResponse, run: (signal: AbortSignal) => Promise<T>) {
-  const client = new AbortController();
-  const onClose = () => client.abort();
-  if (response.destroyed) {
-    onClose();
-  }
-  response.once('close', onClose);
-  try {
-    return await run(client.signal);
-  }
-  finally {
-    response.off('close', onClose);
-  }
 }
 
 @Controller('ai')

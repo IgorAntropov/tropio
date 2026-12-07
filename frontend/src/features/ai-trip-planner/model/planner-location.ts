@@ -20,3 +20,29 @@ export function readPlannerLocation(signal: AbortSignal) {
     });
   });
 }
+
+export async function readGrantedPlannerLocation(signal: AbortSignal) {
+  const permissions = globalThis.navigator?.permissions;
+  if (signal.aborted || typeof permissions?.query !== 'function') {
+    return;
+  }
+  const cancelled = Promise.withResolvers<undefined>();
+  const abort = () => cancelled.resolve(undefined);
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    const permission = await Promise.race([permissions.query({ name: 'geolocation' }), cancelled.promise]);
+    if (signal.aborted || permission?.state !== 'granted') {
+      return;
+    }
+    const position = await readPlannerLocation(signal);
+    if (position) {
+      return { lon: Number(position.lon.toFixed(3)), lat: Number(position.lat.toFixed(3)) };
+    }
+  }
+  catch {
+    return undefined;
+  }
+  finally {
+    signal.removeEventListener('abort', abort);
+  }
+}

@@ -24,6 +24,15 @@
   min-block-size: 0;
 }
 
+.planner-grid[data-road-trip] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.planner-grid[data-road-trip] > .planner-chat {
+  inline-size: min(100%, 44rem);
+  justify-self: center;
+}
+
 .planner-chat,
 .planner-map {
   display: grid;

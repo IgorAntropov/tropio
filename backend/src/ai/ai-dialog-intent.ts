@@ -1,3 +1,5 @@
+import type { LonLat } from '../geo/providers/geometry.js';
+import { validCoordinate } from '../geo/providers/geometry.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type { AiPreviewSnapshot } from './ai-preview-versions.js';
 import {
@@ -10,6 +12,7 @@ import type {
   AiProgramTransport,
 } from './ai-program-options.js';
 import { maximumAiProgramDays } from './ai-program-options.js';
+import { maximumRoadTripTokenLength } from './ai-road-trip-dialog.js';
 import type {
   AiInterest,
   AiPlaceType,
@@ -23,6 +26,7 @@ export const aiDialogMessageLimit = 50;
 const messageLength = 500;
 
 type Message = { role: 'user' | 'assistant'; text: string };
+export type AiDialogInput = { messages: Message[]; version?: string; roadTripToken?: string; roadTripPosition?: LonLat };
 type Destination = { city: string; country?: string };
 type Preferences = {
   interests?: AiInterest[];
@@ -108,14 +112,27 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-function readInput(body: unknown): { messages: Message[]; version?: string } {
+export function readAiDialogInput(body: unknown): AiDialogInput {
   const request = asRecord(body);
   const messages = request?.messages;
   const version = request?.version_token;
-  if (!request || Object.keys(request).some(field => field !== 'messages' && field !== 'version_token')
+  const roadTripToken = request?.road_trip_token;
+  const position = request?.road_trip_position;
+  if (!request || Object.keys(request).some(field => !['messages', 'version_token', 'road_trip_token', 'road_trip_position'].includes(field))
     || !Array.isArray(messages) || messages.length < 1 || messages.length > aiDialogMessageLimit
-    || (version !== undefined && (typeof version !== 'string' || !version || version.length > maxAiPreviewTokenLength))) {
+    || (version !== undefined && (typeof version !== 'string' || !version || version.length > maxAiPreviewTokenLength))
+    || (roadTripToken !== undefined && (typeof roadTripToken !== 'string' || !roadTripToken || roadTripToken.length > maximumRoadTripTokenLength))
+    || (position !== undefined && roadTripToken === undefined)) {
     throw new BffProblem('INVALID_REQUEST');
+  }
+  let roadTripPosition: LonLat | undefined;
+  if (position !== undefined) {
+    const coordinates = asRecord(position);
+    const { lon, lat } = coordinates ?? {};
+    if (!coordinates || Object.keys(coordinates).length !== 2 || typeof lon !== 'number' || typeof lat !== 'number' || !validCoordinate({ lon, lat })) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    roadTripPosition = { lon, lat };
   }
   const turns = messages.map((entry: unknown): Message => {
     const item = asRecord(entry);
@@ -128,7 +145,12 @@ function readInput(body: unknown): { messages: Message[]; version?: string } {
   if (turns.at(-1)?.role !== 'user') {
     throw new BffProblem('INVALID_REQUEST');
   }
-  return { messages: turns, version };
+  return {
+    messages: turns,
+    version,
+    roadTripToken,
+    roadTripPosition,
+  };
 }
 
 function searchable(text: string): string {
@@ -474,7 +496,10 @@ export class AiDialogIntent {
   constructor(private readonly versions: AiPreviewVersions) {}
 
   interpret(ownerId: string, body: unknown): Interpretation {
-    const { messages, version: token } = readInput(body);
+    return this.interpretProgram(ownerId, readAiDialogInput(body));
+  }
+
+  interpretProgram(ownerId: string, { messages, version: token }: AiDialogInput): Interpretation {
     const version = token ? this.versions.read(token, ownerId) : undefined;
     if (version && Date.now() >= version.expiresAt) {
       throw new BffProblem('NOT_FOUND');

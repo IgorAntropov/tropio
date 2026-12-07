@@ -638,6 +638,8 @@ export interface components {
                 text: string;
             }[];
             version_token?: string;
+            road_trip_token?: string;
+            road_trip_position?: components["schemas"]["LonLat"];
         };
         AiTripDialogInterpretation: {
             action: "plan";
@@ -679,6 +681,31 @@ export interface components {
             reason: "borders";
         } | {
             action: "unsupported";
+        } | {
+            action: "road_trip";
+            context_token: string;
+            context: components["schemas"]["AiRoadTripContext"];
+            question?: "origin" | "confirm_origin" | "duration" | "return" | "budget" | "currency" | "fuel_in_budget" | "fuel_type" | "consumption";
+            origin_suggestion?: string;
+        };
+        AiRoadTripContext: {
+            origin?: string;
+            destination?: string;
+            duration_days?: number;
+            round_trip?: boolean;
+            sightseeing?: boolean;
+            max_city_days?: number;
+            skip_uninteresting_cities?: boolean;
+            max_detour_km?: number;
+            budget_amount?: number;
+            budget_currency?: "RUB" | "USD" | "EUR";
+            budget_limit?: true;
+            budget_open?: true;
+            fuel_in_budget?: boolean;
+            fuel_type?: "gasoline" | "diesel" | "lpg" | "electric";
+            fuel_grade?: "92" | "95" | "98" | "100";
+            consumption_per_100km?: number;
+            consumption_estimate?: true;
         };
         AiTripPreviewRequest: {
             origin?: {

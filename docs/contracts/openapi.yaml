@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.30.0
+  version: 0.31.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4312,7 +4312,7 @@ paths:
       operationId: interpretAiTripDialog
       tags: [AI]
       summary: Распознать запрос из текущего диалога
-      description: Учитывает сообщения текущего чата и подтверждённые места из версии предпросмотра. Не записывает историю и не передаёт реплики внешним поставщикам.
+      description: Учитывает сообщения текущего чата, подтверждённые места из версии предпросмотра и подписанный контекст автопутешествия. Не записывает историю и не передаёт реплики внешним поставщикам.
       security:
         - session: []
           csrf: []
@@ -4325,7 +4325,7 @@ paths:
             schema: {$ref: '#/components/schemas/AiTripDialogRequest'}
       responses:
         '200':
-          description: Определённое действие или причина для уточнения.
+          description: Определённое действие, причина для уточнения или обновлённый контекст автопутешествия.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AiTripDialogInterpretation'}
@@ -8079,6 +8079,8 @@ components:
       type: object
       additionalProperties: false
       required: [messages]
+      dependentRequired:
+        road_trip_position: [road_trip_token]
       properties:
         messages:
           type: array
@@ -8093,6 +8095,14 @@ components:
               role: {type: string, enum: [user, assistant]}
               text: {type: string, minLength: 1, maxLength: 500}
         version_token: {type: string, minLength: 1, maxLength: 200000}
+        road_trip_token:
+          type: string
+          minLength: 1
+          maxLength: 6000
+          description: Непрозрачный токен продолжения контекста автопутешествия для текущего участника диалога.
+        road_trip_position:
+          $ref: '#/components/schemas/LonLat'
+          description: Округлённая позиция для предложения города старта. Клиент передаёт её только с токеном на вопрос о старте и уже выданным разрешением геолокации.
     AiTripDialogInterpretation:
       oneOf:
         - type: object
@@ -8171,6 +8181,50 @@ components:
           required: [action]
           properties:
             action: {const: unsupported}
+        - type: object
+          additionalProperties: false
+          required: [action, context_token, context]
+          description: Сбор условий для автопутешествия. Не формирует подписанный предпросмотр маршрута и не записывает черновик.
+          dependentSchemas:
+            origin_suggestion:
+              required: [question]
+              properties:
+                question: {const: confirm_origin}
+          properties:
+            action: {const: road_trip}
+            context_token: {type: string, minLength: 1, maxLength: 6000}
+            context: {$ref: '#/components/schemas/AiRoadTripContext'}
+            question:
+              type: string
+              enum: [origin, confirm_origin, duration, return, budget, currency, fuel_in_budget, fuel_type, consumption]
+              description: Следующее уточнение по недостающему условию. Поле отсутствует, когда условия собраны.
+            origin_suggestion:
+              type: string
+              minLength: 1
+              maxLength: 80
+              description: Город, предложенный по геолокации для отдельного подтверждения старта.
+    AiRoadTripContext:
+      type: object
+      additionalProperties: false
+      description: Условия автопутешествия, собранные в текущем диалоге. Отсутствие поля означает, что соответствующее условие ещё не задано или не требуется.
+      properties:
+        origin: {type: string, minLength: 1, maxLength: 80}
+        destination: {type: string, minLength: 1, maxLength: 80}
+        duration_days: {type: integer, minimum: 1, maximum: 9007199254740991, description: Общий срок автопутешествия в днях.}
+        round_trip: {type: boolean, description: Учитывать возвращение в стартовый город.}
+        sightseeing: {type: boolean, description: Включать осмотр достопримечательностей.}
+        max_city_days: {type: integer, minimum: 0, description: Предел дней на осмотр одного города.}
+        skip_uninteresting_cities: {type: boolean, description: Проезжать города без подходящих мест транзитом.}
+        max_detour_km: {type: number, minimum: 0, description: Указанный пользователем предел отклонения от основного маршрута в километрах.}
+        budget_amount: {type: number, minimum: 0, description: Общая сумма в основных единицах указанной валюты.}
+        budget_currency: {type: string, enum: [RUB, USD, EUR]}
+        budget_limit: {const: true, description: Пользователь указал жёсткий предел бюджета.}
+        budget_open: {const: true, description: Пользователь указал отсутствие ограничения бюджета.}
+        fuel_in_budget: {type: boolean}
+        fuel_type: {type: string, enum: [gasoline, diesel, lpg, electric]}
+        fuel_grade: {type: string, enum: ['92', '95', '98', '100']}
+        consumption_per_100km: {type: number, exclusiveMinimum: 0, description: Расход на 100 км в литрах или кВт·ч для электромобиля.}
+        consumption_estimate: {const: true, description: Пользователь согласился использовать ориентировочный расход.}
     AiTripPreviewRequest:
       type: object
       additionalProperties: false

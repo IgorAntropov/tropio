@@ -17,7 +17,10 @@ import type {
   AiDialogInterpretation,
   AiTripPreview,
 } from '@fsd/shared/api';
-import { readPlannerLocation } from './planner-location';
+import {
+  readGrantedPlannerLocation,
+  readPlannerLocation,
+} from './planner-location';
 import {
   plannerPlaceTypes,
   plannerPromptLimit,
@@ -30,6 +33,14 @@ import type {
 
 export type PlannedDraft = { tripId: string; dayId: string };
 
+type RoadTripInterpretation = Extract<AiDialogInterpretation, { action: 'road_trip' }>;
+export type PlannerRoadTripReply = {
+  reply: 'roadTrip';
+  context: RoadTripInterpretation['context'];
+  question?: RoadTripInterpretation['question'];
+  originSuggestion?: string;
+};
+
 type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'borderlessUnavailable'
   | 'durationTooShort' | 'rateLimited' | 'cancelled';
 type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'clarifyPlace' | 'destinationNotFound'
@@ -39,7 +50,8 @@ type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'cl
   | { reply: 'directions'; city: string; originCity?: string }
   | { reply: 'placeUpdated'; day: number }
   | { reply: 'destinationAmbiguous'; options: string[] }
-  | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode };
+  | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode }
+  | PlannerRoadTripReply;
 export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
 type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'recalculate' | 'save';
 type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
@@ -59,15 +71,18 @@ export function useAiTripPlanner(
   const feedback = ref<Feedback>();
   const touched = ref(false);
   const sessionBlocked = ref(false);
+  const roadTripToken = shallowRef<string>();
+  const collectingRoadTrip = computed(() => Boolean(roadTripToken.value));
   const confirmation = shallowRef<{ tripId: string; dayId?: string }>();
   const canSend = computed(() => Boolean(prompt.value.trim()) && prompt.value.length <= plannerPromptLimit
     && !operation.value && !confirmation.value && !sessionBlocked.value);
-  const canSave = computed(() => Boolean(preview.value) && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
+  const canSave = computed(() => Boolean(preview.value) && !collectingRoadTrip.value && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
   const canAdd = computed(() => canSave.value && !confirmation.value);
   let shownIntent: PlannerIntent | undefined;
   let owner: string | undefined;
   let request: AbortController | undefined;
-  let locationLookup: AbortController | undefined;
+  let roadTripLocationAttempted = false;
+  let dialogRevision = 0;
 
   function finish(controller: AbortController) {
     if (request === controller) {
@@ -109,6 +124,7 @@ export function useAiTripPlanner(
 
   function reset() {
     cancel();
+    dialogRevision += 1;
     prompt.value = '';
     messages.value = [];
     intent.value = null;
@@ -116,40 +132,20 @@ export function useAiTripPlanner(
     preview.value = null;
     recalculatedDay.value = undefined;
     confirmation.value = undefined;
+    roadTripToken.value = undefined;
+    roadTripLocationAttempted = false;
     feedback.value = undefined;
     touched.value = false;
   }
 
   function sessionChanged() {
-    clearLocation();
     reset();
     sessionBlocked.value = true;
     feedback.value = 'session';
   }
 
-  function clearLocation() {
-    locationLookup?.abort();
-    locationLookup = undefined;
-  }
-
-  function prepareLocation() {
-    const permissions = globalThis.navigator?.permissions;
-    if (!permissions) {
-      return;
-    }
-    const controller = new AbortController();
-    locationLookup = controller;
-    void permissions.query({ name: 'geolocation' }).then(permission => permission.state === 'granted'
-      ? readPlannerLocation(controller.signal)
-      : undefined).catch(() => undefined);
-  }
-
   watch(open, (opening) => {
-    clearLocation();
     reset();
-    if (opening) {
-      prepareLocation();
-    }
     sessionBlocked.value = false;
     owner = opening ? browserSession?.profile.value?.id : undefined;
   }, { flush: 'sync', immediate: true });
@@ -160,10 +156,7 @@ export function useAiTripPlanner(
     }
   }, { flush: 'sync' });
 
-  onScopeDispose(() => {
-    cancel();
-    clearLocation();
-  });
+  onScopeDispose(reset);
 
   async function csrfForOwner(signal: AbortSignal) {
     const session = await identityApi.me(signal);
@@ -329,14 +322,40 @@ export function useAiTripPlanner(
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     try {
       const csrf = await csrfForOwner(signal);
-      const turns = messages.value.slice(-50).map(message => message.author === 'user'
+      const turns = messages.value.slice(roadTripToken.value ? -1 : -50).map(message => message.author === 'user'
         ? { role: 'user' as const, text: message.text }
         : { role: 'assistant' as const, text: replyText(message).slice(0, plannerPromptLimit) });
       const result = await aiTripApi.interpret({
         messages: turns,
         ...(preview.value ? { version_token: preview.value.version_token } : {}),
+        ...(roadTripToken.value ? { road_trip_token: roadTripToken.value } : {}),
       }, { csrf, signal });
       signal.throwIfAborted();
+      if (result.action === 'road_trip' && result.question === 'origin' && !roadTripLocationAttempted) {
+        roadTripLocationAttempted = true;
+        const locationSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
+        try {
+          const position = await readGrantedPlannerLocation(locationSignal);
+          locationSignal.throwIfAborted();
+          if (position) {
+            const located = await aiTripApi.interpret({
+              messages: turns.slice(-1),
+              road_trip_token: result.context_token,
+              road_trip_position: position,
+            }, { csrf, signal: locationSignal });
+            locationSignal.throwIfAborted();
+            if (located.action === 'road_trip') {
+              return located;
+            }
+          }
+        }
+        catch (error) {
+          controller.signal.throwIfAborted();
+          if (isSessionFailure(error)) {
+            throw error;
+          }
+        }
+      }
       return result;
     }
     catch (error) {
@@ -361,7 +380,23 @@ export function useAiTripPlanner(
 
   async function applyInterpretation(result: AiDialogInterpretation) {
     switch (result.action) {
+      case 'road_trip': {
+        roadTripToken.value = result.context_token;
+        intent.value = null;
+        shownIntent = undefined;
+        preview.value = null;
+        recalculatedDay.value = undefined;
+        confirmation.value = undefined;
+        reply({
+          reply: 'roadTrip',
+          context: result.context,
+          question: result.question,
+          originSuggestion: result.origin_suggestion,
+        });
+        return;
+      }
       case 'plan': {
+        roadTripToken.value = undefined;
         const preferences = {
           interests: result.interests ?? [],
           placeTypes: result.place_types ?? plannerPlaceTypes,
@@ -467,8 +502,9 @@ export function useAiTripPlanner(
       await build();
       return;
     }
+    const revision = dialogRevision;
     const result = await interpret();
-    if (result && open() && !sessionBlocked.value) {
+    if (result && revision === dialogRevision && open() && !sessionBlocked.value) {
       await applyInterpretation(result);
     }
   }
@@ -598,6 +634,7 @@ export function useAiTripPlanner(
     canSend,
     canSave,
     canAdd,
+    collectingRoadTrip,
     send,
     build,
     placeAfter,

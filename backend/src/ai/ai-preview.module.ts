@@ -16,6 +16,7 @@ import { AiPreviewConfirmation } from './ai-preview-confirmation.js';
 import { AiPreviewController } from './ai-preview.controller.js';
 import { AiPreviewPlanner } from './ai-preview-planner.js';
 import { AiPreviewVersions } from './ai-preview-versions.js';
+import { AiRoadTripDialog } from './ai-road-trip-dialog.js';
 import type { AiPreviewProviders } from './preview-providers.js';
 import { ConfiguredAiPreviewProviders } from './preview-providers.js';
 
@@ -80,6 +81,7 @@ export class AiPreviewModule {
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
         { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },
+        { provide: AiRoadTripDialog, useValue: new AiRoadTripDialog(options.signingKey, options.providers.resolveRoadTripOrigin?.bind(options.providers)) },
         {
           provide: AiPlaceDetails,
           inject: [{ token: PoiService, optional: true }],

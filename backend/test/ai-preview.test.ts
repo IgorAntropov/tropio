@@ -15,6 +15,7 @@ import {
 } from 'vitest';
 import { AiPreviewVersions } from '../src/ai/ai-preview-versions.js';
 import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
+import type { AiRoadTripDialog } from '../src/ai/ai-road-trip-dialog.js';
 import type {
   AiCandidate,
   AiPreviewProviders,
@@ -66,6 +67,8 @@ const assignDays = vi.fn(async (): Promise<unknown> => ({ days: validDays }));
 const resolveDestination = vi.fn<NonNullable<AiPreviewProviders['resolveDestination']>>();
 const resolveNearby = vi.fn<NonNullable<AiPreviewProviders['resolveNearby']>>();
 const resolveOrigin = vi.fn<NonNullable<AiPreviewProviders['resolveOrigin']>>();
+const resolveRoadTripOrigin = vi.fn<NonNullable<AiPreviewProviders['resolveRoadTripOrigin']>>();
+type RoadTripReply = NonNullable<Awaited<ReturnType<AiRoadTripDialog['interpret']>>>;
 const findOvernightHotels = vi.fn<NonNullable<AiPreviewProviders['findOvernightHotels']>>();
 const findSuggestions = vi.fn<NonNullable<AiPreviewProviders['findSuggestions']>>().mockResolvedValue([]);
 const placeDetails = vi.fn(async (places: readonly AiSuggestedPlace[]) => places.map(({ id }) => ({ id, opening_hours: '24/7' })));
@@ -280,6 +283,7 @@ describe('AI walking preview BFF', () => {
         resolveDestination,
         resolveNearby,
         resolveOrigin,
+        resolveRoadTripOrigin,
         findOvernightHotels,
         findSuggestions,
       },
@@ -313,6 +317,104 @@ describe('AI walking preview BFF', () => {
       body: JSON.stringify(body),
     });
   }
+
+  it('AT-50 keeps road trip answers across signed turns and asks to confirm a suggested start', async () => {
+    const interpret = (text: string, token?: string, position?: LonLat) => post({
+      messages: [{ role: 'user', text }],
+      ...(token ? { road_trip_token: token } : {}),
+      ...(position ? { road_trip_position: position } : {}),
+    }, undefined, 'dialog/interpret');
+
+    const started = await interpret('Есть 10 дней, хочу автопутешествие. Максимум день на город, без интересных мест едем транзитом.');
+    expect(started.status).toBe(200);
+    const initial = await started.json() as RoadTripReply;
+    expect(initial).toMatchObject({ action: 'road_trip', question: 'return', context: { duration_days: 10, max_city_days: 1 } });
+    const insufficient = await interpret('Из Томска', undefined, { lat: 56.489, lon: 84.945 });
+    expect(insufficient.status).toBe(400);
+    const replied = await interpret('С возвращением домой', initial.context_token);
+    expect(replied.status).toBe(200);
+    const start = await replied.json() as RoadTripReply;
+    expect(start).toMatchObject({ question: 'origin', context: { duration_days: 10, round_trip: true, max_city_days: 1 } });
+    expect(resolveRoadTripOrigin).not.toHaveBeenCalled();
+
+    resolveRoadTripOrigin.mockResolvedValueOnce('Томск');
+    const located = await interpret('С возвращением домой', start.context_token, { lat: 56.489243, lon: 84.945342 });
+    expect(located.status).toBe(200);
+    const suggestion = await located.json() as RoadTripReply;
+    expect(suggestion).toMatchObject({ question: 'confirm_origin', origin_suggestion: 'Томск' });
+    expect(suggestion.context).not.toHaveProperty('origin');
+    expect(resolveRoadTripOrigin).toHaveBeenCalledExactlyOnceWith({ lat: 56.489, lon: 84.945 }, expect.any(AbortSignal));
+
+    const declined = await interpret('Нет, спасибо', suggestion.context_token);
+    expect(declined.status).toBe(200);
+    expect(await declined.json()).toMatchObject({ question: 'origin', context: { duration_days: 10, round_trip: true } });
+
+    authenticate.mockResolvedValueOnce('another-user');
+    expect((await interpret('Да', suggestion.context_token)).status).toBe(404);
+    const confirmed = await interpret('Да', suggestion.context_token);
+    expect(confirmed.status).toBe(200);
+    const budget = await confirmed.json() as RoadTripReply;
+    expect(budget).toMatchObject({ question: 'budget', context: { origin: 'Томск', duration_days: 10, round_trip: true } });
+    expect((await interpret('Да', budget.context_token, { lat: 56.489, lon: 84.945 })).status).toBe(400);
+    expect((await interpret('Да', budget.context_token + 'a')).status).toBe(400);
+    expect(resolveRoadTripOrigin).toHaveBeenCalledTimes(1);
+    const completed = await (await interpret('Без жёсткого бюджета', budget.context_token)).json();
+    expect(completed).toMatchObject({ action: 'road_trip', context: {
+      origin: 'Томск',
+      duration_days: 10,
+      round_trip: true,
+      budget_open: true,
+    } });
+    expect(completed).not.toHaveProperty('question');
+    expect(completed).not.toHaveProperty('version_token');
+    expect(assignDays).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('AT-61 records a long route corridor without handing the chat or the token to route providers', async () => {
+    const response = await post({ messages: [{
+      role: 'user',
+      text: 'Автопутешествие из Владивостока до Калининграда с заездами к достопримечательностям в пределах 20 км от основной дороги',
+    }] }, undefined, 'dialog/interpret');
+    expect(response.status).toBe(200);
+    const result = await response.json() as RoadTripReply;
+    expect(result).toMatchObject({ action: 'road_trip', question: 'budget', context: { max_detour_km: 20, sightseeing: true } });
+    expect(result.context.origin).toMatch(/владивосток/iu);
+    expect(result.context.destination).toMatch(/калининград/iu);
+    expect((await post({ version_token: result.context_token }, undefined, 'preview/confirm')).status).toBe(400);
+    expect(resolveOrigin).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(assignDays).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it('falls back to manual entry while one road trip geolocation is pending', async () => {
+    const messages = [{ role: 'user' as const, text: 'Хочу автопутешествие на десять дней с возвращением домой' }];
+    const first = await post({ messages }, undefined, 'dialog/interpret');
+    const initial = await first.json() as RoadTripReply;
+    expect(initial.question).toBe('origin');
+    const input = { messages, road_trip_token: initial.context_token, road_trip_position: { lat: 56.489, lon: 84.945 } };
+    let finishOrigin!: (city: string) => void;
+    const pendingOrigin = new Promise<string>((resolve) => {
+      finishOrigin = resolve;
+    });
+    resolveRoadTripOrigin.mockReturnValueOnce(pendingOrigin);
+
+    const firstLookup = post(input, undefined, 'dialog/interpret');
+    await vi.waitFor(() => expect(resolveRoadTripOrigin).toHaveBeenCalledTimes(1));
+    try {
+      const competing = await post(input, undefined, 'dialog/interpret');
+      expect(competing.status).toBe(200);
+      expect(await competing.json()).toMatchObject({ question: 'origin' });
+      expect(resolveRoadTripOrigin).toHaveBeenCalledTimes(1);
+    }
+    finally {
+      finishOrigin('Томск');
+      const completed = await firstLookup;
+      expect(await completed.json()).toMatchObject({ question: 'confirm_origin', origin_suggestion: 'Томск' });
+    }
+  });
 
   it('AT-54 serves only the requested day of the current owner’s signed preview', async () => {
     const versions = app.get(AiPreviewVersions);

@@ -10,6 +10,7 @@ import { AiDialogIntent } from '../src/ai/ai-dialog-intent.js';
 import { AiDialogController } from '../src/ai/ai-dialog.controller.js';
 import { AiPreviewVersions } from '../src/ai/ai-preview-versions.js';
 import type { AiPreviewSnapshot } from '../src/ai/ai-preview-versions.js';
+import { AiRoadTripDialog } from '../src/ai/ai-road-trip-dialog.js';
 import type { identitySettings } from '../src/identity/identity.config.js';
 import { csrfToken } from '../src/identity/identity-crypto.js';
 import type { IdentityService } from '../src/identity/identity.service.js';
@@ -348,6 +349,7 @@ it('authenticates the session and requires the same origin, CSRF token and JSON'
     identity as unknown as IdentityService,
     { browserOrigin: origin } as ReturnType<typeof identitySettings>,
     interpreter,
+    new AiRoadTripDialog(Buffer.alloc(32, 29)),
   );
   const headers = {
     'origin': origin,

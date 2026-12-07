@@ -43,6 +43,7 @@ import { useAiTripPlanner } from '../model/use-ai-trip-planner';
 import type {
   PlannerMessage as Message,
   PlannedDraft,
+  PlannerRoadTripReply,
 } from '../model/use-ai-trip-planner';
 import { usePlannerPlaceFacts } from '../model/use-planner-place-facts';
 import PlannerBorderNotice from './PlannerBorderNotice.vue';
@@ -58,7 +59,7 @@ const { t, locale } = useI18n({
     ru: {
       plannerName: 'Труля',
       traveler: 'Путешественник',
-      welcome: 'Напиши название города. Можно указать от одного до пяти дней и способ передвижения. Например, «Томск на 2 дня на велосипеде».',
+      welcome: 'Расскажи о поездке. Например, «Томск на 2 дня на велосипеде» или «Придумай автопутешествие на 10 дней».',
       destinations: {
         Томск: 'Томску',
         Казань: 'Казани',
@@ -87,6 +88,47 @@ const { t, locale } = useI18n({
       destinationAmbiguousWithOptions: 'Есть несколько городов с таким названием:\n{options}\nНапиши город и страну или область через запятую.',
       locationUnavailable: 'Не получилось определить, где ты сейчас. Разреши геопозицию и напиши «рядом» ещё раз, или укажи город.',
       destinationNotFound: 'Не удалось найти этот город. Проверь название или напиши город и страну через запятую.',
+      roadTripQuestion: {
+        origin: 'Город старта по геопозиции не определён. Из какого города выезжаешь?',
+        confirm_origin: 'По геопозиции нашла {city}. Стартуем оттуда?',
+        duration: 'Сколько дней есть на всю поездку?',
+        return: 'Этот срок на поездку в одну сторону или с возвращением домой?',
+        budget: 'Какой общий бюджет на поездку? Если жёсткого лимита нет, так и напиши.',
+        currency: 'В какой валюте указан бюджет?',
+        fuel_in_budget: 'Топливо входит в общий бюджет?',
+        fuel_type: 'На чём едет машина — бензин, дизель, газ или электричество?',
+        consumption: 'Какой расход у машины на 100 км?',
+      },
+      roadTripCollected: 'Собрала условия автопутешествия.',
+      roadTripPlanningUnavailable: 'Расчёт автопутешествия пока недоступен.',
+      roadTripDeparture: 'Старт — «{city}».',
+      roadTripDestination: 'Конечная точка — «{city}».',
+      roadTripOpenDestination: 'Направление нужно подобрать.',
+      roadTripDuration: 'На всю поездку — {days}.',
+      roadTripOneWay: 'Поездка в одну сторону.',
+      roadTripRound: 'С возвращением к месту старта.',
+      roadTripSightseeing: 'С заездами к достопримечательностям.',
+      roadTripSkipSightseeing: 'Без заездов к достопримечательностям.',
+      roadTripCityLimit: 'На осмотр одного города — максимум {days}.',
+      roadTripTransit: 'Города без интересных мест — транзитом.',
+      roadTripDetour: 'Отклонение от маршрута — до {distance}.',
+      roadTripNoDetours: 'По основной дороге, без отклонений.',
+      roadTripBudget: 'Общий бюджет — {amount}.',
+      roadTripBudgetLimit: 'Общий бюджет — до {amount}.',
+      roadTripOpenBudget: 'Бюджет без жёсткого лимита.',
+      roadTripIncludeFuel: 'Топливо входит в бюджет.',
+      roadTripExcludeFuel: 'Топливо оплачивается отдельно от бюджета.',
+      roadTripFuel: 'Топливо — {fuel}.',
+      roadTripFuelNames: {
+        gasoline: 'бензин',
+        diesel: 'дизель',
+        lpg: 'газ',
+        electric: 'электричество',
+      },
+      roadTripConsumption: 'Расход — {amount} {unit} на 100 км.',
+      roadTripConsumptionEstimate: 'Расход для сметы будет ориентировочным.',
+      roadTripFuelUnit: 'л',
+      roadTripElectricUnit: 'кВт·ч',
       input: 'Сообщение',
       inputRequired: 'Напиши сообщение.',
       inputTooLong: 'Сообщение должно быть не длиннее {limit} символов.',
@@ -181,7 +223,7 @@ const { t, locale } = useI18n({
 
 const {
   prompt, messages, preview, recalculatedDay, operation, feedback, touched, sessionBlocked, confirmation,
-  canSend, canSave, canAdd, build, placeAfter, send, save, cancel, reset,
+  canSend, canSave, canAdd, collectingRoadTrip, build, placeAfter, send, save, cancel, reset,
 } = useAiTripPlanner(() => open.value, props.openDraft, replyText);
 const { public: { routeMapStyle } } = useRuntimeConfig();
 const workspaceMember = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
@@ -363,6 +405,20 @@ watch(view, () => {
   }
 }, { flush: 'post' });
 
+watch(collectingRoadTrip, async (active) => {
+  if (!active) {
+    return;
+  }
+  const restoreFocus = document.activeElement?.closest('.planner-view, .planner-map');
+  view.value = 'plan';
+  if (restoreFocus) {
+    await nextTick();
+    if (document.activeElement === document.body) {
+      composer.value?.querySelector('input')?.focus({ preventScroll: true });
+    }
+  }
+});
+
 watch(programExpanded, async (_, __, onCleanup) => {
   const viewport = scroll.value?.viewport;
   if (!viewport || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 1) {
@@ -395,8 +451,70 @@ watch([typing, canRetryPreview, expired], async () => {
   }
 });
 
+function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadTripReply) {
+  if (question === 'confirm_origin') {
+    return originSuggestion ? t('roadTripQuestion.confirm_origin', { city: originSuggestion }) : t('roadTripQuestion.origin');
+  }
+  if (question) {
+    return t('roadTripQuestion.' + question);
+  }
+
+  const lines = [t('roadTripCollected')];
+  if (context.origin) {
+    lines.push(t('roadTripDeparture', { city: context.origin }));
+  }
+  lines.push(context.destination ? t('roadTripDestination', { city: context.destination }) : t('roadTripOpenDestination'));
+  if (context.duration_days !== undefined) {
+    lines.push(t('roadTripDuration', { days: dayCount(context.duration_days) }));
+  }
+  if (context.round_trip !== undefined) {
+    lines.push(t(context.round_trip ? 'roadTripRound' : 'roadTripOneWay'));
+  }
+  if (context.sightseeing !== undefined) {
+    lines.push(t(context.sightseeing ? 'roadTripSightseeing' : 'roadTripSkipSightseeing'));
+  }
+  if (context.max_city_days !== undefined) {
+    lines.push(t('roadTripCityLimit', { days: dayCount(context.max_city_days) }));
+  }
+  if (context.skip_uninteresting_cities) {
+    lines.push(t('roadTripTransit'));
+  }
+  if (context.max_detour_km !== undefined) {
+    lines.push(context.max_detour_km === 0 ? t('roadTripNoDetours') : t('roadTripDetour', { distance: distance(context.max_detour_km * 1000) }));
+  }
+  if (context.budget_open) {
+    lines.push(t('roadTripOpenBudget'));
+  }
+  else if (context.budget_amount !== undefined && context.budget_currency) {
+    const amount = new Intl.NumberFormat(locale.value, { style: 'currency', currency: context.budget_currency }).format(context.budget_amount);
+    lines.push(t(context.budget_limit ? 'roadTripBudgetLimit' : 'roadTripBudget', { amount }));
+  }
+  if (context.fuel_in_budget !== undefined) {
+    lines.push(t(context.fuel_in_budget ? 'roadTripIncludeFuel' : 'roadTripExcludeFuel'));
+  }
+  if (context.fuel_type) {
+    const fuel = context.fuel_type === 'gasoline' && context.fuel_grade
+      ? `${t('roadTripFuelNames.gasoline')} АИ-${context.fuel_grade}`
+      : t('roadTripFuelNames.' + context.fuel_type);
+    lines.push(t('roadTripFuel', { fuel }));
+  }
+  if (context.consumption_estimate) {
+    lines.push(t('roadTripConsumptionEstimate'));
+  }
+  else if (context.consumption_per_100km !== undefined) {
+    lines.push(t('roadTripConsumption', {
+      amount: new Intl.NumberFormat(locale.value).format(context.consumption_per_100km),
+      unit: t(context.fuel_type === 'electric' ? 'roadTripElectricUnit' : 'roadTripFuelUnit'),
+    }));
+  }
+  lines.push(t('roadTripPlanningUnavailable'));
+  return lines.join('\n');
+}
+
 function replyText(message: Extract<Message, { author: 'trulya' }>) {
   switch (message.reply) {
+    case 'roadTrip':
+      return roadTripReplyText(message);
     case 'destinationAmbiguous':
       return message.options.length
         ? t('destinationAmbiguousWithOptions', { options: message.options.join('\n') })
@@ -624,16 +742,16 @@ function sourceHref(source?: string) {
   >
     <div v-if="open" ref="plannerShell" class="planner-shell">
       <UiSegmented
-        v-if="narrower"
+        v-if="narrower && !collectingRoadTrip"
         v-model="view"
         class="planner-view"
         :label="t('viewPicker')"
         :options="viewOptions"
         variant="tabs"
       />
-      <div class="planner-grid">
+      <div class="planner-grid" :data-road-trip="collectingRoadTrip || undefined">
         <section
-          v-show="!narrower || view === 'plan'"
+          v-show="collectingRoadTrip || !narrower || view === 'plan'"
           :aria-label="t('plan')"
           class="planner-chat"
         >
@@ -862,7 +980,7 @@ function sourceHref(source?: string) {
         </section>
 
         <section
-          v-if="!narrower || view === 'map'"
+          v-if="!collectingRoadTrip && (!narrower || view === 'map')"
           ref="mapPanel"
           :aria-label="mapLabel"
           class="planner-map"
@@ -924,6 +1042,7 @@ function sourceHref(source?: string) {
           {{ t('startOver') }}
         </UiButton>
         <UiButton
+          v-if="!collectingRoadTrip"
           class="planner-save"
           :disabled="!canSave"
           :loading="operation === 'save'"

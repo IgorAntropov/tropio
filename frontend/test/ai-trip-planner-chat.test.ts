@@ -36,7 +36,307 @@ beforeEach(() => {
 
 afterEach(() => {
   scope.stop();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it('retains the road-trip context for later answers, removes an old preview and keeps save disabled', async () => {
+  const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce({ ...result, version_token: 'old-preview' });
+  const confirm = vi.spyOn(aiTripApi, 'confirm');
+  const context = { duration_days: 10, max_detour_km: 20 };
+  const first = {
+    action: 'road_trip',
+    context_token: 'road-token-1',
+    context,
+    question: 'return',
+  } as const;
+  const second = { action: 'road_trip', context_token: 'road-token-2', context: {
+    ...context,
+    round_trip: true,
+    origin: 'Томск',
+    budget_open: true,
+  } } as const;
+  const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Прага');
+  expect(chat.canSave.value).toBe(true);
+  await chat.send('Придумай автопутешествие на десять дней');
+  expect(chat.preview.value).toBeNull();
+  expect(chat.canSave.value).toBe(false);
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', context, question: 'return' });
+  expect(interpret.mock.calls[0]?.[0]).toHaveProperty('version_token', 'old-preview');
+
+  await chat.send('С возвращением, выезжаю из Томска, бюджет свободный');
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({
+    road_trip_token: 'road-token-1',
+    messages: [{ role: 'user', text: 'С возвращением, выезжаю из Томска, бюджет свободный' }],
+  });
+  expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('version_token');
+  expect(interpret.mock.calls[1]?.[1]).toMatchObject({ csrf: 'csrf', signal: expect.any(AbortSignal) });
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', context: second.context });
+  expect(chat.messages.value.at(-1)).not.toHaveProperty('context_token');
+  await chat.save();
+  expect(preview).toHaveBeenCalledOnce();
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it.each(['restart', 'close'])('starts a new context after %s', async (action) => {
+  const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValue({
+    action: 'road_trip',
+    context_token: 'old-road-token',
+    context: {},
+    question: 'duration',
+  });
+  const preview = vi.spyOn(aiTripApi, 'preview');
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Автопутешествие Томск');
+  expect(preview).not.toHaveBeenCalled();
+  if (action === 'restart') {
+    chat.reset();
+  }
+  else {
+    open.value = false;
+    open.value = true;
+  }
+  await chat.send('Автопоездка на выходных');
+  expect(preview).not.toHaveBeenCalled();
+  expect(interpret).toHaveBeenCalledTimes(2);
+  expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('road_trip_token');
+  expect(interpret.mock.calls[1]?.[0].messages).toEqual([{ role: 'user', text: 'Автопоездка на выходных' }]);
+});
+
+it.each(['denied', 'prompt', undefined])('asks for a departure city without requesting browser location for permission %s', async (state) => {
+  const getCurrentPosition = vi.fn();
+  vi.stubGlobal('navigator', {
+    geolocation: { getCurrentPosition },
+    ...(state ? { permissions: { query: vi.fn().mockResolvedValue({ state }) } } : {}),
+  });
+  const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValue({
+    action: 'road_trip',
+    context_token: 'token',
+    context: { round_trip: true },
+    question: 'origin',
+  });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Выбери автопутешествие на 10 дней');
+  expect(interpret).toHaveBeenCalledOnce();
+  expect(getCurrentPosition).not.toHaveBeenCalled();
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', question: 'origin' });
+});
+
+it('sends a rounded position once for a granted departure-city lookup and requires confirmation', async () => {
+  const getCurrentPosition = vi.fn((success: PositionCallback) => success({ coords: { latitude: 56.489278, longitude: 84.952047 } } as GeolocationPosition));
+  const query = vi.fn().mockResolvedValue({ state: 'granted' });
+  vi.stubGlobal('navigator', { geolocation: { getCurrentPosition }, permissions: { query } });
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'before',
+      context: {},
+      question: 'origin',
+    })
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'suggestion',
+      context: {},
+      question: 'confirm_origin',
+      origin_suggestion: 'Томск',
+    })
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'rejected',
+      context: {},
+      question: 'origin',
+    });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  expect(getCurrentPosition).not.toHaveBeenCalled();
+  await chat.send('Придумай автопутешествие');
+  expect(interpret).toHaveBeenCalledTimes(2);
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({ road_trip_token: 'before', road_trip_position: { lat: 56.489, lon: 84.952 } });
+  expect(interpret.mock.calls[1]?.[0].messages).toEqual(interpret.mock.calls[0]?.[0].messages);
+  expect(chat.messages.value.at(-1)).toMatchObject({
+    reply: 'roadTrip',
+    question: 'confirm_origin',
+    originSuggestion: 'Томск',
+    context: {},
+  });
+  await chat.send('Нет');
+  expect(interpret.mock.calls[2]?.[0]).toMatchObject({ road_trip_token: 'suggestion' });
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('road_trip_position');
+  expect(getCurrentPosition).toHaveBeenCalledOnce();
+  expect(query).toHaveBeenCalledOnce();
+});
+
+it('keeps the first context and asks for the city when the lookup fails', async () => {
+  const getCurrentPosition = vi.fn((success: PositionCallback) => success({ coords: { latitude: 56.489278, longitude: 84.952047 } } as GeolocationPosition));
+  vi.stubGlobal('navigator', { geolocation: { getCurrentPosition }, permissions: { query: vi.fn().mockResolvedValue({ state: 'granted' }) } });
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'before',
+      context: { duration_days: 10 },
+      question: 'origin',
+    })
+    .mockRejectedValueOnce(new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' }))
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'after',
+      context: { duration_days: 10, origin: 'Томск' },
+      question: 'budget',
+    });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие на десять дней');
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', question: 'origin', context: { duration_days: 10 } });
+  await chat.send('Томск');
+  expect(interpret.mock.calls[2]?.[0]).toMatchObject({ road_trip_token: 'before' });
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('road_trip_position');
+  expect(getCurrentPosition).toHaveBeenCalledOnce();
+});
+
+it('retains the first interpretation when its optional departure-city lookup times out', async () => {
+  const interpretationDeadline = new AbortController();
+  const locationDeadline = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout')
+    .mockReturnValueOnce(interpretationDeadline.signal)
+    .mockReturnValueOnce(locationDeadline.signal);
+  const getCurrentPosition = vi.fn((success: PositionCallback) => success({ coords: { latitude: 56.489278, longitude: 84.952047 } } as GeolocationPosition));
+  vi.stubGlobal('navigator', { geolocation: { getCurrentPosition }, permissions: { query: vi.fn().mockResolvedValue({ state: 'granted' }) } });
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'before',
+      context: { duration_days: 10 },
+      question: 'origin',
+    })
+    .mockImplementationOnce((_body, { signal }) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }))
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'after',
+      context: { duration_days: 10, origin: 'Томск' },
+      question: 'budget',
+    });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  const sending = chat.send('Придумай автопутешествие на десять дней');
+  await vi.waitFor(() => expect(interpret).toHaveBeenCalledTimes(2));
+  const lookupSignal = interpret.mock.calls[1]?.[1].signal;
+  interpretationDeadline.abort(new DOMException('Interpretation timed out', 'TimeoutError'));
+  const lookupSurvived = !lookupSignal?.aborted;
+  locationDeadline.abort(new DOMException('Location lookup timed out', 'TimeoutError'));
+  await sending;
+
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', question: 'origin', context: { duration_days: 10 } });
+  expect(lookupSurvived).toBe(true);
+  expect(lookupSignal?.aborted).toBe(true);
+  await chat.send('Томск');
+  expect(interpret.mock.calls[2]?.[0]).toMatchObject({ road_trip_token: 'before' });
+});
+
+it('stops waiting for an unsettled browser permission check once the lookup deadline expires', async () => {
+  const locationDeadline = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout')
+    .mockReturnValueOnce(new AbortController().signal)
+    .mockReturnValueOnce(locationDeadline.signal);
+  const permission = Promise.withResolvers<{ state: string }>();
+  const query = vi.fn().mockReturnValue(permission.promise);
+  const getCurrentPosition = vi.fn();
+  vi.stubGlobal('navigator', { geolocation: { getCurrentPosition }, permissions: { query } });
+  vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({
+    action: 'road_trip',
+    context_token: 'before',
+    context: {},
+    question: 'origin',
+  });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  const sending = chat.send('Придумай автопутешествие');
+  await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
+  locationDeadline.abort(new DOMException('Location lookup timed out', 'TimeoutError'));
+  await vi.waitFor(() => expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', question: 'origin' }), { timeout: 200 });
+  permission.resolve({ state: 'granted' });
+  await sending;
+  expect(getCurrentPosition).not.toHaveBeenCalled();
+});
+
+it('clears the road-trip context when an interpretation rejects the session', async () => {
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'old',
+      context: {},
+      question: 'duration',
+    })
+    .mockRejectedValueOnce(new EditorResponseError(403, { code: 'CSRF_REJECTED' }))
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'new',
+      context: {},
+      question: 'duration',
+    });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Хочу автопутешествие');
+  await chat.send('Десять дней');
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({ road_trip_token: 'old' });
+  expect(chat.sessionBlocked.value).toBe(true);
+  expect(chat.collectingRoadTrip.value).toBe(false);
+  expect(chat.messages.value).toEqual([]);
+  open.value = false;
+  open.value = true;
+  await chat.send('Придумай автопутешествие');
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('road_trip_token');
+});
+
+it.each(['cancel', 'reopen'])('ignores a late city lookup after %s', async (action) => {
+  const getCurrentPosition = vi.fn((success: PositionCallback) => success({ coords: { latitude: 56.489278, longitude: 84.952047 } } as GeolocationPosition));
+  vi.stubGlobal('navigator', { geolocation: { getCurrentPosition }, permissions: { query: vi.fn().mockResolvedValue({ state: 'granted' }) } });
+  const lookup = Promise.withResolvers<Awaited<ReturnType<typeof aiTripApi.interpret>>>();
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'old',
+      context: {},
+      question: 'origin',
+    })
+    .mockReturnValueOnce(lookup.promise)
+    .mockResolvedValueOnce({
+      action: 'road_trip',
+      context_token: 'fresh',
+      context: {},
+      question: 'return',
+    });
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  const sending = chat.send('Придумай автопутешествие');
+  await vi.waitFor(() => expect(interpret).toHaveBeenCalledTimes(2));
+  if (action === 'cancel') {
+    chat.cancel();
+  }
+  else {
+    open.value = false;
+    open.value = true;
+  }
+  const messages = [...chat.messages.value];
+  lookup.resolve({
+    action: 'road_trip',
+    context_token: 'stale',
+    context: {},
+    question: 'confirm_origin',
+    origin_suggestion: 'Томск',
+  });
+  await sending;
+  expect(interpret.mock.calls[1]?.[1].signal?.aborted).toBe(true);
+  expect(chat.messages.value).toEqual(messages);
+  expect(messages.at(-1)).toEqual(action === 'cancel' ? { author: 'trulya', reply: 'dialogCancelled' } : undefined);
+  await chat.send('Придумай автопутешествие ещё раз');
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('road_trip_token');
 });
 
 it('keeps past replies in order while a new calculation runs and after it completes', async () => {

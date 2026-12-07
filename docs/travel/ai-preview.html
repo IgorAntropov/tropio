@@ -17,6 +17,7 @@
       <ul>
         <li><a href="#chat">Мини-чат и карта</a></li>
         <li><a href="#program-options">Длительность и велосипед</a></li>
+        <li><a href="#road-trip-context">Условия автопутешествия</a></li>
         <li><a href="#dialog-context">Уточнения к маршруту</a></li>
         <li><a href="#flow">Как строится план</a></li>
         <li><a href="#trip-start">Место старта и дорога</a></li>
@@ -56,6 +57,17 @@
       <p><a href="#api">Параметры запроса</a> · <a href="#confirmation">Сохранение в редакторе</a> · <a href="../../.agents/docs/ai-01-program-options-plan.md">Согласованный объём и проверки</a></p>
     </section>
 
+    <section aria-labelledby="road-trip-context">
+      <h2 id="road-trip-context">Условия автопутешествия</h2>
+      <p class="document-note"><strong>Статус.</strong> Сбор условий принят на локальном стенде 7 декабря 2026 года. Подготовленные условия предназначены для следующего шага, расчёта автопутешествия и сметы.</p>
+      <ol>
+        <li>Опиши поездку своими словами. Например, «Автопутешествие из Владивостока до Калининграда с заездами до 20 км от основной дороги» или «Есть 10 дней на автопутешествие, в каждом городе максимум день. Если смотреть нечего, едем дальше». Труля учитывает явные ограничения и задаёт по одному вопросу о недостающих условиях. Можно дополнять или исправлять уже указанные пожелания в следующих сообщениях.</li>
+        <li>При открытом направлении Труля уточняет, входит ли возвращение в указанный срок. Если город старта неизвестен, Труля может предложить город по уже разрешённой геопозиции. Подтверди его или напиши другой. Если город определить не удалось, укажи его в чате.</li>
+        <li>Можно задать бюджет или попросить предварительную оценку. Если стоимость топлива должна войти в расчёт, Труля уточнит его вид и расход. Когда условия собраны, в чате появится сводка. Кнопка «Новый диалог», закрытие чата и смена аккаунта очищают условия текущего разговора.</li>
+      </ol>
+      <p><code>POST /api/v1/ai/dialog/interpret</code> возвращает <code>action: road_trip</code>, структурированный <code>context</code>, подписанный <code>context_token</code> и при необходимости один код <code>question</code>. В следующей реплике передай <code>context_token</code> в поле <code>road_trip_token</code>. Он привязан к пользователю. Только для вопроса <code>origin</code> клиент может отправить <code>road_trip_position</code> с последней репликой и токеном. Для поиска города используются округлённые координаты. Предложенное название возвращается в <code>origin_suggestion</code> и попадает в условия после ответа пользователя. <a href="../contracts/openapi.yaml">OpenAPI 0.31.0</a></p>
+    </section>
+
     <section aria-labelledby="dialog-context">
       <h2 id="dialog-context">Уточнения к маршруту</h2>
       <ol>
@@ -64,9 +76,9 @@
         <li>На вопрос «Как мы поедем?» Труля укажет на маршрут и список остановок. На вопрос о границе или документах Труля укажет на сведения о пересечениях в показанном плане. Если маршрут проходит внутри страны или сведений о пересечениях не хватает, Труля скажет об этом.</li>
         <li>Пока идёт пересчёт, прежний план остаётся на карте. Он также остаётся при отмене или если проверить подходящий вариант не удалось. Чтобы сохранить результат, проверь текущий план и нажми «Сохранить в черновик».</li>
       </ol>
-      <p>AI Planner разбирает уточнения на сервере Тру-ла-ла с учётом последних 50 реплик открытого диалога и текущей подписанной версии. Стартовый запрос в простом формате может разбираться в браузере. Текст переписки остаётся внутри Тру-ла-ла и очищается после закрытия чата. <a href="../../.agents/docs/tropio_tz_v1.1.md#194-данные-инфраструктура-и-применение-плана">ТЗ, § 19.4</a></p>
+      <p>AI Planner разбирает уточнения к маршруту на сервере Тру-ла-ла с учётом последних 50 реплик открытого диалога и текущей подписанной версии. Стартовый запрос в простом формате может разбираться в браузере. Текст переписки остаётся внутри Тру-ла-ла и очищается после закрытия чата. <a href="../../.agents/docs/tropio_tz_v1.1.md#194-данные-инфраструктура-и-применение-плана">ТЗ, § 19.4</a></p>
       <h3 id="dialog-api">Распознавание уточнения</h3>
-      <p><code>POST /api/v1/ai/dialog/interpret</code>, <code>operationId: interpretAiTripDialog</code>. Передай от 1 до 50 реплик в порядке разговора. Роль каждой реплики в <code>role</code> имеет значение <code>user</code> или <code>assistant</code>, а <code>text</code> содержит от 1 до 500 символов. Последняя реплика принадлежит пользователю. Для уточнения к показанному плану передай <code>version_token</code> этого плана. Нужны действующая сессия владельца версии и те же заголовки, что для <a href="#api">запроса предпросмотра</a>. <a href="../contracts/openapi.yaml">OpenAPI 0.30.0</a></p>
+      <p><code>POST /api/v1/ai/dialog/interpret</code>, <code>operationId: interpretAiTripDialog</code>. Передай от 1 до 50 реплик в порядке разговора. Роль каждой реплики в <code>role</code> имеет значение <code>user</code> или <code>assistant</code>, а <code>text</code> содержит от 1 до 500 символов. Последняя реплика принадлежит пользователю. Для уточнения к показанному плану передай <code>version_token</code> этого плана. Нужны действующая сессия владельца версии и те же заголовки, что для <a href="#api">запроса предпросмотра</a>. Условия автопутешествия собирает <a href="#road-trip-context">действие <code>road_trip</code></a>. <a href="../contracts/openapi.yaml">OpenAPI 0.31.0</a></p>
       <pre><code>{
   "messages": [
     {"role": "user", "text": "Из Томска в Екатеринбург"},
@@ -77,7 +89,7 @@
 }</code></pre>
       <p>Ответ <code>200</code> описывает действие, например <code>{"action":"update","avoid_borders":true}</code>. В действиях <code>plan</code> и <code>update</code> могут быть <code>days</code>, <code>duration_scope</code> и <code>transport_mode</code>. Клиент запрашивает маршрут отдельной операцией. Для добавления места ответ содержит <code>action: add_place</code>, номер дня и UUID из подписанной версии. При недостающих данных <code>action: clarify</code> указывает, что надо уточнить. Причина <code>duration</code> относится к длительности вне диапазона или неоднозначному сроку, <code>intercity_bicycle</code> — к запросу на переезд между городами на велосипеде. При <code>action: answer</code> клиент отвечает по показанному маршруту (<code>directions</code>) или указывает на сведения о границах и документах (<code>border_documents</code>). При <code>action: unsupported</code> клиент сообщает о доступных изменениях. <code>action: unchanged</code> с причиной <code>borders</code> означает, что подтверждённый маршрут уже соответствует ограничению.</p>
       <h3 id="borderless-api">Пересчёт без государственных границ</h3>
-      <p><code>POST /api/v1/ai/preview/avoid-borders</code>, <code>operationId: avoidAiTripPreviewBorders</code>. Тело запроса содержит только <code>version_token</code> показанной версии. BFF проверяет сессию владельца, обязательные заголовки, срок действия подписи и версию графа. <a href="../contracts/openapi.yaml">OpenAPI 0.30.0</a></p>
+      <p><code>POST /api/v1/ai/preview/avoid-borders</code>, <code>operationId: avoidAiTripPreviewBorders</code>. Тело запроса содержит только <code>version_token</code> показанной версии. BFF проверяет сессию владельца, обязательные заголовки, срок действия подписи и версию графа. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
       <pre><code>{
   "version_token": "&lt;version_token из ответа предпросмотра&gt;"
 }</code></pre>
@@ -114,7 +126,7 @@
 
     <section aria-labelledby="api">
       <h2 id="api">Запрос предпросмотра</h2>
-      <p><code>POST /api/v1/ai/preview</code>, <code>operationId: previewAiTrip</code>. Для распознавания уточнений, предпросмотра, чтения сведений о местах, пересчёта и подтверждения нужны действующая cookie <code>tropio_session</code>, допустимый <code>Origin</code>, заголовок <code>X-CSRF-Token</code> текущей сессии и <code>Content-Type: application/json</code>. <a href="../contracts/openapi.yaml">OpenAPI 0.30.0</a></p>
+      <p><code>POST /api/v1/ai/preview</code>, <code>operationId: previewAiTrip</code>. Для распознавания уточнений, предпросмотра, чтения сведений о местах, пересчёта и подтверждения нужны действующая cookie <code>tropio_session</code>, допустимый <code>Origin</code>, заголовок <code>X-CSRF-Token</code> текущей сессии и <code>Content-Type: application/json</code>. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
       <pre><code>{
   "city": "Прага",
   "country": "Чехия",
@@ -151,7 +163,7 @@
         <li>Если исходный объект OpenStreetMap связан с Wikidata, карточка может показать русскоязычное описание оттуда. Для отдельной достопримечательности без прямой привязки допустимо однозначное совпадение с русской статьёй Википедии по имени и координатам в пределах 60 м. Фотографии из Wikimedia Commons берутся по прямой связи с объектом OpenStreetMap или Wikidata после проверки лицензии и автора. У фотографии показывается ссылка на источник с атрибуцией. <a href="https://commons.wikimedia.org/wiki/Commons:Reuse">Правила использования фотографий Wikimedia Commons</a></li>
       </ul>
       <p>При живой локальной проверке BFF нашёл Воскресенскую церковь, Музей деревянного зодчества и Музей истории пожарной охраны в томском срезе Overture Maps выпуска <code>2026-11-18.0</code> из 4026 записей. Для церкви BFF получил русское описание из Wikidata и фотографию Wikimedia Commons автора Chch27 с лицензией CC BY-SA 3.0. Для четырёх из восьми предложений вернулись часы работы из OpenStreetMap. <a href="#overture-extract">Подготовка среза</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#193-достоверность-бюджет-и-poi">ТЗ, § 19.3</a></p>
-      <p><code>POST /api/v1/ai/preview/places</code>, <code>operationId: readAiTripPreviewPlaces</code>. Клиент передаёт <code>version_token</code> действующего предпросмотра по правилам сессии и заголовков <a href="#api">запроса предпросмотра</a>. BFF проверяет подпись, владельца и срок версии. Без <code>day</code> и <code>place_id</code> сервер возвращает до девяти уникальных предложений плана. Если передать целый номер дня <code>day</code> от 1 до 14, выдача содержит до трёх предложений этого дня. Поле <code>place_id</code> выбирает одно предложение или остановку с источником из подписанной версии. При наличии <code>day</code> место ищется в указанном дне. <a href="../contracts/openapi.yaml">OpenAPI 0.30.0</a></p>
+      <p><code>POST /api/v1/ai/preview/places</code>, <code>operationId: readAiTripPreviewPlaces</code>. Клиент передаёт <code>version_token</code> действующего предпросмотра по правилам сессии и заголовков <a href="#api">запроса предпросмотра</a>. BFF проверяет подпись, владельца и срок версии. Без <code>day</code> и <code>place_id</code> сервер возвращает до девяти уникальных предложений плана. Если передать целый номер дня <code>day</code> от 1 до 14, выдача содержит до трёх предложений этого дня. Поле <code>place_id</code> выбирает одно предложение или остановку с источником из подписанной версии. При наличии <code>day</code> место ищется в указанном дне. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
       <pre><code>{
   "version_token": "&lt;version_token из ответа предпросмотра&gt;"
 }</code></pre>
@@ -167,7 +179,7 @@
 
     <section aria-labelledby="recalculation">
       <h2 id="recalculation">Пересчёт дня</h2>
-      <p><code>POST /api/v1/ai/preview/recalculate</code>, <code>operationId: recalculateAiTripPreview</code>. Передай токен показанной версии, номер дня с пешей или велосипедной программой и UUID места в <code>place_id</code>. При добавлении это UUID из <code>days[].suggestions</code>, при перемещении — из <code>days[].stops</code> с <code>can_reposition: true</code>. Чтобы поставить место после выбранного пункта, передай в <code>after_stop_id</code> UUID другой остановки из <code>days[].stops</code> того же дня, для которой доступно добавление после неё. При перемещении это поле обязательно. Без него предложенное место добавляется с автоматическим подбором позиции. К сессии владельца и заголовкам применяются требования запроса предпросмотра. <a href="../contracts/openapi.yaml">OpenAPI 0.30.0</a></p>
+      <p><code>POST /api/v1/ai/preview/recalculate</code>, <code>operationId: recalculateAiTripPreview</code>. Передай токен показанной версии, номер дня с пешей или велосипедной программой и UUID места в <code>place_id</code>. При добавлении это UUID из <code>days[].suggestions</code>, при перемещении — из <code>days[].stops</code> с <code>can_reposition: true</code>. Чтобы поставить место после выбранного пункта, передай в <code>after_stop_id</code> UUID другой остановки из <code>days[].stops</code> того же дня, для которой доступно добавление после неё. При перемещении это поле обязательно. Без него предложенное место добавляется с автоматическим подбором позиции. К сессии владельца и заголовкам применяются требования запроса предпросмотра. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
       <pre><code>{
   "version_token": "&lt;version_token из ответа предпросмотра&gt;",
   "day": 2,
@@ -179,7 +191,7 @@
 
     <section aria-labelledby="confirmation">
       <h2 id="confirmation">Подтверждение и импорт</h2>
-      <p><code>POST /api/v1/ai/preview/confirm</code>, <code>operationId: confirmAiTripPreview</code>. Передай <code>version_token</code> показанной версии под действующей сессией того же владельца. Подходит и новая сессия после повторного входа. Для заголовков действуют те же требования, что и при предпросмотре. Это единственное поле тела. Передавай токен целиком и без изменений. <a href="../contracts/openapi.yaml">OpenAPI 0.30.0</a></p>
+      <p><code>POST /api/v1/ai/preview/confirm</code>, <code>operationId: confirmAiTripPreview</code>. Передай <code>version_token</code> показанной версии под действующей сессией того же владельца. Подходит и новая сессия после повторного входа. Для заголовков действуют те же требования, что и при предпросмотре. Это единственное поле тела. Передавай токен целиком и без изменений. <a href="../contracts/openapi.yaml">OpenAPI</a></p>
       <pre><code>{
   "version_token": "&lt;version_token из ответа предпросмотра&gt;"
 }</code></pre>
