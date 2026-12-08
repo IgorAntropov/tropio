@@ -15,11 +15,29 @@ const federalForecast = `
   <tr><td>6</td><td>км 365 а/д Р-504 «Колыма» «Хандыга — Мегино-Алдан» р. Алдан</td>
   <td>27.11.2026</td><td>30.11.2026</td><td>25.12.2026</td><td>15.01.2027</td><td>20.01.2027</td></tr></tbody></table>
   <p class="postText">— Размещено 30 ноября 2026, 10:54 (МСК)</p>`;
-const khatassyNews = `
-  <main><h1 itemprop="headline">Открыто движение по региональной ледовой переправе через реку Лену</h1>
-  <time datetime="2026-12-08T00:51:11+00:00" itemprop="datePublished">08 декабря 2026</time>
-  <div itemprop="articleBody"><p>Приказом ГКУ «Управтодор РС(Я)» с 8 декабря 2026 года разрешен проезд
-  автомобилей общей массой до 3 тонн через реку Лену по маршруту Хатассы – Нижний Бестях.</p></div></main>`;
+const roadNews = 'https://xn--14-6kcik3dbdjfsh.xn--p1ai/index.php/novosti';
+const khatassyOpening = {
+  title: 'Открыто движение по региональной ледовой переправе через реку Лену',
+  url: `${roadNews}/otkryto-dvizhenie-po-regionalnoj-ledovoj-pereprave-cherez-reku-lenu`,
+  publication: 'Mon, 07 Dec 2026 21:51:11 +0000',
+  description: `<p>В связи с обеспечением безопасного и беспрепятственного проезда приказом ГКУ «Управтодор РС(Я)» с 8 декабря 2026 года разрешен проезд
+  автомобилей общей массой до 3 тонн через реку Лену по маршруту Хатассы – Нижний Бестях.</p>`,
+};
+const khatassyClosure = {
+  title: 'Наледь на региональной переправе через реку Лену не позволяет организовать транспортное сообщение Хатассы — Нижний Бестях',
+  url: `${roadNews}/naled-na-regionalnoj-pereprave-cherez-reku-lenu`,
+  publication: 'Tue, 08 Dec 2026 07:51:11 +0000',
+  description: '<p>Все полосы движения залиты водой.</p>',
+};
+
+function roadFeed(items: readonly typeof khatassyOpening[], builtAt = 'Tue, 08 Dec 2026 08:15:00 +0000') {
+  const entries = items.map(({ title, url, publication, description }) => `
+    <item><title>${title}</title><link>${url}</link><description><![CDATA[${description}]]></description>
+    <pubDate>${publication}</pubDate></item>`).join('');
+  return `<?xml version="1.0" encoding="utf-8"?>
+    <rss version="2.0"><channel><title>Новости</title><link>${roadNews}</link>
+    <lastBuildDate>${builtAt}</lastBuildDate>${entries}</channel></rss>`;
+}
 
 function ferrySchedule(year = 2026, mobileDays = '1, 2, 8, 10, 30') {
   return `<title>Речпорт Телецкий | Паром</title>
@@ -34,6 +52,17 @@ function ferrySchedule(year = 2026, mobileDays = '1, 2, 8, 10, 30') {
 
 function fetchPage(html: string) {
   return vi.fn<typeof fetch>().mockImplementation(async () => new Response(html, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } }));
+}
+
+function fetchFeed(xml: string) {
+  return vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    if (url === khatassyOpening.url) {
+      return new Response(`<h1 itemprop="headline">${khatassyOpening.title}</h1>
+        <time datetime="2026-12-08T00:51:11+00:00" itemprop="datePublished">08 декабря 2026</time>
+        <div itemprop="articleBody">${khatassyOpening.description}</div>`, { headers: { 'Content-Type': 'text/html' } });
+    }
+    return new Response(xml, { headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' } });
+  });
 }
 
 it('treats the exact federal route row as a forecast and never inherits an unrelated weight limit', async () => {
@@ -57,19 +86,71 @@ it('treats the exact federal route row as a forecast and never inherits an unrel
 });
 
 it('requires a current local day and exact route for the regional notice', async () => {
-  const fetcher = fetchPage(khatassyNews);
+  const feed = roadFeed([khatassyOpening]);
+  const fetcher = fetchFeed(feed);
   const read = createCrossingSourceReader(fetcher, () => december);
   expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({
     status: 'reported_open',
     max_vehicle_mass_kg: 3_000,
-    source: { published_on: '2026-12-08', checked_at: '2026-12-08T08:30:00.000Z' },
+    source: {
+      url: khatassyOpening.url,
+      published_on: '2026-12-08',
+      checked_at: '2026-12-08T08:30:00.000Z',
+    },
   });
+  expect(fetcher.mock.calls[0]?.[0]).toBe(`${roadNews}?format=feed&type=rss`);
   expect(await read('lena_khatassy', '2026-12-09', signal)).toMatchObject({ status: 'unknown' });
   expect(await read('lena_federal', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
-  const nextLocalDay = createCrossingSourceReader(fetchPage(khatassyNews), () => Date.parse('2026-12-08T16:00:00Z'));
+  const nextLocalDay = createCrossingSourceReader(fetchFeed(feed), () => Date.parse('2026-12-08T16:00:00Z'));
   expect(await nextLocalDay('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
-  const otherCrossing = createCrossingSourceReader(fetchPage(khatassyNews.replace('Хатассы – Нижний Бестях', 'Хатассы – Павловск')), () => december);
+  const otherCrossing = createCrossingSourceReader(fetchFeed(feed.replace('Хатассы – Нижний Бестях', 'Якутск – Нижний Бестях')), () => december);
   expect(await otherCrossing('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
+});
+
+it('uses the latest publication for Khatassy even when the RSS items are returned out of chronological order', async () => {
+  const olderClosure = { ...khatassyClosure, publication: 'Sun, 06 Dec 2026 00:00:23 +0000' };
+  const otherClosure = { ...khatassyClosure, title: khatassyClosure.title.replace('Хатассы', 'Якутск') };
+  const opening = createCrossingSourceReader(fetchFeed(roadFeed([olderClosure, otherClosure, khatassyOpening])), () => december);
+  expect(await opening('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'reported_open' });
+  const closure = createCrossingSourceReader(fetchFeed(roadFeed([khatassyOpening, khatassyClosure])), () => december);
+  expect(await closure('lena_khatassy', '2026-12-08', signal)).toMatchObject({
+    status: 'reported_closed',
+    source: { url: khatassyClosure.url, published_on: '2026-12-08' },
+  });
+  expect(await closure('lena_khatassy', '2026-12-08', signal)).not.toHaveProperty('max_vehicle_mass_kg');
+});
+
+it.each([
+  ['publication timestamp conflict', roadFeed([khatassyOpening, { ...khatassyClosure, publication: khatassyOpening.publication }])],
+  ['ambiguous update', roadFeed([khatassyOpening, { ...khatassyClosure, title: 'О ситуации на переправе Хатассы — Нижний Бестях' }])],
+  ['denial of closure', roadFeed([khatassyOpening, { ...khatassyClosure, title: 'Движение по переправе Хатассы — Нижний Бестях не закрыто' }])],
+  ['report about a closure rumor', roadFeed([khatassyOpening, {
+    ...khatassyClosure,
+    title: 'Сообщения о том, что движение закрыто на переправе Хатассы — Нижний Бестях, опровергнуты',
+  }])],
+  ['different crossing closed in a combined report', roadFeed([khatassyOpening, {
+    ...khatassyClosure,
+    title: 'На участке Якутск — Нижний Бестях движение закрыто, переправа Хатассы — Нижний Бестях работает',
+  }])],
+  ['alternate landing name in a later report', roadFeed([khatassyOpening, { ...khatassyClosure, title: khatassyClosure.title.replace('Нижний Бестях', 'Павловск') }])],
+  ['reversed landing names in a later report', roadFeed([khatassyOpening, {
+    ...khatassyClosure,
+    title: 'Движение закрыто на переправе Нижний Бестях — Хатассы',
+  }])],
+  ['colloquial crossing name in a later report', roadFeed([khatassyOpening, {
+    ...khatassyClosure,
+    title: 'Временно закрыта Хатассовская ледовая переправа',
+  }])],
+  ['noncanonical source', roadFeed([khatassyOpening, { ...khatassyClosure, url: `${khatassyClosure.url}?redirect=foreign` }])],
+  ['stale feed', roadFeed([khatassyOpening], 'Mon, 07 Dec 2026 08:15:00 +0000')],
+  ['old feed from the same day', roadFeed([khatassyOpening], 'Tue, 08 Dec 2026 07:15:00 +0000')],
+  ['future build', roadFeed([khatassyOpening], 'Tue, 08 Dec 2026 09:00:00 +0000')],
+  ['future relevant item', roadFeed([khatassyOpening, { ...khatassyClosure, publication: 'Tue, 08 Dec 2026 09:00:00 +0000' }])],
+  ['truncated XML', roadFeed([khatassyOpening]).replace('</rss>', '')],
+  ['missing publication date', roadFeed([khatassyOpening, { ...khatassyClosure, publication: '' }])],
+])('returns unknown for %s without falling back to an opening notice', async (_, feed) => {
+  const read = createCrossingSourceReader(fetchFeed(feed), () => december);
+  expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
 });
 
 it('reads ferry dates only when both layouts agree and the year and month match', async () => {
@@ -99,23 +180,56 @@ it('rejects invalid dates, excessive pages and redirects while respecting caller
 
 it('does not reuse an expired opening notice when rechecking its source fails', async () => {
   let now = december;
-  const fetcher = fetchPage(khatassyNews);
+  const fetcher = fetchFeed(roadFeed([khatassyOpening]));
   const read = createCrossingSourceReader(fetcher, () => now);
   expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'reported_open' });
   now += 5 * 60_000;
   fetcher.mockRejectedValueOnce(new Error('Source unavailable'));
   expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('does not let a slow opening lookup replace a newer closure during concurrent refreshes', async () => {
+  let startArticleRequest!: () => void;
+  const articleStarted = new Promise<void>((resolve) => {
+    startArticleRequest = resolve;
+  });
+  let releaseArticleResponse!: (response: Response) => void;
+  const articleResponse = new Promise<Response>((resolve) => {
+    releaseArticleResponse = resolve;
+  });
+  const opening = fetchFeed(roadFeed([khatassyOpening]));
+  const closing = fetchFeed(roadFeed([khatassyClosure, khatassyOpening]));
+  const fetcher = vi.fn<typeof fetch>()
+    .mockImplementationOnce(opening)
+    .mockImplementationOnce(async () => {
+      startArticleRequest();
+      return articleResponse;
+    })
+    .mockImplementationOnce(closing);
+  const read = createCrossingSourceReader(fetcher, () => december);
+  const pendingOpening = read('lena_khatassy', '2026-12-08', signal);
+  await articleStarted;
+  expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'reported_closed' });
+  releaseArticleResponse(await opening(khatassyOpening.url));
+  expect(await pendingOpening).toMatchObject({ status: 'reported_closed' });
+  expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'reported_closed' });
 });
 
 it('keeps the status unknown when the operator adds a closure to the opening notice', async () => {
-  const updated = khatassyNews.replace('</div></main>',
-    '<div><p>Обновление 16:00: в связи с оттепелью движение по этой переправе временно закрыто.</p></div></div></main>');
-  const read = createCrossingSourceReader(fetchPage(updated), () => december);
+  const updated = `${khatassyOpening.description}<p>Обновление 16:00: в связи с оттепелью движение по этой переправе временно закрыто.</p>`;
+  const read = createCrossingSourceReader(fetchFeed(roadFeed([{ ...khatassyOpening, description: updated }])), () => december);
   expect(await read('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
-  const singleParagraph = khatassyNews.replace('<p>Приказом', '<p>Обновление 16:00: проезд закрыт. Напомним, приказом');
-  const readSingleParagraph = createCrossingSourceReader(fetchPage(singleParagraph), () => december);
+  const singleParagraph = khatassyOpening.description.replace('<p>', '<p>Обновление 16:00: проезд закрыт. Напомним, ');
+  const readSingleParagraph = createCrossingSourceReader(fetchFeed(roadFeed([{ ...khatassyOpening, description: singleParagraph }])), () => december);
   expect(await readSingleParagraph('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
+  const fetcher = fetchFeed(roadFeed([khatassyOpening]));
+  fetcher.mockImplementationOnce(fetchFeed(roadFeed([khatassyOpening])))
+    .mockResolvedValueOnce(new Response(`<h1 itemprop="headline">${khatassyOpening.title}</h1>
+      <time datetime="2026-12-08T00:51:11+00:00" itemprop="datePublished">08 декабря 2026</time>
+      <div itemprop="articleBody">${updated}</div>`, { headers: { 'Content-Type': 'text/html' } }));
+  const readEditedArticle = createCrossingSourceReader(fetcher, () => december);
+  expect(await readEditedArticle('lena_khatassy', '2026-12-08', signal)).toMatchObject({ status: 'unknown' });
 });
 
 it('degrades an elapsed provider deadline to unknown and propagates an in-flight caller abort', async () => {

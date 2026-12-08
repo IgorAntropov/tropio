@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.39.0
+  version: 0.40.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -8403,6 +8403,26 @@ components:
       type: string
       enum: [motel, hotel_2, hotel_3, hotel_4_5, hostel]
       description: Категория для статистической оценки проживания. К motel относятся мотели и гостиницы с одной звездой.
+    AiRoadTripAffordability:
+      type: object
+      additionalProperties: false
+      required: [remaining_amount, unknown_expenses, lodging_options]
+      properties:
+        remaining_amount: {type: number, minimum: 0, description: Остаток указанной суммы после вычета учтённых расходов за исключением ночлега и питания.}
+        unknown_expenses: {type: boolean, description: Есть прочие расходы с неизвестной суммой. Их стоимость ещё не вычтена.}
+        lodging_options:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            additionalProperties: false
+            required: [accommodation_class, estimated_total, source_url, checked_at]
+            properties:
+              accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
+              estimated_total: {type: number, minimum: 0, description: Статистическая оценка категории для всех путешественников и ночей.}
+              source_url: {type: string, format: uri}
+              checked_at: {type: string, format: date-time}
+        lunch_ceiling_per_person: {type: number, minimum: 0, description: Ориентир на один обед одного человека с учётом выбранной категории ночлега при её наличии.}
     AiTripPreviewRequest:
       type: object
       additionalProperties: false
@@ -8624,6 +8644,7 @@ components:
                   source_url: {type: string, format: uri}
                   checked_at: {type: string, format: date-time}
             estimated_subtotal: {type: number, minimum: 0, description: Сумма известных оценок без расходов с неизвестными ценами.}
+            affordability: {$ref: '#/components/schemas/AiRoadTripAffordability'}
             lines:
               type: array
               maxItems: 6

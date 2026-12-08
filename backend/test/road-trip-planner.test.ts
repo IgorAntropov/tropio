@@ -478,6 +478,52 @@ describe('road trip planning', () => {
     expect(priced.roadTrip?.budget?.lines[1]).toMatchObject({ category: 'accommodation', status: 'estimated', amount: 3891.12 });
   });
 
+  it('compares equally priced lodging classes with a budget without choosing one or counting excluded meals', async () => {
+    const now = Date.now();
+    const price = vi.fn<NonNullable<ConstructorParameters<typeof AiRoadTripPlanner>[4]>>().mockResolvedValue({
+      amount: 1199.99,
+      currency: 'RUB',
+      source_url: 'https://prices.example/accommodation',
+      checked_at: new Date(now - 1000).toISOString(),
+      valid_until: new Date(now + 60_000).toISOString(),
+    });
+    const foodPrice = vi.fn();
+    const { planner } = setup(29_000, undefined, price, foodPrice);
+    const context = {
+      origin: origin.name,
+      destination: destination.name,
+      round_trip: true,
+      party_size: 2,
+      food_lunches: 'daily' as const,
+      food_in_budget: false,
+    };
+    const signal = new AbortController().signal;
+    const withoutBudget = await planner.preview({ ...context, budget_open: true, accommodation_class: 'hostel' }, signal);
+    expect(price).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ accommodation_class: 'hostel' }), expect.any(AbortSignal));
+    expect(withoutBudget.roadTrip?.budget.affordability).toBeUndefined();
+    price.mockClear();
+
+    const result = await planner.preview({
+      ...context,
+      budget_amount: 2399.98,
+      budget_currency: 'RUB',
+      budget_limit: true,
+    }, signal);
+
+    expect(price.mock.calls.map(([request]) => request.accommodation_class)).toEqual(['hostel', 'motel', 'hotel_2', 'hotel_3', 'hotel_4_5']);
+    expect(foodPrice).not.toHaveBeenCalled();
+    expect(result.roadTrip?.save_unavailable).toBe('budget');
+    expect(result.roadTrip?.budget.accommodation_class).toBeUndefined();
+    expect(result.roadTrip?.budget.lines[1]).toEqual({ category: 'accommodation', status: 'unknown' });
+    expect(result.roadTrip?.budget.lines[2]).toEqual({ category: 'food', status: 'excluded' });
+    const affordability = result.roadTrip?.budget.affordability;
+    expect(affordability).toMatchObject({ remaining_amount: 2399.98, unknown_expenses: true });
+    expect(affordability?.lodging_options.map(({ accommodation_class, estimated_total }) => [accommodation_class, estimated_total])).toEqual([
+      ['hostel', 2399.98], ['motel', 2399.98], ['hotel_2', 2399.98], ['hotel_3', 2399.98], ['hotel_4_5', 2399.98],
+    ]);
+    expect(affordability?.lunch_ceiling_per_person).toBeUndefined();
+  });
+
   it('tries a closer destination when the outbound roads to the farthest ones are not available', async () => {
     const { planner, providers, preview } = setup(2400);
     const near = city('Близкий город', 85.65);

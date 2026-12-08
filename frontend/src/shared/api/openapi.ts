@@ -769,6 +769,17 @@ export interface components {
             currency: "RUB" | "USD" | "EUR";
         };
         AiRoadTripAccommodationClass: "motel" | "hotel_2" | "hotel_3" | "hotel_4_5" | "hostel";
+        AiRoadTripAffordability: {
+            remaining_amount: number;
+            unknown_expenses: boolean;
+            lodging_options: {
+                accommodation_class: components["schemas"]["AiRoadTripAccommodationClass"];
+                estimated_total: number;
+                source_url: string;
+                checked_at: string;
+            }[];
+            lunch_ceiling_per_person?: number;
+        };
         AiTripPreviewRequest: {
             origin?: {
                 city: string;
@@ -888,6 +899,7 @@ export interface components {
                     checked_at?: string;
                 }[];
                 estimated_subtotal?: number;
+                affordability?: components["schemas"]["AiRoadTripAffordability"];
                 lines: {
                     category: "fuel" | "accommodation" | "food" | "visits" | "road_fees" | "ferry";
                     status: "unknown" | "estimated" | "excluded";

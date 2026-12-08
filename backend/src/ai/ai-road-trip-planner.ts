@@ -33,6 +33,7 @@ import type {
 import {
   estimateRoadTripBudget,
   plannedLunchesPerTraveler,
+  roadTripAccommodationClasses,
 } from './road-trip-budget.js';
 import type {
   RoadTripBudget,
@@ -351,6 +352,10 @@ export class AiRoadTripPlanner {
       && (context.budget_currency === 'RUB' || (context.budget_currency === undefined && context.budget_amount === undefined));
     const accommodationApplicable = rublePricesApplicable && nights > 0;
     const accommodationReady = Boolean(context.party_size && context.accommodation_class);
+    const accommodationClasses = context.budget_amount !== undefined && context.budget_currency === 'RUB'
+      ? roadTripAccommodationClasses
+      : context.accommodation_class ? [context.accommodation_class] : [];
+    const readAccommodationPrice = this.priceAccommodation;
     const foodApplicable = rublePricesApplicable && context.food_in_budget !== false;
     const lunchesPerTraveler = plannedLunchesPerTraveler(context, days.length);
     const foodReady = Boolean(context.party_size && lunchesPerTraveler);
@@ -360,12 +365,19 @@ export class AiRoadTripPlanner {
           const visit = days.flatMap(day => day.stops).find(({ id }) => id === place_id);
           return visit?.id && visit.sourceUrl ? [{ ...visit, id: visit.id, sourceUrl: visit.sourceUrl }] : [];
         });
-    const [fuelPrice, accommodationPrice, foodPrice, visitPrices] = await Promise.all([
+    const [fuelPrice, accommodationEntries, foodPrice, visitPrices] = await Promise.all([
       withinRussia && context.fuel_in_budget ? this.priceFuel?.(context, signal) : undefined,
-      accommodationApplicable && accommodationReady ? this.priceAccommodation?.(context, signal) : undefined,
+      accommodationApplicable && context.party_size && readAccommodationPrice
+        ? Promise.all(accommodationClasses.map(async accommodation_class => [
+            accommodation_class,
+            await readAccommodationPrice({ ...context, accommodation_class }, signal),
+          ] as const))
+        : [],
       foodApplicable && foodReady ? this.priceFood?.(context, signal) : undefined,
       plannedVisits.length ? this.priceVisits?.(plannedVisits, signal) : undefined,
     ]);
+    const accommodationPrices = Object.fromEntries(accommodationEntries);
+    const accommodationPrice = context.accommodation_class ? accommodationPrices[context.accommodation_class] : undefined;
     const keepExpenseTotals = context.expenseScope !== undefined && context.expenseScope === roadTripExpenseScope(days);
     const budgetContext = keepExpenseTotals ? context : { ...context, visits_total: undefined, road_fees_total: undefined };
     const budget = estimateRoadTripBudget(budgetContext, roads.reduce((total, section) => total + section.distance_m, 0), nights, fuelPrice, accommodationPrice,
@@ -374,9 +386,10 @@ export class AiRoadTripPlanner {
         unresolvedVisits: Boolean(required?.unresolved.length),
         toll: combinedRoadToll(roads),
         withinRussia,
+        accommodationPrices,
         ...(ferries ? { ferries: ferries.map(({ price, facts }) => ({ fare: price, sourceUrl: facts.sourceUrl, checkedAt: facts.checkedAt })) } : {}),
       });
-    if (accommodationApplicable && !accommodationReady && this.priceAccommodation) {
+    if (accommodationApplicable && !accommodationReady && readAccommodationPrice) {
       budget.accommodation_inputs_needed = true;
     }
     if (foodApplicable && !foodReady && this.priceFood) {

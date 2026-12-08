@@ -247,6 +247,11 @@ const { t, locale } = useI18n({
       roadTripTollExample: 'Если знаешь тариф, напиши «Дорожные сборы всего 1 500 ₽».',
       roadTripRoadTariffs: 'Тарифы Автодора',
       roadTripBudgetKnownTotal: 'Оценка учтённых расходов · {amount}',
+      roadTripBudgetRemaining: 'Остаток бюджета до вычета ночлега и обедов · {amount}',
+      roadTripBudgetUnknownRemainder: 'Расходы с неизвестной ценой ещё не вычтены.',
+      roadTripBudgetLodgingOptions: 'Категории жилья по средним ценам для всей группы',
+      roadTripBudgetLodgingDisclaimer: 'Цену и наличие номера нужно проверить на даты поездки.',
+      roadTripBudgetLunchCeiling: 'Ориентир на один обед на человека · до {amount}',
       roadTripBudgetSource: 'Источник цены',
       roadTripBudgetSourceLabel: 'Источник цены · {category}',
       roadTripBudgetChecked: 'Проверено {date}',
@@ -1381,6 +1386,36 @@ function sourceHref(source?: string) {
                     <p v-if="roadBudget.estimated_subtotal !== undefined && roadBudget.currency">
                       <strong>{{ t('roadTripBudgetKnownTotal', { amount: currencyAmount(roadBudget.estimated_subtotal, roadBudget.currency) }) }}</strong>
                     </p>
+                    <section v-if="roadBudget.affordability && roadBudget.currency" class="planner-budget-affordability">
+                      <p><strong>{{ t('roadTripBudgetRemaining', { amount: currencyAmount(roadBudget.affordability.remaining_amount, roadBudget.currency) }) }}</strong></p>
+                      <p v-if="roadBudget.affordability.unknown_expenses" class="tk-muted">{{ t('roadTripBudgetUnknownRemainder') }}</p>
+                      <p v-if="roadBudget.affordability.lunch_ceiling_per_person !== undefined">
+                        {{ t('roadTripBudgetLunchCeiling', { amount: currencyAmount(roadBudget.affordability.lunch_ceiling_per_person, roadBudget.currency) }) }}
+                      </p>
+                      <template v-if="roadBudget.affordability.lodging_options.length">
+                        <p>{{ t('roadTripBudgetLodgingOptions') }}</p>
+                        <p class="tk-muted">{{ t('roadTripBudgetLodgingDisclaimer') }}</p>
+                        <ul class="planner-budget-visit-list" role="list">
+                          <li v-for="option in roadBudget.affordability.lodging_options" :key="option.accommodation_class">
+                            <span>{{ t('roadTripAccommodationClass.' + option.accommodation_class) }}</span>
+                            <strong>{{ t('roadTripBudgetLine.estimated', { amount: currencyAmount(option.estimated_total, roadBudget.currency) }) }}</strong>
+                            <div class="planner-budget-visit-source">
+                              <small v-if="budgetCheckedDate(option.checked_at)" class="tk-muted">
+                                {{ t('roadTripBudgetChecked', { date: budgetCheckedDate(option.checked_at) }) }}
+                              </small>
+                              <a
+                                v-if="externalSourceHref(option.source_url)"
+                                :aria-label="t('roadTripBudgetSourceLabel', { category: t('roadTripAccommodationClass.' + option.accommodation_class) })"
+                                class="tk-text-link"
+                                :href="externalSourceHref(option.source_url)"
+                                rel="noopener noreferrer"
+                                target="_blank"
+                              >{{ t('roadTripBudgetSource') }}</a>
+                            </div>
+                          </li>
+                        </ul>
+                      </template>
+                    </section>
                   </section>
                   <section
                     v-for="day in preview.days"

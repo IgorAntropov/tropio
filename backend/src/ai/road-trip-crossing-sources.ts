@@ -1,3 +1,5 @@
+import { SaxesParser } from 'saxes';
+
 export type CrossingSourceKey = 'lena_federal' | 'lena_khatassy' | 'teletskoye';
 
 export type CrossingObservation = {
@@ -8,6 +10,21 @@ export type CrossingObservation = {
   departures?: readonly { from: string; to: string; time: string }[];
 };
 
+const regionalNewsUrl = 'https://xn--14-6kcik3dbdjfsh.xn--p1ai/index.php/novosti';
+const regionalFeedUrl = `${regionalNewsUrl}?format=feed&type=rss`;
+const regionalOpeningTitle = 'Открыто движение по региональной ледовой переправе через реку Лену';
+const regionalRoute = /(?:^|[^а-яё])хатассы\s*-\s*нижний бестях(?=$|[^а-яё])/iu;
+const federalRoute = /якутск\s*-\s*нижний бестях/iu;
+const regionalClosureNotices = [
+  /^(?:временная )?приостановка движения транспортных средств по региональному автозимнику хатассы\s*-\s*нижний бестях продлена(?=[ .]|$)/iu,
+  /^(?:нарастающая )?наледь на региональной переправе через реку лену не позволяет организовать транспортное сообщение хатассы\s*-\s*нижний бестях[.]?$/iu,
+  /^(?:минтранс якутии: новый приток наледных вод, )?переправа хатассы\s*-\s*нижний бестях (?:временно )?закрыта(?=[ .]|$)/iu,
+  /^(?:движение|проезд) по (?:региональной )?(?:ледовой )?переправе хатассы\s*-\s*нижний бестях (?:временно |полностью )?(?:закрыто?|приостановлено?|запрещ[её]но?)(?=[ .]|$)/iu,
+  /^(?:временно )?закрыто движение по (?:региональной )?(?:ледовой )?переправе хатассы\s*-\s*нижний бестях(?=[ .]|$)/iu,
+];
+const regionalOpeningConflict = /закры|приостан|запрещ|отмен|обновл[её]н|не позволяет организовать транспортное сообщение/iu;
+const itemFields = new Set(['title', 'link', 'description', 'pubDate']);
+
 const sources = {
   lena_federal: {
     name: 'ФКУ Упрдор «Вилюй»',
@@ -16,7 +33,7 @@ const sources = {
   },
   lena_khatassy: {
     name: 'ГКУ «Управтодор РС(Я)»',
-    url: 'https://xn--14-6kcik3dbdjfsh.xn--p1ai/index.php/novosti/otkryto-dvizhenie-po-regionalnoj-ledovoj-pereprave-cherez-reku-lenu',
+    url: regionalNewsUrl,
     timeZone: 'Asia/Yakutsk',
   },
   teletskoye: {
@@ -30,6 +47,7 @@ const months = ['января', 'февраля', 'марта', 'апреля', 
 const maximumPageBytes = 1_250_000;
 const pageTimeoutMs = 5_000;
 const cacheDurationMs = 5 * 60_000;
+const regionalFeedMaxAgeMs = 60 * 60_000;
 
 const ferryMonthFields = new Map([
   ['05', { label: 'Май', desktop: ['1717525073932', '1717525073967'], mobile: ['1772348604931000013', '1772348604931000040'] }],
@@ -124,27 +142,156 @@ function articleBody(html: string) {
   }
 }
 
-function regionalNotice(html: string, date: string, today: string, checkedAt: number, observation: CrossingObservation) {
+function regionalArticleConfirmsOpening(html: string, date: string, checkedAt: number, mass: number) {
   const heading = /<h1\b[^>]*\bitemprop=["']headline["'][^>]*>([\s\S]*?)<\/h1>/u.exec(html)?.[1];
-  const publication = /<time\b[^>]*\bdatetime=["']([^"']+)["'][^>]*\bitemprop=["']datePublished["'][^>]*>([\s\S]*?)<\/time>/u.exec(html);
+  const publication = /<time\b[^>]*\bdatetime=["']([^"']+)["'][^>]*\bitemprop=["']datePublished["'][^>]*>/u.exec(html);
   const timestamp = Date.parse(publication?.[1] ?? '');
-  if (htmlText(heading ?? '') !== 'Открыто движение по региональной ледовой переправе через реку Лену'
-    || !Number.isFinite(timestamp) || timestamp > checkedAt) {
+  const body = articleBody(html) ?? '';
+  return htmlText(heading ?? '') === regionalOpeningTitle && Number.isFinite(timestamp) && timestamp <= checkedAt
+    && crossingLocalDate(timestamp, sources.lena_khatassy.timeZone) === date
+    && regionalOpeningMass(body, date) === mass;
+}
+
+function regionalOpeningMass(fragment: string, date: string) {
+  const firstParagraph = /^\s*<p\b[^<>]*>([\s\S]*?)<\/p>/u.exec(fragment)?.[1];
+  if (regionalOpeningConflict.test(htmlText(fragment))) {
+    return;
+  }
+  const [, day, month, year, mass] = /(?:^| )с (\d{1,2}) ([а-я]+) (\d{4}) года разреш[её]н проезд автомобилей общей массой до (\d{1,2}) тонн через реку Лену по маршруту Хатассы - Нижний Бестях\.$/u.exec(htmlText(firstParagraph ?? '')) ?? [];
+  const effective = day && month && year ? russianDate(day, month, year) : undefined;
+  return effective === date && Number(mass) > 0 ? Number(mass) * 1_000 : undefined;
+}
+
+function regionalFeed(xml: string) {
+  const parser = new SaxesParser();
+  const metadata = new Map<string, string>();
+  const items: Map<string, string>[] = [];
+  const path: string[] = [];
+  let hasChannel = false;
+  let item: Map<string, string> | undefined;
+  let field: { name: string; values: Map<string, string> } | undefined;
+  parser.on('doctype', () => {
+    throw new Error('Regional RSS cannot declare a document type');
+  });
+  parser.on('opentag', ({ name, attributes }) => {
+    path.push(name);
+    if (field || (path.length === 1 && (name !== 'rss' || attributes.version !== '2.0'))) {
+      throw new Error('Unexpected structure in regional RSS');
+    }
+    if (path.length === 2 && name === 'channel') {
+      if (hasChannel) {
+        throw new Error('Duplicate regional RSS channel');
+      }
+      hasChannel = true;
+    }
+    if (path[1] !== 'channel') {
+      return;
+    }
+    if (path.length === 3 && name === 'item') {
+      item = new Map();
+    }
+    if ((path.length === 3 && name === 'lastBuildDate') || (path.length === 4 && item && itemFields.has(name))) {
+      const values = item ?? metadata;
+      if (values.has(name)) {
+        throw new Error('Duplicate field in regional RSS');
+      }
+      values.set(name, '');
+      field = { name, values };
+    }
+  });
+  const append = (value: string) => {
+    if (field) {
+      field.values.set(field.name, (field.values.get(field.name) ?? '') + value);
+    }
+  };
+  parser.on('text', append);
+  parser.on('cdata', append);
+  parser.on('closetag', () => {
+    if (field) {
+      field = undefined;
+    }
+    if (path.length === 3 && path[2] === 'item' && item) {
+      if ([...itemFields].some(name => !item?.get(name)?.trim())) {
+        throw new Error('Incomplete item in regional RSS');
+      }
+      items.push(item);
+      item = undefined;
+    }
+    path.pop();
+  });
+  parser.write(xml).close();
+  return { builtAt: rssTimestamp(metadata.get('lastBuildDate')), items };
+}
+
+function rssTimestamp(raw: string | undefined) {
+  const value = raw?.trim().replace(/ \+0000$/u, ' GMT');
+  const time = Date.parse(value ?? '');
+  return Number.isFinite(time) && new Date(time).toUTCString() === value ? time : undefined;
+}
+
+function latestRegionalItem(items: Map<string, string>[], builtAt: number) {
+  const candidates = items.flatMap((item) => {
+    const title = htmlText(item.get('title') ?? '');
+    const description = item.get('description') ?? '';
+    const content = `${title} ${htmlText(description)}`;
+    const exact = regionalRoute.test(content);
+    const possible = (/хатасс/iu.test(content) && /переправ|зимник/iu.test(content))
+      || (!federalRoute.test(content) && /ледов[а-яё]+ переправ[а-яё]+ через реку лену/iu.test(title));
+    if (!exact && !possible) {
+      return [];
+    }
+    const time = rssTimestamp(item.get('pubDate'));
+    if (time === undefined || time > builtAt) {
+      throw new Error('Unexpected publication timestamp in regional RSS');
+    }
+    return [{
+      exact,
+      title,
+      description,
+      content,
+      url: item.get('link')?.trim() ?? '',
+      time,
+    }];
+  }).sort((left, right) => right.time - left.time);
+  const [latest, previous] = candidates;
+  return latest?.time !== previous?.time ? latest : undefined;
+}
+
+function isRegionalArticleUrl(value: string) {
+  return value.startsWith(`${regionalNewsUrl}/`) && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value.slice(regionalNewsUrl.length + 1));
+}
+
+async function readRegionalNotice(date: string, fetcher: typeof fetch, clock: () => number, signal: AbortSignal) {
+  const { name, url, timeZone } = sources.lena_khatassy;
+  const xml = await fetchCrossingPage(regionalFeedUrl, 'application/rss+xml', fetcher, signal);
+  const checkedAt = clock();
+  const observation: CrossingObservation = { status: 'unknown', source: { name, url, checked_at: new Date(checkedAt).toISOString() } };
+  if (!xml || crossingLocalDate(checkedAt, timeZone) !== date) {
     return observation;
   }
-  const published = crossingLocalDate(timestamp, sources.lena_khatassy.timeZone);
-  const source = { ...observation.source, published_on: published };
-  const body = articleBody(html);
-  const firstParagraph = /^\s*<p\b[^<>]*>([\s\S]*?)<\/p>/u.exec(body ?? '');
-  const paragraph = firstParagraph?.[1];
-  if (/(?:закры|приостан|запрещ|отмен|обновлен)/iu.test(htmlText(body ?? ''))) {
+  const { builtAt, items } = regionalFeed(xml);
+  if (builtAt === undefined || builtAt > checkedAt || checkedAt - builtAt >= regionalFeedMaxAgeMs
+    || crossingLocalDate(builtAt, timeZone) !== date) {
+    return observation;
+  }
+  const latest = latestRegionalItem(items, builtAt);
+  if (!latest || !latest.exact || !isRegionalArticleUrl(latest.url) || crossingLocalDate(latest.time, timeZone) !== date) {
+    return observation;
+  }
+  const source = { ...observation.source, url: latest.url, published_on: date };
+  const summary = htmlText(latest.description);
+  if (latest.title !== regionalOpeningTitle
+    && regionalClosureNotices.some(pattern => pattern.test(latest.title) || pattern.test(summary))
+    && !/открыто движение|разреш[её]н проезд|опроверг|недостовер|(?:^| )не (?:закрыт|приостанов|запрещ)/iu.test(latest.content)) {
+    return { status: 'reported_closed' as const, source };
+  }
+  const mass = latest.title === regionalOpeningTitle ? regionalOpeningMass(latest.description, date) : undefined;
+  if (mass === undefined) {
     return { ...observation, source };
   }
-  const [, day, month, year, mass] = /(?:^| )с (\d{1,2}) ([а-я]+) (\d{4}) года разреш[её]н проезд автомобилей общей массой до (\d{1,2}) тонн через реку Лену по маршруту Хатассы - Нижний Бестях\.$/u.exec(htmlText(paragraph ?? '')) ?? [];
-  const effective = day && month && year ? russianDate(day, month, year) : undefined;
-  const maxMass = Number(mass);
-  return date === today && effective === date && published === effective && maxMass > 0
-    ? { status: 'reported_open' as const, source, max_vehicle_mass_kg: maxMass * 1_000 }
+  const article = await fetchCrossingPage(latest.url, 'text/html', fetcher, signal);
+  return article && regionalArticleConfirmsOpening(article, date, checkedAt, mass)
+    ? { status: 'reported_open' as const, source, max_vehicle_mass_kg: mass }
     : { ...observation, source };
 }
 
@@ -183,19 +330,18 @@ function publishedFerrySchedule(html: string, date: string, today: string, obser
     : observation;
 }
 
-async function fetchCrossingPage(url: string, fetcher: typeof fetch, signal: AbortSignal) {
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(pageTimeoutMs)]);
+async function fetchCrossingPage(url: string, mediaType: string, fetcher: typeof fetch, signal: AbortSignal) {
   const response = await fetcher(url, {
-    signal: timeout,
+    signal,
     redirect: 'error',
     credentials: 'omit',
     headers: {
-      'Accept': 'text/html',
+      'Accept': mediaType,
       'User-Agent': 'Trulala-Crossings/1.0 (+https://tru-la-la.ru)',
     },
   });
   if (!response.ok || response.redirected || (response.url && response.url !== url)
-    || !/^text\/html(?:;|$)/iu.test(response.headers.get('content-type') ?? '')
+    || response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== mediaType
     || Number(response.headers.get('content-length')) > maximumPageBytes || !response.body) {
     await response.body?.cancel().catch(() => undefined);
     return undefined;
@@ -206,8 +352,9 @@ async function fetchCrossingPage(url: string, fetcher: typeof fetch, signal: Abo
   let html = '';
   try {
     for (;;) {
-      timeout.throwIfAborted();
+      signal.throwIfAborted();
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       if (done) {
         return html + decoder.decode();
       }
@@ -225,6 +372,8 @@ async function fetchCrossingPage(url: string, fetcher: typeof fetch, signal: Abo
 
 export function createCrossingSourceReader(fetcher: typeof fetch = fetch, clock: () => number = Date.now) {
   const pages = new Map<CrossingSourceKey, { html: string; checkedAt: number }>();
+  let regionalGeneration = 0;
+  let regional: { date: string; observation: CrossingObservation; checkedAt: number; generation: number } | undefined;
   return async (key: CrossingSourceKey, date: string, signal: AbortSignal): Promise<CrossingObservation> => {
     signal.throwIfAborted();
     const { name, url, timeZone } = sources[key];
@@ -233,9 +382,40 @@ export function createCrossingSourceReader(fetcher: typeof fetch = fetch, clock:
     if (!isCalendarDate(date)) {
       return unknown;
     }
+    if (key === 'lena_khatassy') {
+      const now = clock();
+      if (crossingLocalDate(now, timeZone) !== date) {
+        return unknown;
+      }
+      if (regional?.date === date && regional.generation === regionalGeneration
+        && now >= regional.checkedAt && now - regional.checkedAt < cacheDurationMs) {
+        return regional.observation;
+      }
+      const generation = ++regionalGeneration;
+      const providerSignal = AbortSignal.any([signal, AbortSignal.timeout(pageTimeoutMs)]);
+      const observation = await readRegionalNotice(date, fetcher, clock, providerSignal).catch(() => undefined);
+      signal.throwIfAborted();
+      if (crossingLocalDate(clock(), timeZone) !== date) {
+        return unknown;
+      }
+      if (generation !== regionalGeneration) {
+        return regional?.date === date && regional.generation === regionalGeneration ? regional.observation : unknown;
+      }
+      if (!observation || providerSignal.aborted) {
+        return unknown;
+      }
+      regional = {
+        date,
+        observation,
+        checkedAt: now,
+        generation,
+      };
+      return observation;
+    }
     let page = pages.get(key);
     if (!page || clock() - page.checkedAt >= cacheDurationMs || clock() < page.checkedAt) {
-      const html = await fetchCrossingPage(url, fetcher, signal).catch(() => undefined);
+      const providerSignal = AbortSignal.any([signal, AbortSignal.timeout(pageTimeoutMs)]);
+      const html = await fetchCrossingPage(url, 'text/html', fetcher, providerSignal).catch(() => undefined);
       signal.throwIfAborted();
       if (!html) {
         return unknown;
@@ -250,7 +430,6 @@ export function createCrossingSourceReader(fetcher: typeof fetch = fetch, clock:
     const today = crossingLocalDate(clock(), timeZone);
     switch (key) {
       case 'lena_federal': return federalForecast(page.html, date, today, observation);
-      case 'lena_khatassy': return regionalNotice(page.html, date, today, page.checkedAt, observation);
       case 'teletskoye': return publishedFerrySchedule(page.html, date, today, observation);
     }
   };

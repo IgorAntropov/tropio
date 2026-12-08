@@ -315,8 +315,16 @@
   overflow-wrap: anywhere;
 }
 
-.planner-budget-lines .tk-text-link {
+.planner-budget-lines .tk-text-link,
+.planner-budget-affordability .tk-text-link {
   color: var(--tk-accent);
+}
+
+.planner-budget-affordability {
+  display: grid;
+  gap: var(--tk-space-2);
+  padding-block-start: var(--tk-space-2);
+  border-block-start: 1px solid var(--tk-line);
 }
 
 .planner-budget-lines .planner-budget-road-fee-details {

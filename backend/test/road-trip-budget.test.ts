@@ -112,6 +112,110 @@ describe('road trip budget', () => {
     });
   });
 
+  it('reserves road expenses and lunches when comparing lodging and rounds down the amount per lunch', () => {
+    const budget = estimateRoadTripBudget({
+      ...withFuel,
+      accommodation_class: 'hotel_2',
+      budget_amount: 10_000,
+      budget_currency: 'RUB',
+      budget_limit: true,
+      party_size: 2,
+      road_fees_total: { amount: 500, currency: 'RUB' },
+      visits_total: { amount: 700, currency: 'RUB' },
+    }, 500_000, 1, fuelPrice, { ...fuelPrice, amount: 2_000 }, {
+      lunchesPerTraveler: 2,
+      price: { ...fuelPrice, amount: 600 },
+    }, {
+      visits: [],
+      toll: true,
+      withinRussia: true,
+      accommodationPrices: {
+        hotel_2: { ...fuelPrice, amount: 2_000 },
+        hostel: { ...fuelPrice, amount: 1_700, source_url: 'https://prices.example/lodging' },
+      },
+    });
+
+    expect(budget.affordability).toEqual({
+      remaining_amount: 6037.5,
+      unknown_expenses: false,
+      lodging_options: [{
+        accommodation_class: 'hostel',
+        estimated_total: 3400,
+        source_url: 'https://prices.example/lodging',
+        checked_at: fuelPrice.checked_at,
+      }],
+      lunch_ceiling_per_person: 509.37,
+    });
+    expect(budget).toMatchObject({ status: 'over_limit', limit: true, accommodation_class: 'hotel_2' });
+    expect(budget.lines[1]).toMatchObject({ category: 'accommodation', amount: 4000 });
+  });
+
+  it('marks unknown road and ferry expenses and only compares usable lodging prices', () => {
+    const budget = estimateRoadTripBudget({
+      budget_amount: 5_000,
+      budget_currency: 'RUB',
+      budget_limit: true,
+      fuel_in_budget: false,
+      party_size: 2,
+    }, 100_000, 1, undefined, undefined, { lunchesPerTraveler: 1 }, {
+      visits: [],
+      withinRussia: true,
+      ferries: [{ sourceUrl: 'https://prices.example/ferry', checkedAt: fuelPrice.checked_at }],
+      accommodationPrices: {
+        hotel_2: { ...fuelPrice, amount: 1_700 },
+        hostel: { ...fuelPrice, amount: 800, valid_until: '2026-12-07T08:00:00Z' },
+        motel: { ...fuelPrice, amount: 1_300 },
+      },
+    });
+
+    expect(budget.affordability).toMatchObject({
+      remaining_amount: 5000,
+      unknown_expenses: true,
+      lodging_options: [
+        { accommodation_class: 'motel', estimated_total: 2600 },
+        { accommodation_class: 'hotel_2', estimated_total: 3400 },
+      ],
+    });
+    expect(budget.affordability).not.toHaveProperty('lunch_ceiling_per_person');
+    expect(budget).toMatchObject({ status: 'limit_unverified', limit: true });
+    expect(budget.lines[1]).toEqual({ category: 'accommodation', status: 'unknown' });
+  });
+
+  it('calculates the lunch ceiling in the budget currency when no overnight stay is needed', () => {
+    const budget = estimateRoadTripBudget({
+      budget_amount: 55,
+      budget_currency: 'EUR',
+      fuel_in_budget: false,
+      party_size: 3,
+      road_fees_total: { amount: 25.99, currency: 'EUR' },
+      sightseeing: false,
+    }, 100_000, 0, undefined, undefined, { lunchesPerTraveler: 2 });
+
+    expect(budget.affordability).toEqual({
+      remaining_amount: 29.01,
+      unknown_expenses: false,
+      lodging_options: [],
+      lunch_ceiling_per_person: 4.83,
+    });
+  });
+
+  it('caps the remaining amount at zero and omits guidance when neither lodging nor food is planned', () => {
+    const context: RoadTripContext = {
+      budget_amount: 100,
+      budget_currency: 'RUB',
+      food_in_budget: false,
+      fuel_in_budget: false,
+      road_fees_total: { amount: 300, currency: 'RUB' },
+      sightseeing: false,
+    };
+    expect(estimateRoadTripBudget(context, 100_000, 0).affordability).toBeUndefined();
+    expect(estimateRoadTripBudget(context, 100_000, 1).affordability).toEqual({
+      remaining_amount: 0,
+      unknown_expenses: false,
+      lodging_options: [],
+    });
+  });
+
   it('does not charge explicitly excluded food or show an expired lunch price', () => {
     const context: RoadTripContext = { party_size: 2, food_lunches: 1 };
     const lunch = { lunchesPerTraveler: 1, price: { ...fuelPrice, amount: 637.51 } };
