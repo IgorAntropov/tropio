@@ -69,6 +69,7 @@ export type RouteTrackPreview = Output<'previewRouteTrack'>;
 export type RoutePreviewAlternative = Schemas['RoutePreviewAlternative'];
 export type RoutePoint = Schemas['RoutePoint'];
 export type Track = Schemas['Track'];
+export type VehicleFerrySchedule = Schemas['VehicleFerrySchedule'];
 export type RoutePointInput = Schemas['RoutePointInput'];
 export type RouteTrackInput = Schemas['RouteTrackInput'];
 export type GeoBuildMode = Schemas['GeoBuildMode'];

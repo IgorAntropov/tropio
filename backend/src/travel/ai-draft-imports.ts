@@ -6,6 +6,7 @@ import type { PoolClient } from 'pg';
 import { BffProblem } from '../http/bff-problem.js';
 import { TravelDatabase } from './travel-database.js';
 import {
+  date,
   requiredText,
   travelUuid,
 } from './travel-input.js';
@@ -27,6 +28,7 @@ interface ImportRow {
 interface AiImportDay {
   description: string;
   routeRevisionId: string;
+  localDate?: string;
 }
 
 async function reservation(client: PoolClient, ownerId: string, versionId: string, lock = false): Promise<AiImportReservation | undefined> {
@@ -91,7 +93,7 @@ export class AiDraftImports {
     });
   }
 
-  async finish(editor: TravelEditor, versionId: string, title: string, days: readonly AiImportDay[]): Promise<string> {
+  async finish(editor: TravelEditor, versionId: string, title: string, days: readonly AiImportDay[], ferryValidUntil?: number): Promise<string> {
     const id = travelUuid(versionId);
     return this.database.transaction(async (client) => {
       const reserved = await reservation(client, editor.userId, id, true);
@@ -102,24 +104,33 @@ export class AiDraftImports {
       if (reserved.ready) {
         return reserved.tripId;
       }
+      if (ferryValidUntil !== undefined && !(Date.now() < ferryValidUntil && Number.isFinite(ferryValidUntil))) {
+        throw new BffProblem('AI_PREVIEW_STALE');
+      }
       if (days.length !== reserved.days.length) {
         throw new BffProblem('INVALID_REQUEST');
       }
       const descriptions = days.map(day => requiredText(day.description, 4000));
       const routeRevisionIds = days.map(day => travelUuid(day.routeRevisionId));
+      const localDates = days.map(day => date(day.localDate ?? null));
+      const selectedDates = localDates.filter(value => value !== null);
+      if (selectedDates.length && (selectedDates.length !== days.length
+        || selectedDates.some((value, index, dates) => index > 0 && dates[index - 1]! > value))) {
+        throw new BffProblem('INVALID_TRIP_DATES');
+      }
       if (new Set(routeRevisionIds).size !== reserved.days.length) {
         throw new BffProblem('INVALID_REQUEST');
       }
       await client.query(
-        `INSERT INTO travel.trips (id, owner_user_id, created_by_user_id, title, first_route_ready_at)
-         VALUES ($1, $2, $2, $3, clock_timestamp())`,
-        [reserved.tripId, editor.userId, requiredText(title, 120)],
+        `INSERT INTO travel.trips (id, owner_user_id, created_by_user_id, title, start_date, end_date, first_route_ready_at)
+         VALUES ($1, $2, $2, $3, $4, $5, clock_timestamp())`,
+        [reserved.tripId, editor.userId, requiredText(title, 120), localDates[0], localDates.at(-1)],
       );
       await client.query(
-        `INSERT INTO travel.trip_days (id, trip_id, position, description)
-         SELECT d.day_id, $2, d.day_position, ($3::text[])[d.day_position]
+        `INSERT INTO travel.trip_days (id, trip_id, position, description, local_date)
+         SELECT d.day_id, $2, d.day_position, ($3::text[])[d.day_position], ($4::date[])[d.day_position]
            FROM travel.ai_draft_import_days d WHERE d.version_id = $1`,
-        [id, reserved.tripId, descriptions],
+        [id, reserved.tripId, descriptions, localDates],
       );
       await client.query(
         `INSERT INTO travel.routes (id, trip_id, trip_day_id, geometry_status)
@@ -137,8 +148,15 @@ export class AiDraftImports {
          VALUES ($1, $2, 'trip.ai-preview.confirm', $3)`,
         [reserved.tripId, editor.userId, id],
       );
-      await client.query('UPDATE travel.ai_draft_imports SET ready_at = clock_timestamp() WHERE version_id = $1', [id]);
       await editor.confirmSession();
+      const { rowCount } = await client.query(
+        `UPDATE travel.ai_draft_imports SET ready_at = clock_timestamp()
+           WHERE version_id = $1 AND ($2::double precision IS NULL OR clock_timestamp() < to_timestamp($2 / 1000))`,
+        [id, ferryValidUntil ?? null],
+      );
+      if (rowCount !== 1) {
+        throw new BffProblem('AI_PREVIEW_STALE');
+      }
       return reserved.tripId;
     });
   }

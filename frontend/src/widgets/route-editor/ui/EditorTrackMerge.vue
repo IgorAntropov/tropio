@@ -28,10 +28,10 @@ import type {
   EditorBuildMode,
   EditorTrackMerge,
   EditorTrackMergeChange,
-  EditorTransportMode,
 } from '../types';
 import EditorIssue from './EditorIssue.vue';
 import {
+  routableTransportModes,
   transportIcons,
   useEditorCopy,
 } from './presentation';
@@ -63,7 +63,7 @@ const name = ref('');
 const description = ref('');
 const transportMode = ref<readonly string[]>(previous.transport_mode === next.transport_mode ? [previous.transport_mode] : []);
 const buildMode = ref<readonly string[]>(previous.build_mode === next.build_mode ? [previous.build_mode] : []);
-const transportChoices = Object.keys(transportIcons) as EditorTransportMode[];
+const transportChoices = routableTransportModes;
 const buildChoices: EditorBuildMode[] = ['automatic', 'straight'];
 const transportOptions = computed(() => transportChoices.map(value => ({
   value,

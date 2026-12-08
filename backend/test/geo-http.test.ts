@@ -9,6 +9,7 @@ import {
 } from 'vitest';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
+import { AiRouteImports } from '../src/geo/routes/ai-route-imports.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
 import {
   approve,
@@ -1324,6 +1325,80 @@ describe('GIS-04 through the BFF', () => {
 });
 
 describe('Geo publication holds', () => {
+  it('keeps ferry proof on a text revision and refuses to hold it for publication', async () => {
+    const privateTrip = await trip(owner);
+    const { day_id, route_id } = privateTrip.days[0]!;
+    const routePath = `/routes/${route_id}`;
+    const from = randomUUID();
+    const to = randomUUID();
+    const geometryVersion = 'fixture-crossing/1';
+    const proofId = randomUUID();
+    const imports = server.app.get(AiRouteImports);
+    const revision = await imports.write({
+      routeId: route_id,
+      ownerId: owner.id,
+      operationId: randomUUID(),
+      graphVersion: 'fixture-roads/1',
+      stops: [0, 1, 2, 3].map(index => ({
+        name: `Точка ${index + 1}`,
+        position: positions[index]!,
+        ...(index === 1 ? { terminalId: from } : index === 2 ? { terminalId: to } : { sourceUrl: `https://www.openstreetmap.org/node/${index + 1}` }),
+      })),
+      segments: [0, 1, 2].map(index => ({
+        geometry: [positions[index]!, positions[index + 1]!].map(({ lon, lat }) => [lon, lat]),
+        distance_m: 2_000,
+        duration_s: 1_200,
+        ...(index === 1
+          ? {
+              transportMode: 'ferry',
+              ferry: {
+                crossingId: randomUUID(),
+                fromTerminalId: from,
+                toTerminalId: to,
+                geometryVersion,
+                serviceDate: '2027-07-15',
+                departureAt: '2027-07-15T12:00:00+07:00',
+                arrivalAt: '2027-07-15T12:20:00+07:00',
+                boardingCutoffAt: '2027-07-15T11:30:00+07:00',
+                timezone: 'Asia/Tomsk',
+                proofId,
+                checkedAt: '2027-07-15T02:00:00Z',
+                validUntil: '2027-07-15T02:15:00Z',
+                sourceUrl: 'https://example.org/crossing',
+              },
+            }
+          : { transportMode: 'car' }),
+      })),
+    });
+    const initial = await json<Route>(await send('GET', routePath, owner), 200);
+    expect(initial.route_revision_id).toBe(revision);
+    const trackId = initial.tracks[1]!.track_id;
+    const { route_revision_id } = await json<RouteTextResult>(await send('PATCH', routePath, owner, {
+      route_revision_id: revision,
+      target: { kind: 'track', id: trackId },
+      changes: { name: 'Переход' },
+    }), 200);
+    const renaming = await json<Route>(await send('GET', routePath, owner), 200);
+    expect(renaming.tracks[1]).toMatchObject({
+      track_id: trackId,
+      name: 'Переход',
+      route_source_version: geometryVersion,
+      ferry: { service_date: '2027-07-15' },
+    });
+    expect(JSON.stringify(renaming)).not.toContain(proofId);
+    const operationId = randomUUID();
+    const geo = server.app.get(GeoPublicationService);
+    const manifest = {
+      operationId,
+      tripId: privateTrip.trip_id,
+      routes: [{ day_id, route_id, route_revision_id }],
+      poiIds: [],
+    };
+    await expect(geo.prepare(manifest)).rejects.toMatchObject({ code: 'PUBLICATION_PRECONDITION_FAILED' });
+    await expect(geo.verify(manifest)).rejects.toMatchObject({ code: 'PUBLICATION_PRECONDITION_FAILED' });
+    expect((await geoPool.query('SELECT 1 FROM geo.route_geometry_holds WHERE travel_operation_id = $1', [operationId])).rows).toEqual([]);
+  });
+
   it('serves point and track photos from the held revision and keeps them through later edits', async () => {
     const geo = server.app.get(GeoPublicationService);
     const draft = await trip(owner);

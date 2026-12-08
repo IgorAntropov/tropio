@@ -46,10 +46,12 @@ export type PlannerRoadTripReply = {
   context: RoadTripInterpretation['context'];
   question?: RoadTripInterpretation['question'];
   originSuggestion?: string;
+  ferryOffer?: RoadTripInterpretation['ferry_offer'];
+  ferryQuestion?: RoadTripInterpretation['ferry_question'];
 };
 
 type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable' | 'intercityUnavailable' | 'borderlessUnavailable'
-  | 'durationTooShort' | 'roadTripDurationTooShort' | 'roadTripContextInvalid' | 'rateLimited' | 'cancelled';
+  | 'durationTooShort' | 'roadTripDurationTooShort' | 'roadTripContextInvalid' | 'ferryUnavailable' | 'ferryStale' | 'rateLimited' | 'cancelled';
 type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'clarifyPlace' | 'destinationNotFound'
   | 'clarifyDuration' | 'clarifyIntercityBicycle'
   | 'locationUnavailable' | 'requestUnsupported' | 'dialogUnavailable' | 'alreadyBorderless' | 'borderlessReady' | 'placeUpdateFailed'
@@ -58,7 +60,7 @@ type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'cl
   | { reply: 'placeUpdated'; day: number }
   | { reply: 'destinationAmbiguous'; options: string[]; roadTrip?: true }
   | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode }
-  | { reply: 'roadTripReady'; city: string; originCity?: string; days: number; roundTrip?: boolean }
+  | { reply: 'roadTripReady'; city: string; originCity?: string; days: number; roundTrip?: boolean; ferryStatus?: RoadTripDetails['ferry_status'] }
   | { reply: 'roadTripIncomplete'; stops: readonly UnresolvedRoadTripStop[] }
   | { reply: 'crossingStatus'; crossing: CrossingInterpretation }
   | PlannerRoadTripReply;
@@ -344,6 +346,7 @@ export function useAiTripPlanner(
         originCity: result.origin_city,
         days: result.days.length,
         roundTrip: result.road_trip?.round_trip,
+        ferryStatus: result.road_trip?.ferry_status,
       });
     }
     catch (error) {
@@ -364,6 +367,12 @@ export function useAiTripPlanner(
       }
       else if (error instanceof EditorResponseError && error.code === 'AI_TRIP_DURATION_TOO_SHORT') {
         previewFailed('roadTripDurationTooShort');
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_ROAD_TRIP_FERRY_UNAVAILABLE') {
+        previewFailed('ferryUnavailable');
+      }
+      else if (error instanceof EditorResponseError && error.code === 'AI_PREVIEW_STALE') {
+        previewFailed('ferryStale');
       }
       else if (error instanceof EditorResponseError && error.code === 'ROUTE_BUILD_UNAVAILABLE') {
         previewFailed('intercityUnavailable');
@@ -514,12 +523,12 @@ export function useAiTripPlanner(
     crossingContext = undefined;
     switch (result.action) {
       case 'road_trip': {
-        const sameContext = roadTripReady.value && !result.question && !result.requires_preview
+        const sameContext = roadTripReady.value && !result.question && !result.ferry_question && !result.ferry_offer && !result.requires_preview
           && JSON.stringify(roadTripContext) === JSON.stringify(result.context);
         if (!sameContext || !stopOfferPreview.value) {
           roadTripToken.value = result.context_token;
         }
-        roadTripReady.value = !result.question;
+        roadTripReady.value = !result.question && !result.ferry_question && !result.ferry_offer;
         roadTripContext = result.context;
         if (sameContext) {
           reply({ reply: 'roadTripUnchanged' });
@@ -539,6 +548,8 @@ export function useAiTripPlanner(
           context: result.context,
           question: result.question,
           originSuggestion: result.origin_suggestion,
+          ferryOffer: result.ferry_offer,
+          ferryQuestion: result.ferry_question,
         });
         if (roadTripReady.value) {
           await build();

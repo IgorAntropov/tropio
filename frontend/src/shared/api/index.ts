@@ -67,6 +67,7 @@ export type {
   TripInvitation,
   TripInvitationLink,
   TripListQuery,
+  VehicleFerrySchedule,
 } from './editor';
 export { friendshipApi } from './friendship';
 export type {

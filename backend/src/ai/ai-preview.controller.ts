@@ -12,6 +12,7 @@ import type {
   NodeRequest,
   NodeResponse,
 } from '@nestjs/platform-node';
+import { vehicleFerryPayload } from '../geo/routes/vehicle-ferry.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { requireJson } from '../http/json-request.js';
 import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
@@ -210,7 +211,7 @@ export class AiPreviewController {
     }
     const context = this.roadTripDialog.readyContext(ownerId, token);
     return this.showPreview(ownerId, response, async (signal) => {
-      const preview = await this.roadTripPlanner.preview(context, signal);
+      const preview = await this.roadTripPlanner.preview(context, signal, ownerId);
       return {
         ...preview,
         roadTripExpenseContextDigest: roadTripExpenseContextDigest(context),
@@ -344,10 +345,12 @@ export class AiPreviewController {
         ...(snapshot.avoidBorders ? { avoid_borders: true } : {}),
         ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
         ...(reportBorders ? { border_data: sections.every(completeBorderData) ? 'available' : 'incomplete', borders } : {}),
-        days: snapshot.days.map(({ description, endsAtHotel, stops, sections, suggestions }, index) => {
+        days: snapshot.days.map(({ description, endsAtHotel, stops, sections, suggestions, localDate, ferryWaitSeconds }, index) => {
           const car = sections.filter(section => section.transportMode === 'car');
           const bicycle = sections.filter(section => section.transportMode === 'bicycle');
           const foot = sections.filter(section => !section.transportMode);
+          const ferries = sections.filter(section => section.transportMode === 'ferry');
+          const total = summarizeWalkingSections(sections);
           return ({
             day: index + 1,
             area: description,
@@ -371,16 +374,30 @@ export class AiPreviewController {
               position,
               source_url: sourceUrl,
             })),
-            ...summarizeWalkingSections(sections),
+            ...total,
+            ...(localDate ? { local_date: localDate } : {}),
+            ...(ferries.length
+              ? {
+                  duration_s: total.duration_s + (ferryWaitSeconds ?? 0),
+                  ferry_duration_s: summarizeWalkingSections(ferries).duration_s,
+                  ferry_wait_duration_s: ferryWaitSeconds ?? 0,
+                }
+              : {}),
             ...(car.length || bicycle.length
               ? {
                   ...(car.length ? { driving_duration_s: summarizeWalkingSections(car).duration_s, walking_duration_s: summarizeWalkingSections(foot).duration_s } : {}),
                   ...(bicycle.length ? { cycling_duration_s: summarizeWalkingSections(bicycle).duration_s } : {}),
-                  segments: [
-                    ...(car.length ? [{ transport_mode: 'car', geometry: summarizeWalkingSections(car).geometry }] : []),
-                    ...(bicycle.length ? [{ transport_mode: 'bicycle', geometry: summarizeWalkingSections(bicycle).geometry }] : []),
-                    ...(foot.length ? [{ transport_mode: 'foot', geometry: summarizeWalkingSections(foot).geometry }] : []),
-                  ],
+                  segments: ferries.length
+                    ? sections.map(({ transportMode, geometry, ferry }) => ({
+                        transport_mode: transportMode ?? 'foot',
+                        geometry,
+                        ...(ferry ? { ferry: vehicleFerryPayload(ferry) } : {}),
+                      }))
+                    : [
+                        ...(car.length ? [{ transport_mode: 'car', geometry: summarizeWalkingSections(car).geometry }] : []),
+                        ...(bicycle.length ? [{ transport_mode: 'bicycle', geometry: summarizeWalkingSections(bicycle).geometry }] : []),
+                        ...(foot.length ? [{ transport_mode: 'foot', geometry: summarizeWalkingSections(foot).geometry }] : []),
+                      ],
                 }
               : {}),
             graph_version: snapshot.graphVersion,

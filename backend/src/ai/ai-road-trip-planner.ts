@@ -45,6 +45,16 @@ import { planRoadTripStops } from './road-trip-named-stops.js';
 import type { UnresolvedRoadTripStop } from './road-trip-named-stops.js';
 import { findRoadTripStopOffers } from './road-trip-stop-offers.js';
 import type { RoadTripStopOffer } from './road-trip-stop-offers.js';
+import {
+  confirmedFerry,
+  moveFerryDate,
+  replaceRoadSection,
+} from './road-trip-vehicle-ferry.js';
+import type {
+  ConfirmedFerry,
+  FerryStatus,
+  VehicleFerryProvider,
+} from './road-trip-vehicle-ferry.js';
 import type { RoadTripVisitPrice } from './road-trip-visit-prices.js';
 
 export const maximumRoadTripPreviewDays = 30;
@@ -70,6 +80,7 @@ type RoadTripDirection = {
   center: LonLat;
   reachable: AiImportDay[];
   required?: Awaited<ReturnType<typeof planRoadTripStops>>;
+  onlyFerry?: true;
 };
 
 export interface AiRoadTripPreviewDetails {
@@ -81,7 +92,8 @@ export interface AiRoadTripPreviewDetails {
   unresolved_stops?: readonly UnresolvedRoadTripStop[];
   requested_stops_added_m?: number;
   budget: RoadTripBudget;
-  save_unavailable?: 'duration' | 'budget' | 'stops';
+  save_unavailable?: 'duration' | 'budget' | 'stops' | 'ferry';
+  ferry_status?: FerryStatus;
 }
 
 function continuousDays(legs: readonly RoadDay[]): AiImportDay[] {
@@ -140,6 +152,58 @@ function geometryEnd(route: DrivingRoute): LonLat {
   return { lon, lat };
 }
 
+async function insertFerry(days: readonly AiImportDay[], ferry: ConfirmedFerry, drive: Drive, firstDay: number, lastDay: number, lastSection?: number) {
+  const options = days.slice(firstDay, lastDay + 1).flatMap((day, offset) => {
+    const index = firstDay + offset;
+    return (day.sections.length ? day.sections : [undefined]).flatMap((section, segment) => {
+      if ((section && section.transportMode !== 'car') || (index === lastDay && lastSection !== undefined && segment >= lastSection)) {
+        return [];
+      }
+      const { from, to } = ferry;
+      const score = distanceBetween(from.position, day.stops[segment]!.position) + distanceBetween(to.position, day.stops[segment + 1]!.position);
+      return [{
+        day,
+        index,
+        segment,
+        score,
+      }];
+    });
+  }).sort((a, b) => a.score - b.score);
+  for (const { day, index, segment } of options.slice(0, 4)) {
+    const replacement = await replaceRoadSection(day, segment, ferry, drive);
+    if (replacement) {
+      return { index, replacement };
+    }
+  }
+}
+
+async function planFerries(days: AiImportDay[], destinationId: string, context: RoadTripContext, provider: VehicleFerryProvider | undefined,
+  ownerId: string | undefined, drive: Drive, signal: AbortSignal): Promise<{ days: AiImportDay[]; status?: FerryStatus; ferries?: ConfirmedFerry[] }> {
+  if (!context.ferry) {
+    return { days };
+  }
+  if (!provider || !ownerId) {
+    return { days, status: 'unconfirmed' };
+  }
+  const outward = await confirmedFerry(provider, ownerId, context.ferry, false, signal);
+  const inward = context.round_trip ? await confirmedFerry(provider, ownerId, context.ferry, true, signal) : undefined;
+  if (!outward || (context.round_trip && !inward)) {
+    return { days, status: 'unconfirmed' };
+  }
+  const outbound = outboundDays(days, destinationId);
+  const lastDay = outbound.days.length - 1;
+  const journey = await insertFerry(days, outward, drive, 0, lastDay, outbound.lastDaySections);
+  const returnJourney = inward && await insertFerry(days, inward, drive, lastDay + 1, days.length - 1);
+  if (!journey || (inward && (!returnJourney || inward.facts.serviceDate !== moveFerryDate(outward.facts.serviceDate, returnJourney.index - journey.index)))) {
+    return { days, status: 'does_not_fit' };
+  }
+  const datedDays = days.map((day, index) => {
+    const current = index === journey.index ? journey.replacement : returnJourney && index === returnJourney.index ? returnJourney.replacement : day;
+    return { ...current, localDate: moveFerryDate(outward.facts.serviceDate, index - journey.index) };
+  });
+  return { days: datedDays, status: 'confirmed', ferries: inward ? [outward, inward] : [outward] };
+}
+
 export class AiRoadTripPlanner {
   private active = false;
 
@@ -151,16 +215,17 @@ export class AiRoadTripPlanner {
     private readonly priceAccommodation?: PriceReader,
     private readonly priceFood?: PriceReader,
     private readonly priceVisits?: VisitPriceReader,
+    private readonly vehicleFerry?: VehicleFerryProvider,
   ) {}
 
-  async preview(context: RoadTripContext, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
+  async preview(context: RoadTripContext, clientSignal: AbortSignal, ownerId?: string): Promise<AiPreviewSnapshot> {
     if (this.active) {
       throw new BffProblem('RATE_LIMITED');
     }
     this.active = true;
     const signal = AbortSignal.any([clientSignal, AbortSignal.timeout(150_000)]);
     try {
-      return await this.build(context, signal);
+      return await this.build(context, signal, ownerId);
     }
     catch (error) {
       clientSignal.throwIfAborted();
@@ -174,7 +239,7 @@ export class AiRoadTripPlanner {
     }
   }
 
-  private async build(context: RoadTripContext, signal: AbortSignal): Promise<AiPreviewSnapshot> {
+  private async build(context: RoadTripContext, signal: AbortSignal, ownerId?: string): Promise<AiPreviewSnapshot> {
     const { providers, geo } = this;
     const resolve = providers.resolveRoadTripCity?.bind(providers);
     if (!context.origin || !resolve) {
@@ -204,13 +269,17 @@ export class AiRoadTripPlanner {
       const needsRoadPoint = !direct || direct === drivingRouteDistanceLimit;
       const start = needsRoadPoint ? anchoredOrigin ??= await this.anchorCity(origin, signal) : origin;
       const destination = needsRoadPoint ? await this.anchorCity(city, signal) : city;
-      const reachable = await this.itinerary(start, destination, context, drive, signal).catch((error: unknown) => {
+      let reachable = await this.itinerary(start, destination, context, drive, signal).catch((error: unknown) => {
         if (!(error instanceof BffProblem) || !['AI_TRIP_DURATION_TOO_SHORT', 'ROUTE_BUILD_UNAVAILABLE'].includes(error.code)) {
           throw error;
         }
         short ||= error.code === 'AI_TRIP_DURATION_TOO_SHORT';
         return undefined;
       });
+      const onlyFerry = !reachable && !!context.ferry && !context.round_trip && !context.stops?.length;
+      if (onlyFerry) {
+        reachable = [{ description: `Переезд · ${destination.name}`, stops: [start, destination], sections: [] }];
+      }
       if (!reachable) {
         continue;
       }
@@ -235,6 +304,7 @@ export class AiRoadTripPlanner {
           center: city.position,
           reachable,
           required,
+          ...(onlyFerry ? { onlyFerry: true } : {}),
         };
       }
       directions++;
@@ -243,24 +313,29 @@ export class AiRoadTripPlanner {
       }
     }
     if (!selected) {
-      throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+      throw new BffProblem(context.ferry ? 'AI_ROAD_TRIP_FERRY_UNAVAILABLE' : short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
     }
-    return this.presentDirection(selected, context, drive, graphVersion, signal);
+    return this.presentDirection(selected, context, drive, graphVersion, signal, ownerId);
   }
 
   private async presentDirection(
-    { start, destination, center, reachable, required }: RoadTripDirection,
+    { start, destination, center, reachable, required, onlyFerry }: RoadTripDirection,
     context: RoadTripContext,
     drive: Drive,
     graphVersion: string,
     signal: AbortSignal,
+    ownerId?: string,
   ): Promise<AiPreviewSnapshot> {
     const findLandmarks = this.providers.findRoadTripLandmarks?.bind(this.providers);
-    const { days, detours } = context.suggest_stops !== undefined || context.stops !== undefined
+    const { days: roadDays, detours } = context.suggest_stops !== undefined || context.stops !== undefined || context.ferry
       ? { days: required?.days ?? reachable, detours: [] }
       : await this.enrich(reachable, context, drive, graphVersion, signal);
+    const { days, status: ferryStatus, ferries } = await planFerries(roadDays, destination.id, context, this.vehicleFerry, ownerId, drive, signal);
+    if (onlyFerry && ferryStatus !== 'confirmed') {
+      throw new BffProblem('AI_ROAD_TRIP_FERRY_UNAVAILABLE');
+    }
     const search = context.round_trip ? outboundDays(days, destination.id) : { days };
-    const offers = context.suggest_stops && findLandmarks
+    const offers = context.suggest_stops && findLandmarks && ferryStatus !== 'confirmed'
       ? await findRoadTripStopOffers(search.days,
           findLandmarks, drive, (context.max_detour_km ?? defaultDetourKm) * 1000, graphVersion, signal, search.lastDaySections)
       : undefined;
@@ -268,7 +343,7 @@ export class AiRoadTripPlanner {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
     const sections = days.flatMap(day => day.sections);
-    const distance = sections.reduce((total, section) => total + section.distance_m, 0);
+    const roads = sections.filter(section => section.transportMode !== 'ferry');
     const withinRussia = start.countryCode === 'RU' && destination.countryCode === 'RU'
       && sections.every(section => !section.borderDataIncomplete && section.borders?.length === 0);
     const nights = days.filter(day => day.endsAtHotel).length;
@@ -293,12 +368,13 @@ export class AiRoadTripPlanner {
     ]);
     const keepExpenseTotals = context.expenseScope !== undefined && context.expenseScope === roadTripExpenseScope(days);
     const budgetContext = keepExpenseTotals ? context : { ...context, visits_total: undefined, road_fees_total: undefined };
-    const budget = estimateRoadTripBudget(budgetContext, distance, nights, fuelPrice, accommodationPrice,
+    const budget = estimateRoadTripBudget(budgetContext, roads.reduce((total, section) => total + section.distance_m, 0), nights, fuelPrice, accommodationPrice,
       lunchesPerTraveler === undefined ? undefined : { lunchesPerTraveler, price: foodPrice }, {
         visits: plannedVisits.map(({ name }, index) => ({ name, price: visitPrices?.[index] })),
         unresolvedVisits: Boolean(required?.unresolved.length),
-        toll: combinedRoadToll(sections),
+        toll: combinedRoadToll(roads),
         withinRussia,
+        ...(ferries ? { ferries: ferries.map(({ price, facts }) => ({ fare: price, sourceUrl: facts.sourceUrl, checkedAt: facts.checkedAt })) } : {}),
       });
     if (accommodationApplicable && !accommodationReady && this.priceAccommodation) {
       budget.accommodation_inputs_needed = true;
@@ -308,7 +384,9 @@ export class AiRoadTripPlanner {
     }
     const saveUnavailable = required?.unresolved.length
       ? 'stops'
-      : days.length > maximumRoadTripImportDays ? 'duration' : budget.limit ? 'budget' : undefined;
+      : ferryStatus && ferryStatus !== 'confirmed'
+        ? 'ferry'
+        : days.length > maximumRoadTripImportDays ? 'duration' : budget.limit ? 'budget' : undefined;
     signal.throwIfAborted();
     return {
       originCity: start.name,
@@ -327,10 +405,11 @@ export class AiRoadTripPlanner {
         ...(offers ? { stop_offers: offers } : {}),
         ...(required?.unresolved.length ? { unresolved_stops: required.unresolved } : {}),
         ...(required?.included
-          ? { requested_stops_added_m: distance - reachable.reduce((total, day) => total
+          ? { requested_stops_added_m: roadDays.flatMap(day => day.sections).reduce((total, section) => total + section.distance_m, 0) - reachable.reduce((total, day) => total
             + day.sections.reduce((sum, section) => sum + section.distance_m, 0), 0) }
           : {}),
         budget,
+        ...(ferryStatus ? { ferry_status: ferryStatus } : {}),
         ...(saveUnavailable ? { save_unavailable: saveUnavailable } : {}),
       },
     };
@@ -399,7 +478,7 @@ export class AiRoadTripPlanner {
     const inbound = outbound && outbound !== drivingRouteDistanceLimit
       ? await drive(geometryEnd(outbound), start.position)
       : undefined;
-    if (outbound && outbound !== drivingRouteDistanceLimit && inbound && inbound !== drivingRouteDistanceLimit
+    if (!context.ferry && outbound && outbound !== drivingRouteDistanceLimit && inbound && inbound !== drivingRouteDistanceLimit
       && outbound.duration_s + inbound.duration_s <= maximumDailyDrivingSeconds) {
       return appendSameDay(continuousDays([
         {

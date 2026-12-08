@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.38.0
+  version: 0.39.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4368,8 +4368,8 @@ paths:
         '401': {$ref: '#/components/responses/GeoSessionRequired'}
         '403': {$ref: '#/components/responses/GeoCsrfRejected'}
         '404': {$ref: '#/components/responses/GeoNotFound'}
-        '422':
-          description: Город не определён однозначно, срок слишком короткий или дорога не подтверждена.
+        '409':
+          description: Срок подтверждения рейса истёк во время расчёта. Нужна повторная проверка.
           content:
             application/problem+json:
               schema:
@@ -4377,7 +4377,18 @@ paths:
                   - $ref: '#/components/schemas/Problem'
                   - type: object
                     properties:
-                      code: {enum: [AI_DESTINATION_NOT_FOUND, AI_DESTINATION_AMBIGUOUS, AI_TRIP_DURATION_TOO_SHORT, ROUTE_BUILD_UNAVAILABLE]}
+                      status: {const: 409}
+                      code: {const: AI_PREVIEW_STALE}
+        '422':
+          description: Город не определён однозначно, срок слишком короткий или дорога не подтверждена. При запросе переправы отдельно обозначается отсутствие подтверждённого парома и сухопутной альтернативы.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      code: {enum: [AI_DESTINATION_NOT_FOUND, AI_DESTINATION_AMBIGUOUS, AI_TRIP_DURATION_TOO_SHORT, ROUTE_BUILD_UNAVAILABLE, AI_ROAD_TRIP_FERRY_UNAVAILABLE]}
         '429': {$ref: '#/components/responses/IdentityRateLimited'}
         '503': {$ref: '#/components/responses/GeoUnavailable'}
   /ai/preview/avoid-borders:
@@ -7980,6 +7991,25 @@ components:
     GeoTransportMode:
       type: string
       enum: [car, bicycle, foot]
+    GeoStoredBuildMode:
+      type: string
+      enum: [automatic, straight, verified]
+    GeoStoredTransportMode:
+      type: string
+      enum: [car, bicycle, foot, ferry]
+    VehicleFerrySchedule:
+      type: object
+      additionalProperties: false
+      required: [service_date, departure_at, arrival_at, boarding_cutoff_at, timezone, checked_at, source_url]
+      properties:
+        service_date: {type: string, format: date}
+        departure_at: {type: string, format: date-time}
+        arrival_at: {type: string, format: date-time}
+        boarding_cutoff_at: {type: string, format: date-time}
+        timezone: {type: string, description: Идентификатор часового пояса IANA рейса.}
+        checked_at: {type: string, format: date-time}
+        valid_until: {type: string, format: date-time}
+        source_url: {type: string, format: uri}
     ReplaceRouteDraft:
       type: object
       description: Полный упорядоченный снимок. Максимальный размер JSON — 256 КиБ.
@@ -8264,7 +8294,7 @@ components:
             action: {const: road_trip}
             context_token: {type: string, minLength: 1, maxLength: 16000}
             context: {$ref: '#/components/schemas/AiRoadTripContext'}
-            requires_preview: {const: true, description: Сумма из диалога привязана к показанной версии и требуется обновить предпросмотр.}
+            requires_preview: {const: true, description: Условия изменились и требуется обновить предпросмотр.}
             question:
               type: string
               enum: [origin, confirm_origin, destination_city, duration, return, budget, currency, fuel_in_budget, fuel_type, consumption]
@@ -8274,6 +8304,13 @@ components:
               minLength: 1
               maxLength: 80
               description: Город, предложенный по геолокации для отдельного подтверждения старта.
+            ferry_offer:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 120}
+            ferry_question: {type: string, enum: [service_date, return_date, vehicle]}
     AiCrossingStatus:
       type: object
       additionalProperties: false
@@ -8318,6 +8355,7 @@ components:
         destination: {type: string, minLength: 1, maxLength: 80}
         destination_country: {type: string, minLength: 1, maxLength: 80}
         suggest_stops: {type: boolean, description: Предложить проверенные заезды перед выдачей программы.}
+        ferry_requested: {const: true, description: Путешественник попросил включить автомобильный паром.}
         stops:
           type: array
           maxItems: 8
@@ -8459,6 +8497,7 @@ components:
             properties:
               day: {type: integer, minimum: 1, maximum: 30}
               area: {type: string}
+              local_date: {type: string, format: date, description: Местная дата дня с подтверждённым рейсом.}
               stops:
                 type: array
                 minItems: 2
@@ -8488,16 +8527,21 @@ components:
               driving_duration_s: {type: number, exclusiveMinimum: 0, maximum: 36000}
               walking_duration_s: {type: number, minimum: 0}
               cycling_duration_s: {type: number, exclusiveMinimum: 0}
+              ferry_duration_s: {type: number, exclusiveMinimum: 0}
+              ferry_wait_duration_s: {type: number, minimum: 0}
               segments:
                 type: array
                 minItems: 1
-                maxItems: 2
+                maxItems: 8
+                description: Геометрия участков в порядке прохождения. Водный участок соединяет подтверждённые причалы.
                 items:
                   type: object
+                  additionalProperties: false
                   required: [transport_mode, geometry]
                   properties:
-                    transport_mode: {type: string, enum: [car, foot, bicycle]}
+                    transport_mode: {$ref: '#/components/schemas/GeoStoredTransportMode'}
                     geometry: {$ref: '#/components/schemas/GeoCoordinates'}
+                    ferry: {$ref: '#/components/schemas/VehicleFerrySchedule'}
     AiRoadTripPreviewDetails:
       type: object
       additionalProperties: false
@@ -8506,7 +8550,8 @@ components:
         requested_days: {type: integer, minimum: 1}
         round_trip: {type: boolean}
         sightseeing_requested: {const: true}
-        save_unavailable: {type: string, enum: [duration, budget, stops]}
+        save_unavailable: {type: string, enum: [duration, budget, stops, ferry]}
+        ferry_status: {type: string, enum: [confirmed, unconfirmed, does_not_fit]}
         requested_stops_added_m: {type: number, description: Изменение длины пути после проверки обязательных остановок.}
         stop_offers:
           type: array
@@ -8581,13 +8626,13 @@ components:
             estimated_subtotal: {type: number, minimum: 0, description: Сумма известных оценок без расходов с неизвестными ценами.}
             lines:
               type: array
-              maxItems: 5
+              maxItems: 6
               items:
                 type: object
                 additionalProperties: false
                 required: [category, status]
                 properties:
-                  category: {type: string, enum: [fuel, accommodation, food, visits, road_fees], description: Оценка для food охватывает обеды.}
+                  category: {type: string, enum: [fuel, accommodation, food, visits, road_fees, ferry], description: Оценка для food охватывает обеды.}
                   status: {type: string, enum: [unknown, estimated, excluded]}
                   entered_by_traveler: {const: true, description: Сумма указана пользователем для поездки.}
                   amount: {type: number, minimum: 0}
@@ -8819,7 +8864,7 @@ components:
             finish: {$ref: '#/components/schemas/PublicRoutePoint'}
             transport_mode:
               anyOf:
-                - $ref: '#/components/schemas/GeoTransportMode'
+                - $ref: '#/components/schemas/GeoStoredTransportMode'
                 - type: 'null'
     RouteDraftScheme:
       type: object
@@ -8849,21 +8894,24 @@ components:
                   start_point_id: {$ref: '#/components/schemas/Uuid'}
                   end_point_id: {$ref: '#/components/schemas/Uuid'}
                   name: {type: string}
-                  transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
-                  build_mode: {$ref: '#/components/schemas/GeoBuildMode'}
+                  transport_mode: {$ref: '#/components/schemas/GeoStoredTransportMode'}
+                  build_mode: {$ref: '#/components/schemas/GeoStoredBuildMode'}
+                  ferry: {$ref: '#/components/schemas/VehicleFerrySchedule'}
                   status: {type: string, enum: [ready, needs_rebuild]}
                   distance_m: {type: number, minimum: 0}
                   bounds: {$ref: '#/components/schemas/PublicRouteBounds'}
                   geometry_preserved: {type: boolean, description: Трек хранит исходную линию объединённых участков.}
     RouteDraftGeometryFragment:
       type: object
-      unevaluatedProperties: false
-      allOf:
-        - $ref: '#/components/schemas/PublicRouteTrackGeometry'
-        - required: [part, dashed]
-          properties:
-            part: {type: integer, minimum: 0}
-            dashed: {type: boolean}
+      additionalProperties: false
+      required: [track_id, geometry, transport_mode, distance_m, part, dashed]
+      properties:
+        track_id: {$ref: '#/components/schemas/Uuid'}
+        geometry: {$ref: '#/components/schemas/LineString'}
+        transport_mode: {$ref: '#/components/schemas/GeoStoredTransportMode'}
+        distance_m: {type: number, minimum: 0}
+        part: {type: integer, minimum: 0}
+        dashed: {type: boolean}
     RouteDraftGeometry:
       type: object
       unevaluatedProperties: false
@@ -8928,8 +8976,9 @@ components:
         geometry: {$ref: '#/components/schemas/LineString'}
         status: {type: string, enum: [ready, needs_rebuild]}
         geometry_preserved: {type: boolean, description: Выбранные транспорт и режим применяются при следующем перестроении линии.}
-        build_mode: {$ref: '#/components/schemas/GeoBuildMode'}
-        transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
+        build_mode: {$ref: '#/components/schemas/GeoStoredBuildMode'}
+        transport_mode: {$ref: '#/components/schemas/GeoStoredTransportMode'}
+        ferry: {$ref: '#/components/schemas/VehicleFerrySchedule'}
         distance_m: {type: number, minimum: 0}
         ascent_m: {type: [number, 'null'], minimum: 0}
         descent_m: {type: [number, 'null'], minimum: 0}

@@ -15,6 +15,7 @@ import {
 } from 'vitest';
 import { AiPreviewVersions } from '../src/ai/ai-preview-versions.js';
 import { AiPreviewModule } from '../src/ai/ai-preview.module.js';
+import { createTestVehicleFerry } from '../src/ai/test-vehicle-ferry.js';
 import type {
   AiCandidate,
   AiPreviewProviders,
@@ -55,7 +56,9 @@ type Draft = {
   trip_id: string;
   publication_id: string | null;
   title: string;
-  days: { day_id: string; route_id: string; position: number }[];
+  start_date: string | null;
+  end_date: string | null;
+  days: { day_id: string; route_id: string; position: number; local_date: string | null }[];
   visibility: string;
 };
 type Route = {
@@ -71,6 +74,15 @@ const previewInput = {
   days: 3,
   transport_mode: 'foot',
   interests: ['culture'],
+};
+const ferryInquiry = 'Автопутешествие Томск → Мельниково, на 1 день, только туда, без бюджета, без топлива';
+const ferryDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+const ferryReturnDate = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+const ferryRequest = `Добавь тестовый паром на ${ferryDate}, легковой автомобиль без прицепа`;
+const vehicleFerry = createTestVehicleFerry(Date.now, { outbound: ferryDate, return: ferryReturnDate });
+const ferryCities = {
+  Томск: { position: { lon: 84.95, lat: 56.48 }, sourceUrl: 'https://www.openstreetmap.org/node/9001' },
+  Мельниково: { position: { lon: 84.085, lat: 56.56 }, sourceUrl: 'https://www.openstreetmap.org/node/9002' },
 };
 const areas = ['Университетский квартал', 'Набережная Томи', 'Белое озеро'];
 const candidates: AiCandidate[] = areas.flatMap((area, index) =>
@@ -130,6 +142,7 @@ let travelPool: pg.Pool;
 let owner: Actor;
 let visitor: Actor;
 let graph = 1;
+let landExitUnavailable = false;
 const graphRequests = vi.fn(() => Response.json({ version: 'http-test-osm', tileset_last_modified: graph }));
 
 @Module({})
@@ -263,11 +276,14 @@ beforeAll(async () => {
           return graphRequests();
         }
         const { locations: [from, to] } = JSON.parse(String(options?.body)) as { locations: [LonLat, LonLat] };
+        if (landExitUnavailable && from.lon === ferryCities.Томск.position.lon && to.lon === ferryCities.Мельниково.position.lon) {
+          return Response.json({ error_code: 442 }, { status: 400 });
+        }
         const middle = { lon: (from.lon + to.lon) / 2, lat: (from.lat + to.lat) / 2 + 0.0001 };
         return Response.json({
           trip: {
             status: 0,
-            summary: { time: from.lon < to.lon ? 80.4 : 40.2 },
+            summary: { time: from.lon < to.lon ? 80.4 : 40.2, admin_crossings: [] },
             legs: [{ shape: encodeShape([from, middle, to]) }],
           },
         });
@@ -276,6 +292,21 @@ beforeAll(async () => {
   }, identity, travel);
   const preview = AiPreviewModule.configure(identity, geo, travel, {
     providers: {
+      resolveRoadTripCity: async (name) => {
+        const found = Object.entries(ferryCities).find(([city]) => city.toLowerCase() === name.toLowerCase());
+        if (!found) {
+          throw new BffProblem('AI_DESTINATION_NOT_FOUND');
+        }
+        return {
+          ...found[1],
+          id: randomUUID(),
+          name: found[0],
+          countryCode: 'RU',
+          country: 'Россия',
+          category: 'city',
+          area: found[0],
+        };
+      },
       findCandidates: async (_interests, _signal, city) => {
         if (city !== 'Казань' && city !== 'Стамбул') {
           return candidates;
@@ -303,6 +334,7 @@ beforeAll(async () => {
     },
     signingKey: Buffer.alloc(32, 7),
     routeIntervalMs: 0,
+    vehicleFerry,
   });
   app = await NestFactory.create<NestNodeApplication>({ module: AiImportHttpFixture, imports: [preview] },
     new NodeAdapter(), { logger: false, abortOnError: false, bodyParser: false });
@@ -447,6 +479,73 @@ describe('AI preview import through the BFF', () => {
     const route = await json<Route>(await send('GET', `/routes/${draft.days[0]!.route_id}`, visitor), 200);
     expect(route.points.map(point => point.description)).toEqual([start.sourceUrl, `${stop.sourceUrl}\nНа посещение — 240 мин.`]);
   });
+
+  it('proposes an optional ferry, then imports the requested sailing between two separate road tracks as a dated private draft', async () => {
+    graph = 1;
+    const interpret = (text: string, contextToken?: string) => send('POST', '/ai/dialog/interpret', visitor, {
+      messages: [{ role: 'user', text }],
+      ...(contextToken ? { road_trip_token: contextToken } : {}),
+    });
+    const initialTrips = await tripIds(visitor);
+    const choice = await json<{ context_token: string }>(await interpret(ferryInquiry), 200);
+    expect(choice).toMatchObject({ action: 'road_trip', ferry_offer: { name: 'Тестовый паром через Томь' } });
+    const selected = await json<{ context_token: string }>(await interpret(ferryRequest, choice.context_token), 200);
+    expect(selected).toMatchObject({ action: 'road_trip', context: { ferry_requested: true } });
+    landExitUnavailable = true;
+    let preview: { version_token: string; days: { segments: { transport_mode: string; geometry: GeoLine; ferry?: object }[] }[] };
+    try {
+      preview = await json(await send('POST', '/ai/preview/road-trip', visitor, { road_trip_token: selected.context_token }), 200);
+    }
+    finally {
+      landExitUnavailable = false;
+    }
+    const day = preview.days[0]!;
+    expect(day).toMatchObject({ local_date: ferryDate, ferry_duration_s: 1200 });
+    expect(day.segments.map(segment => segment.transport_mode)).toEqual(['car', 'ferry', 'car']);
+    expect(day.segments[0]!.geometry.at(-1)).toEqual(day.segments[1]!.geometry[0]);
+    expect(day.segments[2]!.geometry[0]).toEqual(day.segments[1]!.geometry.at(-1));
+    expect(day.segments[1]!.ferry).toMatchObject({ service_date: ferryDate, timezone: 'Asia/Tomsk' });
+    expect(day.segments[1]!.ferry).not.toHaveProperty('proof_id');
+    expect(await tripIds(visitor)).toEqual(initialTrips);
+    expect(await json(await confirm(preview.version_token, owner), 404)).toMatchObject({ code: 'NOT_FOUND' });
+
+    const revisionsBefore = await geoRevisions();
+    const recheck = vi.spyOn(vehicleFerry, 'recheck').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    try {
+      expect(await json(await confirm(preview.version_token, visitor), 409)).toMatchObject({ code: 'AI_PREVIEW_STALE' });
+      expect(recheck).toHaveBeenCalledTimes(2);
+      expect(await tripIds(visitor)).toEqual(initialTrips);
+      expect(await geoRevisions()).toHaveLength(revisionsBefore.length + 1);
+    }
+    finally {
+      recheck.mockRestore();
+    }
+
+    const confirmations = await Promise.all([confirm(preview.version_token, visitor), confirm(preview.version_token, visitor)]);
+    const [saved, repeated] = await Promise.all(confirmations.map(response => json<Confirmation>(response, 200)));
+    expect(repeated).toEqual(saved);
+    const trip = await json<Draft>(await send('GET', `/trips/${saved!.trip_id}/draft`, visitor), 200);
+    expect(trip).toMatchObject({
+      visibility: 'private',
+      publication_id: null,
+      start_date: ferryDate,
+      end_date: ferryDate,
+    });
+    expect(trip.days.map(({ local_date }) => local_date)).toEqual([ferryDate]);
+
+    const routePath = `/routes/${trip.days[0]!.route_id}`;
+    const route = await json<Route>(await send('GET', routePath, visitor), 200);
+    expect(route.tracks.map(track => track.transport_mode)).toEqual(['car', 'ferry', 'car']);
+    expect(route.tracks.map(track => track.geometry.coordinates)).toEqual(day.segments.map(segment => segment.geometry));
+    expect(route.tracks[1]).toMatchObject({
+      status: 'ready',
+      build_mode: 'verified',
+      ferry: { service_date: ferryDate, timezone: 'Asia/Tomsk' },
+    });
+    expect(route.tracks[1]).not.toHaveProperty('ferry.proof_id');
+    expect(await json(await send('GET', routePath, owner), 404)).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await geoRevisions()).toHaveLength(revisionsBefore.length + 1);
+  }, 30_000);
 
   it.each([
     { city: 'Казань', selectedCategory: 'coffee_shop' },

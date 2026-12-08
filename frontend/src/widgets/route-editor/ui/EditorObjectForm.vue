@@ -7,6 +7,7 @@ import {
 } from 'vue';
 import type { ImageUpload } from '@fsd/shared/image-file';
 import { UiDateRange } from '@fsd/shared/ui/date-range';
+import { FerrySchedule } from '@fsd/shared/ui/ferry-schedule';
 import {
   hasInvalidText,
   useFormValidation,
@@ -22,13 +23,13 @@ import type {
   EditorObject,
   EditorPointChange,
   EditorTrackChange,
-  EditorTransportMode,
 } from '../types';
 import EditorElevation from './EditorElevation.vue';
 import EditorIssue from './EditorIssue.vue';
 import EditorObjectPhotos from './EditorObjectPhotos.vue';
 import {
   coordinateLabel,
+  routableTransportModes,
   transportIcons,
   useEditorCopy,
 } from './presentation';
@@ -41,6 +42,7 @@ const props = defineProps<{
   canEdit?: boolean;
   meetingPoint?: boolean;
   dayDate?: string | null;
+  geometryLocked?: boolean;
   issue?: string | null;
   signInRequired?: boolean;
   photoSource?: { routeId: string; revisionId: string };
@@ -91,11 +93,11 @@ const cancelRemoval = ref<HTMLButtonElement>();
 const removeDescription = useId();
 const transportMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.transport_mode] : []);
 const buildMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.build_mode] : []);
-const lockedPosition = computed(() => props.object.type === 'point' && !!props.object.point.poi_id);
+const lockedPosition = computed(() => props.object.type === 'point' && (props.geometryLocked || !!props.object.point.poi_id));
 const photoTarget = computed(() => props.object.type === 'point'
   ? { type: props.object.type, id: props.object.point.point_id }
   : { type: props.object.type, id: props.object.track.track_id });
-const transportChoices = Object.keys(transportIcons) as EditorTransportMode[];
+const transportChoices = routableTransportModes;
 const transports = computed(() => transportChoices.map(value => ({
   value,
   label: t(value),
@@ -146,7 +148,7 @@ const { valid: scheduleValid, errors: scheduleErrors, touch: touchSchedule, rese
 });
 const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value && scheduleValid.value
   && !props.canRetryPhoto && !confirmingRemoval.value
-  && (props.object.type === 'point' || (!!selectedTransport.value && !!selectedBuild.value)));
+  && (props.object.type === 'point' || props.geometryLocked || (!!selectedTransport.value && !!selectedBuild.value)));
 
 async function editPosition() {
   showPosition.value = true;
@@ -230,15 +232,20 @@ function submit(rebuildPreservedGeometry = false) {
       ...(schedule || savedSchedule ? { schedule } : {}),
     });
   }
-  else if (selectedTransport.value && selectedBuild.value) {
-    emit('track', {
-      id: props.object.track.track_id,
-      name: name.value.trim(),
-      description: description.value.trim(),
-      transport_mode: selectedTransport.value,
-      build_mode: selectedBuild.value,
-      ...(rebuildPreservedGeometry ? { rebuildPreservedGeometry } : {}),
-    });
+  else {
+    const { track } = props.object;
+    const transport = props.geometryLocked ? track.transport_mode : selectedTransport.value;
+    const build = props.geometryLocked ? track.build_mode : selectedBuild.value;
+    if (transport && build) {
+      emit('track', {
+        id: track.track_id,
+        name: name.value.trim(),
+        description: description.value.trim(),
+        transport_mode: transport,
+        build_mode: build,
+        ...(rebuildPreservedGeometry && !props.geometryLocked ? { rebuildPreservedGeometry } : {}),
+      });
+    }
   }
 }
 </script>
@@ -298,7 +305,8 @@ function submit(rebuildPreservedGeometry = false) {
           >{{ coordinateLabel(object.point.position) }}</button>
           <span v-else class="editor-object-position-value">{{ coordinateLabel(object.point.position) }}</span>
         </div>
-        <p v-if="lockedPosition" class="editor-support">{{ t('linkedPoi') }}</p>
+        <p v-if="geometryLocked" class="editor-support">{{ t('ferryGeometryLocked') }}</p>
+        <p v-else-if="lockedPosition" class="editor-support">{{ t('linkedPoi') }}</p>
         <div v-else-if="showPosition" ref="coordinateFields" class="editor-coordinate-fields">
           <UiTextField
             v-model="lat"
@@ -372,7 +380,8 @@ function submit(rebuildPreservedGeometry = false) {
         </div>
       </template>
       <template v-else>
-        <div class="editor-coordinate-fields">
+        <FerrySchedule v-if="object.track.ferry" :day-date="dayDate" :schedule="object.track.ferry" />
+        <div v-if="!geometryLocked" class="editor-coordinate-fields">
           <UiSelect
             v-model="transportMode"
             :disabled="disabled || !canEdit"
@@ -386,7 +395,8 @@ function submit(rebuildPreservedGeometry = false) {
             :options="buildOptions"
           />
         </div>
-        <div v-if="object.track.geometry_preserved && canEdit" class="editor-preserved-geometry">
+        <p v-else class="editor-support">{{ t('ferryGeometryLocked') }}</p>
+        <div v-if="object.track.geometry_preserved && canEdit && !geometryLocked" class="editor-preserved-geometry">
           <p class="editor-support">{{ t('rebuildPreservedHelp') }}</p>
           <UiButton :disabled="!canSubmit" @click="submit(true)">{{ t('rebuildPreserved') }}</UiButton>
         </div>

@@ -80,6 +80,12 @@ function parseDate(matches: readonly RegExpMatchArray[]) {
   return isCrossingDate(date) ? date : undefined;
 }
 
+export function crossingDateIn(message: string) {
+  const text = comparison(message);
+  const competingDate = [...text.replace(datePattern, '').matchAll(dateFragment)].length > 0;
+  return dateRange.test(text) || competingDate ? undefined : parseDate([...text.matchAll(datePattern)]);
+}
+
 function crossingIn(text: string): Crossing | undefined {
   if (bankCorrection.test(text) || [...text.matchAll(namedBankPairs)].length > 1) {
     return;
@@ -118,8 +124,7 @@ export class RoadTripCrossingDialog {
     if (!inquiry && !previousCrossing && !(previous?.date && mentioned)) {
       return;
     }
-    const competingDate = [...text.replace(datePattern, '').matchAll(dateFragment)].length > 0;
-    const date = dateRange.test(text) || competingDate ? undefined : parseDate(dates);
+    const date = crossingDateIn(text);
     const hasDateHint = dates.length > 0 || monthNames.some(month => text.includes(month))
       || /сегодня|завтра|\d{1,2}\.\d{1,2}/u.test(text);
     const requestedDate = date ?? (hasDateHint ? undefined : previous?.date);

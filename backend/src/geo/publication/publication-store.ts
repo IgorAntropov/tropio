@@ -136,10 +136,12 @@ export async function retainRoutes(client: PoolClient, manifest: GeoManifest) {
      ) ORDER BY id FOR SHARE`,
     [manifest.poiIds, routeIds],
   );
-  const { rows } = await client.query<{ route_id: string; revision_id: string; ready: boolean; allowed: boolean }>(
+  const { rows } = await client.query<{ route_id: string; revision_id: string; ready: boolean; allowed: boolean; contains_ferry: boolean }>(
     `SELECT v.route_id, v.revision_id,
        ${validTopology} AS ready,
-       ${dependenciesAllowed(publicPoiRevisionSql)} AS allowed
+       ${dependenciesAllowed(publicPoiRevisionSql)} AS allowed,
+       EXISTS (SELECT FROM geo.tracks t WHERE (t.route_id, t.route_version) = (v.route_id, v.version)
+         AND t.build_mode = 'verified') AS contains_ferry
      FROM geo.route_geometries g
      JOIN geo.route_geometry_versions v ON (v.route_id, v.version) = (g.route_id, g.head_version) AND v.sealed
      ${routeTopologyJoins}
@@ -154,6 +156,9 @@ export async function retainRoutes(client: PoolClient, manifest: GeoManifest) {
     }
     if (!current.ready) {
       throw new BffProblem('ROUTE_NOT_READY');
+    }
+    if (current.contains_ferry) {
+      throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
     }
     if (!current.allowed) {
       throw new BffProblem('POI_PUBLICATION_RESTRICTED');

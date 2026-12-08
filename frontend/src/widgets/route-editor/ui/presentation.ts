@@ -18,10 +18,13 @@ const messages = {
     car: 'Автомобиль',
     bicycle: 'Велосипед',
     foot: 'Пешком',
+    ferry: 'Паром',
     combined: 'Комбинированный',
     automatic: 'По дорогам и тропам',
     automaticShort: 'Автомаршрут',
     straight: 'Прямой',
+    verified: 'По подтверждённому рейсу',
+    ferryGeometryLocked: 'Чтобы изменить точки или линию дня с паромом, рассчитай маршрут заново.',
     view: 'Просмотр карты',
     viewShort: 'Просмотр',
     draw: 'Построение маршрута',
@@ -176,6 +179,8 @@ const messages = {
 export function useEditorCopy() {
   return useI18n({ useScope: 'local', messages });
 }
+
+export const routableTransportModes = ['car', 'bicycle', 'foot'] as const;
 
 export {
   coordinateLabel,

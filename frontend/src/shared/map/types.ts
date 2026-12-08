@@ -30,7 +30,7 @@ export type MapTrack = {
   startPointId?: string;
   endPointId?: string;
   coordinates: MapCoordinate[];
-  transportMode?: 'car' | 'bicycle' | 'foot';
+  transportMode?: 'car' | 'bicycle' | 'foot' | 'ferry';
   dashed?: boolean;
   routeGroup?: number;
   interactive?: boolean;

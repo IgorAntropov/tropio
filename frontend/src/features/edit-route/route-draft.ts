@@ -26,11 +26,12 @@ export type WorkingTrack = {
   track_id: string;
   start_point_id: string;
   end_point_id: string;
-  transport_mode: TransportMode;
-  build_mode: BuildMode;
+  transport_mode: Track['transport_mode'];
+  build_mode: Track['build_mode'];
   coordinates: Coordinates;
   status?: 'ready' | 'needs_rebuild';
   geometry_preserved?: boolean;
+  ferry?: Track['ferry'];
   rebuild_preserved_geometry?: true;
   distance_m?: number;
   ascent_m?: Track['ascent_m'];
@@ -57,6 +58,13 @@ const pendingTrackMetrics = {
 
 export function samePosition(first: Position, second: Position) {
   return Math.abs(first.lon - second.lon) < 1e-10 && Math.abs(first.lat - second.lat) < 1e-10;
+}
+
+export function isRoutableTrack(track: Pick<WorkingTrack, 'build_mode' | 'transport_mode'>): track is {
+  build_mode: BuildMode;
+  transport_mode: TransportMode;
+} {
+  return track.build_mode !== 'verified' && track.transport_mode !== 'ferry';
 }
 
 function line(start: Position, finish: Position): Coordinates {
@@ -121,6 +129,9 @@ export function removePoint(route: WorkingRoute, pointId: string, trackId: strin
     return { points, tracks: route.tracks.slice(0, -1) };
   }
   const previous = route.tracks[index - 1]!;
+  if (!isRoutableTrack(previous)) {
+    return route;
+  }
   const joint = provisionalTrack(trackId, points[index - 1]!, points[index]!, previous.build_mode, previous.transport_mode);
   return { points, tracks: [...route.tracks.slice(0, index - 1), joint, ...route.tracks.slice(index + 1)] };
 }
@@ -220,7 +231,7 @@ export function applySavedText(route: ReadableRouteDraft, savedText: UpdatedRout
   };
 }
 
-export function draftType(route: WorkingRoute): TransportMode | 'combined' | null {
+export function draftType(route: WorkingRoute): WorkingTrack['transport_mode'] | 'combined' | null {
   const modes = new Set(route.tracks.map(track => track.transport_mode));
   return modes.size > 1 ? 'combined' : modes.values().next().value ?? null;
 }
@@ -238,15 +249,20 @@ export function toReplaceCommand(route: WorkingRoute, saved: ReadableRouteDraft 
       ...(point.poi_id ? { poi_id: point.poi_id } : {}),
       ...(point.schedule === undefined ? {} : { schedule: point.schedule }),
     })),
-    tracks: route.tracks.map(track => ({
-      ...(trackIds.has(track.track_id) ? { track_id: track.track_id } : {}),
-      build_mode: track.build_mode,
-      transport_mode: track.transport_mode,
-      ...(track.name === undefined ? {} : { name: track.name }),
-      ...(track.description === undefined ? {} : { description: track.description }),
-      ...(track.confirm_snap ? { confirm_snap: track.confirm_snap } : {}),
-      ...(track.rebuild_preserved_geometry && trackIds.has(track.track_id) ? { rebuild_preserved_geometry: true as const } : {}),
-    })),
+    tracks: route.tracks.map((track) => {
+      if (!isRoutableTrack(track)) {
+        throw new Error('Для изменения маршрута с паромом нужен новый расчёт.');
+      }
+      return {
+        ...(trackIds.has(track.track_id) ? { track_id: track.track_id } : {}),
+        build_mode: track.build_mode,
+        transport_mode: track.transport_mode,
+        ...(track.name === undefined ? {} : { name: track.name }),
+        ...(track.description === undefined ? {} : { description: track.description }),
+        ...(track.confirm_snap ? { confirm_snap: track.confirm_snap } : {}),
+        ...(track.rebuild_preserved_geometry && trackIds.has(track.track_id) ? { rebuild_preserved_geometry: true as const } : {}),
+      };
+    }),
   };
 }
 

@@ -13,7 +13,6 @@ import { GeoAccess } from '../geo-access.js';
 import { GeoDatabase } from '../geo-database.js';
 import { PoiAccess } from '../pois/poi-access.js';
 import { GeoProviders } from '../providers/index.js';
-import type { TransportMode } from '../providers/index.js';
 import {
   geometryPage,
   routeCoverage,
@@ -76,6 +75,7 @@ import type {
   SaveOperation,
   Snapshot,
 } from './route-store.js';
+import { vehicleFerryPayload } from './vehicle-ferry.js';
 
 interface Command {
   routeId: string;
@@ -157,7 +157,14 @@ function trackPayload(track: RouteTrack) {
     ...(track.routing_provider ? { routing_provider: track.routing_provider } : {}),
     ...(track.route_source_version ? { route_source_version: track.route_source_version } : {}),
     ...(track.elevation_profile ? { elevation_profile: track.elevation_profile } : {}),
+    ...(track.ferry ? { ferry: vehicleFerryPayload(track.ferry) } : {}),
   };
+}
+
+function assertEditableGeometry(snapshot: Snapshot) {
+  if (snapshot.tracks.some(track => track.ferry)) {
+    throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
+  }
 }
 
 @Injectable()
@@ -194,11 +201,12 @@ export class RouteService {
       return null;
     }
 
-    const transports = new Set<TransportMode>([
+    const transports = new Set([
       ...snapshot.tracks.map(track => track.transport_mode),
       ...siblings.flatMap(route => route.modes),
     ]);
-    return transports.size > 1 ? 'combined' as const : transports.values().next().value ?? null;
+    const mode = transports.values().next().value;
+    return transports.size > 1 || mode === 'ferry' ? 'combined' as const : mode ?? null;
   }
 
   private async response(
@@ -440,6 +448,9 @@ export class RouteService {
     const command = await this.initialize(actorId, routeId, key, 'replace', edit);
     const result = await this.execute(command, async (client, head) => {
       const previous = await readSnapshot(client, routeId, head?.version ?? null);
+      if (edit.points.length) {
+        assertEditableGeometry(previous);
+      }
       const keepsEntities = edit.points.some(point => !!point.point_id) || edit.tracks.some(track => !!track.track_id);
       if (keepsEntities) {
         await this.assertReadable(client, actorId, command.tripId, previous.dependencies);
@@ -533,6 +544,7 @@ export class RouteService {
       if (!snapshot.tracks.some(track => track.track_id === trackId)) {
         throw new BffProblem('NOT_FOUND');
       }
+      assertEditableGeometry(snapshot);
       const cut = await cutTrack(client, command.routeId, head.version, trackId, input.split_position);
       return async () => {
         const details = await splitSnapshot(this.providers, snapshot, trackId, cut);
@@ -551,6 +563,7 @@ export class RouteService {
       }
       const source = await readSnapshot(client, routeId, head.version);
       await this.assertReadable(client, actorId, command.tripId, source.dependencies);
+      assertEditableGeometry(source);
       const trackIds = source.tracks
         .filter(track => track.start_point_id === input.point_id || track.end_point_id === input.point_id)
         .map(track => track.track_id);
@@ -573,6 +586,7 @@ export class RouteService {
       }
       const source = await readSnapshot(client, routeId, head.version);
       await this.assertReadable(client, actorId, command.tripId, source.dependencies);
+      assertEditableGeometry(source);
       const media = await readRouteMedia(client, routeId, head.version);
       return async () => {
         const { snapshot, mediaTransfers } = await this.providers.withStableGraph(providers => reorderSnapshot(providers, source, input, media, signal));

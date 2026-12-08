@@ -21,7 +21,7 @@ export interface RoadTripFuelPrice {
 }
 
 export interface RoadTripBudgetLine {
-  category: 'fuel' | 'accommodation' | 'food' | 'visits' | 'road_fees';
+  category: 'fuel' | 'accommodation' | 'food' | 'visits' | 'road_fees' | 'ferry';
   status: 'unknown' | 'estimated' | 'excluded';
   amount?: number;
   quantity?: number;
@@ -37,6 +37,7 @@ type RouteExpenses = {
   unresolvedVisits?: boolean;
   toll?: boolean;
   withinRussia: boolean;
+  ferries?: readonly { fare?: RoadTripExpense; sourceUrl: string; checkedAt: string }[];
 };
 
 export interface RoadTripBudget {
@@ -189,7 +190,7 @@ export function estimateRoadTripBudget(
   const costs = visitCosts(expenses, travelers);
   const knownCurrency = context.budget_currency ?? fuelCurrency ?? (accommodation.amount !== undefined || food.amount !== undefined ? 'RUB' : undefined);
   const currency = knownCurrency ?? (context.budget_amount === undefined
-    ? matchingExpenseCurrency([context.visits_total, context.road_fees_total], costs)
+    ? matchingExpenseCurrency([context.visits_total, context.road_fees_total, ...(expenses?.ferries?.map(({ fare }) => fare) ?? [])], costs)
     : undefined);
   const hasVisits = expenses ? costs.length > 0 || expenses.unresolvedVisits : context.sightseeing !== false;
   const visits = travelerEstimate({ category: 'visits', status: hasVisits ? 'unknown' : 'excluded' }, context.visits_total, currency);
@@ -199,12 +200,24 @@ export function estimateRoadTripBudget(
     visits.amount = Number(costs.reduce((sum, cost) => sum + cost.amount!, 0).toFixed(2));
   }
   const roadFees = travelerEstimate({ category: 'road_fees', status: 'unknown' }, context.road_fees_total, currency);
+  const ferries = expenses?.ferries;
+  const ferry: RoadTripBudgetLine = { category: 'ferry', status: 'unknown' };
+  if (ferries?.length && ferries.every(({ fare }) => fare && fare.currency === currency && validExpense(fare.amount))) {
+    const sources = [...new Set(ferries.map(({ sourceUrl }) => sourceUrl))];
+    ferry.status = 'estimated';
+    ferry.amount = Number(ferries.reduce((total, { fare }) => total + fare!.amount, 0).toFixed(2));
+    ferry.checked_at = ferries.map(({ checkedAt }) => checkedAt).sort()[0];
+    if (sources.length === 1) {
+      ferry.source_url = sources[0];
+    }
+  }
   const lines: readonly RoadTripBudgetLine[] = [
     fuel,
     accommodation,
     food,
     visits,
     roadFees,
+    ...(ferries?.length ? [ferry] : []),
   ];
   const amounts = lines.flatMap(line => line.amount === undefined ? [] : [line.amount]);
   const estimatedSubtotal = amounts.length ? Number(amounts.reduce((sum, amount) => sum + amount, 0).toFixed(2)) : undefined;

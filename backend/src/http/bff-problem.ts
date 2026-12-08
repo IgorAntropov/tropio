@@ -63,6 +63,7 @@ const problems = {
   AI_DESTINATION_AMBIGUOUS: [422, 'Destination is ambiguous'],
   AI_TRIP_DURATION_TOO_SHORT: [422, 'The trip duration is too short for the transfer and destination program'],
   AI_ROAD_TRIP_PREVIEW_ONLY: [422, 'This road trip preview cannot be imported'],
+  AI_ROAD_TRIP_FERRY_UNAVAILABLE: [422, 'Neither a verified ferry route nor an alternative road route is available'],
   SNAP_CONFIRMATION_REQUIRED: [422, 'Snap confirmation required'],
   POI_SCOPE_RESTRICTED: [422, 'POI scope restricted'],
   INVALID_POI_CATEGORY: [422, 'Invalid POI category'],

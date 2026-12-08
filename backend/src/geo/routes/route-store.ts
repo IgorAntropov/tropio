@@ -4,7 +4,6 @@ import type {
   GeoLine,
   GeoProviders,
   LonLat,
-  TransportMode,
 } from '../providers/index.js';
 import type {
   BuildMode,
@@ -25,6 +24,10 @@ import type {
   GeoImage,
   TrackMediaTransfer,
 } from './route-media-store.js';
+import type {
+  RouteTransportMode,
+  VehicleFerry,
+} from './vehicle-ferry.js';
 
 export type Elevation = Awaited<ReturnType<GeoProviders['elevation']>>;
 
@@ -52,8 +55,9 @@ export interface RouteTrack extends Schedule {
   end_point_id: string;
   geometry: { type: 'LineString'; coordinates: GeoLine };
   geometry_preserved?: boolean;
-  build_mode: BuildMode;
-  transport_mode: TransportMode;
+  build_mode: BuildMode | 'verified';
+  transport_mode: RouteTransportMode;
+  ferry?: VehicleFerry | null;
   status: 'ready' | 'needs_rebuild';
   distance_m: number;
   ascent_m: number | null;
@@ -109,7 +113,7 @@ const pointColumns = `${pointGeometryColumns}, ${scheduleColumns}`;
 const trackColumns = `track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
         status, difficulty, distance_m, estimated_duration_s, ascent_m, descent_m,
         min_elevation_m, max_elevation_m, surface_override, routing_provider, route_source_version,
-        elevation_profile, ${scheduleColumns}`;
+        elevation_profile, ferry, ${scheduleColumns}`;
 
 export function exactPointSchedule(point: Schedule): RoutePointSchedule | undefined {
   const time = pointScheduleTime(point.schedule_start_time);
@@ -187,7 +191,7 @@ export async function readSnapshot(client: PoolClient, routeId: string, version:
     `SELECT track_id, start_point_id, end_point_id, ${lineGeoJsonSql('geom')} AS geometry,
        geometry_preserved, build_mode, transport_mode, status, distance_m, estimated_duration_s, ascent_m, descent_m,
        min_elevation_m, max_elevation_m, routing_provider, route_source_version, name, description, difficulty,
-       surface_override, elevation_profile,
+       surface_override, elevation_profile, ferry,
        schedule_start_date::text, schedule_end_date::text, schedule_start_time::text, schedule_end_time::text, schedule_timezone
      FROM geo.tracks WHERE route_id = $1 AND route_version = $2 ORDER BY position`,
     args,
@@ -430,7 +434,7 @@ async function sealRevision(client: PoolClient, routeId: string, baseVersion: st
 }
 
 export async function tripModes(client: PoolClient, routeIds: string[]) {
-  const { rows } = await client.query<{ modes: TransportMode[]; dependencies: Dependency[] }>(
+  const { rows } = await client.query<{ modes: RouteTransportMode[]; dependencies: Dependency[] }>(
     `SELECT COALESCE((
         SELECT array_agg(DISTINCT t.transport_mode) FROM geo.tracks t
         WHERE (t.route_id, t.route_version) = (g.route_id, g.head_version)

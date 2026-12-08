@@ -73,6 +73,25 @@
   z-index: 1;
 }
 
+.planner-ferry-legend {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--tk-space-2);
+  inset-inline-start: var(--tk-space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tk-space-1);
+  margin: 0;
+  padding: var(--tk-space-1) var(--tk-space-2);
+  border-radius: var(--tk-radius);
+  font-size: var(--tk-text-sm);
+  pointer-events: none;
+}
+
+.planner-ferry-legend .tk-icon {
+  color: #206bb6;
+}
+
 .planner-map-note {
   display: grid;
   place-items: center;
@@ -251,6 +270,10 @@
 
 .planner-day[data-active] {
   border-color: var(--tk-accent);
+}
+
+.planner-ferry-schedule {
+  margin-block-start: var(--tk-space-2);
 }
 
 .planner-budget-warning {

@@ -31,6 +31,7 @@ import {
   draftType,
   emptyRoute,
   fromServer,
+  isRoutableTrack,
   movePoint,
   removePoint,
   routeTextChanges,
@@ -99,6 +100,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }));
   const readOnly = computed(() => readonlyRoute.value || reviewingLocal.value);
   const canEdit = computed(() => !readOnly.value && !busy.value && !preview.value && !retryAction.value?.blocksEdit && status.value !== 'conflict');
+  const geometryLocked = computed(() => working.value.tracks.some(track => !isRoutableTrack(track)));
   const canUndo = computed(() => canEdit.value && !changed.value && history.value.previous.length > 0);
   const canRedo = computed(() => canEdit.value && !changed.value && history.value.next.length > 0);
   const photoSource = computed(() => {
@@ -192,7 +194,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   function setMode(next: EditMode) {
-    if (!canEdit.value && next !== 'view') {
+    if ((!canEdit.value && next !== 'view') || (geometryLocked.value && next !== 'view' && next !== 'poi')) {
       return;
     }
     mode.value = next;
@@ -401,7 +403,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const track = plan.route.tracks[index];
     const start = plan.route.points[index];
     const finish = plan.route.points[index + 1];
-    if (!track || !start || !finish) {
+    if (!track || !isRoutableTrack(track) || !start || !finish) {
       return;
     }
     if (track.build_mode === 'straight') {
@@ -458,7 +460,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   async function updateDraft(next: WorkingRoute, candidates: number[] = [],
     { textTarget, movingPoint }: { textTarget?: TextTarget; movingPoint?: boolean } = {}) {
-    if (!canEdit.value) {
+    if (!canEdit.value || (geometryLocked.value && !textTarget && next.points.length > 0)) {
       return;
     }
     const confirmed = saved.value;
@@ -480,6 +482,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
         }
         return;
       }
+    }
+    if (geometryLocked.value && next.points.length > 0) {
+      return;
     }
     retryAction.value = null;
     changed.value = true;
@@ -564,7 +569,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   async function split(trackId: string, position: Position) {
     const revision = saved.value?.route_revision_id;
-    if (!canEdit.value || !revision || changed.value) {
+    if (!canEdit.value || geometryLocked.value || !revision || changed.value) {
       return;
     }
     const key = crypto.randomUUID();
@@ -598,7 +603,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   async function mergeTracks(input: MergeCommand) {
     const revision = saved.value?.route_revision_id;
-    if (!canEdit.value || !revision || revision !== input.route_revision_id || changed.value) {
+    if (!canEdit.value || geometryLocked.value || !revision || revision !== input.route_revision_id || changed.value) {
       return;
     }
     const id = routeId();
@@ -835,6 +840,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     buildMode,
     transportMode,
     canEdit,
+    geometryLocked,
     canUndo,
     canRedo,
     photoSource,

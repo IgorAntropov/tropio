@@ -559,6 +559,18 @@ export interface components {
         };
         GeoBuildMode: "automatic" | "straight";
         GeoTransportMode: "car" | "bicycle" | "foot";
+        GeoStoredBuildMode: "automatic" | "straight" | "verified";
+        GeoStoredTransportMode: "car" | "bicycle" | "foot" | "ferry";
+        VehicleFerrySchedule: {
+            service_date: string;
+            departure_at: string;
+            arrival_at: string;
+            boarding_cutoff_at: string;
+            timezone: string;
+            checked_at: string;
+            valid_until?: string;
+            source_url: string;
+        };
         ReplaceRouteDraft: {
             route_revision_id: components["schemas"]["NullableUuid"];
             points: components["schemas"]["RoutePointInput"][];
@@ -693,6 +705,10 @@ export interface components {
             requires_preview?: true;
             question?: "origin" | "confirm_origin" | "destination_city" | "duration" | "return" | "budget" | "currency" | "fuel_in_budget" | "fuel_type" | "consumption";
             origin_suggestion?: string;
+            ferry_offer?: {
+                name: string;
+            };
+            ferry_question?: "service_date" | "return_date" | "vehicle";
         };
         AiCrossingStatus: {
             action: "crossing_status";
@@ -721,6 +737,7 @@ export interface components {
             destination?: string;
             destination_country?: string;
             suggest_stops?: boolean;
+            ferry_requested?: true;
             stops?: {
                 name: string;
                 visit_minutes?: number;
@@ -796,6 +813,7 @@ export interface components {
             days: {
                 day: number;
                 area: string;
+                local_date?: string;
                 stops: {
                     id: components["schemas"]["Uuid"];
                     name: string;
@@ -814,9 +832,12 @@ export interface components {
                 driving_duration_s?: number;
                 walking_duration_s?: number;
                 cycling_duration_s?: number;
+                ferry_duration_s?: number;
+                ferry_wait_duration_s?: number;
                 segments?: {
-                    transport_mode: "car" | "foot" | "bicycle";
+                    transport_mode: components["schemas"]["GeoStoredTransportMode"];
                     geometry: components["schemas"]["GeoCoordinates"];
+                    ferry?: components["schemas"]["VehicleFerrySchedule"];
                 }[];
             }[];
         };
@@ -824,7 +845,8 @@ export interface components {
             requested_days?: number;
             round_trip: boolean;
             sightseeing_requested?: true;
-            save_unavailable?: "duration" | "budget" | "stops";
+            save_unavailable?: "duration" | "budget" | "stops" | "ferry";
+            ferry_status?: "confirmed" | "unconfirmed" | "does_not_fit";
             requested_stops_added_m?: number;
             stop_offers?: {
                 place_id: components["schemas"]["Uuid"];
@@ -867,7 +889,7 @@ export interface components {
                 }[];
                 estimated_subtotal?: number;
                 lines: {
-                    category: "fuel" | "accommodation" | "food" | "visits" | "road_fees";
+                    category: "fuel" | "accommodation" | "food" | "visits" | "road_fees" | "ferry";
                     status: "unknown" | "estimated" | "excluded";
                     entered_by_traveler?: true;
                     amount?: number;
@@ -982,7 +1004,7 @@ export interface components {
             overview: components["schemas"]["LineString"][];
             start: components["schemas"]["PublicRoutePoint"];
             finish: components["schemas"]["PublicRoutePoint"];
-            transport_mode: components["schemas"]["GeoTransportMode"] | null;
+            transport_mode: components["schemas"]["GeoStoredTransportMode"] | null;
         };
         RouteDraftScheme: components["schemas"]["RouteDraftReadContext"] & {
             points: {
@@ -995,15 +1017,20 @@ export interface components {
                 start_point_id: components["schemas"]["Uuid"];
                 end_point_id: components["schemas"]["Uuid"];
                 name?: string;
-                transport_mode: components["schemas"]["GeoTransportMode"];
-                build_mode: components["schemas"]["GeoBuildMode"];
+                transport_mode: components["schemas"]["GeoStoredTransportMode"];
+                build_mode: components["schemas"]["GeoStoredBuildMode"];
+                ferry?: components["schemas"]["VehicleFerrySchedule"];
                 status: "ready" | "needs_rebuild";
                 distance_m: number;
                 bounds: components["schemas"]["PublicRouteBounds"];
                 geometry_preserved?: boolean;
             }[];
         };
-        RouteDraftGeometryFragment: components["schemas"]["PublicRouteTrackGeometry"] & {
+        RouteDraftGeometryFragment: {
+            track_id: components["schemas"]["Uuid"];
+            geometry: components["schemas"]["LineString"];
+            transport_mode: components["schemas"]["GeoStoredTransportMode"];
+            distance_m: number;
             part: number;
             dashed: boolean;
         };
@@ -1044,8 +1071,9 @@ export interface components {
             geometry: components["schemas"]["LineString"];
             status: "ready" | "needs_rebuild";
             geometry_preserved?: boolean;
-            build_mode: components["schemas"]["GeoBuildMode"];
-            transport_mode: components["schemas"]["GeoTransportMode"];
+            build_mode: components["schemas"]["GeoStoredBuildMode"];
+            transport_mode: components["schemas"]["GeoStoredTransportMode"];
+            ferry?: components["schemas"]["VehicleFerrySchedule"];
             distance_m: number;
             ascent_m: number | null;
             descent_m: number | null;
@@ -7452,13 +7480,24 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"] & {
+                        status?: 409;
+                        code?: "AI_PREVIEW_STALE";
+                    };
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"] & {
-                        code?: "AI_DESTINATION_NOT_FOUND" | "AI_DESTINATION_AMBIGUOUS" | "AI_TRIP_DURATION_TOO_SHORT" | "ROUTE_BUILD_UNAVAILABLE";
+                        code?: "AI_DESTINATION_NOT_FOUND" | "AI_DESTINATION_AMBIGUOUS" | "AI_TRIP_DURATION_TOO_SHORT" | "ROUTE_BUILD_UNAVAILABLE" | "AI_ROAD_TRIP_FERRY_UNAVAILABLE";
                     };
                 };
             };

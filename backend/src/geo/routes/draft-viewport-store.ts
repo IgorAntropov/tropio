@@ -21,6 +21,11 @@ import {
 } from '../viewport-projection.js';
 import type { BuildMode } from './route-input.js';
 import { lineGeoJsonSql } from './route-store.js';
+import { vehicleFerryPayload } from './vehicle-ferry.js';
+import type {
+  RouteTransportMode,
+  VehicleFerry,
+} from './vehicle-ferry.js';
 
 const pointsAtRevision = 'p.route_id = $1 AND p.route_version = $2';
 const tracksAtRevision = 't.route_id = $1 AND t.route_version = $2';
@@ -46,7 +51,7 @@ export async function draftOverviewMode(client: PoolClient, routeId: string, ver
        AND (array_agg(t.start ORDER BY t.position) || (array_agg(t.finish ORDER BY t.position DESC))[1])
          = (SELECT array_agg(${waypointKey('p.point_id', 'p.geom')} ORDER BY p.position)
             FROM geo.route_points p WHERE ${pointsAtRevision}) AS viewport,
-       CASE WHEN min(t.transport_mode) = max(t.transport_mode) THEN min(t.transport_mode) END AS transport_mode
+       CASE WHEN min(t.transport_mode) = max(t.transport_mode) AND min(t.transport_mode) <> 'ferry' THEN min(t.transport_mode) END AS transport_mode
      FROM chain t`,
     [routeId, version],
   );
@@ -73,11 +78,13 @@ export async function draftOverview(client: PoolClient, routeId: string, version
 }
 
 type DraftSchemePoint = { point_id: string; position: LonLat; name: string | null };
-type DraftSchemeTrack = Omit<PublicTrack, 'geometry'> & {
+type DraftTrack = Omit<PublicTrack, 'transport_mode'> & { transport_mode: RouteTransportMode };
+type DraftSchemeTrack = Omit<DraftTrack, 'geometry'> & {
   start_point_id: string;
   end_point_id: string;
   name: string | null;
-  build_mode: BuildMode;
+  build_mode: BuildMode | 'verified';
+  ferry: VehicleFerry | null;
   geometry_preserved: boolean;
   status: 'ready' | 'needs_rebuild';
   bounds: RouteBounds;
@@ -91,7 +98,7 @@ export async function draftRouteScheme(client: PoolClient, routeId: string, vers
     params,
   );
   const { rows: tracks } = await client.query<DraftSchemeTrack>(
-    `SELECT t.track_id, t.name, t.start_point_id, t.end_point_id, t.build_mode, t.transport_mode, t.status, t.distance_m, t.geometry_preserved,
+    `SELECT t.track_id, t.name, t.start_point_id, t.end_point_id, t.build_mode, t.transport_mode, t.status, t.distance_m, t.geometry_preserved, t.ferry,
        ${unwrappedExtent('t.geom')} AS bounds
      FROM geo.tracks t ${longitudeExtentJoin('t.geom')}
      WHERE ${tracksAtRevision} ORDER BY t.position`,
@@ -99,10 +106,11 @@ export async function draftRouteScheme(client: PoolClient, routeId: string, vers
   );
   return {
     points: points.map(({ name, ...point }) => ({ ...point, ...(name ? { name } : {}) })),
-    tracks: tracks.map(({ name, bounds, geometry_preserved, ...track }) => ({
+    tracks: tracks.map(({ name, bounds, geometry_preserved, ferry, ...track }) => ({
       ...track,
       ...(name ? { name } : {}),
       ...(geometry_preserved ? { geometry_preserved: true } : {}),
+      ...(ferry ? { ferry: vehicleFerryPayload(ferry) } : {}),
       bounds: routeBounds(bounds),
     })),
   };
@@ -118,7 +126,7 @@ export async function draftViewportRows(client: PoolClient, routeId: string, ver
            AND ${longitudeIntersection('public.ST_X(p.geom)', 'public.ST_X(p.geom)')} ORDER BY p.position`,
         params,
       )).rows;
-  const { rows: tracks } = await client.query<PublicTrack & { dashed: boolean }>(
+  const { rows: tracks } = await client.query<DraftTrack & { dashed: boolean }>(
     `SELECT t.track_id, t.transport_mode, t.distance_m, ${lineGeoJsonSql('t.geom')} AS geometry,
        (t.status = 'needs_rebuild' OR (t.build_mode = 'straight' AND NOT t.geometry_preserved)) AS dashed
      FROM geo.tracks t WHERE ${tracksAtRevision}

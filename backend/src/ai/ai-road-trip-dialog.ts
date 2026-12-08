@@ -8,6 +8,7 @@ import type { AiDialogInput } from './ai-dialog-intent.js';
 import type { AiPreviewVersions } from './ai-preview-versions.js';
 import type { RoadTripContext } from './road-trip-context.js';
 import {
+  containsRoadTripInstructions,
   maximumRoadTripStops,
   nextRoadTripQuestion,
   startsRoadTrip,
@@ -18,6 +19,14 @@ import {
   roadTripExpenseContextDigest,
   roadTripExpenseScope,
 } from './road-trip-expense-scope.js';
+import {
+  ferryOffer,
+  ferryQuestion,
+  requestsFerryRefresh,
+  updateFerryContext,
+  withoutFerryClause,
+} from './road-trip-vehicle-ferry.js';
+import type { VehicleFerryProvider } from './road-trip-vehicle-ferry.js';
 
 export const maximumRoadTripTokenLength = 16_000;
 const originLookupTimeoutMs = 7_000;
@@ -33,6 +42,7 @@ export class AiRoadTripDialog {
     private readonly resolveOrigin?: ResolveOrigin,
     private readonly versions?: AiPreviewVersions,
     private readonly crossing?: RoadTripCrossingDialog,
+    private readonly vehicleFerry?: VehicleFerryProvider,
   ) {}
 
   readyContext(ownerId: string, token: string) {
@@ -40,7 +50,7 @@ export class AiRoadTripDialog {
       throw new BffProblem('INVALID_REQUEST');
     }
     const { context } = this.read(token, ownerId);
-    if (nextRoadTripQuestion(context)) {
+    if (nextRoadTripQuestion(context) || ferryQuestion(context)) {
       throw new BffProblem('INVALID_REQUEST');
     }
     return context;
@@ -51,7 +61,10 @@ export class AiRoadTripDialog {
       return;
     }
     if (input.roadTripToken) {
-      this.read(input.roadTripToken, ownerId);
+      const { context } = this.read(input.roadTripToken, ownerId);
+      if (context.ferry && requestsFerryRefresh(input.messages.at(-1)!.text)) {
+        return;
+      }
     }
     return this.crossing.interpret(input.messages.at(-1)!.text, input.crossingContext, signal);
   }
@@ -77,7 +90,14 @@ export class AiRoadTripDialog {
     }
     else {
       context = this.reuseVerifiedStops(ownerId, context, input);
-      const updated = updateRoadTrip(context, text, question, originSuggestion);
+      const generalText = this.vehicleFerry && !containsRoadTripInstructions(text) ? withoutFerryClause(text) : text;
+      const candidate = updateRoadTrip(context, generalText, question, originSuggestion);
+      const updated = generalText !== text && !ferryOffer(this.vehicleFerry, candidate)
+        ? updateRoadTrip(context, text, question, originSuggestion)
+        : candidate;
+      if (updated !== context) {
+        updateFerryContext(context, updated, text, ferryOffer(this.vehicleFerry, updated));
+      }
       context = this.bindExpenseTotals(ownerId, input, context, updated);
       if (context.origin || (question === 'confirm_origin' && /^(?:нет|не|другой город)(?=\s|[,.;!?]|$)/iu.test(text.trim()))) {
         originSuggestion = undefined;
@@ -85,15 +105,21 @@ export class AiRoadTripDialog {
     }
     signal.throwIfAborted();
     const next = nextRoadTripQuestion(context, originSuggestion);
-    const visibleContext = { ...context, stops: context.stops?.map(({ name, visit_minutes }) => ({ name, visit_minutes })) };
-    delete visibleContext.expenseScope;
+    const { ferry, ferryDismissed, ferryOffered, expenseScope, ...visible } = context;
+    const visibleContext = { ...visible, stops: context.stops?.map(({ name, visit_minutes }) => ({ name, visit_minutes })), ...(ferry ? { ferry_requested: true as const } : {}) };
+    const pendingFerry = next ? undefined : ferryQuestion(context);
+    const offer = !next && !ferry && !ferryDismissed && !ferryOffered ? ferryOffer(this.vehicleFerry, context) : undefined;
+    const needsRefresh = JSON.stringify(ferry) !== JSON.stringify(state.context.ferry) || (ferry && requestsFerryRefresh(text))
+      || (expenseScope && expenseScope !== state.context.expenseScope);
     return {
       action: 'road_trip' as const,
-      context_token: this.issue({ ownerId, context, originSuggestion }),
+      context_token: this.issue({ ownerId, context: offer ? { ...context, ferryOffered: true } : context, originSuggestion }),
       context: visibleContext,
-      ...(!next && context.expenseScope && context.expenseScope !== state.context.expenseScope ? { requires_preview: true as const } : {}),
+      ...(!next && !pendingFerry && needsRefresh ? { requires_preview: true as const } : {}),
       ...(next ? { question: next } : {}),
       ...(next === 'confirm_origin' ? { origin_suggestion: originSuggestion } : {}),
+      ...(pendingFerry ? { ferry_question: pendingFerry } : {}),
+      ...(offer ? { ferry_offer: { name: offer.name } } : {}),
     };
   }
 

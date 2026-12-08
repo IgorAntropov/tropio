@@ -29,6 +29,7 @@ import {
   readRoadTripFuelPrice,
 } from './road-trip-fuel-prices.js';
 import { createRoadTripVisitPriceReader } from './road-trip-visit-prices.js';
+import type { VehicleFerryProvider } from './road-trip-vehicle-ferry.js';
 
 interface AiPreviewOptions {
   providers: AiPreviewProviders;
@@ -39,6 +40,7 @@ interface AiPreviewOptions {
   placeDetails?: Pick<AiPlaceDetails, 'read'>;
   visitPrices?: ReturnType<typeof createRoadTripVisitPriceReader>;
   crossing?: RoadTripCrossingDialog;
+  vehicleFerry?: VehicleFerryProvider;
 }
 
 @Module({})
@@ -97,7 +99,7 @@ export class AiPreviewModule {
           provide: AiRoadTripPlanner,
           inject: [GeoProviders],
           useFactory: (providers: GeoProviders) => new AiRoadTripPlanner(options.providers, options.routing ?? providers, options.routeIntervalMs,
-            readRoadTripFuelPrice, readRoadTripAccommodationPrice, readRoadTripFoodPrice, options.visitPrices),
+            readRoadTripFuelPrice, readRoadTripAccommodationPrice, readRoadTripFoodPrice, options.visitPrices, options.vehicleFerry),
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
         { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },
@@ -105,7 +107,7 @@ export class AiPreviewModule {
           provide: AiRoadTripDialog,
           inject: [AiPreviewVersions],
           useFactory: (versions: AiPreviewVersions) => new AiRoadTripDialog(options.signingKey,
-            options.providers.resolveRoadTripOrigin?.bind(options.providers), versions, options.crossing),
+            options.providers.resolveRoadTripOrigin?.bind(options.providers), versions, options.crossing, options.vehicleFerry),
         },
         {
           provide: AiPlaceDetails,
@@ -116,7 +118,7 @@ export class AiPreviewModule {
           provide: AiPreviewConfirmation,
           inject: [AiPreviewVersions, AiDraftImports, AiRouteImports, GeoProviders],
           useFactory: (versions: AiPreviewVersions, drafts: AiDraftImports, routes: AiRouteImports, providers: GeoProviders) =>
-            new AiPreviewConfirmation(versions, drafts, routes, options.routing ?? providers, options.routeIntervalMs),
+            new AiPreviewConfirmation(versions, drafts, routes, options.routing ?? providers, options.routeIntervalMs, options.vehicleFerry),
         },
       ],
     };

@@ -4,6 +4,7 @@ import type {
   GeoLine,
   TransportMode,
 } from '../providers/index.js';
+import type { RouteTransportMode } from '../routes/vehicle-ferry.js';
 
 export type RouteBounds = readonly [number, number, number, number];
 export type RouteCoordinate = [number, number];
@@ -179,7 +180,9 @@ export function* clipRouteLine(line: GeoLine, coverage: RouteBounds): Generator<
   }
 }
 
-type ViewportGeometry<Track extends PublicTrack> = Omit<Track, 'geometry' | 'distance_m'>
+type ViewportTrack = Omit<PublicTrack, 'transport_mode'> & { transport_mode: RouteTransportMode };
+
+type ViewportGeometry<Track extends ViewportTrack> = Omit<Track, 'geometry' | 'distance_m'>
   & Pick<PublicTrack, 'geometry' | 'distance_m'> & { part: number };
 
 function cursorOffset(cursor: string | undefined, signature: string): number {
@@ -196,7 +199,7 @@ function cursorOffset(cursor: string | undefined, signature: string): number {
   return offset;
 }
 
-function* visibleGeometry<Track extends PublicTrack>(points: PublicPoint[], tracks: Track[], coverage: RouteBounds) {
+function* visibleGeometry<Track extends ViewportTrack>(points: PublicPoint[], tracks: Track[], coverage: RouteBounds) {
   for (const { geometry, distance_m, ...track } of tracks) {
     let part = 0;
     const distance = Number(distance_m.toFixed(2));
@@ -217,7 +220,7 @@ function* visibleGeometry<Track extends PublicTrack>(points: PublicPoint[], trac
   }
 }
 
-export function geometryPage<Track extends PublicTrack>(
+export function geometryPage<Track extends ViewportTrack>(
   coverage: RouteBounds,
   points: PublicPoint[],
   tracks: Track[],

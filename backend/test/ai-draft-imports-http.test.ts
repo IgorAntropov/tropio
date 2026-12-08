@@ -125,6 +125,26 @@ describe('Travel ledger for confirmed previews', () => {
     expect(await tripTitle(reserved.tripId)).toBeUndefined();
   });
 
+  it('uses the database clock to reject an expired ferry before opening the draft', async () => {
+    const editor = { userId: randomUUID(), confirmSession: async () => {} };
+    const versionId = randomUUID();
+    const reserved = await imports.reserve(editor, versionId);
+    const days = routeDays();
+    const deadline = Date.now() - 10_000;
+    const appClock = vi.spyOn(Date, 'now').mockReturnValue(deadline - 1_000);
+    try {
+      await expect(imports.finish(editor, versionId, 'Томск', days, deadline))
+        .rejects.toMatchObject({ code: 'AI_PREVIEW_STALE' });
+    }
+    finally {
+      appClock.mockRestore();
+    }
+    expect(await tripTitle(reserved.tripId)).toBeUndefined();
+    expect(await imports.find(editor.userId, versionId)).toEqual(reserved);
+    await expect(imports.finish(editor, versionId, 'Томск', days, Date.now() + 60_000)).resolves.toBe(reserved.tripId);
+    await expect(imports.finish(editor, versionId, 'Томск', days, deadline)).resolves.toBe(reserved.tripId);
+  });
+
   it.each([1, 2, 4, 14])('reserves and imports %i days once, including retries after rejection', async (dayCount) => {
     const versionId = randomUUID();
     const editor = { userId: randomUUID(), confirmSession: async () => {} };

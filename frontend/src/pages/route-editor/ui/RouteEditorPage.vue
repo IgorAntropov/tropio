@@ -136,6 +136,8 @@ const viewport = useRouteDraftViewport({
   fail: showViewportError,
 });
 const { overview, preparing, scheme } = viewport;
+const geometryLocked = computed(() => editor.geometryLocked.value
+  || scheme.value?.tracks.some(track => track.build_mode === 'verified') === true);
 watch(preparing, (pending) => {
   if (!pending) {
     pendingObject.value = undefined;
@@ -169,9 +171,9 @@ watch(canMeasure, (enabled) => {
     measurement.value = null;
   }
 });
-const canMoveMapPoint = computed(() => workingReady.value && canEdit.value && !poiBusy.value && !editing.value
+const canMoveMapPoint = computed(() => workingReady.value && canEdit.value && !geometryLocked.value && !poiBusy.value && !editing.value
   && !pendingPoi.value && !activePoi.value && !measurement.value);
-const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !changed.value
+const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !geometryLocked.value && !changed.value
   && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
 const canMergeTrack = computed(() => canSplitTrack.value && (mode.value === 'view' || mode.value === 'draw')
   && !editing.value && !activePoi.value && !pendingPoi.value && !confirmingClear.value);
@@ -243,7 +245,9 @@ const mapTracks = computed(() => overview.value
           id: track.track_id,
           startPointId: track.start_point_id,
           endPointId: track.end_point_id,
-          coordinates: track.status === 'ready' || pending ? geodesicTrack(track.coordinates) : track.coordinates,
+          coordinates: track.build_mode !== 'verified' && (track.status === 'ready' || pending)
+            ? geodesicTrack(track.coordinates)
+            : track.coordinates,
           transportMode: track.transport_mode,
           dashed: track.status !== 'ready' || (!track.geometry_preserved && track.build_mode === 'straight'),
           doubleClick: pending || (!pendingSplitTrackIds.value.size && track.status === 'ready'),
@@ -537,6 +541,9 @@ function setMode(value: EditorMode) {
     editor.setMode(value);
   }
   else {
+    if (value === 'draw' && geometryLocked.value) {
+      return;
+    }
     void editRoute(() => editor.setMode(value));
   }
 }
@@ -900,6 +907,7 @@ onBeforeUnmount(() => {
     :draft="shownDraft"
     :editing="editing"
     :first-day="activeDay?.position === 1"
+    :geometry-locked="geometryLocked"
     :has-local-version="Boolean(localVersion)"
     :issue="issue || poiIssue || viewIssue"
     :loading="loading"

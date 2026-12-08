@@ -42,13 +42,13 @@ const movablePointIds = computed(() => new Set(props.draft.points.filter(point =
 const mergePointIds = computed(() => new Set(props.draft.points.slice(1, -1).map(point => point.point_id)));
 const tracks = computed(() => props.draft.tracks.map((track, index) => ({
   id: track.track_id,
-  label: track.name || t('track', { number: index + 1 }),
+  label: track.name || (track.transport_mode === 'ferry' ? t('ferry') : t('track', { number: index + 1 })),
   transportMode: track.transport_mode,
   warning: track.status === 'needs_rebuild',
   distance: track.status === 'needs_rebuild' ? undefined : track.distance_m,
   detail: track.status === 'needs_rebuild'
     ? t('needsRebuild')
-    : t(track.geometry_preserved ? 'savedGeometry' : track.build_mode === 'automatic' ? 'automaticShort' : 'straight'),
+    : t(track.geometry_preserved && track.build_mode !== 'verified' ? 'savedGeometry' : track.build_mode === 'automatic' ? 'automaticShort' : track.build_mode),
 })));
 const editLabel = (name: string) => t('editTimeline', { name });
 watch([() => props.selection, () => props.view], ([selection]) => {

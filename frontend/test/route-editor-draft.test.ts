@@ -61,6 +61,17 @@ function savedRoute(geometryPreserved?: boolean) {
 }
 
 describe('route editor working draft', () => {
+  it('keeps ferry geometry in the model and excludes it from public replacement commands', () => {
+    const regular = savedRoute();
+    const draft: WorkingRoute = {
+      ...regular,
+      tracks: regular.tracks.map(track => ({ ...track, transport_mode: 'ferry', build_mode: 'verified' })),
+    };
+    expect(draftType(draft)).toBe('ferry');
+    expect(() => toReplaceCommand(draft, null)).toThrow();
+    expect(toReplaceCommand({ points: [], tracks: [] }, null).tracks).toEqual([]);
+  });
+
   it('keeps saved geometry through text and setting changes and clears it when an endpoint moves', () => {
     const route = savedRoute(true);
     const track = route.tracks[0]!;

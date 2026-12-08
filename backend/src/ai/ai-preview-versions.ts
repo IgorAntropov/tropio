@@ -15,6 +15,7 @@ import type {
   LonLat,
 } from '../geo/providers/index.js';
 import { usesLowerBestyakhIceRoad } from '../geo/providers/valhalla.js';
+import type { VehicleFerry } from '../geo/routes/vehicle-ferry.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type {
   AiDurationScope,
@@ -32,7 +33,8 @@ export interface AiPreviewSection {
   geometry: GeoLine;
   distance_m: number;
   duration_s: number;
-  transportMode?: 'car' | 'bicycle';
+  transportMode?: 'car' | 'bicycle' | 'ferry';
+  ferry?: VehicleFerry;
   borders?: readonly { from: string; to: string }[];
   borderDataIncomplete?: true;
   toll?: boolean;
@@ -45,13 +47,20 @@ export function completeBorderData(section: AiPreviewSection) {
 export interface AiImportDay {
   description: string;
   endsAtHotel?: true;
-  stops: readonly { name: string; sourceUrl?: string; position: LonLat; id?: string; category?: string; visitMinutes?: number }[];
+  localDate?: string;
+  ferryWaitSeconds?: number;
+  stops: readonly { name: string; sourceUrl?: string; position: LonLat; id?: string; category?: string; visitMinutes?: number; terminalId?: string }[];
   sections: readonly AiPreviewSection[];
   suggestions?: readonly AiSuggestedPlace[];
 }
 
 export function usesUnverifiedIceRoad(days: readonly AiImportDay[]) {
   return days.some(day => day.sections.some(section => section.transportMode === 'car' && usesLowerBestyakhIceRoad(section.geometry)));
+}
+
+export function earliestFerryDeadline(days: readonly AiImportDay[]) {
+  const expiries = days.flatMap(day => day.sections.flatMap(section => section.ferry ? [Date.parse(section.ferry.validUntil)] : []));
+  return expiries.length ? Math.min(...expiries) : undefined;
 }
 
 export interface AiPreviewSnapshot {
@@ -141,11 +150,16 @@ export class AiPreviewVersions {
   }
 
   issue(ownerId: string, snapshot: AiPreviewSnapshot) {
+    const now = Date.now();
+    const expiresAt = Math.min(now + lifetimeMs, earliestFerryDeadline(snapshot.days) ?? Infinity);
+    if (!(expiresAt > now)) {
+      throw new BffProblem('AI_PREVIEW_STALE');
+    }
     const version: AiPreviewVersion = {
       ...snapshot,
       versionId: randomUUID(),
       ownerId,
-      expiresAt: Date.now() + lifetimeMs,
+      expiresAt,
     };
     const data = Buffer.from(JSON.stringify(version));
     if (data.length > maxSnapshotBytes) {

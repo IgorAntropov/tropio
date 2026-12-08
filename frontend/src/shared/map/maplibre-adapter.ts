@@ -430,7 +430,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.addSource(pointDragSource, { type: 'geojson', data: collection([]) });
     this.map.addSource(pointsSource, { type: 'geojson', data: collection([]), promoteId: 'id' });
     const transport: NonNullable<LineLayerSpecification['paint']>['line-color'] = [
-      'match', ['get', 'transport'], 'bicycle', '#146b6e', 'foot', '#7957a0', '#a54b25',
+      'match', ['get', 'transport'], 'bicycle', '#146b6e', 'foot', '#7957a0', 'ferry', '#206bb6', '#a54b25',
     ];
     const layout = { 'line-cap': 'round', 'line-join': 'round' } as const;
     this.map.addLayer({

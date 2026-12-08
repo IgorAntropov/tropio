@@ -66,7 +66,9 @@ const paidParticipationMigrations = ['0004_departure_payments.sql', '0034_paid_p
 const paidPublicationMigrations = ['0005_paid_departure_publications.sql', '0035_paid_departure_publications.sql'];
 const checkoutMigration = '0006_catalog_checkout_orders.sql';
 const partnerVerificationMigration = '0007_partner_verifications.sql';
-const organizationCompletionMigration = '0036_organization_trip_completions.sql';
+const verifiedFerryMigration = '0010_verified_vehicle_ferry.sql';
+const travelMigrationsSinceOrganizationCompletion = readdirSync(join(migrationDirectory, 'travel'))
+  .filter(name => name.endsWith('.sql') && name.slice(0, 4) >= '0036');
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
 const messagingPlatformMigration = '0005_messaging.sql';
 const commercePlatformMigration = '0006_commerce.sql';
@@ -99,11 +101,91 @@ const decisionMigrations = [
   ...paidPublicationMigrations,
   checkoutMigration,
   partnerVerificationMigration,
-  organizationCompletionMigration,
+  ...travelMigrationsSinceOrganizationCompletion,
   organizationAchievementMigration,
   chatNotificationsMigration,
 ];
 const lifecycleRolloutQuery = 'COPY (SELECT enabled_at FROM travel.trip_lifecycle_rollout) TO STDOUT;';
+
+function seedFerryMigrationGeometry(sql) {
+  sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+INSERT INTO geo.route_geometries (route_id) VALUES ('10000000-0000-4000-8000-000000000001');
+INSERT INTO geo.route_geometry_versions (route_id, version, status)
+VALUES ('10000000-0000-4000-8000-000000000001', 1, 'ready');
+INSERT INTO geo.route_points (route_id, route_version, point_id, position, geom, point_type)
+VALUES ('10000000-0000-4000-8000-000000000001', 1, '10000000-0000-4000-8000-000000000002', 0,
+    ST_GeomFromText('POINT(84.97 56.45)', 4326), 'start'),
+       ('10000000-0000-4000-8000-000000000001', 1, '10000000-0000-4000-8000-000000000003', 1,
+    ST_GeomFromText('POINT(84.87 56.49)', 4326), 'finish');
+INSERT INTO geo.tracks
+    (route_id, route_version, track_id, position, start_point_id, end_point_id, geom, build_mode, transport_mode, status, distance_m)
+VALUES ('10000000-0000-4000-8000-000000000001', 1, '10000000-0000-4000-8000-000000000004', 0,
+    '10000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003',
+    ST_GeomFromText('LINESTRING(84.97 56.45,84.87 56.49)', 4326), 'straight', 'foot', 'ready', 7589);
+UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp()
+WHERE route_id = '10000000-0000-4000-8000-000000000001' AND version = 1;
+`);
+}
+
+function checkFerryMigration(sql) {
+  sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+DO $fixture$
+DECLARE
+    route uuid := '10000000-0000-4000-8000-000000000001';
+    verified_track jsonb := '{
+        "crossingId":"971405c5-8993-4795-9d4c-9e83fe374dae",
+        "fromTerminalId":"b345875f-1a73-431f-83e4-d54f811adad2",
+        "toTerminalId":"50400410-67c4-4c93-b4dc-5a6062d8feb6",
+        "geometryVersion":"fixture-line",
+        "serviceDate":"2027-07-15",
+        "departureAt":"2027-07-15T12:00:00+07:00",
+        "arrivalAt":"2027-07-15T12:20:00+07:00",
+        "boardingCutoffAt":"2027-07-15T11:30:00+07:00",
+        "timezone":"Asia/Tomsk",
+        "proofId":"c0f7b063-fec6-41f0-81d1-ca3e74a0d81f",
+        "checkedAt":"2027-07-15T02:00:00Z",
+        "validUntil":"2027-07-15T02:15:00Z",
+        "sourceUrl":"https://example.org/crossing"
+    }';
+    supplied_facts jsonb;
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM geo.tracks t JOIN geo.route_geometry_versions v
+          ON (v.route_id, v.version) = (t.route_id, t.route_version)
+        WHERE t.route_id = route AND t.route_version = 1 AND v.sealed AND t.ferry IS NULL
+          AND t.build_mode = 'straight' AND t.transport_mode = 'foot' AND t.distance_m = 7589
+    ) THEN
+        RAISE EXCEPTION 'Verified ferry migration changed an existing sealed foot track';
+    END IF;
+
+    INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status) VALUES (route, 2, 1, 'ready');
+    INSERT INTO geo.route_points (route_id, route_version, point_id, position, geom, point_type)
+    SELECT route_id, 2, point_id, position, geom, point_type FROM geo.route_points WHERE (route_id, route_version) = (route, 1);
+    FOREACH supplied_facts IN ARRAY ARRAY[NULL::jsonb, '{}'::jsonb, verified_track - 'proofId',
+        jsonb_set(verified_track, '{geometryVersion}', '"different-line"')] LOOP
+        BEGIN
+            INSERT INTO geo.tracks (route_id, route_version, position, start_point_id, end_point_id, geom,
+                build_mode, transport_mode, status, distance_m, routing_provider, route_source_version, ferry)
+            SELECT route_id, 2, position, start_point_id, end_point_id, geom, 'verified', 'ferry', status, distance_m,
+                'verified_crossing', 'fixture-line', supplied_facts
+            FROM geo.tracks WHERE (route_id, route_version) = (route, 1);
+            RAISE EXCEPTION 'Verified ferry migration accepted incomplete or mismatched facts';
+        EXCEPTION WHEN check_violation THEN
+            NULL;
+        END;
+    END LOOP;
+
+    INSERT INTO geo.tracks (route_id, route_version, position, start_point_id, end_point_id, geom,
+        build_mode, transport_mode, status, distance_m, routing_provider, route_source_version, ferry)
+    SELECT route_id, 2, position, start_point_id, end_point_id, geom, 'verified', 'ferry', status, distance_m,
+        'verified_crossing', 'fixture-line', verified_track
+    FROM geo.tracks WHERE (route_id, route_version) = (route, 1);
+END;
+$fixture$;
+`);
+}
 
 function inTestDatabase(check) {
   const database = `tropio_migration_test_${randomBytes(8).toString('hex')}`;
@@ -540,6 +622,23 @@ inTestDatabase((database, sql) => {
 });
 
 inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== verifiedFerryMigration });
+    applyMigrations({ database, directory: prior });
+    seedFerryMigrationGeometry(sql);
+    applyMigrations({ database });
+    checkHistory(sql, migrationCount);
+    checkFerryMigration(sql);
+    assert.equal(applyMigrations({ database }), '');
+    log('Geo 0010 сохраняет старую ревизию и проверяет происхождение водного участка.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-comment-reports-upgrade-'));
   try {
     cpSync(migrationDirectory, prior, {
@@ -926,7 +1025,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)),
+      filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     sql(`
@@ -1891,7 +1990,7 @@ inTestDatabase((database, sql) => {
   try {
     cpSync(migrationDirectory, prior, {
       recursive: true,
-      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)),
+      filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
@@ -1950,7 +2049,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-orders-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2045,7 +2144,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-participation-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2123,7 +2222,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-publication-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, organizationCompletionMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2234,7 +2333,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-organization-achievements-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![organizationCompletionMigration, organizationAchievementMigration].includes(basename(entry)) });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...travelMigrationsSinceOrganizationCompletion, organizationAchievementMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`

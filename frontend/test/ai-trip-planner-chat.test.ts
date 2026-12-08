@@ -68,6 +68,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('offers a ferry before building a route and waits for the missing date', async () => {
+  vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({ ...readyRoadTrip, ferry_offer: { name: 'Тестовая переправа' } })
+    .mockResolvedValueOnce({
+      ...readyRoadTrip,
+      context_token: 'ferry-token',
+      context: { ...readyRoadTrip.context, ferry_requested: true },
+      ferry_question: 'service_date',
+    })
+    .mockResolvedValueOnce({
+      ...readyRoadTrip,
+      context_token: 'ferry-ready-token',
+      context: { ...readyRoadTrip.context, ferry_requested: true },
+      requires_preview: true,
+    });
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  expect(chat.messages.value).toContainEqual(expect.objectContaining({ reply: 'roadTrip', ferryOffer: { name: 'Тестовая переправа' } }));
+  expect(previewRoad).not.toHaveBeenCalled();
+  await chat.send('Добавь автомобильный паром');
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', ferryQuestion: 'service_date' });
+  expect(previewRoad).not.toHaveBeenCalled();
+  expect(chat.canSave.value).toBe(false);
+  await chat.send('На 15 июля 2027, легковой автомобиль без прицепа');
+  expect(previewRoad).toHaveBeenCalledExactlyOnceWith({ road_trip_token: 'ferry-ready-token' }, expect.anything());
+});
+
 it.each(['budget', 'duration'] as const)('retains the road-trip context, replaces the old preview and disables save for %s', async (saveUnavailable) => {
   const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce({ ...result, version_token: 'old-preview' });
   const confirm = vi.spyOn(aiTripApi, 'confirm');

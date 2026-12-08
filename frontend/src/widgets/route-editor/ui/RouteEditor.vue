@@ -47,6 +47,7 @@ import EditorTimeline from './EditorTimeline.vue';
 import EditorTrackMerge from './EditorTrackMerge.vue';
 import {
   distanceLabel,
+  routableTransportModes,
   routeDistance,
   transportIcons,
   useEditorCopy,
@@ -371,13 +372,16 @@ const help = computed(() => {
   if (props.mode === 'poi') {
     return t('poiHint');
   }
+  if (props.geometryLocked) {
+    return t('ferryGeometryLocked');
+  }
   return '';
 });
 
-const transportOptions = computed(() => Object.keys(transportIcons).map(value => ({
+const transportOptions = computed(() => routableTransportModes.map(value => ({
   value,
   label: t(value),
-  icon: transportIcons[value as EditorTransportMode],
+  icon: transportIcons[value],
 })));
 const buildOptions = computed(() => [
   { value: 'automatic', label: t('automatic') },
@@ -649,7 +653,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :aria-pressed="mode === tool.mode"
             class="tk-button tk-icon-button editor-tool editor-tool-mode"
             :class="{ 'editor-tool-active': mode === tool.mode }"
-            :disabled="tool.mode !== 'view' && blocked"
+            :disabled="(tool.mode !== 'view' && blocked) || (tool.mode === 'draw' && geometryLocked)"
             :title="t(tool.label)"
             type="button"
             @click="selectMapMode(tool.mode)"
@@ -858,10 +862,11 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       :key="selection?.id"
       :can-add-photo="canAddPhoto"
       :can-edit="!readOnly"
-      :can-remove="draft.points.length > 1"
+      :can-remove="!geometryLocked && draft.points.length > 1"
       :can-retry-photo="canRetryPhoto"
       :day-date="dayDate"
       :disabled="blocked"
+      :geometry-locked="geometryLocked"
       :issue="issue"
       :meeting-point="firstDay && object.type === 'point' && object.point.point_id === draft.points[0]?.point_id"
       :object="object"

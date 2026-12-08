@@ -4,6 +4,7 @@ import {
   photonCountryName,
 } from './open-destination.js';
 import type { AiCandidate } from './preview-providers.js';
+import type { FerrySelection } from './road-trip-vehicle-ferry.js';
 
 export type RoadTripStop = { name: string; visit_minutes?: number; offeredPlace?: AiCandidate };
 export type RoadTripAccommodationClass = 'motel' | 'hotel_2' | 'hotel_3' | 'hotel_4_5' | 'hostel';
@@ -41,6 +42,9 @@ export type RoadTripContext = {
   fuel_grade?: '92' | '95' | '98' | '100';
   consumption_per_100km?: number;
   consumption_estimate?: true;
+  ferry?: FerrySelection;
+  ferryDismissed?: true;
+  ferryOffered?: true;
 };
 
 export type RoadTripQuestion = 'origin' | 'confirm_origin' | 'destination_city' | 'duration' | 'return'
@@ -147,6 +151,10 @@ const repliedConsumption = new RegExp(String.raw`^(?:(?:примерно|око�
 
 function normalized(text: string) {
   return text.normalize('NFC').replace(/\s+/gu, ' ').trim();
+}
+
+export function containsRoadTripInstructions(text: string) {
+  return instructions.test(comparison(normalized(text)));
 }
 
 function comparison(text: string) {

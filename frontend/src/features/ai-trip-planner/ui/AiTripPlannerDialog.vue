@@ -26,6 +26,7 @@ import type {
 import { workspaceMemberKey } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
 import { UiIcon } from '@fsd/shared/ui/icon';
+import { FerrySchedule } from '@fsd/shared/ui/ferry-schedule';
 import {
   UiButton,
   UiDialog,
@@ -124,6 +125,18 @@ const { t, locale } = useI18n({
         consumption: 'Какой расход у машины на 100 км?',
       },
       roadTripCollected: 'Собрала условия автопутешествия.',
+      roadTripFerryOffer: 'По пути можно проверить автомобильный паром «{name}». Добавить его в план?',
+      roadTripUseFerry: 'Проверить паром',
+      roadTripSkipFerry: 'Продолжить без парома',
+      roadTripFerryQuestion: {
+        service_date: 'На какую дату нужен рейс туда? Укажи дату, месяц и год.',
+        return_date: 'На какую дату нужен обратный рейс? Укажи дату, месяц и год.',
+        vehicle: 'Укажи машину и есть ли прицеп. Например, «Легковая машина без прицепа».',
+      },
+      roadTripFerryStatus: {
+        unconfirmed: 'Машино-место на рейсе пока не подтверждено. В плане показана дорога без парома.',
+        does_not_fit: 'Паром не укладывается в маршрут на выбранные даты. В плане показана дорога без парома.',
+      },
       roadTripDeparture: 'Старт — «{city}».',
       roadTripDestination: 'Конечная точка — «{city}».',
       roadTripOpenDestination: 'Направление нужно подобрать.',
@@ -192,6 +205,7 @@ const { t, locale } = useI18n({
         food: 'Питание',
         visits: 'Посещение мест',
         road_fees: 'Дорожные сборы',
+        ferry: 'Автомобильный паром',
       },
       roadTripBudgetLunches: 'Обеды',
       roadTripBudgetLine: {
@@ -243,6 +257,7 @@ const { t, locale } = useI18n({
         budget: 'Сохранение недоступно. Лимит бюджета пока не подтверждён.',
         overBudget: 'Сохранение недоступно. Расходы превышают лимит.',
         stops: 'Чтобы сохранить план, уточни остановки или убери их из маршрута.',
+        ferry: 'Чтобы сохранить план, подтверди переправу или продолжи без парома.',
       },
       input: 'Сообщение',
       inputRequired: 'Напиши сообщение.',
@@ -292,6 +307,9 @@ const { t, locale } = useI18n({
       recalculated: 'Маршрут дня {day} обновлён.',
       day: 'День {day}',
       dayMap: 'День {day} на карте',
+      ferryTime: 'На пароме {time}',
+      ferryWait: 'Ожидание и погрузка {time}',
+      ferryMapLegend: 'Паром',
       mapPoint: 'День {day}. Остановка {order}. {name}',
       onMap: 'На карте',
       duration: '{minutes} мин',
@@ -329,6 +347,8 @@ const { t, locale } = useI18n({
         intercityUnavailable: 'Не удалось проложить весь маршрут между городами. Можно повторить расчёт.',
         durationTooShort: 'Переезд занимает весь запрошенный срок. Укажи больше дней, чтобы успеть погулять или покататься на месте.',
         roadTripDurationTooShort: 'Дорога не укладывается в этот срок. Укажи больше дней или выбери более близкий город.',
+        ferryUnavailable: 'На этих условиях не удалось подтвердить поездку с паромом. Доступную дорогу между городами тоже не удалось построить.',
+        ferryStale: 'Срок подтверждения рейса истёк во время расчёта. Проверь переправу ещё раз.',
         roadTripContextInvalid: 'Не удалось открыть условия поездки. Начни новый диалог и опиши поездку ещё раз.',
         rateLimited: 'Расчёт пока недоступен. Попробуй через несколько секунд.',
         saveFailed: 'Не удалось подтвердить сохранение. Можно повторить с тем же планом.',
@@ -376,6 +396,11 @@ const foodBasis = computed(() => {
   });
 });
 const roadDetours = computed(() => new Map(roadTrip.value?.detours.map(detour => [detour.place_id, detour])));
+const latestRoadTripReply = computed(() => messages.value.findLastIndex(message => message.author === 'trulya' && message.reply === 'roadTrip'));
+const ferryFallbackMessage = computed(() => previousRoadPreview.value
+  || !roadTrip.value?.ferry_status || roadTrip.value.ferry_status === 'confirmed'
+  ? -1
+  : messages.value.findLastIndex(message => message.author === 'trulya' && message.reply === 'roadTripReady'));
 const stopOffersMessage = computed(() => messages.value.findLastIndex(message => message.author === 'trulya' && message.reply === 'roadTripOffers'));
 const stopOptionsMessage = computed(() => previousRoadPreview.value || !roadTrip.value?.unresolved_stops?.some(stop => stop.options?.length)
   ? -1
@@ -456,6 +481,7 @@ const tracks = computed<MapTrack[]>(() => shownDays.value.flatMap(({ day, geomet
   transportMode: segment.transport_mode,
   interactive: false,
 }))));
+const hasFerryOnMap = computed(() => tracks.value.some(track => track.transportMode === 'ferry'));
 const pois = computed<MapPoi[]>(() => selectedDay.value === 'all' && preview.value?.days.length !== 1
   ? []
   : shownDays.value.flatMap(({ suggestions }) =>
@@ -471,7 +497,7 @@ const typing = computed(() => {
     default: return '';
   }
 });
-const canRetryPreview = computed(() => !operation.value && feedback.value && ['cancelled', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'intercityUnavailable', 'rateLimited'].includes(feedback.value));
+const canRetryPreview = computed(() => !operation.value && feedback.value && ['cancelled', 'previewFailed', 'previewUnavailable', 'routeUnavailable', 'intercityUnavailable', 'ferryUnavailable', 'ferryStale', 'rateLimited'].includes(feedback.value));
 const expired = computed(() => !operation.value && feedback.value === 'expired');
 const cancellationAction = computed(() => ({ label: t('stop'), icon: 'close' as const }));
 const retryAction = computed(() => ({ label: t(expired.value ? 'refresh' : 'retry'), icon: 'retry' as const }));
@@ -636,7 +662,7 @@ watch([typing, canRetryPreview, expired], async () => {
   }
 });
 
-function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadTripReply) {
+function roadTripReplyText({ context, question, originSuggestion, ferryOffer, ferryQuestion }: PlannerRoadTripReply) {
   if (question === 'confirm_origin') {
     return originSuggestion ? t('roadTripQuestion.confirm_origin', { city: originSuggestion }) : t('roadTripQuestion.origin');
   }
@@ -645,6 +671,12 @@ function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadT
   }
   if (question) {
     return t('roadTripQuestion.' + question);
+  }
+  if (ferryQuestion) {
+    return t('roadTripFerryQuestion.' + ferryQuestion);
+  }
+  if (ferryOffer) {
+    return t('roadTripFerryOffer', { name: ferryOffer.name });
   }
 
   const lines = [t('roadTripCollected')];
@@ -711,10 +743,14 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
       return roadTripReplyText(message);
     case 'crossingStatus':
       return crossingReplyText(message.crossing);
-    case 'roadTripReady':
-      return message.originCity
+    case 'roadTripReady': {
+      const summary = message.originCity
         ? t(message.roundTrip ? 'roadTripReadyRound' : 'roadTripReady', { from: message.originCity, to: message.city, days: dayCount(message.days) })
         : t('roadTripReadyWithoutOrigin', { city: message.city, days: dayCount(message.days) });
+      return message.ferryStatus && message.ferryStatus !== 'confirmed'
+        ? [summary, t('roadTripFerryStatus.' + message.ferryStatus)].join('\n')
+        : summary;
+    }
     case 'roadTripIncomplete':
       return [...message.stops.map(stop => t('roadTripStopIssue.' + stop.reason, { name: stop.name })), t('roadTripIncomplete')].join('\n');
     case 'destinationAmbiguous':
@@ -977,6 +1013,12 @@ function dayDuration(day: NonNullable<typeof preview.value>['days'][number]) {
   if (day.driving_duration_s) {
     times.push(t('drivingTime', { time: duration(day.driving_duration_s) }));
   }
+  if (day.ferry_duration_s) {
+    times.push(t('ferryTime', { time: duration(day.ferry_duration_s) }));
+  }
+  if (day.ferry_wait_duration_s) {
+    times.push(t('ferryWait', { time: duration(day.ferry_wait_duration_s) }));
+  }
   if (day.walking_duration_s) {
     times.push(t('walkingTime', { time: duration(day.walking_duration_s) }));
   }
@@ -1048,6 +1090,8 @@ function sourceHref(source?: string) {
                   {{ replyText(message) }}
                   <template
                     v-if="(message.reply === 'crossingStatus' && (message.crossing.departures?.length || message.crossing.source))
+                      || (message.reply === 'roadTrip' && message.ferryOffer && index === latestRoadTripReply)
+                      || index === ferryFallbackMessage
                       || (index === stopOffersMessage && stopOffers.length) || index === stopOptionsMessage"
                     #details
                   >
@@ -1076,6 +1120,25 @@ function sourceHref(source?: string) {
                           {{ t('crossingChecked', { date: budgetCheckedDate(message.crossing.source.checked_at) }) }}
                         </small>
                       </div>
+                    </div>
+                    <div v-else-if="message.reply === 'roadTrip' && message.ferryOffer" class="planner-road-offer-actions">
+                      <UiButton
+                        :disabled="Boolean(operation || confirmation || sessionBlocked)"
+                        variant="primary"
+                        @click="submitRoadTripAction($event, () => send('Добавь автомобильный паром'))"
+                      >{{ t('roadTripUseFerry') }}</UiButton>
+                      <UiButton
+                        :disabled="Boolean(operation || confirmation || sessionBlocked)"
+                        variant="ghost"
+                        @click="submitRoadTripAction($event, () => send('Продолжить без парома'))"
+                      >{{ t('roadTripSkipFerry') }}</UiButton>
+                    </div>
+                    <div v-else-if="index === ferryFallbackMessage" class="planner-road-offer-actions">
+                      <UiButton
+                        :disabled="Boolean(operation || confirmation || sessionBlocked)"
+                        variant="secondary"
+                        @click="submitRoadTripAction($event, () => send('Продолжить без парома'))"
+                      >{{ t('roadTripSkipFerry') }}</UiButton>
                     </div>
                     <template v-else-if="index === stopOffersMessage">
                       <ul :aria-label="t('roadTripOffers')" class="planner-road-offers">
@@ -1372,6 +1435,14 @@ function sourceHref(source?: string) {
                         </UiButton>
                       </li>
                     </ol>
+                    <template v-for="(segment, index) in day.segments" :key="index">
+                      <FerrySchedule
+                        v-if="segment.ferry"
+                        class="planner-ferry-schedule"
+                        :day-date="day.local_date"
+                        :schedule="segment.ferry"
+                      />
+                    </template>
                     <div v-if="!day.driving_duration_s || day.walking_duration_s || day.cycling_duration_s" class="planner-nearby">
                       <h5>{{ t('suggestions') }}</h5>
                       <ul v-if="day.suggestions?.length" :aria-label="t('suggestions')" class="planner-suggestions">
@@ -1505,6 +1576,10 @@ function sourceHref(source?: string) {
             />
             <UiSkeleton v-else-if="operation === 'preview'" class="planner-map-skeleton" />
             <p v-else class="planner-map-note">{{ t('mapEmpty') }}</p>
+            <p v-if="hasFerryOnMap" class="planner-ferry-legend tk-map-controls-surface">
+              <UiIcon name="boat" />
+              {{ t('ferryMapLegend') }}
+            </p>
           </div>
           <div v-if="narrower" aria-live="polite" class="planner-map-feedback">
             <PlannerMessage
