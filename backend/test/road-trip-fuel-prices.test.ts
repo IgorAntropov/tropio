@@ -1,3 +1,4 @@
+import { zipSync } from 'fflate';
 import {
   afterEach,
   describe,
@@ -6,56 +7,164 @@ import {
   vi,
 } from 'vitest';
 import type { RoadTripContext } from '../src/ai/road-trip-context.js';
-import { readRoadTripFuelPrice } from '../src/ai/road-trip-fuel-prices.js';
+import { createRoadTripFuelPriceReader } from '../src/ai/road-trip-fuel-prices.js';
+import { readRosstatFuelWorkbook } from '../src/ai/rosstat-fuel-workbook.js';
 
-const sourceUrl = 'https://www.rosstat.gov.ru/storage/mediabank/182_02-12-2026.pdf';
-const currentTime = '2026-12-07T09:00:00.000Z';
+const source = 'https://rosstat.gov.ru/storage/mediabank/Nedel_sred_cen.xlsx';
+const fuel: RoadTripContext = { fuel_in_budget: true, fuel_type: 'gasoline', fuel_grade: '95' };
+const signal = new AbortController().signal;
 
-describe('Rosstat national fuel price release', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+function workbook(dates: string[] = ['на 23 ноября', 'на 30 ноября'], prices: (number | null)[] = [76.58, 77.12]) {
+  return [{ name: '2026', data: [
+    [null, 'Еженедельные средние потребительские цены на отдельные товары и услуги по Российской Федерации в 2026 г.*'],
+    [null, 'на конец периода, рублей за единицу измерения'],
+    ['Наименование', ...dates],
+    ['Дизельное топливо, л', 87.73, 88.13, 89.2],
+    ['Бензин автомобильный', 74.41, 74.93, 75.21],
+    ['Бензин автомобильный марки АИ-92, л', 70.31, 70.83, 71.2],
+    ['Бензин автомобильный марки АИ-95, л', ...prices],
+    ['Бензин автомобильный марки АИ-98 и выше, л', 104.39, 104.58, 104.92],
+  ] }];
+}
+
+describe('Rosstat national fuel prices', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('uses the latest observation and shares it across requested fuel types', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+    const load = vi.fn().mockResolvedValue(workbook());
+    const read = createRoadTripFuelPriceReader(load);
+    const prices = await Promise.all([
+      read(fuel, signal),
+      read({ ...fuel, fuel_grade: '92' }, signal),
+      read({ ...fuel, fuel_grade: '98' }, signal),
+      read({ ...fuel, fuel_grade: undefined }, signal),
+      read({ ...fuel, fuel_type: 'diesel' }, signal),
+    ]);
+
+    expect(prices.map(price => price?.amount)).toEqual([77.12, 70.83, 104.58, 74.93, 88.13]);
+    expect(prices[0]).toMatchObject({ currency: 'RUB', source_url: source, checked_at: '2026-11-30T00:00:00.000Z' });
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it.each<[RoadTripContext, number]>([
-    [{ fuel_type: 'gasoline' }, 74.93],
-    [{ fuel_type: 'gasoline', fuel_grade: '92' }, 70.83],
-    [{ fuel_type: 'gasoline', fuel_grade: '95' }, 77.12],
-    [{ fuel_type: 'gasoline', fuel_grade: '98' }, 104.58],
-    [{ fuel_type: 'diesel' }, 88.13],
-  ])('selects the published Russian mean for %o', async (fuel, amount) => {
-    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(currentTime));
+  it('refreshes for a newer observation and keeps a fresh price across a failed refresh', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T09:00:00Z'));
+    const load = vi.fn().mockResolvedValueOnce(workbook())
+      .mockRejectedValueOnce(new Error('source unavailable'))
+      .mockResolvedValue(workbook(['на 23 ноября', 'на 30 ноября', 'на 7 декабря'], [76.58, 77.12, 77.46]));
+    const read = createRoadTripFuelPriceReader(load);
 
-    await expect(readRoadTripFuelPrice({ ...fuel, fuel_in_budget: true }, new AbortController().signal)).resolves.toEqual({
-      amount,
-      currency: 'RUB',
-      source_url: sourceUrl,
-      checked_at: '2026-12-02T16:00:00.000Z',
-      valid_until: '2026-12-09T16:00:00.000Z',
-    });
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.12 });
+    clock.mockReturnValue(Date.parse('2026-12-08T15:00:00Z'));
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.12 });
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.12 });
+    expect(load).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(Date.parse('2026-12-09T17:00:00Z'));
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.46, checked_at: '2026-12-07T00:00:00.000Z' });
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('returns no price when the last observation expires, even if a refresh fails', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-09T23:59:59Z'));
+    const load = vi.fn().mockResolvedValueOnce(workbook()).mockRejectedValue(new Error('source unavailable'));
+    const read = createRoadTripFuelPriceReader(load);
+
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.12, valid_until: '2026-12-10T00:00:00.000Z' });
+    clock.mockReturnValue(Date.parse('2026-12-10T00:00:00Z'));
+    await expect(read(fuel, signal)).resolves.toBeUndefined();
+  });
+
+  it('picks the observation across December and January and skips future columns', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-03T09:00:00Z'));
+    const [previous] = workbook(['на 21 декабря', 'на 28 декабря']);
+    const [current] = workbook(['на 4 января', 'на 11 января']);
+    const read = createRoadTripFuelPriceReader(vi.fn().mockResolvedValue([
+      previous,
+      { name: '2027', data: current!.data.map(row => row.map(cell => typeof cell === 'string' ? cell.replace('2026', '2027') : cell)) },
+    ]));
+
+    await expect(read(fuel, signal)).resolves.toMatchObject({ checked_at: '2026-12-28T00:00:00.000Z' });
+  });
+
+  it('leaves a missing or invalid grade in the latest observation unknown', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+    const read = createRoadTripFuelPriceReader(vi.fn().mockResolvedValue(workbook(undefined, [76.58, null])));
+
+    await expect(read(fuel, signal)).resolves.toBeUndefined();
+    await expect(read({ ...fuel, fuel_type: 'diesel' }, signal)).resolves.toMatchObject({ amount: 88.13 });
+  });
+
+  it('ignores a newer date with a completely empty column', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T09:00:00Z'));
+    const [sheet] = workbook();
+    sheet!.data[2]!.push('на 7 декабря');
+    for (const row of sheet!.data.slice(3)) {
+      row[3] = null;
+    }
+    const read = createRoadTripFuelPriceReader(vi.fn().mockResolvedValue([sheet]));
+
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.12, checked_at: '2026-11-30T00:00:00.000Z' });
+  });
+
+  it('keeps refreshing after a malformed workbook while rejecting regional or index data', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T08:00:00Z'));
+    const [regional] = workbook();
+    regional!.data[0] = [null, 'Еженедельные средние потребительские цены по Томской области в 2026 г.'];
+    const load = vi.fn().mockResolvedValueOnce([regional]).mockResolvedValue(workbook());
+    const read = createRoadTripFuelPriceReader(load);
+
+    await expect(read(fuel, signal)).resolves.toBeUndefined();
+    clock.mockReturnValue(Date.parse('2026-12-08T08:15:00Z'));
+    await expect(read(fuel, signal)).resolves.toMatchObject({ amount: 77.12 });
   });
 
   it.each<RoadTripContext>([
-    { fuel_type: 'gasoline', fuel_grade: '100' },
+    { fuel_grade: '100' },
     { fuel_type: 'electric' },
     { fuel_type: 'lpg' },
-    { fuel_type: 'diesel', fuel_in_budget: false },
-    { fuel_type: 'diesel', budget_currency: 'USD' },
-    {},
-  ])('does not substitute a different price for %o', async (fuel) => {
-    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(currentTime));
+    { fuel_in_budget: false },
+    { budget_currency: 'USD' },
+    { budget_amount: 80_000 },
+  ])('skips the network when the source cannot price %o', async (context) => {
+    const load = vi.fn();
+    const read = createRoadTripFuelPriceReader(load);
 
-    await expect(readRoadTripFuelPrice({ fuel_in_budget: true, ...fuel }, new AbortController().signal)).resolves.toBeUndefined();
+    await expect(read({ ...fuel, ...context }, signal)).resolves.toBeUndefined();
+    expect(load).not.toHaveBeenCalled();
   });
 
-  it.each(['2026-12-02T15:59:59.999Z', '2026-12-09T16:00:00.000Z'])('skips the release outside its validity window at %s', async (time) => {
-    vi.spyOn(Date, 'now').mockReturnValue(Date.parse(time));
+  it('lets one caller cancel without cancelling a shared refresh', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+    let finishDownload: (sheets: ReturnType<typeof workbook>) => void;
+    const download = new Promise<ReturnType<typeof workbook>>((resolve) => {
+      finishDownload = resolve;
+    });
+    const load = vi.fn().mockReturnValue(download);
+    const read = createRoadTripFuelPriceReader(load);
+    const caller = new AbortController();
+    const cancelled = read(fuel, caller.signal);
+    const remaining = read(fuel, signal);
+    caller.abort(new Error('cancelled'));
+    await expect(cancelled).rejects.toThrow('cancelled');
+    finishDownload!(workbook());
+    await expect(remaining).resolves.toMatchObject({ amount: 77.12 });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
 
-    await expect(readRoadTripFuelPrice({ fuel_in_budget: true, fuel_type: 'diesel' }, new AbortController().signal)).resolves.toBeUndefined();
+describe('Rosstat workbook limits', () => {
+  it.each([false, true])('rejects compressed content at the workbook limit, understated header %s', async (understated) => {
+    const archive = zipSync({ 'xl/sharedStrings.xml': new Uint8Array(8 * 1024 * 1024 + 1) });
+    if (understated) {
+      new DataView(archive.buffer, archive.byteOffset, archive.byteLength).setUint32(22, 64, true);
+    }
+
+    await expect(readRosstatFuelWorkbook(archive)).rejects.toThrow('expanded size');
   });
 
-  it('respects cancellation', async () => {
-    const signal = AbortSignal.abort(new Error('cancelled'));
+  it.each(['<row r="99999"/>', '<row><c r="XFD10"/></row>'])('rejects oversized worksheet coordinates %s', async (row) => {
+    const xml = new TextEncoder().encode(`<worksheet><sheetData>${row}</sheetData></worksheet>`);
 
-    await expect(readRoadTripFuelPrice({ fuel_in_budget: true, fuel_type: 'diesel' }, signal)).rejects.toThrow('cancelled');
+    await expect(readRosstatFuelWorkbook(zipSync({ 'xl/worksheets/sheet3.xml': xml }))).rejects.toThrow('dimensions');
   });
 });
