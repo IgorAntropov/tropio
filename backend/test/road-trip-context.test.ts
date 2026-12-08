@@ -13,6 +13,26 @@ import {
 } from '../src/ai/road-trip-context.js';
 
 describe('road trip context', () => {
+  it('retains the party size and lodging category across itinerary changes', () => {
+    const route = updateRoadTrip({}, 'Автопутешествие из Томска до Омска. Едем вдвоём, гостиница 2 звезды. Без жёсткого бюджета.');
+    expect(route).toMatchObject({ party_size: 2, accommodation_class: 'hotel_2' });
+    expect(updateRoadTrip(route, 'Добавь «Музей» на два часа')).toMatchObject({ party_size: 2, accommodation_class: 'hotel_2' });
+    expect(updateRoadTrip(route, 'Теперь 3 человека, ночуем в мотеле')).toMatchObject({ party_size: 3, accommodation_class: 'motel' });
+  });
+
+  it('counts everyone in an explicit group and avoids estimates for an unspecified category', () => {
+    expect(updateRoadTrip({}, 'Нас двое взрослых и 1 ребёнок. Ночлег в хостеле')).toMatchObject({ party_size: 3, accommodation_class: 'hostel' });
+    const previous = updateRoadTrip({}, 'Нас 2 взрослых. Гостиница 3*');
+    expect(updateRoadTrip(previous, 'Едут 2 взрослых и дети, гостиница без категории')).not.toHaveProperty('party_size');
+    expect(updateRoadTrip(previous, 'Категорию гостиницы пока не знаю')).not.toHaveProperty('accommodation_class');
+  });
+
+  it('replaces rejected lodging preferences with the corrections in the same reply', () => {
+    const previous = updateRoadTrip({}, 'Нас 2 человека. Гостиница 2 звезды.');
+    expect(updateRoadTrip(previous, 'Нас не 2 человека, а 3 человека. Не гостиница 2 звезды, а хостел.'))
+      .toMatchObject({ party_size: 3, accommodation_class: 'hostel' });
+    expect(updateRoadTrip(previous, 'Гостиница не 2 звезды, а 3 звезды.')).toMatchObject({ accommodation_class: 'hotel_3' });
+  });
   it('carries a verified named point into the next turn without resolving its name again', async () => {
     const key = Buffer.alloc(32, 1);
     const versions = new AiPreviewVersions(key);

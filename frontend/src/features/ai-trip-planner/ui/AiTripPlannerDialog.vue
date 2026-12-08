@@ -163,7 +163,7 @@ const { t, locale } = useI18n({
       roadTripBudgetNights: 'Ночёвок по маршруту · {count}',
       roadTripBudgetStatus: {
         partial: 'Смета неполная. Часть расходов ещё неизвестна.',
-        over_limit: 'Известные расходы уже превышают лимит.',
+        over_limit: 'Оценка расходов выше лимита.',
         limit_unverified: 'Данных пока недостаточно, чтобы проверить лимит.',
       },
       roadTripBudgetCategory: {
@@ -179,7 +179,22 @@ const { t, locale } = useI18n({
         notNeeded: 'Не требуется',
         estimated: '≈ {amount}',
       },
-      roadTripBudgetKnownTotal: 'Известные расходы · около {amount}',
+      roadTripAccommodationBasis: 'Средняя цена по России · {type} · {guests}',
+      roadTripAccommodationClass: {
+        motel: 'мотель или гостиница 1★',
+        hotel_2: 'гостиница 2★',
+        hotel_3: 'гостиница 3★',
+        hotel_4_5: 'гостиница 4–5★',
+        hostel: 'хостел',
+      },
+      roadTripAccommodationGuests: {
+        one: '{count} гость',
+        few: '{count} гостя',
+        many: '{count} гостей',
+        other: '{count} гостей',
+      },
+      roadTripAccommodationExample: 'Для оценки напиши, например, «Едем вдвоём, гостиница 2 звезды».',
+      roadTripBudgetKnownTotal: 'Оценка учтённых расходов · {amount}',
       roadTripBudgetSource: 'Источник цены',
       roadTripBudgetSourceLabel: 'Источник цены · {category}',
       roadTripBudgetChecked: 'Проверено {date}',
@@ -298,6 +313,16 @@ const plural = computed(() => new Intl.PluralRules(locale.value));
 const mapCenter = computed(() => preview.value?.center ?? preview.value?.days[0]?.stops[0]?.position);
 const roadTrip = computed(() => preview.value?.road_trip);
 const roadBudget = computed(() => roadTrip.value?.budget);
+const accommodationBasis = computed(() => {
+  const budget = roadBudget.value;
+  if (budget?.party_size === undefined || !budget.accommodation_class) {
+    return undefined;
+  }
+  return t('roadTripAccommodationBasis', {
+    type: t('roadTripAccommodationClass.' + budget.accommodation_class),
+    guests: t('roadTripAccommodationGuests.' + plural.value.select(budget.party_size), { count: budget.party_size }),
+  });
+});
 const roadDetours = computed(() => new Map(roadTrip.value?.detours.map(detour => [detour.place_id, detour])));
 const stopOffersMessage = computed(() => messages.value.findLastIndex(message => message.author === 'trulya' && message.reply === 'roadTripOffers'));
 const stopOptionsMessage = computed(() => previousRoadPreview.value || !roadTrip.value?.unresolved_stops?.some(stop => stop.options?.length)
@@ -1073,7 +1098,11 @@ function sourceHref(source?: string) {
                       {{ t('roadTripBudgetStatus.' + roadBudget.status) }}
                     </p>
                     <dl class="planner-budget-lines">
-                      <div v-for="line in roadBudget.lines" :key="line.category">
+                      <div
+                        v-for="line in roadBudget.lines"
+                        :key="line.category"
+                        :class="{ 'planner-budget-accommodation': line.category === 'accommodation' }"
+                      >
                         <dt>{{ t('roadTripBudgetCategory.' + line.category) }}</dt>
                         <dd>
                           <span v-if="line.status === 'estimated' && line.amount !== undefined && roadBudget.currency">
@@ -1082,6 +1111,18 @@ function sourceHref(source?: string) {
                           <span v-else class="tk-muted">{{ t(line.status === 'excluded'
                             ? (line.category === 'fuel' ? 'roadTripBudgetLine.excluded' : 'roadTripBudgetLine.notNeeded')
                             : 'roadTripBudgetLine.unknown') }}</span>
+                          <small
+                            v-if="line.category === 'accommodation' && line.status === 'estimated' && accommodationBasis"
+                            class="tk-muted"
+                          >
+                            {{ accommodationBasis }}
+                          </small>
+                          <small
+                            v-else-if="line.category === 'accommodation' && line.status === 'unknown' && roadBudget.accommodation_inputs_needed"
+                            class="tk-muted"
+                          >
+                            {{ t('roadTripAccommodationExample') }}
+                          </small>
                           <small v-if="line.quantity !== undefined && line.unit" class="tk-muted">
                             {{ t('roadTripBudgetQuantity', { amount: new Intl.NumberFormat(locale).format(line.quantity), unit: t(line.unit === 'kwh' ? 'roadTripElectricUnit' : 'roadTripFuelUnit') }) }}
                           </small>

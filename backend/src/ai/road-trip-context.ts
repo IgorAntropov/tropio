@@ -6,6 +6,8 @@ import {
 import type { AiCandidate } from './preview-providers.js';
 
 export type RoadTripStop = { name: string; visit_minutes?: number; offeredPlace?: AiCandidate };
+export type RoadTripAccommodationClass = 'motel' | 'hotel_2' | 'hotel_3' | 'hotel_4_5' | 'hostel';
+export const maximumRoadTripPartySize = 50;
 
 export type RoadTripContext = {
   origin?: string;
@@ -23,6 +25,8 @@ export type RoadTripContext = {
   budget_currency?: 'RUB' | 'USD' | 'EUR';
   budget_limit?: true;
   budget_open?: true;
+  party_size?: number;
+  accommodation_class?: RoadTripAccommodationClass;
   fuel_in_budget?: boolean;
   fuel_type?: 'gasoline' | 'diesel' | 'lpg' | 'electric';
   fuel_grade?: '92' | '95' | '98' | '100';
@@ -64,6 +68,17 @@ const numberText = new Map([
 ]);
 const writtenNumber = [...numberText.keys()].sort((a, b) => b.length - a.length).join('|');
 const count = String.raw`\d+|(?:${writtenNumber})(?:\s+(?:${writtenNumber}))?`;
+const collectives = new Map([['двое', 2], ['трое', 3], ['четверо', 4], ['пятеро', 5], ['шестеро', 6]]);
+const guestCount = String.raw`${count}|${[...collectives.keys()].join('|')}`;
+const totalGuests = new RegExp(String.raw`(?<![\p{L}\d.,-])(${guestCount})\s+(?:человек(?:а)?|гост(?:ь|я|ей)|путешественник(?:а|ов)?)(?!\p{L})`, 'u');
+const adultGuests = new RegExp(String.raw`(?<![\p{L}\d.,-])(${guestCount})\s+взросл(?:ый|ых|ого)(?!\p{L})`, 'u');
+const childGuests = new RegExp(String.raw`(?<![\p{L}\d.,-])(${guestCount})\s+(?:ребен(?:ок|ка)|дет(?:ей|и))(?!\p{L})`, 'u');
+const familyMention = /(?<!\p{L})(?:взросл(?:ый|ых|ого)|ребен(?:ок|ка|ком)|дет(?:ей|и|ьми))(?!\p{L})/u;
+const travelingTogether = /(?<!\p{L})(?:нас|едем|мы|еду|поедем|поеду)\s+(вдвоем|втроем|вчетвером|впятером|один|одна|двое|трое|четверо|пятеро)(?!\p{L})/u;
+const togetherCount = new Map([['один', 1], ['одна', 1], ['вдвоем', 2], ['втроем', 3], ['вчетвером', 4], ['впятером', 5]]);
+const lodgingStars = /(?<!\p{L})(?:гостиниц\p{L}*|отел[ьяеюи])\s+(?:(?:категори\p{L}*|класс\p{L}*)\s+)?([1-5])(?:\s*\*?\s*[-–—]\s*([1-5]))?\s*(?:\*|звезд\p{L}*)(?![\p{L}\d])/u;
+const lodgingWithoutClass = /(?:категори\p{L}*\s+(?:гостиниц\p{L}*|отел[ьяеюи])\s+(?:пока\s+)?не зна\p{L}*|(?:гостиниц\p{L}*|отел[ьяеюи])\s+без\s+(?:категории|звезд))/u;
+const accommodationByStars = new Map<string, RoadTripAccommodationClass>([['1', 'motel'], ['2', 'hotel_2'], ['3', 'hotel_3'], ['4', 'hotel_4_5'], ['5', 'hotel_4_5']]);
 const dayUnit = String.raw`день|дню|дня|дней|сутки|суток`;
 const durationUnit = String.raw`${dayUnit}|неделю|неделя|недели|недель`;
 const duration = new RegExp(String.raw`(?<![\p{L}\d.,-])(${count})\s+(${durationUnit})(?![\p{L}\d-])`, 'u');
@@ -485,6 +500,44 @@ function fuelContext(text: string, current: RoadTripContext, question?: RoadTrip
   }
 }
 
+function lodgingContext(message: string, context: RoadTripContext) {
+  const text = message.replace(/(?<!\p{L})не\s+[^,.;!?]{1,60},?\s+а\s+/gu, '');
+  const people = (value: string | undefined) => value ? collectives.get(value) ?? asNumber(value) : undefined;
+  const explicitTotal = people(totalGuests.exec(text)?.[1]);
+  const adults = people(adultGuests.exec(text)?.[1]);
+  const children = people(childGuests.exec(text)?.[1]);
+  const missingChildren = children === undefined && /(?<!\p{L})(?:ребен(?:ок|ка|ком)|дет(?:ей|и|ьми))(?!\p{L})/u.test(text);
+  const together = travelingTogether.exec(text)?.[1];
+  const total = explicitTotal ?? (adults !== undefined && !missingChildren ? adults + (children ?? 0) : undefined)
+    ?? (together && !familyMention.test(text) ? togetherCount.get(together) ?? collectives.get(together) : undefined);
+  if (total !== undefined && Number.isInteger(total) && total >= 1 && total <= maximumRoadTripPartySize) {
+    context.party_size = total;
+  }
+  else if (familyMention.test(text) || total !== undefined) {
+    delete context.party_size;
+  }
+
+  const stars = lodgingStars.exec(text);
+  if (stars) {
+    const category = accommodationByStars.get(stars[1]!);
+    if (category && (!stars[2] || category === accommodationByStars.get(stars[2]))) {
+      context.accommodation_class = category;
+    }
+    else {
+      delete context.accommodation_class;
+    }
+  }
+  else if (/(?<![\p{L}])(?<!без )(?<!не в )(?<!не )хостел(?:е|ы|ах)?(?!\p{L})/u.test(text)) {
+    context.accommodation_class = 'hostel';
+  }
+  else if (/(?<![\p{L}])(?<!без )(?<!не в )(?<!не )мотел[ьеия](?!\p{L})/u.test(text)) {
+    context.accommodation_class = 'motel';
+  }
+  else if (lodgingWithoutClass.test(text)) {
+    delete context.accommodation_class;
+  }
+}
+
 export function startsRoadTrip(text: string) {
   const value = comparison(normalized(text));
   if (instructions.test(value) || otherTransport.test(value)) {
@@ -612,6 +665,7 @@ export function updateRoadTrip(
     next.fuel_in_budget = included;
   }
   fuelContext(value, next, question);
+  lodgingContext(value, next);
   return next;
 }
 

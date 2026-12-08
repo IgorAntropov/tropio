@@ -54,7 +54,7 @@ type Drive = (from: LonLat, to: LonLat) => Promise<DrivingRoute | typeof driving
 type RoadTripProviders = Pick<AiPreviewProviders, 'resolveRoadTripCity' | 'findRoadTripDestinations'
   | 'findRoadTripLandmarks' | 'findOvernightHotels' | 'findDrivingWaypoints' | 'resolveRoadTripStop'>;
 type RoadTripGeo = Pick<GeoProviders, 'preview' | 'routingGraph'> & Partial<Pick<GeoProviders, 'locateRoadPoint'>>;
-type FuelPrice = (context: RoadTripContext, signal: AbortSignal) => Promise<RoadTripFuelPrice | undefined>;
+type PriceReader = (context: RoadTripContext, signal: AbortSignal) => Promise<RoadTripFuelPrice | undefined>;
 type RoadDay = DrivingDay<AiCandidate>;
 type RoadTripDirection = {
   start: AiRoadTripCity;
@@ -139,7 +139,8 @@ export class AiRoadTripPlanner {
     private readonly providers: RoadTripProviders,
     private readonly geo: RoadTripGeo,
     private readonly routeIntervalMs = 1100,
-    private readonly priceFuel?: FuelPrice,
+    private readonly priceFuel?: PriceReader,
+    private readonly priceAccommodation?: PriceReader,
   ) {}
 
   async preview(context: RoadTripContext, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
@@ -260,8 +261,18 @@ export class AiRoadTripPlanner {
     const distance = sections.reduce((total, section) => total + section.distance_m, 0);
     const withinRussia = start.countryCode === 'RU' && destination.countryCode === 'RU'
       && sections.every(section => !section.borderDataIncomplete && section.borders?.length === 0);
-    const fuelPrice = withinRussia && context.fuel_in_budget && this.priceFuel ? await this.priceFuel(context, signal) : undefined;
-    const budget = estimateRoadTripBudget(context, distance, days.filter(day => day.endsAtHotel).length, fuelPrice);
+    const nights = days.filter(day => day.endsAtHotel).length;
+    const accommodationApplicable = withinRussia && nights > 0
+      && (context.budget_currency === 'RUB' || (context.budget_currency === undefined && context.budget_amount === undefined));
+    const accommodationReady = Boolean(context.party_size && context.accommodation_class);
+    const [fuelPrice, accommodationPrice] = await Promise.all([
+      withinRussia && context.fuel_in_budget ? this.priceFuel?.(context, signal) : undefined,
+      accommodationApplicable && accommodationReady ? this.priceAccommodation?.(context, signal) : undefined,
+    ]);
+    const budget = estimateRoadTripBudget(context, distance, nights, fuelPrice, accommodationPrice);
+    if (accommodationApplicable && !accommodationReady && this.priceAccommodation) {
+      budget.accommodation_inputs_needed = true;
+    }
     const saveUnavailable = required?.unresolved.length
       ? 'stops'
       : days.length > maximumRoadTripImportDays ? 'duration' : budget.limit ? 'budget' : undefined;

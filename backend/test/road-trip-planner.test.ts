@@ -37,7 +37,7 @@ function city(name: string, lon: number): AiRoadTripCity {
   };
 }
 
-function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<LonLat | undefined>) {
+function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<LonLat | undefined>, priceAccommodation?: ConstructorParameters<typeof AiRoadTripPlanner>[4]) {
   const routingGraph = vi.fn().mockResolvedValue('test');
   const preview = vi.fn(async ({ from, to }: PreviewRequest): Promise<Preview> => ({
     status: 'available',
@@ -59,7 +59,7 @@ function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<Lo
     findOvernightHotels: vi.fn().mockResolvedValue([hotel]),
   };
   return {
-    planner: new AiRoadTripPlanner(providers, { preview, routingGraph, locateRoadPoint }, 0),
+    planner: new AiRoadTripPlanner(providers, { preview, routingGraph, locateRoadPoint }, 0, undefined, priceAccommodation),
     providers,
     preview,
     routingGraph,
@@ -374,6 +374,51 @@ describe('road trip planning', () => {
       fuel_in_budget: false,
     }, new AbortController().signal);
     expect(result.roadTrip).toMatchObject({ save_unavailable: 'budget', budget: { status: 'limit_unverified' } });
+  });
+
+  it('asks for lodging inputs only when the itinerary has nights and applicable pricing', async () => {
+    const price = vi.fn().mockResolvedValue({
+      amount: 1945.56,
+      currency: 'RUB',
+      source_url: 'https://prices.example/accommodation',
+      checked_at: new Date(Date.now() - 1000).toISOString(),
+      valid_until: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const { planner } = setup(29_000, undefined, price);
+    const round = {
+      origin: origin.name,
+      destination: destination.name,
+      round_trip: true,
+      budget_open: true as const,
+    };
+    const signal = new AbortController().signal;
+
+    const incomplete = await planner.preview(round, signal);
+    expect(incomplete.roadTrip?.budget).toMatchObject({ nights: 1, accommodation_inputs_needed: true });
+    const oneWay = await planner.preview({
+      ...round,
+      round_trip: false,
+      party_size: 2,
+      accommodation_class: 'hotel_2',
+    }, signal);
+    expect(oneWay.roadTrip?.budget?.lines[1]).toEqual({ category: 'accommodation', status: 'excluded' });
+    const foreign = await planner.preview({
+      ...round,
+      budget_currency: 'EUR',
+      party_size: 2,
+      accommodation_class: 'hotel_2',
+    }, signal);
+    expect(foreign.roadTrip?.budget?.lines[1]).toEqual({ category: 'accommodation', status: 'unknown' });
+    expect(price).not.toHaveBeenCalled();
+    const priced = await planner.preview({ ...round, party_size: 2, accommodation_class: 'hotel_2' }, signal);
+    expect(price).toHaveBeenCalledOnce();
+    expect(priced.roadTrip?.budget).toMatchObject({
+      nights: 1,
+      party_size: 2,
+      accommodation_class: 'hotel_2',
+      estimated_subtotal: 3891.12,
+    });
+    expect(priced.roadTrip?.budget?.lines[1]).toMatchObject({ category: 'accommodation', status: 'estimated', amount: 3891.12 });
   });
 
   it('tries a closer destination when the outbound roads to the farthest ones are not available', async () => {

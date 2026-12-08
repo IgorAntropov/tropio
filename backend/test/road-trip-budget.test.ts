@@ -59,6 +59,44 @@ describe('road trip budget', () => {
     });
   });
 
+  it('combines fuel with lodging for each traveler and planned night', () => {
+    const budget = estimateRoadTripBudget({
+      ...withFuel,
+      party_size: 2,
+      accommodation_class: 'hotel_2',
+      budget_currency: 'RUB',
+      budget_amount: 9000,
+      budget_limit: true,
+    },
+    500_000, 2, fuelPrice, { ...fuelPrice, amount: 1945.56, source_url: 'https://prices.example/lodging' });
+    expect(budget).toMatchObject({
+      party_size: 2,
+      accommodation_class: 'hotel_2',
+      currency: 'RUB',
+      estimated_subtotal: 10544.74,
+      status: 'over_limit',
+    });
+    expect(budget.lines[1]).toMatchObject({
+      category: 'accommodation',
+      status: 'estimated',
+      amount: 7782.24,
+      source_url: 'https://prices.example/lodging',
+    });
+  });
+
+  it('keeps an expired lodging price unknown and does not add it to the subtotal', () => {
+    const budget = estimateRoadTripBudget({ party_size: 2, accommodation_class: 'motel' }, 100_000, 1, undefined,
+      { ...fuelPrice, amount: 1845.78, valid_until: '2026-12-07T09:00:00.000Z' });
+    expect(budget.lines[1]).toEqual({ category: 'accommodation', status: 'unknown' });
+    expect(budget.estimated_subtotal).toBeUndefined();
+  });
+
+  it('does not charge for lodging with no planned overnight or use a price in a different currency', () => {
+    const context: RoadTripContext = { party_size: 2, accommodation_class: 'hostel', budget_currency: 'EUR' };
+    expect(estimateRoadTripBudget(context, 100_000, 1, undefined, fuelPrice).lines[1]).toEqual({ category: 'accommodation', status: 'unknown' });
+    expect(estimateRoadTripBudget({ ...context, budget_currency: 'RUB' }, 100_000, 0, undefined, fuelPrice).lines[1]).toEqual({ category: 'accommodation', status: 'excluded' });
+  });
+
   it.each<Partial<RoadTripFuelPrice>>([
     { valid_until: '2026-12-07T09:00:00.000Z' },
     { checked_at: '2026-12-07T10:00:00.000Z' },

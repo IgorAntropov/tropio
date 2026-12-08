@@ -20,7 +20,10 @@ import { AiRoadTripDialog } from './ai-road-trip-dialog.js';
 import { AiRoadTripPlanner } from './ai-road-trip-planner.js';
 import type { AiPreviewProviders } from './preview-providers.js';
 import { ConfiguredAiPreviewProviders } from './preview-providers.js';
-import { readRoadTripFuelPrice } from './road-trip-fuel-prices.js';
+import {
+  readRoadTripAccommodationPrice,
+  readRoadTripFuelPrice,
+} from './road-trip-fuel-prices.js';
 
 interface AiPreviewOptions {
   providers: AiPreviewProviders;
@@ -84,7 +87,8 @@ export class AiPreviewModule {
         {
           provide: AiRoadTripPlanner,
           inject: [GeoProviders],
-          useFactory: (providers: GeoProviders) => new AiRoadTripPlanner(options.providers, options.routing ?? providers, options.routeIntervalMs, readRoadTripFuelPrice),
+          useFactory: (providers: GeoProviders) => new AiRoadTripPlanner(options.providers, options.routing ?? providers, options.routeIntervalMs,
+            readRoadTripFuelPrice, readRoadTripAccommodationPrice),
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
         { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },

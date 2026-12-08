@@ -246,6 +246,10 @@
   gap: var(--tk-space-2);
 }
 
+.planner-budget-lines > .planner-budget-accommodation {
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto);
+}
+
 .planner-budget-lines dd {
   display: grid;
   justify-items: end;

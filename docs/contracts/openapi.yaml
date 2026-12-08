@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.34.0
+  version: 0.35.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -8293,11 +8293,17 @@ components:
         budget_currency: {type: string, enum: [RUB, USD, EUR]}
         budget_limit: {const: true, description: Пользователь указал жёсткий предел бюджета.}
         budget_open: {const: true, description: Пользователь указал отсутствие ограничения бюджета.}
+        party_size: {type: integer, minimum: 1, maximum: 50, description: Общее число путешественников для оценки ночлега.}
+        accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
         fuel_in_budget: {type: boolean}
         fuel_type: {type: string, enum: [gasoline, diesel, lpg, electric]}
         fuel_grade: {type: string, enum: ['92', '95', '98', '100']}
         consumption_per_100km: {type: number, exclusiveMinimum: 0, description: Расход на 100 км в литрах или кВт·ч для электромобиля.}
         consumption_estimate: {const: true, description: Пользователь согласился использовать ориентировочный расход.}
+    AiRoadTripAccommodationClass:
+      type: string
+      enum: [motel, hotel_2, hotel_3, hotel_4_5, hostel]
+      description: Категория для статистической оценки проживания. К motel относятся мотели и гостиницы с одной звездой.
     AiTripPreviewRequest:
       type: object
       additionalProperties: false
@@ -8491,6 +8497,9 @@ components:
             limit: {type: boolean}
             status: {type: string, enum: [partial, over_limit, limit_unverified]}
             nights: {type: integer, minimum: 0}
+            party_size: {type: integer, minimum: 1, maximum: 50, description: Число путешественников, учтённое в оценке ночлега.}
+            accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
+            accommodation_inputs_needed: {const: true, description: Для оценки ночлега нужно уточнить число путешественников или категорию проживания.}
             estimated_subtotal: {type: number, minimum: 0, description: Сумма известных оценок без расходов с неизвестными ценами.}
             lines:
               type: array

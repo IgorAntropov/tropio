@@ -7,11 +7,15 @@ import {
   vi,
 } from 'vitest';
 import type { RoadTripContext } from '../src/ai/road-trip-context.js';
-import { createRoadTripFuelPriceReader } from '../src/ai/road-trip-fuel-prices.js';
+import {
+  createRoadTripFuelPriceReader,
+  createRoadTripPriceReaders,
+} from '../src/ai/road-trip-fuel-prices.js';
 import { readRosstatFuelWorkbook } from '../src/ai/rosstat-fuel-workbook.js';
 
 const source = 'https://rosstat.gov.ru/storage/mediabank/Nedel_sred_cen.xlsx';
 const fuel: RoadTripContext = { fuel_in_budget: true, fuel_type: 'gasoline', fuel_grade: '95' };
+const accommodation: RoadTripContext = { party_size: 2, accommodation_class: 'hotel_2' };
 const signal = new AbortController().signal;
 
 function workbook(dates: string[] = ['на 23 ноября', 'на 30 ноября'], prices: (number | null)[] = [76.58, 77.12]) {
@@ -24,6 +28,11 @@ function workbook(dates: string[] = ['на 23 ноября', 'на 30 ноябр
     ['Бензин автомобильный марки АИ-92, л', 70.31, 70.83, 71.2],
     ['Бензин автомобильный марки АИ-95, л', ...prices],
     ['Бензин автомобильный марки АИ-98 и выше, л', 104.39, 104.58, 104.92],
+    ['Проживание в гостинице 1* или в мотеле, сутки с человека', 1_755.4, 1_845.78],
+    ['Проживание в гостинице 2*, сутки с человека', 1_906.8, 1_945.56],
+    ['Проживание в гостинице 3*, сутки с человека', 2_443.2, 2_560.75],
+    ['Проживание в гостинице 4*-5*, сутки с человека', 4_510.45, 4_670.33],
+    ['Проживание в хостеле, сутки с человека', 814.7, 846.49],
   ] }];
 }
 
@@ -148,6 +157,74 @@ describe('Rosstat national fuel prices', () => {
     await expect(cancelled).rejects.toThrow('cancelled');
     finishDownload!(workbook());
     await expect(remaining).resolves.toMatchObject({ amount: 77.12 });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Rosstat national accommodation prices', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('uses the exact overnight category and shares one refresh with fuel', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+    const load = vi.fn().mockResolvedValue(workbook());
+    const { readFuelPrice, readAccommodationPrice } = createRoadTripPriceReaders(load);
+    const prices = await Promise.all([
+      readFuelPrice(fuel, signal),
+      readAccommodationPrice(accommodation, signal),
+      readAccommodationPrice({ ...accommodation, accommodation_class: 'motel' }, signal),
+      readAccommodationPrice({ ...accommodation, accommodation_class: 'hotel_3' }, signal),
+      readAccommodationPrice({ ...accommodation, accommodation_class: 'hotel_4_5' }, signal),
+      readAccommodationPrice({ ...accommodation, accommodation_class: 'hostel' }, signal),
+    ]);
+
+    expect(prices.map(price => price?.amount)).toEqual([77.12, 1_945.56, 1_845.78, 2_560.75, 4_670.33, 846.49]);
+    expect(prices[1]).toMatchObject({ currency: 'RUB', source_url: source, checked_at: '2026-11-30T00:00:00.000Z' });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<RoadTripContext>([
+    { party_size: undefined },
+    { party_size: 0 },
+    { party_size: 1.5 },
+    { accommodation_class: undefined },
+    { budget_currency: 'EUR' },
+    { budget_amount: 80_000 },
+  ])('skips the network when accommodation cannot be priced: %o', async (context) => {
+    const load = vi.fn();
+    const { readAccommodationPrice } = createRoadTripPriceReaders(load);
+
+    await expect(readAccommodationPrice({ ...accommodation, ...context }, signal)).resolves.toBeUndefined();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('does not substitute a different category when the latest price is missing', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+    const [sheet] = workbook();
+    sheet!.data.find(row => String(row[0]).startsWith('Проживание в гостинице 2*'))![2] = null;
+    const { readAccommodationPrice } = createRoadTripPriceReaders(vi.fn().mockResolvedValue([sheet]));
+
+    await expect(readAccommodationPrice(accommodation, signal)).resolves.toBeUndefined();
+    await expect(readAccommodationPrice({ ...accommodation, accommodation_class: 'hostel' }, signal)).resolves.toMatchObject({ amount: 846.49 });
+  });
+
+  it.each(['fuel', 'accommodation'] as const)('uses the previous fresh observation when only %s is updated', async (family) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T09:00:00Z'));
+    const [sheet] = workbook();
+    sheet!.data[2]!.push('на 7 декабря');
+    for (const row of sheet!.data.slice(3)) {
+      row[3] = null;
+    }
+    const isFuel = family === 'fuel';
+    const label = isFuel ? 'Бензин автомобильный марки АИ-95' : 'Проживание в гостинице 2*';
+    sheet!.data.find(row => String(row[0]).startsWith(label))![3] = isFuel ? 77.46 : 2_025.6;
+    const load = vi.fn().mockResolvedValue([sheet]);
+    const { readFuelPrice, readAccommodationPrice } = createRoadTripPriceReaders(load);
+    const [fuelPrice, overnightPrice] = await Promise.all([readFuelPrice(fuel, signal), readAccommodationPrice(accommodation, signal)]);
+    const previousDate = '2026-11-30T00:00:00.000Z';
+    const nextDate = '2026-12-07T00:00:00.000Z';
+
+    expect(fuelPrice).toMatchObject({ amount: isFuel ? 77.46 : 77.12, checked_at: isFuel ? nextDate : previousDate });
+    expect(overnightPrice).toMatchObject({ amount: isFuel ? 1_945.56 : 2_025.6, checked_at: isFuel ? previousDate : nextDate });
     expect(load).toHaveBeenCalledTimes(1);
   });
 });

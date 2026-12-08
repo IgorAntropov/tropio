@@ -708,12 +708,15 @@ export interface components {
             budget_currency?: "RUB" | "USD" | "EUR";
             budget_limit?: true;
             budget_open?: true;
+            party_size?: number;
+            accommodation_class?: components["schemas"]["AiRoadTripAccommodationClass"];
             fuel_in_budget?: boolean;
             fuel_type?: "gasoline" | "diesel" | "lpg" | "electric";
             fuel_grade?: "92" | "95" | "98" | "100";
             consumption_per_100km?: number;
             consumption_estimate?: true;
         };
+        AiRoadTripAccommodationClass: "motel" | "hotel_2" | "hotel_3" | "hotel_4_5" | "hostel";
         AiTripPreviewRequest: {
             origin?: {
                 city: string;
@@ -813,6 +816,9 @@ export interface components {
                 limit: boolean;
                 status: "partial" | "over_limit" | "limit_unverified";
                 nights: number;
+                party_size?: number;
+                accommodation_class?: components["schemas"]["AiRoadTripAccommodationClass"];
+                accommodation_inputs_needed?: true;
                 estimated_subtotal?: number;
                 lines: {
                     category: "fuel" | "accommodation" | "food" | "visits" | "road_fees";
