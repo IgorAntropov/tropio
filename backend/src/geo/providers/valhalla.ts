@@ -51,6 +51,7 @@ export type Preview = {
   graph_version: string | null;
   alternatives: Alternative[];
   borders?: readonly BorderCrossing[];
+  toll?: boolean;
   distanceLimitExceeded?: true;
 };
 
@@ -315,10 +316,10 @@ type ValhallaResponse = {
   tileset_last_modified?: unknown;
   trip?: {
     status: number;
-    summary?: ValhallaAdminSummary & { time: number; has_ferry?: boolean };
+    summary?: ValhallaAdminSummary & { time: number; has_ferry?: boolean; has_toll?: unknown };
     legs?: {
       shape: string;
-      summary?: ValhallaAdminSummary & { has_ferry?: boolean };
+      summary?: ValhallaAdminSummary & { has_ferry?: boolean; has_toll?: unknown };
       maneuvers?: { street_names?: unknown }[];
     }[];
   };
@@ -612,11 +613,14 @@ export class Valhalla {
       }
       return { ...result, reason: 'disconnected' };
     }
+    const tollMarkers = [legSummary?.has_toll, trip.summary.has_toll];
+    const toll = tollMarkers.includes(true) ? true : tollMarkers.includes(false) ? false : undefined;
     return {
       ...result,
       status: 'available',
       geometry,
       ...(borders ? { borders: borders.map(({ from, to }) => ({ from, to })) } : {}),
+      ...(request.routeOnly && request.transport_mode === 'car' && toll !== undefined ? { toll } : {}),
       distance_m: lineDistance(geometry),
       duration_s: trip.summary.time,
       alternatives: [],

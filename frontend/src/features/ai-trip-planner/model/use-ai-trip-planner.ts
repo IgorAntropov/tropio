@@ -491,7 +491,8 @@ export function useAiTripPlanner(
   async function applyInterpretation(result: AiDialogInterpretation) {
     switch (result.action) {
       case 'road_trip': {
-        const sameContext = roadTripReady.value && !result.question && JSON.stringify(roadTripContext) === JSON.stringify(result.context);
+        const sameContext = roadTripReady.value && !result.question && !result.requires_preview
+          && JSON.stringify(roadTripContext) === JSON.stringify(result.context);
         if (!sameContext || !stopOfferPreview.value) {
           roadTripToken.value = result.context_token;
         }

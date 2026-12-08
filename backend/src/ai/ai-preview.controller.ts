@@ -32,6 +32,7 @@ import {
 import type { AiPreviewSnapshot } from './ai-preview-versions.js';
 import { maximumAiProgramDays } from './ai-program-options.js';
 import { AiRoadTripDialog } from './ai-road-trip-dialog.js';
+import { roadTripExpenseContextDigest } from './road-trip-expense-scope.js';
 import {
   AiRoadTripPlanner,
   maximumRoadTripPreviewDays,
@@ -210,9 +211,11 @@ export class AiPreviewController {
     const context = this.roadTripDialog.readyContext(ownerId, token);
     return this.showPreview(ownerId, response, async (signal) => {
       const preview = await this.roadTripPlanner.preview(context, signal);
-      return preview.roadTrip?.stop_offers?.length || preview.verifiedRoadTripStops?.length
-        ? { ...preview, roadTripOfferContextToken: token }
-        : preview;
+      return {
+        ...preview,
+        roadTripExpenseContextDigest: roadTripExpenseContextDigest(context),
+        ...(preview.roadTrip?.stop_offers?.length || preview.verifiedRoadTripStops?.length ? { roadTripOfferContextToken: token } : {}),
+      };
     });
   }
 

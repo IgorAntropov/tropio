@@ -6,6 +6,7 @@ import {
   vi,
 } from 'vitest';
 import { AiRoadTripPlanner } from '../src/ai/ai-road-trip-planner.js';
+import { roadTripExpenseScope } from '../src/ai/road-trip-expense-scope.js';
 import type { AiRoadTripCity } from '../src/ai/preview-providers.js';
 import type {
   LonLat,
@@ -72,6 +73,22 @@ function setup(
 }
 
 describe('road trip planning', () => {
+  it('applies scoped expenses to an identical recalculation and clears them for a different route', async () => {
+    const { planner } = setup(2700);
+    const context = { origin: origin.name, destination: destination.name, budget_open: true as const };
+    const signal = new AbortController().signal;
+    const shown = await planner.preview(context, signal);
+    const priced = {
+      ...context,
+      expenseScope: roadTripExpenseScope(shown.days),
+      road_fees_total: { amount: 1500, currency: 'RUB' as const },
+    };
+    const same = await planner.preview(priced, signal);
+    expect(same.roadTrip?.budget.lines[4]).toMatchObject({ category: 'road_fees', amount: 1500, entered_by_traveler: true });
+    const changed = await planner.preview({ ...priced, round_trip: true }, signal);
+    expect(changed.roadTrip?.budget.lines[4]).toEqual({ category: 'road_fees', status: 'unknown' });
+  });
+
   it('routes through named stops in the requested order and records visit time separately', async () => {
     const first = city('Первый музей', 89);
     const second = city('Второй музей', 87);

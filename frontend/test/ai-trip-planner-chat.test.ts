@@ -242,6 +242,25 @@ it('keeps a shown plan visible without saving it after a change fails, then show
   expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripIncomplete', stops: unresolved });
 });
 
+it('recalculates when the same category total is confirmed for a different shown route', async () => {
+  const context = { ...readyRoadTrip.context, road_fees_total: { amount: 1500, currency: 'RUB' as const } };
+  vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({ ...readyRoadTrip, context })
+    .mockResolvedValueOnce({
+      ...readyRoadTrip,
+      context,
+      context_token: 'bound-expenses',
+      requires_preview: true,
+    });
+  const adjusted = { ...roadPreview, version_token: 'updated-route' };
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(roadPreview).mockResolvedValueOnce(adjusted);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+  await chat.send('Придумай автопутешествие');
+  await chat.send('Дорожные сборы всего 1 500 ₽.');
+  expect(previewRoad).toHaveBeenCalledTimes(2);
+  expect(chat.preview.value).toEqual(adjusted);
+});
+
 it('can decline suggestions without adding a stop and continue with the road plan', async () => {
   const stop = {
     place_id: 'stop',

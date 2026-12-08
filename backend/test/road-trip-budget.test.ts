@@ -119,6 +119,63 @@ describe('road trip budget', () => {
     expect(estimateRoadTripBudget(context, 0, 0, undefined, undefined, { ...lunch, price: { ...lunch.price, valid_until: '2026-12-07T09:00:00Z' } }).lines[2]?.status).toBe('unknown');
   });
 
+  it('sums ticket prices for the group and keeps road tariffs separate from map detection', () => {
+    const checkedAt = '2026-12-07T08:30:00.000Z';
+    const visits = [
+      { name: 'Музей', price: {
+        amount: 350,
+        currency: 'RUB' as const,
+        source_url: 'https://www.openstreetmap.org/node/1',
+        checked_at: checkedAt,
+      } },
+      { name: 'Парк', price: { amount: 0, source_url: 'https://www.openstreetmap.org/way/2', checked_at: checkedAt } },
+    ];
+    const extras = { visits, toll: true, withinRussia: true };
+    const budget = estimateRoadTripBudget({ party_size: 3, road_fees_total: { amount: 500, currency: 'RUB' } },
+      100_000, 0, undefined, undefined, undefined, extras);
+    expect(budget).toMatchObject({
+      currency: 'RUB',
+      party_size: 3,
+      road_toll: 'present',
+      estimated_subtotal: 1550,
+      visit_costs: [
+        {
+          name: 'Музей',
+          amount: 1050,
+          currency: 'RUB',
+          checked_at: checkedAt,
+        },
+        { name: 'Парк', amount: 0 },
+      ],
+    });
+    expect(budget.lines[3]).toMatchObject({ status: 'estimated', amount: 1050 });
+    expect(budget.lines[4]).toMatchObject({ status: 'estimated', amount: 500, entered_by_traveler: true });
+
+    const partial = estimateRoadTripBudget({
+      party_size: 3,
+      budget_currency: 'EUR',
+      budget_amount: 1000,
+      budget_limit: true,
+    },
+    100_000, 0, undefined, undefined, undefined, { ...extras, toll: false });
+    expect(partial).toMatchObject({ status: 'limit_unverified', road_toll: 'absent' });
+    expect(partial.lines[3]?.status).toBe('unknown');
+    expect(partial.lines[4]?.status).toBe('unknown');
+    expect(partial.estimated_subtotal).toBeUndefined();
+  });
+
+  it('keeps partially sourced visits out of the subtotal and accepts a traveler total for the whole category', () => {
+    const extras = { visits: [{ name: 'Музей' }], withinRussia: false };
+    const budget = estimateRoadTripBudget({}, 100_000, 0, undefined, undefined, undefined, extras);
+    expect(budget.visit_costs).toEqual([{ name: 'Музей' }]);
+    expect(budget.lines[3]?.status).toBe('unknown');
+    const manual = estimateRoadTripBudget({ visits_total: { amount: 2000, currency: 'RUB' } },
+      100_000, 0, undefined, undefined, undefined, extras);
+    expect(manual.lines[3]).toMatchObject({ status: 'estimated', amount: 2000, entered_by_traveler: true });
+    expect(manual.estimated_subtotal).toBe(2000);
+    expect(manual.visit_costs).toBeUndefined();
+  });
+
   it('keeps an expired lodging price unknown and does not add it to the subtotal', () => {
     const budget = estimateRoadTripBudget({ party_size: 2, accommodation_class: 'motel' }, 100_000, 1, undefined,
       { ...fuelPrice, amount: 1845.78, valid_until: '2026-12-07T09:00:00.000Z' });

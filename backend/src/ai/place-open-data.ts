@@ -141,8 +141,12 @@ export class PlaceOpenData {
         (key === 'name' || /^name:[a-z-]+$/u.test(key)) && typeof value === 'string' && placeName(value) === name)) {
         return undefined;
       }
+      const { access, fee, charge } = tags;
+      const publicAccess = access === undefined || access === 'yes' || access === 'permissive' || access === 'designated';
+      const hasAdmissionVariants = Object.keys(tags).some(key => /^(?:fee:|charge:|access:conditional$)/u.test(key));
       return {
         checkedAt: cached.checkedAt,
+        admission: publicAccess && !hasAdmissionVariants ? { fee, charge } : undefined,
         description: placeText(tags['description:ru'], 1200) ?? placeText(tags.description, 1200),
         openingHours: placeText(tags.opening_hours, 500),
         file: commonsFile(tags.wikimedia_commons) ?? commonsFile(tags.image),

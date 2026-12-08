@@ -686,6 +686,7 @@ export interface components {
             action: "road_trip";
             context_token: string;
             context: components["schemas"]["AiRoadTripContext"];
+            requires_preview?: true;
             question?: "origin" | "confirm_origin" | "destination_city" | "duration" | "return" | "budget" | "currency" | "fuel_in_budget" | "fuel_type" | "consumption";
             origin_suggestion?: string;
         };
@@ -708,6 +709,8 @@ export interface components {
             budget_currency?: "RUB" | "USD" | "EUR";
             budget_limit?: true;
             budget_open?: true;
+            visits_total?: components["schemas"]["AiRoadTripExpenseTotal"];
+            road_fees_total?: components["schemas"]["AiRoadTripExpenseTotal"];
             party_size?: number;
             accommodation_class?: components["schemas"]["AiRoadTripAccommodationClass"];
             food_in_budget?: boolean;
@@ -717,6 +720,10 @@ export interface components {
             fuel_grade?: "92" | "95" | "98" | "100";
             consumption_per_100km?: number;
             consumption_estimate?: true;
+        };
+        AiRoadTripExpenseTotal: {
+            amount: number;
+            currency: "RUB" | "USD" | "EUR";
         };
         AiRoadTripAccommodationClass: "motel" | "hotel_2" | "hotel_3" | "hotel_4_5" | "hostel";
         AiTripPreviewRequest: {
@@ -823,10 +830,20 @@ export interface components {
                 accommodation_inputs_needed?: true;
                 lunches_per_traveler?: number;
                 food_inputs_needed?: true;
+                road_toll?: "present" | "absent";
+                road_tariff_url?: string;
+                visit_costs?: {
+                    name: string;
+                    amount?: number;
+                    currency?: "RUB" | "USD" | "EUR";
+                    source_url?: string;
+                    checked_at?: string;
+                }[];
                 estimated_subtotal?: number;
                 lines: {
                     category: "fuel" | "accommodation" | "food" | "visits" | "road_fees";
                     status: "unknown" | "estimated" | "excluded";
+                    entered_by_traveler?: true;
                     amount?: number;
                     quantity?: number;
                     unit?: "l" | "kwh";

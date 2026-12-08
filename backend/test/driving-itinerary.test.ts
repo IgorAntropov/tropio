@@ -96,6 +96,27 @@ it('plans overnight stops through verified waypoints when the graph rejects a lo
   expect(Math.round(days.reduce((total, day) => total + day.route.distance_m, 0))).toBe(3_000_000);
 });
 
+it.each([
+  [false, true, true],
+  [undefined, true, true],
+  [false, undefined, undefined],
+  [undefined, false, undefined],
+  [false, false, false],
+])('joins toll markers across routed highway sections (%s, %s)', async (first, last, expected) => {
+  const start = stop('Start', 0);
+  const junction = stop('Junction', 2);
+  const finish = stop('Destination', 4);
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    if (to.lon - from.lon > 2) {
+      return drivingRouteDistanceLimit;
+    }
+    return { ...road(from, to, 200_000, 9000), toll: from.lon < 2 ? first : last };
+  }, hotelLookup, signal, undefined, 30, [junction.position]);
+
+  expect(days).toHaveLength(1);
+  expect(days[0]!.route.toll).toBe(expected);
+});
+
 it('keeps a verified motorway suffix and uses segment times to find overnight stops', async () => {
   const start = stop('Start', 0);
   const finish = stop('Destination', 18);

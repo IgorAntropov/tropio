@@ -9,6 +9,9 @@ export type RoadTripStop = { name: string; visit_minutes?: number; offeredPlace?
 export type RoadTripAccommodationClass = 'motel' | 'hotel_2' | 'hotel_3' | 'hotel_4_5' | 'hostel';
 export const maximumRoadTripPartySize = 50;
 export const maximumRoadTripLunches = 30;
+export const maximumRoadTripExpense = 1_000_000_000;
+
+export type RoadTripExpense = { amount: number; currency: 'RUB' | 'USD' | 'EUR' };
 
 export type RoadTripContext = {
   origin?: string;
@@ -23,9 +26,12 @@ export type RoadTripContext = {
   skip_uninteresting_cities?: boolean;
   max_detour_km?: number;
   budget_amount?: number;
-  budget_currency?: 'RUB' | 'USD' | 'EUR';
+  budget_currency?: RoadTripExpense['currency'];
   budget_limit?: true;
   budget_open?: true;
+  visits_total?: RoadTripExpense;
+  road_fees_total?: RoadTripExpense;
+  expenseScope?: string;
   party_size?: number;
   accommodation_class?: RoadTripAccommodationClass;
   food_in_budget?: boolean;
@@ -124,6 +130,8 @@ const ceiling = String.raw`до|не\s+(?:больше|более|дороже)|
 const budgetPrefix = String.raw`(?:(?:(${ceiling}|примерно|около|в районе))\s+)?`;
 const amountPrefix = new RegExp(String.raw`^\s*${budgetPrefix}${money}(?![\p{L}\d])`, 'u');
 const moneyWithCurrency = new RegExp(String.raw`^\s*${budgetPrefix}${money}\s*(?:${currencyText})(?!\p{L})`, 'u');
+const expenseClause = /(?:^|[,;.!?])\s*(билеты|дорожные\s+сборы)\s+всего(\s+(?:[.,](?=\d)|[^,;.!?])*)?/giu;
+const expenseTotal = new RegExp(String.raw`^\s*${money}\s*(${currencyText})\s*$`, 'u');
 const hardBudget = new RegExp(String.raw`^(?:${ceiling})$`, 'u');
 const fuelWords = String.raw`(?:топлив\p{L}*|бензин\p{L}*|дизел\p{L}*|дт|заправк\p{L}*)`;
 const fuelSeparator = String.raw`\s+(?:[—–-]\s+)?`;
@@ -458,6 +466,37 @@ function currency(text: string): RoadTripContext['budget_currency'] {
   return matches.length === 1 ? matches[0]?.[0] : undefined;
 }
 
+function updateExpenseTotals(text: string, context: RoadTripContext, next: RoadTripContext, changedStops: boolean) {
+  const changedRoute = changedStops || next.origin !== context.origin || next.destination !== context.destination
+    || next.destination_country !== context.destination_country || next.round_trip !== context.round_trip
+    || next.duration_days !== context.duration_days || next.sightseeing !== context.sightseeing
+    || next.max_detour_km !== context.max_detour_km || next.max_city_days !== context.max_city_days
+    || next.skip_uninteresting_cities !== context.skip_uninteresting_cities || next.suggest_stops !== context.suggest_stops;
+  if (changedRoute) {
+    delete next.road_fees_total;
+  }
+  if (changedRoute || next.party_size !== context.party_size) {
+    delete next.visits_total;
+  }
+  for (const [, category, clause] of text.matchAll(expenseClause)) {
+    const key = category === 'билеты' ? 'visits_total' : 'road_fees_total';
+    const [, value, scale, unit] = expenseTotal.exec(clause ?? '') ?? [];
+    const parsed = value === undefined ? undefined : asNumber(value);
+    const multiplier = /^(?:млн|миллион)/u.test(scale ?? '') ? 1_000_000 : scale ? 1_000 : 1;
+    const total = parsed === undefined ? undefined : parsed * multiplier;
+    const code = unit && currency(unit);
+    if (total !== undefined && total >= 0 && total <= maximumRoadTripExpense && code) {
+      next[key] = { amount: Number(total.toFixed(2)), currency: code };
+    }
+    else {
+      delete next[key];
+    }
+  }
+  if (!next.visits_total && !next.road_fees_total) {
+    delete next.expenseScope;
+  }
+}
+
 function fuelBudget(text: string, question?: RoadTripQuestion) {
   const excluded = fuelOutsideBudget.test(text);
   const included = fuelIntoBudget.test(text);
@@ -608,7 +647,9 @@ export function updateRoadTrip(
   if (instructions.test(comparison(message))) {
     return context;
   }
-  const { general: raw, stops, hasStopCommand } = namedStopChanges(message, context);
+  const { general, stops, hasStopCommand } = namedStopChanges(message, context);
+  const raw = general.replace(expenseClause, clause => /^[,;.!?]/u.test(clause) ? clause[0]! : '')
+    .replace(/^[\s,;.!?]+/u, '');
   const value = comparison(raw);
   const { origin, destination } = places(raw);
   const repliedOrigin = question === 'origin' || question === 'confirm_origin'
@@ -709,6 +750,7 @@ export function updateRoadTrip(
   const preferences = value.replace(/(?<!\p{L})не\s+[^,.;!?]{1,60},?\s+а\s+/gu, '');
   lodgingContext(preferences, next);
   foodContext(preferences, next);
+  updateExpenseTotals(comparison(general), context, next, hasStopCommand);
   return next;
 }
 

@@ -9,12 +9,14 @@ import {
   validCoordinate,
 } from '../geo/providers/geometry.js';
 import { BffProblem } from '../http/bff-problem.js';
+import type { PlaceIdentity } from './ai-place-details.js';
 import type {
   AiImportDay,
   AiPreviewSnapshot,
 } from './ai-preview-versions.js';
 import {
   buildDrivingItinerary,
+  combinedRoadToll,
   drivingRouteDistanceLimit,
   maximumDailyDrivingSeconds,
 } from './driving-itinerary.js';
@@ -38,10 +40,12 @@ import type {
 } from './road-trip-budget.js';
 import type { RoadTripContext } from './road-trip-context.js';
 import { addRoadTripDetour } from './road-trip-detours.js';
+import { roadTripExpenseScope } from './road-trip-expense-scope.js';
 import { planRoadTripStops } from './road-trip-named-stops.js';
 import type { UnresolvedRoadTripStop } from './road-trip-named-stops.js';
 import { findRoadTripStopOffers } from './road-trip-stop-offers.js';
 import type { RoadTripStopOffer } from './road-trip-stop-offers.js';
+import type { RoadTripVisitPrice } from './road-trip-visit-prices.js';
 
 export const maximumRoadTripPreviewDays = 30;
 export const maximumRoadTripImportDays = 14;
@@ -58,6 +62,7 @@ type RoadTripProviders = Pick<AiPreviewProviders, 'resolveRoadTripCity' | 'findR
   | 'findRoadTripLandmarks' | 'findOvernightHotels' | 'findDrivingWaypoints' | 'resolveRoadTripStop'>;
 type RoadTripGeo = Pick<GeoProviders, 'preview' | 'routingGraph'> & Partial<Pick<GeoProviders, 'locateRoadPoint'>>;
 type PriceReader = (context: RoadTripContext, signal: AbortSignal) => Promise<RoadTripFuelPrice | undefined>;
+type VisitPriceReader = (places: readonly PlaceIdentity[], signal: AbortSignal) => Promise<readonly (RoadTripVisitPrice | undefined)[]>;
 type RoadDay = DrivingDay<AiCandidate>;
 type RoadTripDirection = {
   start: AiRoadTripCity;
@@ -145,6 +150,7 @@ export class AiRoadTripPlanner {
     private readonly priceFuel?: PriceReader,
     private readonly priceAccommodation?: PriceReader,
     private readonly priceFood?: PriceReader,
+    private readonly priceVisits?: VisitPriceReader,
   ) {}
 
   async preview(context: RoadTripContext, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
@@ -273,13 +279,27 @@ export class AiRoadTripPlanner {
     const foodApplicable = rublePricesApplicable && context.food_in_budget !== false;
     const lunchesPerTraveler = plannedLunchesPerTraveler(context, days.length);
     const foodReady = Boolean(context.party_size && lunchesPerTraveler);
-    const [fuelPrice, accommodationPrice, foodPrice] = await Promise.all([
+    const plannedVisits = required
+      ? required.resolved.flatMap(({ offeredPlace }) => offeredPlace ?? [])
+      : detours.flatMap(({ place_id }) => {
+          const visit = days.flatMap(day => day.stops).find(({ id }) => id === place_id);
+          return visit?.id && visit.sourceUrl ? [{ ...visit, id: visit.id, sourceUrl: visit.sourceUrl }] : [];
+        });
+    const [fuelPrice, accommodationPrice, foodPrice, visitPrices] = await Promise.all([
       withinRussia && context.fuel_in_budget ? this.priceFuel?.(context, signal) : undefined,
       accommodationApplicable && accommodationReady ? this.priceAccommodation?.(context, signal) : undefined,
       foodApplicable && foodReady ? this.priceFood?.(context, signal) : undefined,
+      plannedVisits.length ? this.priceVisits?.(plannedVisits, signal) : undefined,
     ]);
-    const budget = estimateRoadTripBudget(context, distance, nights, fuelPrice, accommodationPrice,
-      lunchesPerTraveler === undefined ? undefined : { lunchesPerTraveler, price: foodPrice });
+    const keepExpenseTotals = context.expenseScope !== undefined && context.expenseScope === roadTripExpenseScope(days);
+    const budgetContext = keepExpenseTotals ? context : { ...context, visits_total: undefined, road_fees_total: undefined };
+    const budget = estimateRoadTripBudget(budgetContext, distance, nights, fuelPrice, accommodationPrice,
+      lunchesPerTraveler === undefined ? undefined : { lunchesPerTraveler, price: foodPrice }, {
+        visits: plannedVisits.map(({ name }, index) => ({ name, price: visitPrices?.[index] })),
+        unresolvedVisits: Boolean(required?.unresolved.length),
+        toll: combinedRoadToll(sections),
+        withinRussia,
+      });
     if (accommodationApplicable && !accommodationReady && this.priceAccommodation) {
       budget.accommodation_inputs_needed = true;
     }
@@ -491,6 +511,7 @@ export class AiRoadTripPlanner {
         duration_s: result.duration_s,
         graph_version: graphVersion,
         borders: result.borders,
+        toll: result.toll,
       };
       cached.set(key, route);
       return route;

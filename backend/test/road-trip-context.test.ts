@@ -11,8 +11,116 @@ import {
   startsRoadTrip,
   updateRoadTrip,
 } from '../src/ai/road-trip-context.js';
+import { roadTripExpenseContextDigest } from '../src/ai/road-trip-expense-scope.js';
 
 describe('road trip context', () => {
+  it('records category totals without replacing the overall trip limit and clears them after route changes', () => {
+    const route = updateRoadTrip({}, 'Автопутешествие из Томска до Барнаула. Бюджет до 10 000 ₽. Едем вдвоём.');
+    const totals = updateRoadTrip(route, 'Билеты всего 2 000 руб., дорожные сборы всего 1 500,50 ₽.');
+    expect(totals).toMatchObject({
+      budget_amount: 10_000,
+      budget_limit: true,
+      budget_currency: 'RUB',
+      visits_total: { amount: 2000, currency: 'RUB' },
+      road_fees_total: { amount: 1500.50, currency: 'RUB' },
+    });
+    const changedGroup = updateRoadTrip(totals, 'Теперь 3 человека.');
+    expect(changedGroup.visits_total).toBeUndefined();
+    expect(changedGroup.road_fees_total).toEqual(totals.road_fees_total);
+    const changedRoute = updateRoadTrip(totals, 'Туда и обратно.');
+    expect(changedRoute.visits_total).toBeUndefined();
+    expect(changedRoute.road_fees_total).toBeUndefined();
+    expect(updateRoadTrip({}, 'Билеты всего 500 ₽ на человека.').visits_total).toBeUndefined();
+  });
+
+  it('keeps expense currency and wording separate from the pending trip question', () => {
+    const budget = updateRoadTrip({}, 'Автопутешествие из Томска до Барнаула. Бюджет до 10 000.');
+    const tickets = updateRoadTrip(budget, 'Билеты всего 40 EUR.', 'currency');
+    expect(tickets.budget_currency).toBeUndefined();
+    expect(tickets.visits_total).toEqual({ amount: 40, currency: 'EUR' });
+    const country = updateRoadTrip({}, 'Маршрут Томск–Монголия');
+    const fees = updateRoadTrip(country, 'Дорожные сборы всего тысяча рублей.', 'destination_city');
+    expect(nextRoadTripQuestion(fees)).toBe('destination_city');
+    expect(fees.destination).toBeUndefined();
+    expect(updateRoadTrip(country, 'Дорожные сборы всего 10 EUR, Улан-Батор.', 'destination_city'))
+      .toMatchObject({ destination: 'Улан-Батор, Монголия', road_fees_total: { amount: 10, currency: 'EUR' } });
+  });
+
+  it('ties expense totals to the signed current preview without exposing the internal digest', async () => {
+    const key = Buffer.alloc(32, 1);
+    const versions = new AiPreviewVersions(key);
+    const dialog = new AiRoadTripDialog(key, undefined, versions);
+    const signal = new AbortController().signal;
+    const initial = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Автопутешествие из Томска до Барнаула. Без жёсткого бюджета.' }],
+    }, signal);
+    const input = {
+      roadTripToken: initial!.context_token,
+      messages: [{ role: 'user' as const, text: 'Дорожные сборы всего 1 500 ₽.' }],
+    };
+    const unbound = await dialog.interpret('owner', input, signal);
+    expect(unbound?.context.road_fees_total).toBeUndefined();
+    const signed = versions.issue('owner', {
+      graphVersion: 'test',
+      days: [],
+      roadTrip: { round_trip: false, detours: [], budget: {
+        limit: false,
+        status: 'partial',
+        nights: 0,
+        lines: [],
+      } },
+      roadTripExpenseContextDigest: roadTripExpenseContextDigest(initial!.context),
+    });
+    const priced = await dialog.interpret('owner', { ...input, version: signed.version_token }, signal);
+    expect(priced?.context.road_fees_total).toEqual({ amount: 1500, currency: 'RUB' });
+    expect(priced?.requires_preview).toBe(true);
+    expect(priced?.context).not.toHaveProperty('expenseScope');
+    expect(dialog.readyContext('owner', priced!.context_token).expenseScope).toEqual(expect.any(String));
+  });
+
+  it('can confirm the same amount after a no-op enriches the signed context with verified places', async () => {
+    const key = Buffer.alloc(32, 1);
+    const versions = new AiPreviewVersions(key);
+    const dialog = new AiRoadTripDialog(key, undefined, versions);
+    const signal = new AbortController().signal;
+    const initial = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Автопутешествие из Томска до Барнаула. Без жёсткого бюджета. Добавь «Музей».' }],
+    }, signal);
+    const place = {
+      name: 'Музей',
+      id: '955aa416-226f-4e84-9c0d-ee680c3a96ab',
+      category: 'museum',
+      position: { lon: 84.9, lat: 56.4 },
+      sourceUrl: 'https://www.openstreetmap.org/node/8001',
+      area: '',
+    };
+    const signed = versions.issue('owner', {
+      graphVersion: 'test',
+      days: [],
+      roadTrip: { round_trip: false, detours: [], budget: {
+        limit: false,
+        status: 'partial',
+        nights: 0,
+        lines: [],
+      } },
+      roadTripOfferContextToken: initial!.context_token,
+      roadTripExpenseContextDigest: roadTripExpenseContextDigest(initial!.context),
+      verifiedRoadTripStops: [{ name: 'Музей', offeredPlace: place }],
+    });
+    const unchanged = await dialog.interpret('owner', {
+      version: signed.version_token,
+      roadTripToken: initial!.context_token,
+      messages: [{ role: 'user', text: 'Спасибо.' }],
+    }, signal);
+    expect(unchanged?.context_token).not.toBe(initial!.context_token);
+    const priced = await dialog.interpret('owner', {
+      version: signed.version_token,
+      roadTripToken: unchanged!.context_token,
+      messages: [{ role: 'user', text: 'Билеты всего 2000 ₽.' }],
+    }, signal);
+    expect(priced?.context.visits_total).toEqual({ amount: 2000, currency: 'RUB' });
+  });
+
   it('keeps an explicit lunch schedule across turns and lets the traveler revise it', () => {
     const round = updateRoadTrip({}, 'Автопутешествие из Томска до Барнаула. Едем вдвоём, обедаем в кафе каждый день.');
     expect(round).toMatchObject({ party_size: 2, food_in_budget: true, food_lunches: 'daily' });

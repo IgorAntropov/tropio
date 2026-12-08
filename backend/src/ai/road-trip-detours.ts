@@ -14,6 +14,7 @@ import type {
 } from './ai-preview-versions.js';
 import type { DrivingRoute } from './driving-itinerary.js';
 import {
+  combinedRoadToll,
   drivingRouteDistanceLimit,
   maximumDailyDrivingSeconds,
 } from './driving-itinerary.js';
@@ -129,6 +130,7 @@ export async function addRoadTripDetour(
     const prefixDistance = base.distance_m * ratio;
     const prefixDuration = base.duration_s * ratio;
     const extraDistance = outbound.distance_m + inbound.distance_m;
+    const toll = combinedRoadToll([base, outbound, inbound]);
     return {
       day: {
         ...day,
@@ -139,6 +141,7 @@ export async function addRoadTripDetour(
             geometry: [...prefix, ...outbound.geometry.slice(1)],
             distance_m: prefixDistance + outbound.distance_m,
             duration_s: prefixDuration + outbound.duration_s,
+            toll,
           },
           {
             transportMode: 'car',
@@ -146,6 +149,7 @@ export async function addRoadTripDetour(
             geometry: [poiOnRoad, ...inbound.geometry.slice(1, -1), ...suffix],
             distance_m: base.distance_m - prefixDistance + inbound.distance_m,
             duration_s: base.duration_s - prefixDuration + inbound.duration_s,
+            toll: toll === false ? false : undefined,
           },
         ),
       },

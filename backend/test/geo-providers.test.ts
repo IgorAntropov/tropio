@@ -149,6 +149,41 @@ describe('Valhalla road point lookup', () => {
 
 describe('Valhalla preview', () => {
   it.each([
+    [{ has_toll: true }, {}, true],
+    [{}, { has_toll: true }, true],
+    [{ has_toll: false }, { has_toll: true }, true],
+    [{ has_toll: false }, {}, false],
+    [{}, { has_toll: false }, false],
+    [{ has_toll: 'true' }, { has_toll: 0 }, undefined],
+    [{}, {}, undefined],
+  ])('reads an explicit toll marker from a car route (%j, %j)', async (leg, trip, toll) => {
+    const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(boundaryResult(line, leg, trip));
+    const preview = await adapter(fetcher).preview({ ...request, routeOnly: true });
+
+    expect(preview.status).toBe('available');
+    expect(preview.toll).toBe(toll);
+    if (toll === undefined) {
+      expect(preview).not.toHaveProperty('toll');
+    }
+  });
+
+  it('keeps toll markers out of regular previews, foot routes and unavailable car routes', async () => {
+    const line: GeoLine = [[from.lon, from.lat], [to.lon, to.lat]];
+    const fetcher = vi.fn<typeof fetch>()
+      .mockImplementationOnce(async () => boundaryResult(line, { has_toll: true }))
+      .mockImplementationOnce(async () => boundaryResult(line, { has_toll: true }))
+      .mockImplementationOnce(async () => boundaryResult(line, { has_toll: true, has_ferry: true }));
+    const provider = adapter(fetcher);
+
+    await expect(provider.preview(request)).resolves.not.toHaveProperty('toll');
+    await expect(provider.preview({ ...request, routeOnly: true, transport_mode: 'foot' })).resolves.not.toHaveProperty('toll');
+    const unavailable = await provider.preview({ ...request, routeOnly: true });
+    expect(unavailable).toMatchObject({ status: 'unavailable', alternatives: [] });
+    expect(unavailable).not.toHaveProperty('toll');
+  });
+
+  it.each([
     [{ admins: [{ country_code: 'RU' }] }, 'available'],
     [{}, 'unavailable'],
     [{

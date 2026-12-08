@@ -35,6 +35,7 @@ export interface AiPreviewSection {
   transportMode?: 'car' | 'bicycle';
   borders?: readonly { from: string; to: string }[];
   borderDataIncomplete?: true;
+  toll?: boolean;
 }
 
 export function completeBorderData(section: AiPreviewSection) {
@@ -66,6 +67,7 @@ export interface AiPreviewSnapshot {
   durationScope?: AiDurationScope;
   roadTrip?: AiRoadTripPreviewDetails;
   roadTripOfferContextToken?: string;
+  roadTripExpenseContextDigest?: string;
   verifiedRoadTripStops?: readonly RoadTripStop[];
   graphVersion: string;
   days: readonly AiImportDay[];

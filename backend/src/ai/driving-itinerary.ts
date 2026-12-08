@@ -20,6 +20,7 @@ export interface DrivingRoute {
   graph_version: string;
   borders?: readonly { from: string; to: string }[];
   borderDataIncomplete?: true;
+  toll?: boolean;
 }
 
 export interface DrivingDay<T, TRoute extends DrivingRoute = DrivingRoute> {
@@ -105,6 +106,15 @@ function pinRouteEndpoint<TRoute extends DrivingRoute>(route: TRoute | undefined
   }
 }
 
+export function combinedRoadToll(routes: readonly { toll?: boolean }[]) {
+  if (routes.some(route => route.toll === true)) {
+    return true;
+  }
+  if (routes.length && routes.every(route => route.toll === false)) {
+    return false;
+  }
+}
+
 function joinRoutes<TRoute extends DrivingRoute>(first: TRoute, rest: readonly TRoute[]): TRoute {
   if (!rest.length) {
     return first;
@@ -119,6 +129,7 @@ function joinRoutes<TRoute extends DrivingRoute>(first: TRoute, rest: readonly T
     duration_s: routes.reduce((sum, route) => sum + route.duration_s, 0),
     borders: borders.length || !incomplete ? borders : undefined,
     borderDataIncomplete: incomplete ? true : undefined,
+    toll: combinedRoadToll(routes),
   };
 }
 

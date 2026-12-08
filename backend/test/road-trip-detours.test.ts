@@ -78,6 +78,24 @@ describe('road trip roadside stops', () => {
     expect(result.day.endsAtHotel).toBe(true);
   });
 
+  it.each([
+    [true, false, false, [true, undefined]],
+    [false, false, true, [true, undefined]],
+    [undefined, true, true, [true, undefined]],
+    [false, undefined, false, [undefined, undefined]],
+    [false, false, false, [false, false]],
+  ])('retains the combined toll marker when splitting a detour (%s, %s, %s)', async (baseToll, outboundToll, inboundToll, expected) => {
+    const original = itinerary();
+    const day = { ...original, sections: original.sections.map(section => ({ ...section, toll: baseToll })) };
+    const drive = vi.fn()
+      .mockResolvedValueOnce({ ...route(outward, 19_500), toll: outboundToll })
+      .mockResolvedValueOnce({ ...route(inward, 8_000), toll: inboundToll });
+
+    const result = await addRoadTripDetour(day, [place], drive, 20_000, graphVersion);
+
+    expect(result.day.sections.map(section => section.toll)).toEqual(expected);
+  });
+
   it('rejects a place close on the map when the road access exceeds the limit', async () => {
     const original = itinerary();
     const drive = vi.fn().mockResolvedValueOnce(route(outward, 20_001));

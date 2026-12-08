@@ -18,6 +18,7 @@ import { AiPreviewPlanner } from './ai-preview-planner.js';
 import { AiPreviewVersions } from './ai-preview-versions.js';
 import { AiRoadTripDialog } from './ai-road-trip-dialog.js';
 import { AiRoadTripPlanner } from './ai-road-trip-planner.js';
+import { PlaceOpenData } from './place-open-data.js';
 import type { AiPreviewProviders } from './preview-providers.js';
 import { ConfiguredAiPreviewProviders } from './preview-providers.js';
 import {
@@ -25,6 +26,7 @@ import {
   readRoadTripFoodPrice,
   readRoadTripFuelPrice,
 } from './road-trip-fuel-prices.js';
+import { createRoadTripVisitPriceReader } from './road-trip-visit-prices.js';
 
 interface AiPreviewOptions {
   providers: AiPreviewProviders;
@@ -33,6 +35,7 @@ interface AiPreviewOptions {
   routeIntervalMs?: number;
   overturePath?: string;
   placeDetails?: Pick<AiPlaceDetails, 'read'>;
+  visitPrices?: ReturnType<typeof createRoadTripVisitPriceReader>;
 }
 
 @Module({})
@@ -71,6 +74,7 @@ export class AiPreviewModule {
       routing: aiRoutingUrl && !sameEndpoint ? externalValhalla(aiRoutingUrl) : undefined,
       routeIntervalMs: aiRoutingUrl || sharedLiveUrl ? 0 : undefined,
       overturePath: process.env.TROPIO_AI_OVERTURE_PATH?.trim(),
+      visitPrices: createRoadTripVisitPriceReader(new PlaceOpenData(fetch)),
     })];
   }
 
@@ -89,7 +93,7 @@ export class AiPreviewModule {
           provide: AiRoadTripPlanner,
           inject: [GeoProviders],
           useFactory: (providers: GeoProviders) => new AiRoadTripPlanner(options.providers, options.routing ?? providers, options.routeIntervalMs,
-            readRoadTripFuelPrice, readRoadTripAccommodationPrice, readRoadTripFoodPrice),
+            readRoadTripFuelPrice, readRoadTripAccommodationPrice, readRoadTripFoodPrice, options.visitPrices),
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
         { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },

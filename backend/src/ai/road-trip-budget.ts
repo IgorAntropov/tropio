@@ -1,11 +1,14 @@
 import {
+  maximumRoadTripExpense,
   maximumRoadTripLunches,
   maximumRoadTripPartySize,
 } from './road-trip-context.js';
 import type {
   RoadTripAccommodationClass,
   RoadTripContext,
+  RoadTripExpense,
 } from './road-trip-context.js';
+import type { RoadTripVisitPrice } from './road-trip-visit-prices.js';
 
 type Currency = NonNullable<RoadTripContext['budget_currency']>;
 
@@ -25,7 +28,16 @@ export interface RoadTripBudgetLine {
   unit?: 'l' | 'kwh';
   source_url?: string;
   checked_at?: string;
+  entered_by_traveler?: true;
 }
+
+type VisitCost = { name: string; amount?: number; currency?: Currency; source_url?: string; checked_at?: string };
+type RouteExpenses = {
+  visits: readonly { name: string; price?: RoadTripVisitPrice }[];
+  unresolvedVisits?: boolean;
+  toll?: boolean;
+  withinRussia: boolean;
+};
 
 export interface RoadTripBudget {
   currency?: Currency;
@@ -38,6 +50,9 @@ export interface RoadTripBudget {
   accommodation_inputs_needed?: true;
   lunches_per_traveler?: number;
   food_inputs_needed?: true;
+  road_toll?: 'present' | 'absent';
+  road_tariff_url?: string;
+  visit_costs?: readonly VisitCost[];
   lines: readonly RoadTripBudgetLine[];
   estimated_subtotal?: number;
 }
@@ -109,6 +124,51 @@ export function plannedLunchesPerTraveler(context: RoadTripContext, days: number
   }
 }
 
+function validExpense(amount: number) {
+  return Number.isFinite(amount) && amount >= 0 && amount <= maximumRoadTripExpense;
+}
+
+function travelerEstimate(line: RoadTripBudgetLine, total: RoadTripExpense | undefined, currency: Currency | undefined): RoadTripBudgetLine {
+  return total && currency && total.currency === currency && validExpense(total.amount)
+    ? {
+        ...line,
+        amount: total.amount,
+        status: 'estimated',
+        entered_by_traveler: true,
+      }
+    : line;
+}
+
+function visitCosts(expenses: RouteExpenses | undefined, travelers: number | undefined): VisitCost[] {
+  return (expenses?.visits ?? []).map(({ name, price }) => {
+    const source = price && URL.parse(price.source_url);
+    const age = price ? Date.now() - Date.parse(price.checked_at) : NaN;
+    if (!price || source?.origin !== 'https://www.openstreetmap.org' || source.username || source.password
+      || !(age >= 0 && age < 3_600_000) || !validExpense(price.amount)) {
+      return { name };
+    }
+    const observation = { name, source_url: source.href, checked_at: price.checked_at };
+    if (price.amount === 0) {
+      return { ...observation, amount: 0 };
+    }
+    const amount = travelers && price.currency ? Number((price.amount * travelers).toFixed(2)) : undefined;
+    return amount === undefined || !validExpense(amount)
+      ? observation
+      : { ...observation, amount, currency: price.currency };
+  });
+}
+
+function matchingExpenseCurrency(totals: readonly (RoadTripExpense | undefined)[], costs: readonly VisitCost[]): Currency | undefined {
+  const manual = new Set(totals.flatMap(total => total && validExpense(total.amount) ? [total.currency] : []));
+  if (manual.size) {
+    return manual.size === 1 ? manual.values().next().value : undefined;
+  }
+  const currencies = new Set(costs.flatMap(cost => cost.currency ?? []));
+  if (currencies.size === 1) {
+    return currencies.values().next().value;
+  }
+}
+
 export function estimateRoadTripBudget(
   context: RoadTripContext,
   drivingDistanceM: number,
@@ -116,6 +176,7 @@ export function estimateRoadTripBudget(
   fuelPrice?: RoadTripFuelPrice,
   accommodationPrice?: RoadTripFuelPrice,
   lunch?: LunchEstimate,
+  expenses?: RouteExpenses,
 ): RoadTripBudget {
   const { party_size } = context;
   const travelers = party_size !== undefined && Number.isInteger(party_size) && party_size > 0 && party_size <= maximumRoadTripPartySize
@@ -125,16 +186,28 @@ export function estimateRoadTripBudget(
   const fuelCurrency = fuel.amount === undefined ? undefined : fuelPrice?.currency;
   const accommodation = estimateAccommodation(context, travelers, nights, accommodationPrice, fuelCurrency);
   const food = estimateLunches(context, travelers, lunch, fuelCurrency);
+  const costs = visitCosts(expenses, travelers);
+  const knownCurrency = context.budget_currency ?? fuelCurrency ?? (accommodation.amount !== undefined || food.amount !== undefined ? 'RUB' : undefined);
+  const currency = knownCurrency ?? (context.budget_amount === undefined
+    ? matchingExpenseCurrency([context.visits_total, context.road_fees_total], costs)
+    : undefined);
+  const hasVisits = expenses ? costs.length > 0 || expenses.unresolvedVisits : context.sightseeing !== false;
+  const visits = travelerEstimate({ category: 'visits', status: hasVisits ? 'unknown' : 'excluded' }, context.visits_total, currency);
+  if (!visits.entered_by_traveler && costs.length && !expenses?.unresolvedVisits
+    && costs.every(cost => cost.amount === 0 || (cost.amount !== undefined && cost.currency === currency))) {
+    visits.status = 'estimated';
+    visits.amount = Number(costs.reduce((sum, cost) => sum + cost.amount!, 0).toFixed(2));
+  }
+  const roadFees = travelerEstimate({ category: 'road_fees', status: 'unknown' }, context.road_fees_total, currency);
   const lines: readonly RoadTripBudgetLine[] = [
     fuel,
     accommodation,
     food,
-    { category: 'visits', status: context.sightseeing === false ? 'excluded' : 'unknown' },
-    { category: 'road_fees', status: 'unknown' },
+    visits,
+    roadFees,
   ];
   const amounts = lines.flatMap(line => line.amount === undefined ? [] : [line.amount]);
   const estimatedSubtotal = amounts.length ? Number(amounts.reduce((sum, amount) => sum + amount, 0).toFixed(2)) : undefined;
-  const currency = context.budget_currency ?? fuelCurrency ?? (accommodation.amount !== undefined || food.amount !== undefined ? 'RUB' : undefined);
   const requestedAmount = context.budget_amount;
   const limit = context.budget_limit === true;
   const overLimit = estimatedSubtotal !== undefined && requestedAmount !== undefined && estimatedSubtotal > requestedAmount;
@@ -144,9 +217,12 @@ export function estimateRoadTripBudget(
     limit,
     status: limit ? overLimit ? 'over_limit' : 'limit_unverified' : 'partial',
     nights,
-    ...(accommodation.amount !== undefined || food.amount !== undefined ? { party_size: travelers } : {}),
+    ...(accommodation.amount !== undefined || food.amount !== undefined || costs.some(cost => (cost.amount ?? 0) > 0) ? { party_size: travelers } : {}),
     ...(accommodation.amount === undefined ? {} : { accommodation_class: context.accommodation_class }),
     ...(food.amount === undefined ? {} : { lunches_per_traveler: lunch?.lunchesPerTraveler }),
+    ...(expenses?.toll === undefined ? {} : { road_toll: expenses.toll ? 'present' : 'absent' }),
+    ...(expenses?.toll && expenses.withinRussia ? { road_tariff_url: 'https://avtodor-tr.ru/business/road/tariffs/' } : {}),
+    ...(costs.length && !visits.entered_by_traveler ? { visit_costs: costs } : {}),
     lines,
     ...(estimatedSubtotal === undefined ? {} : { estimated_subtotal: estimatedSubtotal }),
   };

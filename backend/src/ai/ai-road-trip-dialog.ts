@@ -13,6 +13,10 @@ import {
   startsRoadTrip,
   updateRoadTrip,
 } from './road-trip-context.js';
+import {
+  roadTripExpenseContextDigest,
+  roadTripExpenseScope,
+} from './road-trip-expense-scope.js';
 
 export const maximumRoadTripTokenLength = 16_000;
 const originLookupTimeoutMs = 7_000;
@@ -61,20 +65,52 @@ export class AiRoadTripDialog {
     }
     else {
       context = this.reuseVerifiedStops(ownerId, context, input);
-      context = updateRoadTrip(context, text, question, originSuggestion);
+      const updated = updateRoadTrip(context, text, question, originSuggestion);
+      context = this.bindExpenseTotals(ownerId, input, context, updated);
       if (context.origin || (question === 'confirm_origin' && /^(?:нет|не|другой город)(?=\s|[,.;!?]|$)/iu.test(text.trim()))) {
         originSuggestion = undefined;
       }
     }
     signal.throwIfAborted();
     const next = nextRoadTripQuestion(context, originSuggestion);
+    const visibleContext = { ...context, stops: context.stops?.map(({ name, visit_minutes }) => ({ name, visit_minutes })) };
+    delete visibleContext.expenseScope;
     return {
       action: 'road_trip' as const,
       context_token: this.issue({ ownerId, context, originSuggestion }),
-      context: context.stops ? { ...context, stops: context.stops.map(({ name, visit_minutes }) => ({ name, visit_minutes })) } : context,
+      context: visibleContext,
+      ...(!next && context.expenseScope && context.expenseScope !== state.context.expenseScope ? { requires_preview: true as const } : {}),
       ...(next ? { question: next } : {}),
       ...(next === 'confirm_origin' ? { origin_suggestion: originSuggestion } : {}),
     };
+  }
+
+  private bindExpenseTotals(ownerId: string, input: AiDialogInput, previous: RoadTripContext, next: RoadTripContext) {
+    const newVisits = next.visits_total !== undefined && next.visits_total !== previous.visits_total;
+    const newRoadFees = next.road_fees_total !== undefined && next.road_fees_total !== previous.road_fees_total;
+    if (!newVisits && !newRoadFees) {
+      return next;
+    }
+    const version = input.version && input.roadTripToken && this.versions?.read(input.version, ownerId);
+    if (!version || !input.roadTripToken || !version.roadTrip || version.expiresAt <= Date.now()
+      || version.roadTripExpenseContextDigest !== roadTripExpenseContextDigest(next)) {
+      if (newVisits) {
+        delete next.visits_total;
+      }
+      if (newRoadFees) {
+        delete next.road_fees_total;
+      }
+      return next;
+    }
+    const scope = roadTripExpenseScope(version.days);
+    if (scope !== previous.expenseScope && !newVisits) {
+      delete next.visits_total;
+    }
+    if (scope !== previous.expenseScope && !newRoadFees) {
+      delete next.road_fees_total;
+    }
+    next.expenseScope = scope;
+    return next;
   }
 
   private reuseVerifiedStops(ownerId: string, context: RoadTripContext, input: AiDialogInput): RoadTripContext {
@@ -121,7 +157,11 @@ export class AiRoadTripDialog {
     if (stops.length > maximumRoadTripStops) {
       throw new BffProblem('INVALID_REQUEST');
     }
-    return { ...context, stops, suggest_stops: false };
+    const next = { ...context, stops, suggest_stops: false };
+    delete next.visits_total;
+    delete next.road_fees_total;
+    delete next.expenseScope;
+    return next;
   }
 
   private async suggestOrigin(position: LonLat, signal: AbortSignal) {

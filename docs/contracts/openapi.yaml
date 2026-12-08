@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.36.0
+  version: 0.37.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -8255,6 +8255,7 @@ components:
             action: {const: road_trip}
             context_token: {type: string, minLength: 1, maxLength: 16000}
             context: {$ref: '#/components/schemas/AiRoadTripContext'}
+            requires_preview: {const: true, description: Сумма из диалога привязана к показанной версии и требуется обновить предпросмотр.}
             question:
               type: string
               enum: [origin, confirm_origin, destination_city, duration, return, budget, currency, fuel_in_budget, fuel_type, consumption]
@@ -8293,7 +8294,9 @@ components:
         budget_currency: {type: string, enum: [RUB, USD, EUR]}
         budget_limit: {const: true, description: Пользователь указал жёсткий предел бюджета.}
         budget_open: {const: true, description: Пользователь указал отсутствие ограничения бюджета.}
-        party_size: {type: integer, minimum: 1, maximum: 50, description: Общее число путешественников для оценки ночлега и обедов.}
+        visits_total: {$ref: '#/components/schemas/AiRoadTripExpenseTotal'}
+        road_fees_total: {$ref: '#/components/schemas/AiRoadTripExpenseTotal'}
+        party_size: {type: integer, minimum: 1, maximum: 50, description: Общее число путешественников для оценки ночлега, обедов и билетов.}
         accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
         food_in_budget: {type: boolean, description: Учитывать питание в смете поездки.}
         food_lunches:
@@ -8306,6 +8309,14 @@ components:
         fuel_grade: {type: string, enum: ['92', '95', '98', '100']}
         consumption_per_100km: {type: number, exclusiveMinimum: 0, description: Расход на 100 км в литрах или кВт·ч для электромобиля.}
         consumption_estimate: {const: true, description: Пользователь согласился использовать ориентировочный расход.}
+    AiRoadTripExpenseTotal:
+      type: object
+      description: Указанная пользователем общая сумма в основных единицах валюты.
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: {type: number, minimum: 0, maximum: 1000000000}
+        currency: {type: string, enum: [RUB, USD, EUR]}
     AiRoadTripAccommodationClass:
       type: string
       enum: [motel, hotel_2, hotel_3, hotel_4_5, hostel]
@@ -8503,11 +8514,26 @@ components:
             limit: {type: boolean}
             status: {type: string, enum: [partial, over_limit, limit_unverified]}
             nights: {type: integer, minimum: 0}
-            party_size: {type: integer, minimum: 1, maximum: 50, description: Число путешественников, учтённое в оценке ночлега или обедов.}
+            party_size: {type: integer, minimum: 1, maximum: 50, description: Число путешественников, учтённое в оценке ночлега, обедов или билетов.}
             accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
             accommodation_inputs_needed: {const: true, description: Для оценки ночлега нужно уточнить число путешественников или категорию проживания.}
             lunches_per_traveler: {type: integer, minimum: 1, maximum: 30, description: Число обедов на одного путешественника в оценке.}
             food_inputs_needed: {const: true, description: Для оценки обедов нужно уточнить число гостей или число обедов на человека.}
+            road_toll: {type: string, enum: [present, absent], description: Наличие платных участков на фактически построенной дороге по данным графа.}
+            road_tariff_url: {type: string, format: uri, description: Справочная ссылка на тарифы оператора платных дорог.}
+            visit_costs:
+              type: array
+              maxItems: 8
+              items:
+                type: object
+                additionalProperties: false
+                required: [name]
+                properties:
+                  name: {type: string, minLength: 1, maxLength: 120}
+                  amount: {type: number, minimum: 0, description: Стоимость входа для всей группы. Ноль означает бесплатный вход.}
+                  currency: {type: string, enum: [RUB, USD, EUR]}
+                  source_url: {type: string, format: uri}
+                  checked_at: {type: string, format: date-time}
             estimated_subtotal: {type: number, minimum: 0, description: Сумма известных оценок без расходов с неизвестными ценами.}
             lines:
               type: array
@@ -8519,6 +8545,7 @@ components:
                 properties:
                   category: {type: string, enum: [fuel, accommodation, food, visits, road_fees], description: Оценка для food охватывает обеды.}
                   status: {type: string, enum: [unknown, estimated, excluded]}
+                  entered_by_traveler: {const: true, description: Сумма указана пользователем для поездки.}
                   amount: {type: number, minimum: 0}
                   quantity: {type: number, minimum: 0}
                   unit: {type: string, enum: [l, kwh]}

@@ -179,6 +179,7 @@ const { t, locale } = useI18n({
         excluded: 'Вне бюджета',
         notNeeded: 'Не требуется',
         estimated: '≈ {amount}',
+        free: 'Бесплатно',
       },
       roadTripAccommodationBasis: 'Средняя цена по России · {type} · {guests}',
       roadTripAccommodationClass: {
@@ -203,6 +204,14 @@ const { t, locale } = useI18n({
         other: '{count} обеда на человека',
       },
       roadTripFoodExample: 'Для оценки напиши, например, «Едем вдвоём, обедаем в кафе каждый день».',
+      roadTripBudgetTraveler: 'По твоим данным',
+      roadTripVisitCostExample: 'Если знаешь общую цену, напиши «Билеты всего 2 000 ₽».',
+      roadTripTollStatus: {
+        present: 'На маршруте есть платные участки.',
+        absent: 'На карте платные участки не отмечены.',
+      },
+      roadTripTollExample: 'Если знаешь тариф, напиши «Дорожные сборы всего 1 500 ₽».',
+      roadTripRoadTariffs: 'Тарифы Автодора',
       roadTripBudgetKnownTotal: 'Оценка учтённых расходов · {amount}',
       roadTripBudgetSource: 'Источник цены',
       roadTripBudgetSourceLabel: 'Источник цены · {category}',
@@ -1133,11 +1142,16 @@ function sourceHref(source?: string) {
                         :class="{
                           'planner-budget-accommodation': line.category === 'accommodation',
                           'planner-budget-food': line.category === 'food',
+                          'planner-budget-visits': line.category === 'visits',
+                          'planner-budget-road-fees': line.category === 'road_fees',
                         }"
                       >
                         <dt>{{ budgetLineLabel(line) }}</dt>
                         <dd>
-                          <span v-if="line.status === 'estimated' && line.amount !== undefined && roadBudget.currency">
+                          <span v-if="line.category === 'visits' && line.status === 'estimated' && line.amount === 0 && !line.entered_by_traveler">
+                            {{ t('roadTripBudgetLine.free') }}
+                          </span>
+                          <span v-else-if="line.status === 'estimated' && line.amount !== undefined && roadBudget.currency">
                             {{ t('roadTripBudgetLine.estimated', { amount: currencyAmount(line.amount, roadBudget.currency) }) }}
                           </span>
                           <span v-else class="tk-muted">{{ t(line.status === 'excluded'
@@ -1164,6 +1178,9 @@ function sourceHref(source?: string) {
                           >
                             {{ t('roadTripFoodExample') }}
                           </small>
+                          <small v-if="line.entered_by_traveler" class="tk-muted">
+                            {{ t('roadTripBudgetTraveler') }}
+                          </small>
                           <small v-if="line.quantity !== undefined && line.unit" class="tk-muted">
                             {{ t('roadTripBudgetQuantity', { amount: new Intl.NumberFormat(locale).format(line.quantity), unit: t(line.unit === 'kwh' ? 'roadTripElectricUnit' : 'roadTripFuelUnit') }) }}
                           </small>
@@ -1178,6 +1195,45 @@ function sourceHref(source?: string) {
                             rel="noreferrer noopener"
                             target="_blank"
                           >{{ t('roadTripBudgetSource') }}</a>
+                        </dd>
+                        <dd v-if="line.category === 'road_fees' && roadBudget.road_toll" class="planner-budget-road-fee-details">
+                          <small class="tk-muted">{{ t('roadTripTollStatus.' + roadBudget.road_toll) }}</small>
+                          <a
+                            v-if="roadBudget.road_toll === 'present' && budgetSourceHref(roadBudget.road_tariff_url)"
+                            class="tk-text-link"
+                            :href="budgetSourceHref(roadBudget.road_tariff_url)"
+                            rel="noreferrer noopener"
+                            target="_blank"
+                          >{{ t('roadTripRoadTariffs') }}</a>
+                          <small v-if="roadBudget.road_toll === 'present' && line.status === 'unknown'" class="tk-muted">
+                            {{ t('roadTripTollExample') }}
+                          </small>
+                        </dd>
+                        <dd v-if="line.category === 'visits' && roadBudget.visit_costs?.length" class="planner-budget-visit-details">
+                          <ul class="planner-budget-visit-list" role="list">
+                            <li v-for="(visit, index) in roadBudget.visit_costs" :key="index">
+                              <span>{{ visit.name }}</span>
+                              <span v-if="visit.amount === 0" class="planner-budget-visit-amount">{{ t('roadTripBudgetLine.free') }}</span>
+                              <span v-else-if="visit.amount !== undefined && visit.currency" class="planner-budget-visit-amount">
+                                {{ t('roadTripBudgetLine.estimated', { amount: currencyAmount(visit.amount, visit.currency) }) }}
+                              </span>
+                              <span v-else class="planner-budget-visit-amount tk-muted">{{ t('roadTripBudgetLine.unknown') }}</span>
+                              <div v-if="budgetCheckedDate(visit.checked_at) || budgetSourceHref(visit.source_url)" class="planner-budget-visit-source">
+                                <small v-if="budgetCheckedDate(visit.checked_at)" class="tk-muted">
+                                  {{ t('roadTripBudgetChecked', { date: budgetCheckedDate(visit.checked_at) }) }}
+                                </small>
+                                <a
+                                  v-if="budgetSourceHref(visit.source_url)"
+                                  :aria-label="t('roadTripBudgetSourceLabel', { category: visit.name })"
+                                  class="tk-text-link"
+                                  :href="budgetSourceHref(visit.source_url)"
+                                  rel="noreferrer noopener"
+                                  target="_blank"
+                                >{{ t('roadTripBudgetSource') }}</a>
+                              </div>
+                            </li>
+                          </ul>
+                          <small v-if="line.status === 'unknown'" class="tk-muted">{{ t('roadTripVisitCostExample') }}</small>
                         </dd>
                       </div>
                     </dl>

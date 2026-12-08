@@ -251,6 +251,15 @@
   grid-template-columns: minmax(max-content, 1fr) minmax(0, auto);
 }
 
+.planner-budget-lines > .planner-budget-visits,
+.planner-budget-lines > .planner-budget-road-fees {
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto);
+}
+
+.planner-budget-lines > .planner-budget-road-fees {
+  row-gap: var(--tk-space-1);
+}
+
 .planner-budget-lines dd {
   display: grid;
   justify-items: end;
@@ -261,6 +270,47 @@
 
 .planner-budget-lines .tk-text-link {
   color: var(--tk-accent);
+}
+
+.planner-budget-lines .planner-budget-road-fee-details {
+  grid-column: 1 / -1;
+  gap: var(--tk-space-1);
+}
+
+.planner-budget-lines .planner-budget-visit-details {
+  grid-column: 1 / -1;
+  justify-items: stretch;
+  gap: var(--tk-space-2);
+  text-align: start;
+}
+
+.planner-budget-visit-list {
+  display: grid;
+  gap: var(--tk-space-2);
+  margin: 0;
+  padding: var(--tk-space-2);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  list-style: none;
+}
+
+.planner-budget-visit-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline;
+  gap: 0 var(--tk-space-2);
+}
+
+.planner-budget-visit-amount {
+  text-align: end;
+}
+
+.planner-budget-visit-source {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--tk-space-1) var(--tk-space-2);
 }
 
 .planner-stop-detour {
