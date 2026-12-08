@@ -84,20 +84,22 @@ export async function addRoadTripDetour(
   drive: Drive,
   maxDetourM: number,
   graphVersion: string,
-): Promise<{ day: AiImportDay; detour?: Detour }> {
+  searchableSections = day.sections.length,
+): Promise<{ day: AiImportDay; detour?: Detour; routeOrder?: number }> {
   const { sections, stops } = day;
   if (maxDetourM <= 0 || !sections.length || stops.length !== sections.length + 1
     || sections.some(section => section.transportMode !== 'car' || section.geometry.length < 2)) {
     return { day };
   }
   const drivingTime = sections.reduce((total, section) => total + section.duration_s, 0);
+  const search = sections.slice(0, searchableSections);
   const visited = new Set(stops.map(stop => stop.sourceUrl));
   const nearby = candidates.flatMap((place) => {
     if (visited.has(place.sourceUrl) || !validCoordinate(place.position)) {
       return [];
     }
     visited.add(place.sourceUrl);
-    const anchor = closestAnchor(place.position, sections);
+    const anchor = closestAnchor(place.position, search);
     return anchor && anchor.offset <= maxDetourM ? [{ ...anchor, place }] : [];
   });
   nearby.sort((a, b) => a.offset - b.offset);
@@ -152,6 +154,7 @@ export async function addRoadTripDetour(
         distance_from_route_m: Math.max(outbound.distance_m, inbound.distance_m),
         added_distance_m: extraDistance,
       },
+      routeOrder: (section + ratio) / sections.length,
     };
   }
   return { day };

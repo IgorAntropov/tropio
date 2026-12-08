@@ -2,7 +2,10 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
+import { AiPreviewVersions } from '../src/ai/ai-preview-versions.js';
+import { AiRoadTripDialog } from '../src/ai/ai-road-trip-dialog.js';
 import {
   nextRoadTripQuestion,
   startsRoadTrip,
@@ -10,6 +13,298 @@ import {
 } from '../src/ai/road-trip-context.js';
 
 describe('road trip context', () => {
+  it('carries a verified named point into the next turn without resolving its name again', async () => {
+    const key = Buffer.alloc(32, 1);
+    const versions = new AiPreviewVersions(key);
+    const dialog = new AiRoadTripDialog(key, undefined, versions);
+    const signal = new AbortController().signal;
+    const before = await dialog.interpret('owner', { messages: [{ role: 'user', text: 'Автопутешествие из Томска до Красноярска. Без жёсткого бюджета.' }] }, signal);
+    const visit = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Добавь «Музей» и проведём там 2 часа' }],
+      roadTripToken: before!.context_token,
+    }, signal);
+    const place = {
+      name: 'Музей',
+      id: '955aa416-226f-4e84-9c0d-ee680c3a96ab',
+      category: 'museum',
+      position: { lon: 92, lat: 56 },
+      sourceUrl: 'https://www.openstreetmap.org/node/8001',
+      area: '',
+    };
+    const signed = versions.issue('owner', {
+      graphVersion: 'test',
+      days: [],
+      roadTripOfferContextToken: visit!.context_token,
+      verifiedRoadTripStops: [{ name: 'Музей', offeredPlace: place }],
+    });
+    const update = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Добавь «Озеро»' }],
+      roadTripToken: visit!.context_token,
+      version: signed.version_token,
+    }, signal);
+    expect(dialog.readyContext('owner', update!.context_token).stops).toEqual([
+      { name: 'Музей', visit_minutes: 120, offeredPlace: place }, { name: 'Озеро' },
+    ]);
+  });
+
+  it('can continue a dialog with eight long, previously verified names after the preview expires', async () => {
+    const key = Buffer.alloc(32, 1);
+    const versions = new AiPreviewVersions(key);
+    const dialog = new AiRoadTripDialog(key, undefined, versions);
+    const signal = new AbortController().signal;
+    const names = Array.from({ length: 8 }, (_, index) => `${'А'.repeat(78)} ${index + 1}`);
+    const before = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Автопутешествие из Томска до Красноярска. Без жёсткого бюджета.' }],
+    }, signal);
+    const visit = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: `Добавь ${names.map(name => `«${name}»`).join(', ')}` }],
+      roadTripToken: before!.context_token,
+    }, signal);
+    const stops = names.map((name, index) => ({
+      name,
+      offeredPlace: {
+        name: `${'㐀'.repeat(119)}${index}`,
+        id: `955aa416-226f-4e84-9c0d-ee680c3a96a${index}`,
+        category: 'museum',
+        position: { lon: 92, lat: 56 + index / 20 },
+        sourceUrl: `https://www.openstreetmap.org/node/${8000 + index}`,
+        area: '㐀'.repeat(67),
+      },
+    }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+    const signed = versions.issue('owner', {
+      graphVersion: 'test',
+      days: [],
+      roadTripOfferContextToken: visit!.context_token,
+      verifiedRoadTripStops: stops,
+    });
+    clock.mockRestore();
+    const result = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Посчитай на 5 дней' }],
+      roadTripToken: visit!.context_token,
+      version: signed.version_token,
+    }, signal);
+    expect(dialog.readyContext('owner', result!.context_token).stops).toEqual(stops);
+  });
+
+  it('accepts only the exact offered places signed for the active road trip context', async () => {
+    const key = Buffer.alloc(32, 1);
+    const versions = new AiPreviewVersions(key);
+    const dialog = new AiRoadTripDialog(key, undefined, versions);
+    const signal = new AbortController().signal;
+    const outline = await dialog.interpret('owner', {
+      messages: [{ role: 'user', text: 'Автопутешествие из Томска до Красноярска. Без жёсткого бюджета.' }],
+    }, signal);
+    const offer = {
+      place_id: '455aa416-226f-4e84-9c0d-ee680c3a96ab',
+      name: 'Музей',
+      category: 'museum',
+      position: { lon: 92, lat: 56 },
+      source_url: 'https://www.openstreetmap.org/node/8001',
+      distance_from_route_m: 100,
+      added_distance_m: 200,
+      routeOrder: 1.6,
+    };
+    const earlier = {
+      ...offer,
+      place_id: '655aa416-226f-4e84-9c0d-ee680c3a96ab',
+      name: 'Собор',
+      routeOrder: 0.3,
+    };
+    const signed = versions.issue('owner', {
+      graphVersion: 'test',
+      days: [],
+      roadTripOfferContextToken: outline!.context_token,
+      roadTrip: {
+        round_trip: false,
+        detours: [],
+        budget: {
+          limit: false,
+          status: 'partial',
+          nights: 0,
+          lines: [],
+        },
+        stop_offers: [offer, earlier],
+      },
+    });
+    const input = {
+      messages: [{ role: 'user' as const, text: 'Добавь «Похожий музей»' }],
+      roadTripToken: outline!.context_token,
+      version: signed.version_token,
+      roadTripOfferIds: [offer.place_id, earlier.place_id],
+    };
+    const result = await dialog.interpret('owner', input, signal);
+    expect(result?.context.stops).toEqual([{ name: 'Собор' }, { name: 'Музей' }]);
+    expect(dialog.readyContext('owner', result!.context_token).stops?.[1]).toMatchObject({
+      name: 'Музей',
+      offeredPlace: { sourceUrl: offer.source_url, position: offer.position },
+    });
+    await expect(dialog.interpret('owner', { ...input, roadTripOfferIds: ['955aa416-226f-4e84-9c0d-ee680c3a96ab'] }, signal))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(dialog.interpret('other-owner', input, signal)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+  it('asks for a city in an explicitly named country and preserves ordered visits across signed turns', async () => {
+    const dialog = new AiRoadTripDialog(Buffer.alloc(32, 1));
+    const signal = new AbortController().signal;
+    const turn = async (text: string, roadTripToken?: string) => {
+      const result = await dialog.interpret('owner', { messages: [{ role: 'user', text }], roadTripToken }, signal);
+      expect(result?.action).toBe('road_trip');
+      return result!;
+    };
+
+    const initial = await turn('маршрут томск-монголия');
+    expect(initial).toMatchObject({ question: 'destination_city', context: { origin: 'томск', destination_country: 'Монголия' } });
+    expect(() => dialog.readyContext('owner', initial.context_token)).toThrow('INVALID_REQUEST');
+    const first = await turn('Хочу заехать на «Марс» и провести там день', initial.context_token);
+    expect(first.question).toBe('destination_city');
+    const city = await turn('Улан-Батор. Без жёсткого бюджета.', first.context_token);
+    expect(city.question).toBeUndefined();
+    expect(city.context.destination).toBe('Улан-Батор, Монголия');
+    const second = await turn('Хочу заехать на «урочище кызыл-шин» и провести там пол дня', city.context_token);
+    const third = await turn('Затем хочу заехать на «ледник водопадный»', second.context_token);
+    expect(dialog.readyContext('owner', third.context_token)).toEqual({
+      origin: 'томск',
+      destination: 'Улан-Батор, Монголия',
+      destination_country: 'Монголия',
+      round_trip: false,
+      budget_open: true,
+      suggest_stops: false,
+      stops: [
+        { name: 'Марс', visit_minutes: 480 },
+        { name: 'урочище кызыл-шин', visit_minutes: 240 },
+        { name: 'ледник водопадный' },
+      ],
+    });
+    expect(() => dialog.readyContext('another-owner', third.context_token)).toThrow('NOT_FOUND');
+  });
+
+  it.each([
+    ['Автопутешествие из Томска в Монголию', 'Монголия'],
+    ['Автопутешествие из Дрездена во Францию', 'Франция'],
+    ['Маршрут Томск — Казахстан, всё транзитом', 'Казахстан'],
+    ['Построй маршрут томск-монголия', 'Монголия'],
+  ])('recognizes countries as destinations without a single-route list: %s', (message, country) => {
+    expect(startsRoadTrip(message)).toBe(true);
+    const context = updateRoadTrip({}, message);
+    expect(context.destination_country).toBe(country);
+    expect(context.destination).toBeUndefined();
+    expect(nextRoadTripQuestion(context)).toBe('destination_city');
+  });
+
+  it('distinguishes a route separator from a hyphen in a settlement name', () => {
+    expect(startsRoadTrip('маршрут Санкт-Петербург')).toBe(false);
+    expect(updateRoadTrip({}, 'Автомаршрут Санкт-Петербург')).toEqual({});
+    expect(updateRoadTrip({}, 'Автомаршрут Томск–Кызыл-Орда')).toMatchObject({
+      origin: 'Томск',
+      destination: 'Кызыл-Орда',
+    });
+  });
+
+  it('keeps asking for a city when the traveler answers the transit or return preference instead', () => {
+    const initial = updateRoadTrip({}, 'маршрут томск-монголия');
+    const transit = updateRoadTrip(initial, 'Всё транзитом', 'destination_city');
+    expect(transit.destination).toBeUndefined();
+    expect(transit.suggest_stops).toBe(false);
+    const returning = updateRoadTrip(transit, 'Туда и обратно', 'destination_city');
+    expect(returning.destination).toBeUndefined();
+    expect(returning.round_trip).toBe(true);
+    expect(nextRoadTripQuestion(returning)).toBe('destination_city');
+  });
+
+  it('adds or removes chosen offers and keeps explicit visits after declining more offers', () => {
+    const initial = updateRoadTrip({}, 'Из Томска в Бийск на машине. Без жёсткого бюджета.');
+    expect(startsRoadTrip('Из Томска в Бийск на машине')).toBe(true);
+    expect(initial.suggest_stops).toBe(true);
+    const chosen = updateRoadTrip(initial, 'Добавь «Музей», «Смотровая»');
+    expect(chosen.stops).toEqual([{ name: 'Музей' }, { name: 'Смотровая' }]);
+    expect(chosen.suggest_stops).toBe(false);
+    const updated = updateRoadTrip(chosen, 'Добавь «МУЗЕЙ» и проведём там 2 часа.');
+    expect(updated.stops).toEqual([{ name: 'Музей', visit_minutes: 120 }, { name: 'Смотровая' }]);
+    const removed = updateRoadTrip(updated, 'Убери «Смотровая»');
+    expect(updateRoadTrip(removed, 'Продолжить транзитом')).toMatchObject({
+      stops: [{ name: 'Музей', visit_minutes: 120 }],
+      suggest_stops: false,
+    });
+  });
+
+  it('keeps sightseeing preferences separate from the visit duration and the trip limit', () => {
+    const initial = updateRoadTrip({}, 'Автопутешествие из Томска в Читу на 8 дней, всё транзитом');
+    expect(initial.suggest_stops).toBe(false);
+    expect(updateRoadTrip(initial, 'Хочу заехать на Кызыл-Чин на 2 дня')).toMatchObject({
+      duration_days: 8,
+      stops: [{ name: 'Кызыл-Чин', visit_minutes: 960 }],
+    });
+    expect(updateRoadTrip(initial, 'Добавь «<script>»')).toEqual(initial);
+    expect(updateRoadTrip(initial, 'Добавь «<script>» на 2 дня')).toEqual(initial);
+    expect(updateRoadTrip(initial, 'Добавь «Мой адрес, дом 15»')).toEqual(initial);
+    expect(updateRoadTrip(initial, 'Добавь «ул. Ленина, д. 15»')).toEqual(initial);
+    expect(updateRoadTrip(initial, 'Не хочу заехать на «Кызыл-Чин»')).toEqual(initial);
+  });
+
+  it('rejects a ninth distinct stop and preserves all eight in the same context', () => {
+    const empty = { origin: 'Томск', destination: 'Иркутск', suggest_stops: false };
+    const initial = updateRoadTrip(empty, 'Добавь «Музей 1», «Музей 2», «Музей 3», «Музей 4», «Музей 5», «Музей 6», «Музей 7», «Музей 8»');
+    expect(initial.stops).toHaveLength(8);
+    expect(() => updateRoadTrip(initial, 'Добавь «Музей 9»')).toThrow('INVALID_REQUEST');
+    expect(initial.stops).toHaveLength(8);
+  });
+
+  it('replaces an uncertain stop in place and retains its visit time', () => {
+    const base = { origin: 'Томск', destination: 'Улан-Батор, Монголия', duration_days: 8 };
+    const first = updateRoadTrip(base, 'Добавь «Ледник» и проведём там 2 часа.');
+    const second = updateRoadTrip(first, 'Добавь «Кызыл-Чин»');
+    expect(updateRoadTrip(second, 'Замени «Ледник» на «Малый Актру»')).toMatchObject({
+      ...base,
+      stops: [{ name: 'Малый Актру', visit_minutes: 120 }, { name: 'Кызыл-Чин' }],
+    });
+  });
+
+  it('keeps an unquoted regional qualifier and visit time separate from the trip settings', () => {
+    const base = { origin: 'Томск', destination: 'Улан-Батор, Монголия', duration_days: 8 };
+    const updated = updateRoadTrip(base, 'Хочу заехать на ледник Водопадный, Республика Алтай, и провести там полдня. Бюджет свободный.');
+    expect(updated).toMatchObject({
+      ...base,
+      budget_open: true,
+      stops: [{ name: 'ледник Водопадный, Республика Алтай', visit_minutes: 240 }],
+    });
+  });
+
+  it('supports mixed quoting and keeps the selected offer only while its destination is unchanged', () => {
+    const offeredPlace = {
+      id: '455aa416-226f-4e84-9c0d-ee680c3a96ab',
+      name: 'Марс',
+      category: 'museum',
+      position: { lon: 92, lat: 56 },
+      sourceUrl: 'https://www.openstreetmap.org/node/8001',
+      area: 'Тестовый район',
+    };
+    const initial = { origin: 'Томск', destination: 'Иркутск', stops: [{ name: 'Марс', visit_minutes: 120, offeredPlace }, { name: 'Музей' }] };
+    const adjusted = updateRoadTrip(initial, 'Замени Марс на «Марс» и проведём там 3 часа');
+    expect(adjusted.stops).toEqual([{ name: 'Марс', visit_minutes: 180, offeredPlace }, { name: 'Музей' }]);
+    const replaced = updateRoadTrip(adjusted, 'Замени «Марс» на Марс, Кемеровская область');
+    expect(replaced.stops).toEqual([{ name: 'Марс, Кемеровская область', visit_minutes: 180 }, { name: 'Музей' }]);
+  });
+
+  it('enables offer review for a new trip with an open direction unless transit is explicit', async () => {
+    const dialog = new AiRoadTripDialog(Buffer.alloc(32, 1));
+    const signal = new AbortController().signal;
+    const start = (text: string) => dialog.interpret('owner', { messages: [{ role: 'user', text }] }, signal);
+    await expect(start('Автопутешествие из Томска на 8 дней с возвращением домой, без жёсткого бюджета.'))
+      .resolves.toMatchObject({ context: {
+        origin: 'Томска',
+        duration_days: 8,
+        round_trip: true,
+        suggest_stops: true,
+      } });
+    await expect(start('Автопутешествие из Томска на 8 дней с возвращением домой, всё транзитом. Бюджет свободный.'))
+      .resolves.toMatchObject({ context: {
+        origin: 'Томска',
+        duration_days: 8,
+        round_trip: true,
+        suggest_stops: false,
+      } });
+  });
+
   it.each([
     ['Автопутешествие из Владивостока до Калининграда с заездом в интересные места недалеко от основного маршрута (отклонение 20 км от основной дороги для заезда к достопримечательности)', 'Калининграда'],
     ['Из Владивостока в Калининград, по пути посмотреть достопримечательности, не больше 20 км от трассы', 'Калининград'],
@@ -23,6 +318,7 @@ describe('road trip context', () => {
       round_trip: false,
       sightseeing: true,
       max_detour_km: 20,
+      suggest_stops: true,
     });
     expect(nextRoadTripQuestion(context)).toBe('budget');
   });

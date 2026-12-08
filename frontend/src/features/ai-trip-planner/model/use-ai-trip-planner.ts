@@ -34,6 +34,12 @@ import type {
 export type PlannedDraft = { tripId: string; dayId: string };
 
 type RoadTripInterpretation = Extract<AiDialogInterpretation, { action: 'road_trip' }>;
+type RoadTripDetails = NonNullable<AiTripPreview['road_trip']>;
+type RoadTripStopOffer = NonNullable<RoadTripDetails['stop_offers']>[number];
+type UnresolvedRoadTripStop = NonNullable<RoadTripDetails['unresolved_stops']>[number];
+type RoadTripOfferPreview = { contextToken: string; versionToken: string; offers: readonly RoadTripStopOffer[] };
+type RoadTripOfferSelection = { versionToken: string; ids: string[] };
+type RoadTripOfferAction = RoadTripOfferSelection | 'transit';
 export type PlannerRoadTripReply = {
   reply: 'roadTrip';
   context: RoadTripInterpretation['context'];
@@ -46,17 +52,22 @@ type PreviewFailure = 'previewUnavailable' | 'previewFailed' | 'routeUnavailable
 type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'clarifyPlace' | 'destinationNotFound'
   | 'clarifyDuration' | 'clarifyIntercityBicycle'
   | 'locationUnavailable' | 'requestUnsupported' | 'dialogUnavailable' | 'alreadyBorderless' | 'borderlessReady' | 'placeUpdateFailed'
-  | 'borderDocuments' | 'borderDataIncomplete' | 'dialogCancelled' | 'borderlessCancelled' | 'roadTripUnchanged'; }
+  | 'borderDocuments' | 'borderDataIncomplete' | 'dialogCancelled' | 'borderlessCancelled' | 'roadTripUnchanged' | 'roadTripOffers'; }
   | { reply: 'directions'; city: string; originCity?: string }
   | { reply: 'placeUpdated'; day: number }
   | { reply: 'destinationAmbiguous'; options: string[]; roadTrip?: true }
   | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode }
   | { reply: 'roadTripReady'; city: string; originCity?: string; days: number; roundTrip?: boolean }
+  | { reply: 'roadTripIncomplete'; stops: readonly UnresolvedRoadTripStop[] }
   | PlannerRoadTripReply;
 export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
 type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'roadTripPreview' | 'recalculate' | 'save';
 type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
   | 'recalculateFailed' | 'recalculateRateLimited' | 'recalculateCancelled';
+
+function quotedRoadStop(name: string) {
+  return `«${name.replace(/[«»]/gu, '')}»`;
+}
 
 export function useAiTripPlanner(
   open: () => boolean,
@@ -74,13 +85,23 @@ export function useAiTripPlanner(
   const sessionBlocked = ref(false);
   const roadTripToken = shallowRef<string>();
   const roadTripReady = ref(false);
+  const roadTripPreviewCurrent = ref(false);
+  const stopOfferPreview = shallowRef<RoadTripOfferPreview>();
+  const stopOffers = computed(() => {
+    const shown = stopOfferPreview.value;
+    return shown && shown.contextToken === roadTripToken.value ? shown.offers : [];
+  });
   const isRoadTrip = computed(() => Boolean(roadTripToken.value));
   const collectingRoadTrip = computed(() => isRoadTrip.value && !preview.value);
+  const previousRoadPreview = computed(() => Boolean(preview.value?.road_trip) && isRoadTrip.value && !roadTripPreviewCurrent.value);
   const confirmation = shallowRef<{ tripId: string; dayId?: string }>();
   const canSend = computed(() => Boolean(prompt.value.trim()) && prompt.value.length <= plannerPromptLimit
     && !operation.value && !confirmation.value && !sessionBlocked.value);
   const canSave = computed(() => Boolean(preview.value) && !preview.value?.road_trip?.save_unavailable
+    && !preview.value?.road_trip?.unresolved_stops?.length && !previousRoadPreview.value
     && !operation.value && !sessionBlocked.value && feedback.value !== 'expired');
+  const canUseStopOffers = computed(() => stopOffers.value.length > 0
+    && !operation.value && !confirmation.value && !sessionBlocked.value);
   const canAdd = computed(() => canSave.value && !confirmation.value && !isRoadTrip.value);
   let shownIntent: PlannerIntent | undefined;
   let owner: string | undefined;
@@ -140,6 +161,8 @@ export function useAiTripPlanner(
     confirmation.value = undefined;
     roadTripToken.value = undefined;
     roadTripReady.value = false;
+    roadTripPreviewCurrent.value = false;
+    stopOfferPreview.value = undefined;
     roadTripLocationAttempted = false;
     roadTripContext = undefined;
     feedback.value = undefined;
@@ -290,14 +313,26 @@ export function useAiTripPlanner(
   }
 
   async function buildRoadTrip(token: string) {
-    preview.value = null;
+    roadTripPreviewCurrent.value = false;
     const controller = begin('roadTripPreview');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(165_000)]);
     try {
       const csrf = await csrfForOwner(signal);
       const result = await aiTripApi.previewRoadTrip({ road_trip_token: token }, { csrf, signal });
       signal.throwIfAborted();
+      const offers = result.road_trip?.stop_offers;
+      if (offers?.length) {
+        stopOfferPreview.value = { contextToken: token, versionToken: result.version_token, offers };
+        reply({ reply: 'roadTripOffers' });
+        return;
+      }
+      stopOfferPreview.value = undefined;
       preview.value = result;
+      roadTripPreviewCurrent.value = true;
+      if (result.road_trip?.unresolved_stops?.length) {
+        reply({ reply: 'roadTripIncomplete', stops: result.road_trip.unresolved_stops });
+        return;
+      }
       reply({
         reply: 'roadTripReady',
         city: result.city,
@@ -383,7 +418,7 @@ export function useAiTripPlanner(
     }
   }
 
-  async function interpret(): Promise<AiDialogInterpretation | undefined> {
+  async function interpret(offerAction?: RoadTripOfferAction): Promise<AiDialogInterpretation | undefined> {
     const controller = begin('interpret');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     try {
@@ -391,10 +426,18 @@ export function useAiTripPlanner(
       const turns = messages.value.slice(roadTripToken.value ? -1 : -50).map(message => message.author === 'user'
         ? { role: 'user' as const, text: message.text }
         : { role: 'assistant' as const, text: replyText(message).slice(0, plannerPromptLimit) });
+      const selectedOffer = offerAction === 'transit' ? undefined : offerAction;
+      const roadVersion = offerAction === 'transit'
+        ? undefined
+        : selectedOffer?.versionToken ?? (preview.value?.road_trip ? preview.value.version_token : undefined);
       const result = await aiTripApi.interpret({
         messages: turns,
         ...(roadTripToken.value
-          ? { road_trip_token: roadTripToken.value }
+          ? {
+              road_trip_token: roadTripToken.value,
+              ...(roadVersion ? { version_token: roadVersion } : {}),
+              ...(selectedOffer ? { road_trip_offer_ids: selectedOffer.ids } : {}),
+            }
           : preview.value ? { version_token: preview.value.version_token } : {}),
       }, { csrf, signal });
       signal.throwIfAborted();
@@ -449,7 +492,9 @@ export function useAiTripPlanner(
     switch (result.action) {
       case 'road_trip': {
         const sameContext = roadTripReady.value && !result.question && JSON.stringify(roadTripContext) === JSON.stringify(result.context);
-        roadTripToken.value = result.context_token;
+        if (!sameContext || !stopOfferPreview.value) {
+          roadTripToken.value = result.context_token;
+        }
         roadTripReady.value = !result.question;
         roadTripContext = result.context;
         if (sameContext) {
@@ -458,7 +503,11 @@ export function useAiTripPlanner(
         }
         intent.value = null;
         shownIntent = undefined;
-        preview.value = null;
+        if (!preview.value?.road_trip) {
+          preview.value = null;
+        }
+        roadTripPreviewCurrent.value = false;
+        stopOfferPreview.value = undefined;
         recalculatedDay.value = undefined;
         confirmation.value = undefined;
         reply({
@@ -478,6 +527,8 @@ export function useAiTripPlanner(
         }
         roadTripToken.value = undefined;
         roadTripReady.value = false;
+        roadTripPreviewCurrent.value = false;
+        stopOfferPreview.value = undefined;
         roadTripContext = undefined;
         const preferences = {
           interests: result.interests ?? [],
@@ -570,7 +621,7 @@ export function useAiTripPlanner(
     }
   }
 
-  async function send(text: string) {
+  async function send(text: string, offerAction?: RoadTripOfferAction) {
     const message = text.trim();
     if (!open() || !message || text.length > plannerPromptLimit || operation.value || confirmation.value || sessionBlocked.value) {
       return;
@@ -585,10 +636,35 @@ export function useAiTripPlanner(
       return;
     }
     const revision = dialogRevision;
-    const result = await interpret();
+    const result = await interpret(offerAction);
     if (result && revision === dialogRevision && open() && !sessionBlocked.value) {
       await applyInterpretation(result);
     }
+  }
+
+  async function applyStopOffers(placeIds: readonly string[]) {
+    const shown = stopOfferPreview.value;
+    if (!shown || !canUseStopOffers.value) {
+      return;
+    }
+    if (!placeIds.length) {
+      await send('Продолжить транзитом', 'transit');
+      return;
+    }
+    const ids = [...new Set(placeIds)];
+    const names = ids.map(id => stopOffers.value.find(offer => offer.place_id === id)?.name)
+      .filter(name => name !== undefined);
+    if (names.length !== ids.length) {
+      return;
+    }
+    await send(`Добавь ${names.map(quotedRoadStop).join(', ')}`, { versionToken: shown.versionToken, ids });
+  }
+
+  async function refineRoadStop(name: string, option: string) {
+    if (previousRoadPreview.value || !preview.value?.road_trip?.unresolved_stops?.some(stop => stop.name === name && stop.options?.includes(option))) {
+      return;
+    }
+    await send(`Замени ${quotedRoadStop(name)} на ${quotedRoadStop(option)}`);
   }
 
   async function placeAfter(day: number, placeId: string, afterStopId: string) {
@@ -718,6 +794,11 @@ export function useAiTripPlanner(
     canAdd,
     isRoadTrip,
     collectingRoadTrip,
+    previousRoadPreview,
+    stopOffers,
+    canUseStopOffers,
+    applyStopOffers,
+    refineRoadStop,
     send,
     build,
     placeAfter,

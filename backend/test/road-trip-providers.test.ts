@@ -48,6 +48,67 @@ function provider(results: (url: URL) => unknown[]) {
 }
 
 describe('Photon road trip providers', () => {
+  it('resolves a named natural site by its name and region even far from the base road', async () => {
+    const { adapter, fetcher } = provider(() => [
+      feature('Водопадный', [87.72, 50.07], 35, { osm_key: 'natural', osm_value: 'glacier', state: 'Республика Алтай' }),
+      feature('Водопадный', [132.1, 43.1], 36, { osm_key: 'natural', osm_value: 'glacier', state: 'Приморский край' }),
+      feature('Водопадный', [87.73, 50.08], 37, { osm_key: 'highway', osm_value: 'residential', state: 'Республика Алтай' }),
+    ]);
+    await expect(adapter.resolveRoadTripStop('ледник Водопадный, Алтай', tomsk.position, signal)).resolves.toMatchObject({
+      category: 'glacier',
+      sourceUrl: 'https://www.openstreetmap.org/node/35',
+    });
+    expect(fetcher.mock.calls[0]?.[0].searchParams.get('q')).toBe('Водопадный');
+  });
+
+  it('keeps equally named stops distinct until the user adds a qualifier', async () => {
+    const { adapter } = provider(() => [
+      feature('Марс', [87.72, 50.07], 38, { osm_key: 'tourism', osm_value: 'attraction', state: 'Республика Алтай' }),
+      feature('Марс', [85.73, 54.08], 39, { osm_key: 'tourism', osm_value: 'attraction', state: 'Кемеровская область' }),
+    ]);
+    await expect(adapter.resolveRoadTripStop('Марс', tomsk.position, signal)).rejects.toMatchObject({
+      code: 'AI_DESTINATION_AMBIGUOUS',
+      details: { destinationOptions: ['Марс, Республика Алтай', 'Марс, Кемеровская область'] },
+    });
+  });
+
+  it('offers numbered sightseeing places near the road before unrelated exact names', async () => {
+    const distant = feature('Марс', [87, 54.8], 39, { osm_key: 'place', osm_value: 'locality' });
+    const first = feature('Марс-1', [88.3, 50.06], 41, { osm_key: 'tourism', osm_value: 'viewpoint' });
+    const second = feature('Марс-2', [88.27, 49.45], 42, { osm_key: 'tourism', osm_value: 'attraction' });
+    const { adapter, fetcher } = provider(url => url.searchParams.has('bbox') ? [distant, first, second] : [distant]);
+    const along = [[88.3, 50.15], [88.4, 50.1], [88.5, 50]] satisfies [number, number][];
+    await expect(adapter.resolveRoadTripStop('Марс', tomsk.position, signal, along)).rejects.toMatchObject({
+      code: 'AI_DESTINATION_AMBIGUOUS',
+      details: { destinationOptions: ['Марс-1', 'Марс-2'] },
+    });
+    await expect(adapter.resolveRoadTripStop('Марс-1', tomsk.position, signal, along)).resolves.toMatchObject({ name: 'Марс-1' });
+    expect(fetcher.mock.calls.every(([url]) => url.searchParams.has('bbox'))).toBe(true);
+  });
+
+  it('does not merge separate places with the same numbered name in one region', async () => {
+    const region = { city: 'Чаган-Узун', osm_key: 'tourism' };
+    const { adapter } = provider(() => [
+      feature('Марс-1', [88.30, 50.06], 41, { ...region, osm_value: 'viewpoint' }),
+      feature('Марс-1', [88.32, 50.06], 42, { ...region, osm_value: 'attraction' }),
+    ]);
+    await expect(adapter.resolveRoadTripStop('Марс-1', tomsk.position, signal, [[88.3, 50.15], [88.5, 50]]))
+      .rejects.toMatchObject({ code: 'AI_DESTINATION_AMBIGUOUS' });
+  });
+
+  it('offers named sites when an imperfect area name matches several attractions', async () => {
+    const { adapter } = provider(url => url.searchParams.get('q')?.toLocaleLowerCase('ru') === 'кызыл-чин'
+      ? [
+          feature('Марсианские пейзажи Кызыл-Чина', [88.3892543, 50.0748544], 41, { osm_key: 'tourism', osm_value: 'viewpoint' }),
+          feature('Курганы урочища Кызыл-Чин', [88.3145869, 50.0611263], 42, { osm_key: 'tourism', osm_value: 'attraction' }),
+        ]
+      : []);
+    await expect(adapter.resolveRoadTripStop('урочище Кызыл-Шин', tomsk.position, signal)).rejects.toMatchObject({
+      code: 'AI_DESTINATION_AMBIGUOUS',
+      details: { destinationOptions: ['Марсианские пейзажи Кызыл-Чина', 'Курганы урочища Кызыл-Чин'] },
+    });
+  });
+
   it('resolves an inflected city only through an exact verified normalized match', async () => {
     const response = feature('Владивосток', [131.8855, 43.1155], 21);
     const { adapter, fetcher } = provider(url => url.searchParams.get('q') === 'Владивосток' ? [response] : []);

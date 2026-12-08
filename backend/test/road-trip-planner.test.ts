@@ -53,6 +53,8 @@ function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<Lo
   }));
   const providers = {
     resolveRoadTripCity: vi.fn((name: string) => Promise.resolve(name === origin.name ? origin : destination)),
+    resolveRoadTripStop: vi.fn<(name: string, around: LonLat, signal: AbortSignal) => Promise<AiRoadTripCity | undefined>>(),
+    findRoadTripLandmarks: vi.fn<(center: LonLat, radiusKm: number, signal: AbortSignal) => Promise<readonly AiRoadTripCity[]>>().mockResolvedValue([]),
     findRoadTripDestinations: vi.fn().mockResolvedValue([destination]),
     findOvernightHotels: vi.fn().mockResolvedValue([hotel]),
   };
@@ -65,6 +67,197 @@ function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<Lo
 }
 
 describe('road trip planning', () => {
+  it('routes through named stops in the requested order and records visit time separately', async () => {
+    const first = city('Первый музей', 89);
+    const second = city('Второй музей', 87);
+    const { planner, providers, preview } = setup(2700);
+    providers.resolveRoadTripStop.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      budget_open: true,
+      duration_days: 1,
+      stops: [{ name: first.name, visit_minutes: 120 }, { name: second.name, visit_minutes: 30 }],
+    }, new AbortController().signal);
+
+    expect(result.days).toHaveLength(1);
+    expect(result.days[0]?.stops).toMatchObject([
+      { name: origin.name }, { name: first.name, visitMinutes: 120 }, { name: second.name, visitMinutes: 30 }, { name: destination.name },
+    ]);
+    expect(result.days[0]?.sections.map(section => section.duration_s)).toEqual([2700, 2700, 2700]);
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ from: first.position, to: second.position, graphVersion: 'test' }));
+    expect(result.roadTrip?.requested_stops_added_m).toBe(1_200_000);
+    expect(result.roadTrip?.save_unavailable).toBeUndefined();
+  });
+
+  it('keeps verified requested stops when other named places cannot be confirmed', async () => {
+    const reachable = city('Доступное место', 88);
+    const blocked = city('Закрытый подъезд', 90);
+    const { planner, providers, preview } = setup(2700);
+    const options = ['Первый музей', 'Второй музей', 'Третий музей', 'Четвёртый музей', 'Пятый музей'];
+    providers.resolveRoadTripStop.mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new BffProblem('AI_DESTINATION_AMBIGUOUS', { destinationOptions: options }))
+      .mockResolvedValueOnce(blocked).mockResolvedValueOnce(reachable);
+    const available = preview.getMockImplementation()!;
+    preview.mockImplementation(async (request) => {
+      const base = await available(request);
+      return request.to.lon === blocked.position.lon ? { ...base, status: 'unavailable', geometry: null } : base;
+    });
+
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      stops: [{ name: 'Потерянный музей' }, { name: 'Музей' }, { name: blocked.name }, { name: reachable.name }],
+    }, new AbortController().signal);
+
+    expect(result.days.flatMap(day => day.stops.map(stop => stop.name))).toEqual([origin.name, reachable.name, destination.name]);
+    expect(result.roadTrip).toMatchObject({
+      save_unavailable: 'stops',
+      unresolved_stops: [
+        { name: 'Потерянный музей', reason: 'not_found' },
+        { name: 'Музей', reason: 'ambiguous', options: options.slice(0, 4) },
+        { name: blocked.name, reason: 'unreachable' },
+      ],
+    });
+  });
+
+  it('keeps eight hours at a named stop on a day with at most two hours of driving and checks the hotel', async () => {
+    const museum = city('Большой музей', 87);
+    const overnight = { ...hotel, position: { lon: 87.1, lat: 56 } };
+    const { planner, providers, preview } = setup();
+    providers.resolveRoadTripStop.mockResolvedValueOnce(museum);
+    providers.findOvernightHotels.mockResolvedValue([overnight]);
+    const available = preview.getMockImplementation()!;
+    preview.mockImplementation(async request => ({
+      ...await available(request),
+      distance_m: Math.abs(request.to.lon - request.from.lon) * 70_000,
+      duration_s: Math.abs(request.to.lon - request.from.lon) * 3100,
+    }));
+
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      duration_days: 2,
+      stops: [{ name: museum.name, visit_minutes: 480 }],
+    }, new AbortController().signal);
+
+    expect(result.days).toHaveLength(2);
+    expect(result.days[0]).toMatchObject({ endsAtHotel: true, stops: [{ name: origin.name }, { name: museum.name, visitMinutes: 480 }, { id: overnight.id }] });
+    expect(result.days[0]!.sections.reduce((sum, section) => sum + section.duration_s, 0)).toBeLessThanOrEqual(7200);
+    expect(result.days[1]?.sections[0]?.geometry[0]).toEqual(result.days[0]?.sections.at(-1)?.geometry.at(-1));
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ from: museum.position, to: overnight.position }));
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ from: overnight.position, to: destination.position }));
+  });
+
+  it('keeps a named stop on the outward journey when returning home', async () => {
+    const museum = city('Музей по пути', 88);
+    const { planner, providers } = setup(2700);
+    providers.resolveRoadTripStop.mockResolvedValueOnce(museum);
+
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      round_trip: true,
+      stops: [{ name: museum.name, visit_minutes: 60 }],
+    }, new AbortController().signal);
+
+    expect(result.days).toHaveLength(1);
+    expect(result.days[0]!.stops.map(stop => stop.name)).toEqual([origin.name, museum.name, destination.name, origin.name]);
+    expect(result.days[0]!.stops.filter(stop => stop.visitMinutes !== undefined)).toHaveLength(1);
+    expect(result.days[0]!.stops[0]!.id).not.toBe(result.days[0]!.stops.at(-1)!.id);
+  });
+
+  it('reserves a place for a confirmed hotel when all requested stops cannot fit on one day', async () => {
+    const stops = Array.from({ length: 8 }, (_, index) => city(`Остановка ${index + 1}`, 85.1 + index * 0.1));
+    const lodging = { ...hotel, position: { lon: 85.75, lat: 56 } };
+    const { planner, providers } = setup(2700);
+    providers.resolveRoadTripStop.mockImplementation(async name => stops.find(stop => stop.name === name));
+    providers.findOvernightHotels.mockResolvedValue([lodging]);
+
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      duration_days: 2,
+      stops: stops.map(({ name }) => ({ name })),
+    }, new AbortController().signal);
+
+    expect(result.roadTrip?.unresolved_stops).toBeUndefined();
+    expect(result.days.map(day => day.stops.length)).toEqual([9, 3]);
+    expect(result.days[0]!.stops.at(-1)).toMatchObject({ id: lodging.id });
+    expect(result.days[1]!.stops[0]).toMatchObject({ id: lodging.id });
+  });
+
+  it('offers checked stops without adding them until the traveler chooses', async () => {
+    const museum = city('Музей у маршрута', 93.04);
+    const { planner, providers } = setup(2700);
+    providers.findRoadTripLandmarks.mockResolvedValue([museum]);
+
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      max_detour_km: 5,
+      suggest_stops: true,
+    }, new AbortController().signal);
+
+    expect(result.roadTrip?.stop_offers).toMatchObject([{
+      place_id: museum.id,
+      name: museum.name,
+      distance_from_route_m: 1000,
+      added_distance_m: 2000,
+    }]);
+    expect(result.roadTrip?.detours).toEqual([]);
+    expect(result.days[0]!.stops.map(stop => stop.name)).toEqual([origin.name, destination.name]);
+  });
+
+  it('only searches the outward road for offers even on a same-day round trip', async () => {
+    const { planner, providers, preview } = setup(2700);
+    const base = preview.getMockImplementation()!;
+    preview.mockImplementation(async (request) => {
+      const { from, to } = request;
+      return { ...await base(request), geometry: [[from.lon, from.lat], [(from.lon + to.lon) / 2, from.lon > to.lon ? 56.3 : 55.8], [to.lon, to.lat]] };
+    });
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      round_trip: true,
+      suggest_stops: true,
+    }, new AbortController().signal);
+    expect(result.days[0]!.stops.map(stop => stop.name)).toEqual([origin.name, destination.name, origin.name]);
+    expect(providers.findRoadTripLandmarks.mock.calls.map(([point]) => point.lat)).toContain(55.8);
+    expect(providers.findRoadTripLandmarks.mock.calls.map(([point]) => point.lat)).not.toContain(56.3);
+  });
+
+  it('counts the return drive when checking whether a suggested visit fits into a single day', async () => {
+    const { planner, providers, preview } = setup(17_400);
+    const base = preview.getMockImplementation()!;
+    const lon = (origin.position.lon + destination.position.lon) / 2;
+    const place = { ...city('Музей', lon), category: 'museum', position: { lon, lat: 56.001 } };
+    providers.findRoadTripLandmarks.mockResolvedValue([place]);
+    preview.mockImplementation(async (request) => {
+      const { from, to } = request;
+      const route = await base(request);
+      if (from.lat === place.position.lat || to.lat === place.position.lat) {
+        return {
+          ...route,
+          duration_s: 1500,
+          distance_m: 300,
+          geometry: [[from.lon, from.lat], [to.lon, to.lat]],
+        };
+      }
+      return { ...route, geometry: [[from.lon, from.lat], [(from.lon + to.lon) / 2, 56], [to.lon, to.lat]] };
+    });
+    const result = await planner.preview({
+      origin: origin.name,
+      destination: destination.name,
+      round_trip: true,
+      duration_days: 1,
+      suggest_stops: true,
+    }, new AbortController().signal);
+    expect(result.days).toHaveLength(1);
+    expect(result.roadTrip?.stop_offers).toEqual([]);
+  });
+
   it('uses verified road points for the cities while retaining their names and search center', async () => {
     const locateRoadPoint = vi.fn(async (point: LonLat) => ({ ...point, lat: point.lat + 0.0006 }));
     const { planner, preview } = setup(2400, locateRoadPoint);
@@ -194,6 +387,35 @@ describe('road trip planning', () => {
     });
     const result = await planner.preview({ origin: origin.name, duration_days: 1, round_trip: false }, new AbortController().signal);
     expect(result.city).toBe(near.name);
+  });
+
+  it('tries at most two available open destinations and chooses the one that includes more named stops', async () => {
+    const first = city('Первое направление', 85.9);
+    const second = city('Второе направление', 85.6);
+    const third = city('Третье направление', 85.4);
+    const museum = city('Обязательный музей', 85.71);
+    const { planner, providers, preview } = setup(2700);
+    providers.findRoadTripDestinations.mockResolvedValue([first, second, third]);
+    providers.resolveRoadTripStop.mockResolvedValue(museum);
+    const available = preview.getMockImplementation()!;
+    preview.mockImplementation(async (request) => {
+      const base = await available(request);
+      return request.to.lon === first.position.lon && request.from.lon !== origin.position.lon
+        ? { ...base, status: 'unavailable', geometry: null }
+        : base;
+    });
+
+    const result = await planner.preview({
+      origin: origin.name,
+      duration_days: 2,
+      stops: [{ name: museum.name }],
+    }, new AbortController().signal);
+
+    expect(result.city).toBe(second.name);
+    expect(result.days.flatMap(day => day.stops.map(stop => stop.name))).toContain(museum.name);
+    expect(result.roadTrip?.unresolved_stops).toBeUndefined();
+    expect(providers.resolveRoadTripStop).toHaveBeenCalledTimes(2);
+    expect(preview).not.toHaveBeenCalledWith(expect.objectContaining({ to: third.position }));
   });
 
   it('cannot substitute a nearby hotel for an unreachable requested destination', async () => {

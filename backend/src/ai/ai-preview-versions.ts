@@ -22,6 +22,7 @@ import type {
 } from './ai-program-options.js';
 import type { AiSuggestedPlace } from './preview-providers.js';
 import type { AiRoadTripPreviewDetails } from './ai-road-trip-planner.js';
+import type { RoadTripStop } from './road-trip-context.js';
 import {
   packPreviewGeometry,
   unpackPreviewGeometry,
@@ -43,7 +44,7 @@ export function completeBorderData(section: AiPreviewSection) {
 export interface AiImportDay {
   description: string;
   endsAtHotel?: true;
-  stops: readonly { name: string; sourceUrl?: string; position: LonLat; id?: string; category?: string }[];
+  stops: readonly { name: string; sourceUrl?: string; position: LonLat; id?: string; category?: string; visitMinutes?: number }[];
   sections: readonly AiPreviewSection[];
   suggestions?: readonly AiSuggestedPlace[];
 }
@@ -64,6 +65,8 @@ export interface AiPreviewSnapshot {
   requestedDays?: number;
   durationScope?: AiDurationScope;
   roadTrip?: AiRoadTripPreviewDetails;
+  roadTripOfferContextToken?: string;
+  verifiedRoadTripStops?: readonly RoadTripStop[];
   graphVersion: string;
   days: readonly AiImportDay[];
 }

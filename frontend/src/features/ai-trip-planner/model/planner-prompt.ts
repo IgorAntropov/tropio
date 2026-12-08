@@ -36,6 +36,7 @@ const routeFields = [
   /(?:^|[ ,])(?:пешком|пеш(?:ий|ая|ее|ие)|пешеходн(?:ый|ая|ое|ые))(?= |,|$)/giu,
 ];
 const routeLead = /^(?:(?:я|давай|хочу|поехать|съездить|побывать|покажи|предложи|спланируй|собери|подбери|придумай|составь|построй|маршрут|план|путешествие|прогулка|прогулку|пожалуйста)(?: +|$))+/iu;
+const routeWithSeparator = /(?:^|[ ,])маршрут\s+.+(?:→|\p{Pd})./iu;
 const destinationLead = /^(?:в|во|по|для) +/iu;
 const transferPhrase = /^из (.+?) в(?:о)? (.+)$/iu;
 const nearbyPhrase = /^(?:(?:что(?:-то|-нибудь)?(?: есть| посмотреть)?|где погулять) )?(?:рядом(?: со мной)?|поблизости|недалеко от меня)(?: что-(?:то|нибудь))?$/u;
@@ -137,6 +138,9 @@ export function resolvePlannerPrompt(text: string, context: PlannerIntent | null
     return null;
   }
   const clean = text.normalize('NFC').trim().replace(/[.!?…]+$/u, '').replace(/\s+/gu, ' ');
+  if (defaultsOnly && routeWithSeparator.test(clean)) {
+    return null;
+  }
   const comparable = comparison(clean);
   const nearby = readNearby(comparable);
   if (nearby) {

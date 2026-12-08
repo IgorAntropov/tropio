@@ -88,7 +88,11 @@ export class AiPreviewModule {
         },
         { provide: AiPreviewVersions, useValue: new AiPreviewVersions(options.signingKey) },
         { provide: AiDialogIntent, inject: [AiPreviewVersions], useFactory: (versions: AiPreviewVersions) => new AiDialogIntent(versions) },
-        { provide: AiRoadTripDialog, useValue: new AiRoadTripDialog(options.signingKey, options.providers.resolveRoadTripOrigin?.bind(options.providers)) },
+        {
+          provide: AiRoadTripDialog,
+          inject: [AiPreviewVersions],
+          useFactory: (versions: AiPreviewVersions) => new AiRoadTripDialog(options.signingKey, options.providers.resolveRoadTripOrigin?.bind(options.providers), versions),
+        },
         {
           provide: AiPlaceDetails,
           inject: [{ token: PoiService, optional: true }],

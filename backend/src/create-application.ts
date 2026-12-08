@@ -18,7 +18,7 @@ const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 
-function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'ai-dialog' | 'ai-preview-version' | 'route-text' | 'chat-text' | 'default' | undefined {
+function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'ai-dialog' | 'ai-road-trip' | 'ai-preview-version' | 'route-text' | 'chat-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -40,6 +40,9 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organ
 
   if (method === 'POST' && path === '/api/v1/ai/dialog/interpret') {
     return 'ai-dialog';
+  }
+  if (method === 'POST' && path === '/api/v1/ai/preview/road-trip') {
+    return 'ai-road-trip';
   }
   if (method === 'POST' && /^\/api\/v1\/ai\/preview\/(?:confirm|recalculate|avoid-borders|places)$/u.test(path)) {
     return 'ai-preview-version';
@@ -133,6 +136,11 @@ export async function createApplication(
     limit: '32kb',
     inflate: false,
     type: request => jsonBodyKind(request) === 'chat-text',
+  });
+  app.useBodyParser('json', {
+    limit: '16kb',
+    inflate: false,
+    type: request => jsonBodyKind(request) === 'ai-road-trip',
   });
   app.useBodyParser('json', {
     limit: '8kb',

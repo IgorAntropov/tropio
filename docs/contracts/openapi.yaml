@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.33.0
+  version: 0.34.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4357,7 +4357,7 @@ paths:
               additionalProperties: false
               required: [road_trip_token]
               properties:
-                road_trip_token: {type: string, minLength: 1, maxLength: 6000}
+                road_trip_token: {type: string, minLength: 1, maxLength: 16000}
       responses:
         '200':
           description: Проверенная дорога, остановки и предварительная смета.
@@ -8134,6 +8134,7 @@ components:
       required: [messages]
       dependentRequired:
         road_trip_position: [road_trip_token]
+        road_trip_offer_ids: [road_trip_token, version_token]
       properties:
         messages:
           type: array
@@ -8151,11 +8152,18 @@ components:
         road_trip_token:
           type: string
           minLength: 1
-          maxLength: 6000
+          maxLength: 16000
           description: Непрозрачный токен продолжения контекста автопутешествия для текущего участника диалога.
         road_trip_position:
           $ref: '#/components/schemas/LonLat'
           description: Округлённая позиция для предложения города старта. Клиент передаёт её только с токеном на вопрос о старте и уже выданным разрешением геолокации.
+        road_trip_offer_ids:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          description: Выбранные предложения из подписанного предпросмотра этого диалога в порядке добавления.
+          items: {$ref: '#/components/schemas/Uuid'}
     AiTripDialogInterpretation:
       oneOf:
         - type: object
@@ -8245,11 +8253,11 @@ components:
                 question: {const: confirm_origin}
           properties:
             action: {const: road_trip}
-            context_token: {type: string, minLength: 1, maxLength: 6000}
+            context_token: {type: string, minLength: 1, maxLength: 16000}
             context: {$ref: '#/components/schemas/AiRoadTripContext'}
             question:
               type: string
-              enum: [origin, confirm_origin, duration, return, budget, currency, fuel_in_budget, fuel_type, consumption]
+              enum: [origin, confirm_origin, destination_city, duration, return, budget, currency, fuel_in_budget, fuel_type, consumption]
               description: Следующее уточнение по недостающему условию. Поле отсутствует, когда условия собраны.
             origin_suggestion:
               type: string
@@ -8263,6 +8271,18 @@ components:
       properties:
         origin: {type: string, minLength: 1, maxLength: 80}
         destination: {type: string, minLength: 1, maxLength: 80}
+        destination_country: {type: string, minLength: 1, maxLength: 80}
+        suggest_stops: {type: boolean, description: Предложить проверенные заезды перед выдачей программы.}
+        stops:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [name]
+            properties:
+              name: {type: string, minLength: 1, maxLength: 80}
+              visit_minutes: {type: integer, minimum: 1, maximum: 1440}
         duration_days: {type: integer, minimum: 1, maximum: 9007199254740991, description: Общий срок автопутешествия в днях.}
         round_trip: {type: boolean, description: Учитывать возвращение в стартовый город.}
         sightseeing: {type: boolean, description: Включать осмотр достопримечательностей.}
@@ -8389,6 +8409,7 @@ components:
                     source_url: {type: string, format: uri, description: Ссылка на OSM есть у найденного места. Точка старта из геопозиции не имеет ссылки.}
                     can_reposition: {const: true, description: Место добавлено из предложений и допускает перемещение внутри дня.}
                     can_insert_after: {const: false, description: После зафиксированного финиша дня нельзя добавлять или перемещать место.}
+                    visit_minutes: {type: integer, minimum: 1, maximum: 1440, description: Запланированное время посещения остановки в минутах.}
               suggestions:
                 type: array
                 maxItems: 3
@@ -8418,7 +8439,37 @@ components:
         requested_days: {type: integer, minimum: 1}
         round_trip: {type: boolean}
         sightseeing_requested: {const: true}
-        save_unavailable: {type: string, enum: [duration, budget]}
+        save_unavailable: {type: string, enum: [duration, budget, stops]}
+        requested_stops_added_m: {type: number, description: Изменение длины пути после проверки обязательных остановок.}
+        stop_offers:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [place_id, name, source_url, category, position, distance_from_route_m, added_distance_m]
+            properties:
+              place_id: {$ref: '#/components/schemas/Uuid'}
+              name: {type: string, minLength: 1, maxLength: 120}
+              source_url: {type: string, format: uri}
+              category: {type: string, minLength: 1}
+              position: {$ref: '#/components/schemas/LonLat'}
+              distance_from_route_m: {type: number, minimum: 0}
+              added_distance_m: {type: number, minimum: 0}
+        unresolved_stops:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, reason]
+            properties:
+              name: {type: string, minLength: 1, maxLength: 80}
+              reason: {type: string, enum: [not_found, ambiguous, unreachable]}
+              options:
+                type: array
+                maxItems: 4
+                items: {type: string, minLength: 1, maxLength: 80}
         detours:
           type: array
           maxItems: 30

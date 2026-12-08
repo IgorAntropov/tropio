@@ -422,6 +422,32 @@ describe('AI preview import through the BFF', () => {
     expect(await geoRevisions()).toEqual(previous);
   });
 
+  it('keeps the planned time at a named stop after importing the road trip', async () => {
+    graph = 1;
+    const start = { name: 'Старт', position: { lon: 84.95, lat: 56.48 }, sourceUrl: 'https://www.openstreetmap.org/node/8001' };
+    const stop = {
+      name: 'Музей',
+      position: { lon: 84.96, lat: 56.48 },
+      sourceUrl: 'https://www.openstreetmap.org/node/8002',
+      visitMinutes: 240,
+    };
+    const signed = app.get(AiPreviewVersions).issue(visitor.id, {
+      city: 'Томск',
+      originCity: 'Старт',
+      graphVersion: 'http-test-osm/1',
+      days: [{ description: 'Посещение музея', stops: [start, stop], sections: [{
+        geometry: [[84.95, 56.48], [84.96, 56.48]],
+        distance_m: 615,
+        duration_s: 120,
+        transportMode: 'car',
+      }] }],
+    });
+    const saved = await json<Confirmation>(await confirm(signed.version_token, visitor), 200);
+    const draft = await json<Draft>(await send('GET', `/trips/${saved.trip_id}/draft`, visitor), 200);
+    const route = await json<Route>(await send('GET', `/routes/${draft.days[0]!.route_id}`, visitor), 200);
+    expect(route.points.map(point => point.description)).toEqual([start.sourceUrl, `${stop.sourceUrl}\nНа посещение — 240 мин.`]);
+  });
+
   it.each([
     { city: 'Казань', selectedCategory: 'coffee_shop' },
     { city: 'Стамбул', selectedCategory: 'hotel' },

@@ -35,10 +35,15 @@ import type {
 } from './road-trip-budget.js';
 import type { RoadTripContext } from './road-trip-context.js';
 import { addRoadTripDetour } from './road-trip-detours.js';
+import { planRoadTripStops } from './road-trip-named-stops.js';
+import type { UnresolvedRoadTripStop } from './road-trip-named-stops.js';
+import { findRoadTripStopOffers } from './road-trip-stop-offers.js';
+import type { RoadTripStopOffer } from './road-trip-stop-offers.js';
 
 export const maximumRoadTripPreviewDays = 30;
 export const maximumRoadTripImportDays = 14;
 const maximumCandidateCities = 6;
+const maximumDirectionsWithStops = 2;
 const maximumRouteRequests = 180;
 const maximumDaysWithDetourSearch = 8;
 const maximumSnapDifferenceM = 2;
@@ -47,18 +52,28 @@ const settlementRank = { city: 2, town: 1 } as const;
 
 type Drive = (from: LonLat, to: LonLat) => Promise<DrivingRoute | typeof drivingRouteDistanceLimit | undefined>;
 type RoadTripProviders = Pick<AiPreviewProviders, 'resolveRoadTripCity' | 'findRoadTripDestinations'
-  | 'findRoadTripLandmarks' | 'findOvernightHotels' | 'findDrivingWaypoints'>;
+  | 'findRoadTripLandmarks' | 'findOvernightHotels' | 'findDrivingWaypoints' | 'resolveRoadTripStop'>;
 type RoadTripGeo = Pick<GeoProviders, 'preview' | 'routingGraph'> & Partial<Pick<GeoProviders, 'locateRoadPoint'>>;
 type FuelPrice = (context: RoadTripContext, signal: AbortSignal) => Promise<RoadTripFuelPrice | undefined>;
 type RoadDay = DrivingDay<AiCandidate>;
+type RoadTripDirection = {
+  start: AiRoadTripCity;
+  destination: AiRoadTripCity;
+  center: LonLat;
+  reachable: AiImportDay[];
+  required?: Awaited<ReturnType<typeof planRoadTripStops>>;
+};
 
 export interface AiRoadTripPreviewDetails {
   requested_days?: number;
   round_trip: boolean;
   sightseeing_requested?: true;
   detours: readonly { place_id: string; distance_from_route_m: number; added_distance_m: number }[];
+  stop_offers?: readonly RoadTripStopOffer[];
+  unresolved_stops?: readonly UnresolvedRoadTripStop[];
+  requested_stops_added_m?: number;
   budget: RoadTripBudget;
-  save_unavailable?: 'duration' | 'budget';
+  save_unavailable?: 'duration' | 'budget' | 'stops';
 }
 
 function continuousDays(legs: readonly RoadDay[]): AiImportDay[] {
@@ -95,6 +110,16 @@ function appendSameDay(days: AiImportDay[], continuationIndex: number, descripti
     sections: [...first.sections, ...next.sections],
   });
   return days;
+}
+
+function outboundDays(days: AiImportDay[], destinationId: string): { days: AiImportDay[]; lastDaySections?: number } {
+  for (const [index, day] of days.entries()) {
+    const arrival = day.stops.findIndex(stop => stop.id === destinationId);
+    if (arrival >= 0) {
+      return arrival > 0 ? { days: days.slice(0, index + 1), lastDaySections: arrival } : { days: days.slice(0, index) };
+    }
+  }
+  return { days: [] };
 }
 
 function cityRadiusKm(context: RoadTripContext) {
@@ -158,6 +183,8 @@ export class AiRoadTripPlanner {
     const drive = this.driver(graphVersion, signal);
     let anchoredOrigin: AiRoadTripCity | undefined;
     let short = false;
+    let directions = 0;
+    let selected: RoadTripDirection | undefined;
     for (const city of destinations) {
       if (distanceBetween(origin.position, city.position) < 1000) {
         continue;
@@ -176,37 +203,93 @@ export class AiRoadTripPlanner {
       if (!reachable) {
         continue;
       }
-      const { days, detours } = await this.enrich(reachable, context, drive, graphVersion, signal);
-      if (await geo.routingGraph(signal) !== graphVersion) {
-        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      const required = context.stops?.length
+        ? await planRoadTripStops(
+            reachable, start, destination, context.stops, context.round_trip ? { ...start, id: randomUUID() } : undefined,
+            {
+              buildLeg: async (from, to, verify) => continuousDays(await this.driveDays(from, to, verify, signal, start.countryCode === 'RU' && destination.countryCode === 'RU')),
+              drive,
+              findHotels: (center, searchSignal) => this.findHotels(center, searchSignal),
+              maximumDays: Math.min(context.duration_days ?? maximumRoadTripPreviewDays, maximumRoadTripPreviewDays),
+              resolve: providers.resolveRoadTripStop?.bind(providers),
+              signal,
+            },
+          )
+        : undefined;
+      const missing = required?.unresolved.length ?? 0;
+      if (!selected || missing < (selected.required?.unresolved.length ?? 0)) {
+        selected = {
+          start,
+          destination,
+          center: city.position,
+          reachable,
+          required,
+        };
       }
-      const sections = days.flatMap(day => day.sections);
-      const distance = sections.reduce((total, section) => total + section.distance_m, 0);
-      const withinRussia = start.countryCode === 'RU' && destination.countryCode === 'RU'
-        && sections.every(section => !section.borderDataIncomplete && section.borders?.length === 0);
-      const fuelPrice = withinRussia && context.fuel_in_budget && this.priceFuel ? await this.priceFuel(context, signal) : undefined;
-      const budget = estimateRoadTripBudget(context, distance, days.filter(day => day.endsAtHotel).length, fuelPrice);
-      const saveUnavailable = days.length > maximumRoadTripImportDays ? 'duration' : budget.limit ? 'budget' : undefined;
-      signal.throwIfAborted();
-      return {
-        originCity: start.name,
-        city: destination.name,
-        country: destination.country,
-        center: city.position,
-        graphVersion,
-        linkedDays: true,
-        days,
-        roadTrip: {
-          ...(context.duration_days === undefined ? {} : { requested_days: context.duration_days }),
-          round_trip: context.round_trip ?? false,
-          ...(context.sightseeing === true ? { sightseeing_requested: true } : {}),
-          detours,
-          budget,
-          ...(saveUnavailable ? { save_unavailable: saveUnavailable } : {}),
-        },
-      };
+      directions++;
+      if (context.destination || missing === 0 || directions >= maximumDirectionsWithStops) {
+        break;
+      }
     }
-    throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+    if (!selected) {
+      throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+    }
+    return this.presentDirection(selected, context, drive, graphVersion, signal);
+  }
+
+  private async presentDirection(
+    { start, destination, center, reachable, required }: RoadTripDirection,
+    context: RoadTripContext,
+    drive: Drive,
+    graphVersion: string,
+    signal: AbortSignal,
+  ): Promise<AiPreviewSnapshot> {
+    const findLandmarks = this.providers.findRoadTripLandmarks?.bind(this.providers);
+    const { days, detours } = context.suggest_stops !== undefined || context.stops !== undefined
+      ? { days: required?.days ?? reachable, detours: [] }
+      : await this.enrich(reachable, context, drive, graphVersion, signal);
+    const search = context.round_trip ? outboundDays(days, destination.id) : { days };
+    const offers = context.suggest_stops && findLandmarks
+      ? await findRoadTripStopOffers(search.days,
+          findLandmarks, drive, (context.max_detour_km ?? defaultDetourKm) * 1000, graphVersion, signal, search.lastDaySections)
+      : undefined;
+    if (await this.geo.routingGraph(signal) !== graphVersion) {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    }
+    const sections = days.flatMap(day => day.sections);
+    const distance = sections.reduce((total, section) => total + section.distance_m, 0);
+    const withinRussia = start.countryCode === 'RU' && destination.countryCode === 'RU'
+      && sections.every(section => !section.borderDataIncomplete && section.borders?.length === 0);
+    const fuelPrice = withinRussia && context.fuel_in_budget && this.priceFuel ? await this.priceFuel(context, signal) : undefined;
+    const budget = estimateRoadTripBudget(context, distance, days.filter(day => day.endsAtHotel).length, fuelPrice);
+    const saveUnavailable = required?.unresolved.length
+      ? 'stops'
+      : days.length > maximumRoadTripImportDays ? 'duration' : budget.limit ? 'budget' : undefined;
+    signal.throwIfAborted();
+    return {
+      originCity: start.name,
+      city: destination.name,
+      country: destination.country,
+      center,
+      graphVersion,
+      linkedDays: true,
+      days,
+      ...(required?.resolved.length ? { verifiedRoadTripStops: required.resolved } : {}),
+      roadTrip: {
+        ...(context.duration_days === undefined ? {} : { requested_days: context.duration_days }),
+        round_trip: context.round_trip ?? false,
+        ...(context.sightseeing === true ? { sightseeing_requested: true } : {}),
+        detours,
+        ...(offers ? { stop_offers: offers } : {}),
+        ...(required?.unresolved.length ? { unresolved_stops: required.unresolved } : {}),
+        ...(required?.included
+          ? { requested_stops_added_m: distance - reachable.reduce((total, day) => total
+            + day.sections.reduce((sum, section) => sum + section.distance_m, 0), 0) }
+          : {}),
+        budget,
+        ...(saveUnavailable ? { save_unavailable: saveUnavailable } : {}),
+      },
+    };
   }
 
   private async anchorCity(city: AiRoadTripCity, signal: AbortSignal): Promise<AiRoadTripCity> {
@@ -254,17 +337,11 @@ export class AiRoadTripPlanner {
   }
 
   private async itinerary(start: AiRoadTripCity, destination: AiRoadTripCity, context: RoadTripContext, drive: Drive, signal: AbortSignal) {
-    const { providers } = this;
     if (distanceBetween(start.position, destination.position) < 1000) {
       return;
     }
-    const findHotels = (center: LonLat, lookupSignal: AbortSignal, radiusKm?: number) => providers.findOvernightHotels?.(center, lookupSignal, radiusKm) ?? Promise.resolve([]);
-    const waypoints = providers.findDrivingWaypoints?.bind(providers);
     const hasHighwayCoverage = start.countryCode === 'RU' && destination.countryCode === 'RU';
-    const build = (from: AiCandidate, to: AiCandidate, preferredDays?: number) => buildDrivingItinerary(
-      from, to, drive, findHotels, signal, waypoints, maximumRoadTripPreviewDays,
-      hasHighwayCoverage ? highwayWaypoints(from.position, to.position) : undefined, preferredDays,
-    );
+    const build = (from: AiCandidate, to: AiCandidate, preferredDays?: number) => this.driveDays(from, to, drive, signal, hasHighwayCoverage, preferredDays);
     const availableDays = Math.min(context.duration_days ?? maximumRoadTripPreviewDays, maximumRoadTripPreviewDays);
     const home = { ...start, id: randomUUID() };
     if (!context.round_trip) {
@@ -299,7 +376,7 @@ export class AiRoadTripPlanner {
     if (outward.length >= availableDays) {
       throw new BffProblem('AI_TRIP_DURATION_TOO_SHORT');
     }
-    const hotels = await findHotels(destination.position, signal);
+    const hotels = await this.findHotels(destination.position, signal);
     let short = false;
     for (const hotel of hotels.slice(0, 3)) {
       try {
@@ -332,6 +409,18 @@ export class AiRoadTripPlanner {
       }
     }
     throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+  }
+
+  private findHotels(center: LonLat, signal: AbortSignal, radiusKm?: number) {
+    return this.providers.findOvernightHotels?.(center, signal, radiusKm) ?? Promise.resolve([]);
+  }
+
+  private driveDays(from: AiCandidate, to: AiCandidate, drive: Drive, signal: AbortSignal, hasHighwayCoverage: boolean, preferredDays?: number) {
+    return buildDrivingItinerary(
+      from, to, drive, (center, searchSignal, radiusKm) => this.findHotels(center, searchSignal, radiusKm),
+      signal, this.providers.findDrivingWaypoints?.bind(this.providers), maximumRoadTripPreviewDays,
+      hasHighwayCoverage ? highwayWaypoints(from.position, to.position) : undefined, preferredDays,
+    );
   }
 
   private driver(graphVersion: string, signal: AbortSignal): Drive {

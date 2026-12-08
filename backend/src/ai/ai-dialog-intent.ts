@@ -26,7 +26,7 @@ export const aiDialogMessageLimit = 50;
 const messageLength = 500;
 
 type Message = { role: 'user' | 'assistant'; text: string };
-export type AiDialogInput = { messages: Message[]; version?: string; roadTripToken?: string; roadTripPosition?: LonLat };
+export type AiDialogInput = { messages: Message[]; version?: string; roadTripToken?: string; roadTripPosition?: LonLat; roadTripOfferIds?: string[] };
 type Destination = { city: string; country?: string };
 type Preferences = {
   interests?: AiInterest[];
@@ -118,11 +118,15 @@ export function readAiDialogInput(body: unknown): AiDialogInput {
   const version = request?.version_token;
   const roadTripToken = request?.road_trip_token;
   const position = request?.road_trip_position;
-  if (!request || Object.keys(request).some(field => !['messages', 'version_token', 'road_trip_token', 'road_trip_position'].includes(field))
+  const offerIds = request?.road_trip_offer_ids;
+  if (!request || Object.keys(request).some(field => !['messages', 'version_token', 'road_trip_token', 'road_trip_position', 'road_trip_offer_ids'].includes(field))
     || !Array.isArray(messages) || messages.length < 1 || messages.length > aiDialogMessageLimit
     || (version !== undefined && (typeof version !== 'string' || !version || version.length > maxAiPreviewTokenLength))
     || (roadTripToken !== undefined && (typeof roadTripToken !== 'string' || !roadTripToken || roadTripToken.length > maximumRoadTripTokenLength))
-    || (position !== undefined && roadTripToken === undefined)) {
+    || (position !== undefined && roadTripToken === undefined)
+    || (offerIds !== undefined && (!roadTripToken || !version || position !== undefined
+      || !Array.isArray(offerIds) || offerIds.length < 1 || offerIds.length > 3 || new Set(offerIds).size !== offerIds.length
+      || !offerIds.every(id => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id))))) {
     throw new BffProblem('INVALID_REQUEST');
   }
   let roadTripPosition: LonLat | undefined;
@@ -150,6 +154,7 @@ export function readAiDialogInput(body: unknown): AiDialogInput {
     version,
     roadTripToken,
     roadTripPosition,
+    roadTripOfferIds: offerIds,
   };
 }
 

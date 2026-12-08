@@ -640,6 +640,7 @@ export interface components {
             version_token?: string;
             road_trip_token?: string;
             road_trip_position?: components["schemas"]["LonLat"];
+            road_trip_offer_ids?: components["schemas"]["Uuid"][];
         };
         AiTripDialogInterpretation: {
             action: "plan";
@@ -685,12 +686,18 @@ export interface components {
             action: "road_trip";
             context_token: string;
             context: components["schemas"]["AiRoadTripContext"];
-            question?: "origin" | "confirm_origin" | "duration" | "return" | "budget" | "currency" | "fuel_in_budget" | "fuel_type" | "consumption";
+            question?: "origin" | "confirm_origin" | "destination_city" | "duration" | "return" | "budget" | "currency" | "fuel_in_budget" | "fuel_type" | "consumption";
             origin_suggestion?: string;
         };
         AiRoadTripContext: {
             origin?: string;
             destination?: string;
+            destination_country?: string;
+            suggest_stops?: boolean;
+            stops?: {
+                name: string;
+                visit_minutes?: number;
+            }[];
             duration_days?: number;
             round_trip?: boolean;
             sightseeing?: boolean;
@@ -759,6 +766,7 @@ export interface components {
                     source_url?: string;
                     can_reposition?: true;
                     can_insert_after?: false;
+                    visit_minutes?: number;
                 }[];
                 suggestions?: components["schemas"]["AiTripSuggestedPlace"][];
                 geometry: components["schemas"]["GeoCoordinates"];
@@ -778,7 +786,22 @@ export interface components {
             requested_days?: number;
             round_trip: boolean;
             sightseeing_requested?: true;
-            save_unavailable?: "duration" | "budget";
+            save_unavailable?: "duration" | "budget" | "stops";
+            requested_stops_added_m?: number;
+            stop_offers?: {
+                place_id: components["schemas"]["Uuid"];
+                name: string;
+                source_url: string;
+                category: string;
+                position: components["schemas"]["LonLat"];
+                distance_from_route_m: number;
+                added_distance_m: number;
+            }[];
+            unresolved_stops?: {
+                name: string;
+                reason: "not_found" | "ambiguous" | "unreachable";
+                options?: string[];
+            }[];
             detours: {
                 place_id: components["schemas"]["Uuid"];
                 distance_from_route_m: number;

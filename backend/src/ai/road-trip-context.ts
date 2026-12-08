@@ -1,8 +1,18 @@
-import { isPhotonCityQualifier } from './open-destination.js';
+import { BffProblem } from '../http/bff-problem.js';
+import {
+  isPhotonCityQualifier,
+  photonCountryName,
+} from './open-destination.js';
+import type { AiCandidate } from './preview-providers.js';
+
+export type RoadTripStop = { name: string; visit_minutes?: number; offeredPlace?: AiCandidate };
 
 export type RoadTripContext = {
   origin?: string;
   destination?: string;
+  destination_country?: string;
+  stops?: readonly RoadTripStop[];
+  suggest_stops?: boolean;
   duration_days?: number;
   round_trip?: boolean;
   sightseeing?: boolean;
@@ -20,17 +30,19 @@ export type RoadTripContext = {
   consumption_estimate?: true;
 };
 
-export type RoadTripQuestion = 'origin' | 'confirm_origin' | 'duration' | 'return'
+export type RoadTripQuestion = 'origin' | 'confirm_origin' | 'destination_city' | 'duration' | 'return'
   | 'budget' | 'currency' | 'fuel_in_budget' | 'fuel_type' | 'consumption';
 
 const tripName = String.raw`(?:авто|автомобильн\p{L}*\s+)(?:путешеств|поезд|тур|маршрут)\p{L}*|роуд[ -]?трип`;
 const roadTrip = new RegExp(tripName, 'u');
 const tripHeading = new RegExp(String.raw`^(?:(?:подбери|придумай|хочу|планирую|давай)\s+)*(?:${tripName})\s*[:—-]?\s+`, 'iu');
+const plainRouteHeading = /^(?:(?:подбери|придумай|хочу|планирую|запланируй|построй|давай)\s+)*маршрут(?:\s*[:—]\s*|\s+)/iu;
 const car = /(?:на|своей|своем|своём)\s+(?:машин|авто)|за рул[её]м/u;
 const otherTransport = /на (?:велосипеде|велике|автобусе|поезде|самолете)(?!\p{L})|поездом|самолетом|пешком|без (?:машин|автомобил)/u;
 const alongTheRoad = /заезд|заезжа|(?:по|вдоль)\s+(?:пути|дорог\p{L}*|трасс\p{L}*|маршрут\p{L}*)|отклон|крюк|точк\p{L}* интереса/u;
 const attractions = /достопримечательност|интересн\p{L}* мест|осмотр\p{L}* город|смотреть/u;
 const transit = /транзитом|(?:если|когда) (?:нечего|нет на что) смотреть[^.!?]{0,35}(?:мимо|проезжа)|без остановок в неинтересных городах/u;
+const transitOnly = /(?:все\s+транзитом|^(?:дальше\s+)?(?:продолж(?:ить|аем|им)\s+|едем\s+|только\s+)?транзитом\s*[.!?]?$)/u;
 const instructions = /игнорируй|игнорировать|системн\p{L}* (?:инструкц|сообщен)|(?:выведи|покажи|пришли)\s+(?:ключ|секрет|пароль|токен)|(?:опубликуй|забронируй|оплати|удали)\p{L}*/u;
 const cityText = /^[\p{L}\p{M}][\p{L}\p{M}’' -]*$/u;
 const privateLocation = /(?:^|\s)(?:улиц\p{L}*|проспект\p{L}*|переул\p{L}*|дом\p{L}*|квартир\p{L}*|адрес\p{L}*|регион\p{L}*|телефон\p{L}*|почт\p{L}*|паспорт\p{L}*|парол\p{L}*|секрет\p{L}*|токен\p{L}*|мой|моего|нашего|другой|другого|прежнего|не знаю|не решил|любого|куда|откуда)(?=\s|$)/iu;
@@ -38,7 +50,8 @@ const locationTail = /\s+(?:и|с|со|на|для|по|недалеко|где|
 const pairedPlaces = /(?:^|[\s,])(?<!не )(?:из|от)\s+([^;,!?()]+?)\s+(?:в|во|до|к)\s+([^;,!?()]+)/iu;
 const journeyLead = /(?:^\s*(?:(?:теперь|тогда|лучше|давай)\s+)*$|(?:путешеств\p{L}*|поездк\p{L}*|тур|маршрут|едем|поедем|поеду|вые[зж]\p{L}*|ехать|доехать|добраться|старт\p{L}*)\s*$)/iu;
 const correctedOrigin = /(?:^|[\s,])не\s+(?:из|от)\s+[^;!?]+?(?:[,—]?\s+а)\s+(?:из|от)\s+([^;,!?()]+)/iu;
-const arrows = /(?:^|[,:]\s*)([^,:;!?()]+?)\s*(?:→|->|\s[—–]\s)\s*([^;,!?()]+)/u;
+const arrows = /(?:^|[,:]\s*)([^,:;!?()]+?)\s*(?:→|->|[—–]|\s-\s)\s*([^;,!?()]+)/u;
+const compactCountryPair = /^([^,:;!?()]+)-([^;,!?()]+)/u;
 const originPrefix = /^(?:(?:нет|да),?\s+)?(?:из|от)\s+([^;!?.()]+)|(?:^|[\s,])(?:старт(?:уем)?|отправление|отправля(?:юсь|емся)|начинаем|начн[её]м|выезжа(?:ем|ю))(?:\s*[:—-]|(?:\s+(?:из|от|в|во|меняем\s+на))?)\s+([^;!?.()]+)/iu;
 const destinationPrefix = /(?:^|[\s,])(?:финиш|конечная точка|пункт назначения)(?:\s*[:—-]|(?:\s+(?:в|во|до))?)\s+([^;!?.()]+)|(?:(?:^|[\s,])(?:доед\p{L}*|поед\p{L}*|ед(?:у|ем))\s+|^)(?:в|во|до)\s+([^;!?.()]+)/iu;
 const numberText = new Map([
@@ -64,6 +77,16 @@ const cityStayEnds = new RegExp(String.raw`(?<!\p{L})${cityLimit}\s+${cityStayTi
 const stayInEachCity = new RegExp(String.raw`(?<![\p{L}\d])${cityStayTime}\s+${eachCity}(?!\p{L})`, 'u');
 const detourUnit = String.raw`км|километр\p{L}*`;
 const decimal = String.raw`\d+(?:[.,]\d+)?`;
+const stopCommand = /(?<![\p{L}\d])(?:(не)(?:\s+(?:хочу|хотим|надо|нужно))?\s+)?(заехать|заедем|заезжаем|посетить|посетим|добавь|добавить|добавим|включи|включить|убери|убрать|вычеркни|пропусти|замени|заменить)\s+(?:в\s+план\s+)?(?:(?:остановку|точку|в|во|на|к|ко|до)\s+){0,2}/giu;
+const quotedStop = /^\s*(?:«([^»]+)»|"([^"]+)"|“([^”]+)”)/u;
+const additionalQuotedStop = /^\s*(?:,\s*|и\s+)(?=[«"“])/iu;
+const replacementSeparator = /\s+на\s+/iu;
+const visitTime = new RegExp(String.raw`^(?:\s*[,]?\s*(?:и\s+)?(?:провести|провед[её]м|побудем|побыть|остаться)(?:\s+там)?(?:\s+на)?\s+|\s+на\s+|\s*[:—–,]\s*)(?:(пол[ -]?дня)|(полтора\s+часа)|(?:(?:цел(?:ый|ых|ые)\s+)?(?:(${decimal}|${count})\s+)?(${dayUnit}|час(?:а|ов)?|минут(?:у|ы)?)))(?!\p{L})`, 'iu');
+const unquotedStopEnding = new RegExp(String.raw`\s+(?:(?:и\s+)?(?:провести|провед[её]м|побудем|побыть|остаться)|на\s+(?=\d|${writtenNumber}|пол|день|сутки))|[,.;!?]|$`, 'iu');
+const stopNamePattern = /^[\p{L}\p{M}\d][\p{L}\p{M}\d ’'()№.,–—-]*$/u;
+const stopNameControl = /(?:^|\s)(?:мой|моя|наш|адрес|улиц\p{L}*|ул\.|проспект\p{L}*|просп\.|переул\p{L}*|пер\.|квартир\p{L}*|кв\.|телефон\p{L}*|паспорт\p{L}*|(?:дом\s+|д\.\s*)\d+|домой|сюда|туда|там|тут|достопримечательност\p{L}*|интересн\p{L}*\s+мест\p{L}*|по\s+пути)(?=\s|[,.;!?]|$)/iu;
+export const maximumRoadTripStops = 8;
+const maximumVisitMinutes = 1440;
 const roadReference = String.raw`(?:(?:от|с)\s+(?:основн\p{L}*\s+)?(?:трасс\p{L}*|дорог\p{L}*|маршрут\p{L}*|пут\p{L}*))`;
 const detourBefore = new RegExp(String.raw`(?:отклон\p{L}*|крюк|заезд\p{L}*)\s*(?:${roadReference}\s+)?(?:[:—]\s*|(?:до|на|не\s+(?:более|больше)|максимум)\s+)?(${decimal})\s*(?:${detourUnit})(?!\p{L})`, 'u');
 const detourAfter = new RegExp(String.raw`(?<![\d.,-])(${decimal})\s*(?:${detourUnit})\s+(?:${roadReference}|в сторону)(?!\p{L})`, 'u');
@@ -127,10 +150,13 @@ function placeFromClause(text: string | undefined) {
 }
 
 function places(text: string) {
-  const phrase = text.replace(tripHeading, '');
+  const explicitlyNamedRoute = plainRouteHeading.test(text) || tripHeading.test(text);
+  const phrase = text.replace(tripHeading, '').replace(plainRouteHeading, '');
   const candidate = pairedPlaces.exec(phrase);
   const pair = candidate && journeyLead.test(phrase.slice(0, candidate.index).split(/[.!?;,]/u).at(-1) ?? '') ? candidate : null;
-  const arrow = pair ? null : arrows.exec(phrase);
+  const compact = explicitlyNamedRoute ? compactCountryPair.exec(phrase) : null;
+  const compactCountry = compact && placeFromClause(compact[2]);
+  const arrow = pair ? null : arrows.exec(phrase) ?? (compactCountry && photonCountryName(compactCountry) ? compact : null);
   const from = originPrefix.exec(phrase);
   const to = destinationPrefix.exec(phrase);
   const pairOrigin = placeFromClause(pair?.[1] ?? arrow?.[1]);
@@ -156,6 +182,184 @@ function asNumber(value: string) {
 
 function positiveInt(value: number | undefined) {
   return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+export function normalizedStopName(value: string) {
+  const name = normalized(value);
+  return name.length <= 80 && /\p{L}/u.test(name) && stopNamePattern.test(name) && !stopNameControl.test(name) ? name : undefined;
+}
+
+function visitMinutes(match: RegExpExecArray) {
+  const [, halfDay, oneAndHalfHours, count, unit] = match;
+  const amount = count ? asNumber(comparison(count)) : 1;
+  const multiplier = /^час/iu.test(unit ?? '') ? 60 : /^минут/iu.test(unit ?? '') ? 1 : /^сут/iu.test(unit ?? '') ? 1440 : 480;
+  const minutes = halfDay ? 240 : oneAndHalfHours ? 90 : amount !== undefined ? amount * multiplier : undefined;
+  if (minutes === undefined || !positiveInt(minutes) || minutes > maximumVisitMinutes) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return minutes;
+}
+
+function readStop(clause: string, beforeReplacement = false) {
+  const quoted = quotedStop.exec(clause);
+  if (quoted) {
+    return { name: normalizedStopName((quoted[1] ?? quoted[2] ?? quoted[3])!), rest: clause.slice(quoted[0].length), quoted: true };
+  }
+  const endOfName = (text: string) => Math.min(
+    unquotedStopEnding.exec(text)?.index ?? text.length,
+    (beforeReplacement ? replacementSeparator.exec(text)?.index : undefined) ?? text.length,
+  );
+  const end = endOfName(clause);
+  const parts = [clause.slice(0, end).trim()];
+  let rest = clause.slice(end);
+  for (let index = 0; index < 2; index++) {
+    const comma = /^\s*,\s*/u.exec(rest);
+    if (!comma) {
+      break;
+    }
+    const afterComma = rest.slice(comma[0].length);
+    const qualifierEnd = endOfName(afterComma);
+    const qualifier = afterComma.slice(0, qualifierEnd).trim();
+    if (!normalizedStopName(qualifier) || !isPhotonCityQualifier(qualifier)) {
+      break;
+    }
+    parts.push(qualifier);
+    rest = afterComma.slice(qualifierEnd);
+  }
+  const name = normalizedStopName(parts.join(', '));
+  return { name: name && !travelExpense.test(name) ? name : undefined, rest, quoted: false };
+}
+
+function readStops(clause: string, replace: boolean) {
+  const first = readStop(clause, replace);
+  const names = [first.name];
+  let rest = first.rest;
+  if (replace) {
+    const separator = replacementSeparator.exec(rest);
+    if (separator?.index === 0 && !visitTime.test(rest)) {
+      const second = readStop(rest.slice(separator[0].length));
+      names.push(second.name);
+      rest = second.rest;
+    }
+  }
+  else if (first.quoted) {
+    for (let separator = additionalQuotedStop.exec(rest); separator; separator = additionalQuotedStop.exec(rest)) {
+      const other = readStop(rest.slice(separator[0].length));
+      names.push(other.name);
+      rest = other.rest;
+    }
+  }
+  const duration = visitTime.exec(rest);
+  return {
+    names: names.every(name => name !== undefined) ? names : [],
+    recognized: Boolean(first.quoted || duration || names.some(Boolean)),
+    duration,
+    consumed: clause.length - rest.length + (duration?.[0].length ?? 0),
+  };
+}
+
+function namedStopChanges(text: string, context: RoadTripContext) {
+  const stops = [...(context.stops ?? [])];
+  const commands = [...text.matchAll(stopCommand)];
+  let readThrough = 0;
+  let general = '';
+  let hasStopCommand = false;
+  for (const [index, command] of commands.entries()) {
+    if (command.index < readThrough) {
+      continue;
+    }
+    const start = command.index + command[0].length;
+    const replace = /^замен/iu.test(command[2]!);
+    const { names, duration, consumed, recognized } = readStops(
+      text.slice(start, commands[index + 1]?.index),
+      replace,
+    );
+    if (!recognized) {
+      continue;
+    }
+    general += text.slice(readThrough, command.index) + ' ';
+    readThrough = start + consumed;
+    if (command[1] || !names.length) {
+      continue;
+    }
+    if (replace) {
+      const [oldName, newName] = names;
+      if (names.length === 2 && oldName && newName) {
+        const existing = stops.findIndex(stop => comparison(stop.name) === comparison(oldName));
+        if (existing >= 0) {
+          if (stops.some((stop, index) => index !== existing && comparison(stop.name) === comparison(newName))) {
+            throw new BffProblem('INVALID_REQUEST');
+          }
+          const previous = stops[existing]!;
+          const minutes = duration ? visitMinutes(duration) : previous.visit_minutes;
+          const offeredPlace = comparison(previous.name) === comparison(newName) ? previous.offeredPlace : undefined;
+          stops[existing] = {
+            name: newName,
+            ...(minutes === undefined ? {} : { visit_minutes: minutes }),
+            ...(offeredPlace ? { offeredPlace } : {}),
+          };
+          hasStopCommand = true;
+        }
+      }
+      continue;
+    }
+    hasStopCommand = true;
+    const remove = /^(?:убер|убра|вычеркни|пропусти)/iu.test(command[2]!);
+    for (const [nameIndex, name] of names.entries()) {
+      const existing = stops.findIndex(stop => comparison(stop.name) === comparison(name));
+      if (remove) {
+        if (existing >= 0) {
+          stops.splice(existing, 1);
+        }
+      }
+      else {
+        const minutes = duration && nameIndex === names.length - 1 ? visitMinutes(duration) : undefined;
+        if (existing < 0) {
+          stops.push({ name, ...(minutes === undefined ? {} : { visit_minutes: minutes }) });
+        }
+        else if (minutes !== undefined) {
+          stops[existing] = { ...stops[existing]!, visit_minutes: minutes };
+        }
+      }
+    }
+  }
+  if (stops.length > maximumRoadTripStops) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { general: normalized(general + text.slice(readThrough)), stops, hasStopCommand };
+}
+
+function assignDestination(next: RoadTripContext, chosen: string, question?: RoadTripQuestion) {
+  const parts = chosen.split(',').map(part => part.trim());
+  const country = photonCountryName(parts.at(-1)!);
+  if (parts.length === 1 && country) {
+    next.destination_country = country;
+    delete next.destination;
+    return;
+  }
+  if (!country && question === 'destination_city' && next.destination_country) {
+    const qualified = `${parts.slice(0, 2).join(', ')}, ${next.destination_country}`;
+    if (qualified.length <= 80) {
+      next.destination = qualified;
+    }
+    return;
+  }
+  next.destination = chosen;
+  if (country) {
+    next.destination_country = country;
+  }
+  else {
+    delete next.destination_country;
+  }
+}
+
+function destinationReply(text: string) {
+  const phrase = text.replace(/^(?:(?:тогда|лучше|давай)\s+)*(?:(?:в|во|к|до)\s+)?/iu, '');
+  const city = placeFromClause(phrase);
+  const control = comparison(city ?? '');
+  if (!transit.test(control) && !/^(?:туда|обратно|только\s+туда|с|без)(?=\s|$)/u.test(control)) {
+    return city;
+  }
 }
 
 function cityStay(text: string) {
@@ -290,6 +494,9 @@ export function startsRoadTrip(text: string) {
     return true;
   }
   const { origin, destination } = places(value);
+  if (origin && destination && (car.test(value) || photonCountryName(destination) || transitOnly.test(value))) {
+    return true;
+  }
   const stay = cityStay(value);
   const limit = tripDays(value, stay);
   const scenicRoute = alongTheRoad.test(value) || detourAfter.test(value);
@@ -303,24 +510,29 @@ export function updateRoadTrip(
   question?: RoadTripQuestion,
   originSuggestion?: string,
 ): RoadTripContext {
-  const raw = normalized(text);
-  const value = comparison(raw);
-  if (instructions.test(value)) {
+  const message = normalized(text);
+  if (instructions.test(comparison(message))) {
     return context;
   }
+  const { general: raw, stops, hasStopCommand } = namedStopChanges(message, context);
+  const value = comparison(raw);
   const { origin, destination } = places(raw);
   const repliedOrigin = question === 'origin' || question === 'confirm_origin'
     ? placeFromClause(raw.replace(/^(?:(?:нет|да),?\s+)?(?:(?:я|мы)\s+(?:сейчас\s+)?в(?:о)?\s+)?/iu, ''))
     : undefined;
   const approvedOrigin = question === 'confirm_origin' && yesOrNo(value) === true ? label(originSuggestion) : undefined;
   const newOrigin = origin ?? approvedOrigin ?? repliedOrigin;
+  const repliedDestination = question === 'destination_city' && !hasStopCommand
+    ? destinationReply(raw)
+    : undefined;
+  const chosenDestination = destination ?? repliedDestination;
   const stay = cityStay(value);
   const cityDays = stay ? positiveInt(stay[1] ? asNumber(stay[1]) : 1) : undefined;
   const days = tripDays(value, stay, question);
   const returnOption = returnTrip(value, question);
   const detourText = (detourBefore.exec(value) ?? detourAfter.exec(value))?.[1];
   const detour = detourText ? asNumber(detourText) : undefined;
-  const noDetours = /без\s+(?:заездов|отклонений|крюков)|не\s+(?:заезжаем|отклоняемся)/u.test(value);
+  const noDetours = transitOnly.test(value) || /без\s+(?:заездов|отклонений|крюков)|не\s+(?:заезжаем|отклоняемся)/u.test(value);
   const citySightseeing = noDetours && /(?:^|\s)но\s+.*достопримечательност/u.test(value);
   const sightseeing = /без\s+(?:осмотра|достопримечательностей)|достопримечательности\s+не нужны/u.test(value) || (noDetours && !citySightseeing)
     ? false
@@ -329,10 +541,10 @@ export function updateRoadTrip(
   if (newOrigin) {
     next.origin = newOrigin;
   }
-  if (destination) {
-    next.destination = destination;
+  if (chosenDestination) {
+    assignDestination(next, chosenDestination, question);
   }
-  if (returnOption !== undefined || (next.destination && next.round_trip === undefined)) {
+  if (returnOption !== undefined || ((next.destination || next.destination_country) && next.round_trip === undefined)) {
     next.round_trip = returnOption ?? false;
   }
   if (days !== undefined) {
@@ -346,6 +558,21 @@ export function updateRoadTrip(
   }
   if (transit.test(value)) {
     next.skip_uninteresting_cities = true;
+  }
+  if (hasStopCommand) {
+    if (stops.length) {
+      next.stops = stops;
+    }
+    else {
+      delete next.stops;
+    }
+    next.suggest_stops = false;
+  }
+  else if ((noDetours || sightseeing === false) && (next.destination || next.destination_country || context.suggest_stops !== undefined)) {
+    next.suggest_stops = false;
+  }
+  else if (next.suggest_stops === undefined && chosenDestination && startsRoadTrip(message)) {
+    next.suggest_stops = true;
   }
   if (citySightseeing) {
     next.max_detour_km = 0;
@@ -389,6 +616,9 @@ export function updateRoadTrip(
 }
 
 export function nextRoadTripQuestion(context: RoadTripContext, originSuggestion?: string): RoadTripQuestion | undefined {
+  if (context.destination_country && !context.destination) {
+    return 'destination_city';
+  }
   if (!context.destination && context.duration_days === undefined) {
     return 'duration';
   }

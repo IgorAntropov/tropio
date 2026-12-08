@@ -5,14 +5,16 @@ import {
 import type { LonLat } from '../geo/providers/geometry.js';
 import { BffProblem } from '../http/bff-problem.js';
 import type { AiDialogInput } from './ai-dialog-intent.js';
+import type { AiPreviewVersions } from './ai-preview-versions.js';
 import type { RoadTripContext } from './road-trip-context.js';
 import {
+  maximumRoadTripStops,
   nextRoadTripQuestion,
   startsRoadTrip,
   updateRoadTrip,
 } from './road-trip-context.js';
 
-export const maximumRoadTripTokenLength = 6000;
+export const maximumRoadTripTokenLength = 16_000;
 const originLookupTimeoutMs = 7_000;
 const encoded = /^[A-Za-z0-9_-]+$/u;
 type State = { ownerId: string; context: RoadTripContext; originSuggestion?: string };
@@ -21,7 +23,11 @@ type ResolveOrigin = (position: LonLat, signal: AbortSignal) => Promise<string |
 export class AiRoadTripDialog {
   private originLookupPending = false;
 
-  constructor(private readonly signingKey: Buffer, private readonly resolveOrigin?: ResolveOrigin) {}
+  constructor(
+    private readonly signingKey: Buffer,
+    private readonly resolveOrigin?: ResolveOrigin,
+    private readonly versions?: AiPreviewVersions,
+  ) {}
 
   readyContext(ownerId: string, token: string) {
     if (!token || token.length > maximumRoadTripTokenLength) {
@@ -41,7 +47,7 @@ export class AiRoadTripDialog {
     }
     const state: State = input.roadTripToken
       ? this.read(input.roadTripToken, ownerId)
-      : { ownerId, context: {} };
+      : { ownerId, context: { suggest_stops: true } };
     let { context, originSuggestion } = state;
     const question = nextRoadTripQuestion(context, originSuggestion);
     if (input.roadTripPosition) {
@@ -50,7 +56,11 @@ export class AiRoadTripDialog {
       }
       originSuggestion = await this.suggestOrigin(input.roadTripPosition, signal);
     }
+    else if (input.roadTripOfferIds) {
+      context = this.chooseOffers(ownerId, context, input);
+    }
     else {
+      context = this.reuseVerifiedStops(ownerId, context, input);
       context = updateRoadTrip(context, text, question, originSuggestion);
       if (context.origin || (question === 'confirm_origin' && /^(?:нет|не|другой город)(?=\s|[,.;!?]|$)/iu.test(text.trim()))) {
         originSuggestion = undefined;
@@ -61,10 +71,57 @@ export class AiRoadTripDialog {
     return {
       action: 'road_trip' as const,
       context_token: this.issue({ ownerId, context, originSuggestion }),
-      context,
+      context: context.stops ? { ...context, stops: context.stops.map(({ name, visit_minutes }) => ({ name, visit_minutes })) } : context,
       ...(next ? { question: next } : {}),
       ...(next === 'confirm_origin' ? { origin_suggestion: originSuggestion } : {}),
     };
+  }
+
+  private reuseVerifiedStops(ownerId: string, context: RoadTripContext, input: AiDialogInput): RoadTripContext {
+    if (!input.version || !input.roadTripToken || !context.stops?.length) {
+      return context;
+    }
+    const version = this.versions?.read(input.version, ownerId);
+    if (!version?.verifiedRoadTripStops?.length || version.roadTripOfferContextToken !== input.roadTripToken) {
+      return context;
+    }
+    const verified = new Map(version.verifiedRoadTripStops.map(stop => [stop.name, stop.offeredPlace]));
+    return { ...context, stops: context.stops.map((stop) => {
+      const offeredPlace = verified.get(stop.name);
+      return offeredPlace ? { ...stop, offeredPlace } : stop;
+    }) };
+  }
+
+  private chooseOffers(ownerId: string, context: RoadTripContext, input: AiDialogInput): RoadTripContext {
+    if (!input.version || !input.roadTripToken || !context.suggest_stops || nextRoadTripQuestion(context)) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    const version = this.versions?.read(input.version, ownerId);
+    if (!version || version.expiresAt <= Date.now() || version.roadTripOfferContextToken !== input.roadTripToken) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const stops = [...(context.stops ?? [])];
+    const offers = (input.roadTripOfferIds ?? []).map((id) => {
+      const offered = version.roadTrip?.stop_offers?.find(offer => offer.place_id === id);
+      if (!offered) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return offered;
+    }).sort((left, right) => (left.routeOrder ?? 0) - (right.routeOrder ?? 0));
+    for (const offered of offers) {
+      stops.push({ name: offered.name, offeredPlace: {
+        id: offered.place_id,
+        name: offered.name,
+        sourceUrl: offered.source_url,
+        position: offered.position,
+        category: offered.category,
+        area: '',
+      } });
+    }
+    if (stops.length > maximumRoadTripStops) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return { ...context, stops, suggest_stops: false };
   }
 
   private async suggestOrigin(position: LonLat, signal: AbortSignal) {

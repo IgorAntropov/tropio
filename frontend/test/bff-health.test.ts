@@ -1104,7 +1104,7 @@ it('proxies only the allowed AI preview operations with session, origin and CSRF
       transport_mode: 'foot',
       interests: ['culture'],
     })],
-    [aiRoadTripPath, JSON.stringify({ road_trip_token: 'payload.signature' })],
+    [aiRoadTripPath, JSON.stringify({ road_trip_token: 'a'.repeat(15_996) + '.sig' })],
     [aiConfirmPath, JSON.stringify({ version_token: 'a'.repeat(499_996) + '.sig' })],
     [aiDialogPath, JSON.stringify({
       messages: Array.from({ length: 50 }, () => ({ role: 'user', text: 'а'.repeat(500) })),
@@ -1130,7 +1130,7 @@ it('proxies only the allowed AI preview operations with session, origin and CSRF
   for (const [url, method, status, body] of [
     [aiConfirmPath, 'POST', 400, JSON.stringify({ version_token: 'a'.repeat(512 * 1024) })],
     [aiPreviewPath, 'POST', 400, JSON.stringify({ unexpected: 'a'.repeat(8192) })],
-    [aiRoadTripPath, 'POST', 400, JSON.stringify({ road_trip_token: 'a'.repeat(8192) })],
+    [aiRoadTripPath, 'POST', 400, JSON.stringify({ road_trip_token: 'a'.repeat(16 * 1024) })],
     [aiConfirmPath, 'GET', 404, undefined],
     [aiPreviewPath, 'GET', 404, undefined],
     [aiRoadTripPath, 'GET', 404, undefined],

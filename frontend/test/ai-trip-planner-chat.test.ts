@@ -137,9 +137,10 @@ it('allows saving an eligible road preview and recalculates through a fresh chat
   await chat.send('Увеличь отклонение до 30 км');
   expect(interpret.mock.calls[1]?.[0]).toMatchObject({
     road_trip_token: 'road-token-2',
+    version_token: 'road-preview-token',
     messages: [{ role: 'user', text: 'Увеличь отклонение до 30 км' }],
   });
-  expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('version_token');
+  expect(interpret.mock.calls[1]?.[0]).not.toHaveProperty('road_trip_offer_ids');
   expect(previewRoad.mock.calls[1]?.[0]).toEqual({ road_trip_token: 'road-token-3' });
   expect(chat.preview.value).toEqual(updated);
   await chat.save();
@@ -156,6 +157,165 @@ it('keeps the existing itinerary when a reply changes no road trip conditions', 
   expect(previewRoad).toHaveBeenCalledOnce();
   expect(chat.preview.value).toEqual(roadPreview);
   expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripUnchanged' });
+});
+
+it('offers verified stops before showing a road plan and sends the selected names in one turn', async () => {
+  const stopOffers = [
+    {
+      place_id: 'first',
+      name: 'Кызыл-Чин',
+      source_url: 'https://www.openstreetmap.org/node/1',
+      distance_from_route_m: 3000,
+      added_distance_m: 5900,
+    },
+    {
+      place_id: 'second',
+      name: 'Перевал',
+      source_url: 'https://www.openstreetmap.org/node/2',
+      distance_from_route_m: 4000,
+      added_distance_m: 8000,
+    },
+  ];
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({ ...readyRoadTrip, context: { ...readyRoadTrip.context, suggest_stops: true } })
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'selected-road', context: {
+      ...readyRoadTrip.context,
+      suggest_stops: false,
+      stops: stopOffers.map(offer => ({ name: offer.name })),
+    } });
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip')
+    .mockResolvedValueOnce({ ...roadPreview, road_trip: { ...roadDetails, stop_offers: stopOffers } })
+    .mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  expect(chat.preview.value).toBeNull();
+  expect(chat.stopOffers.value).toEqual(stopOffers);
+  expect(chat.canSave.value).toBe(false);
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripOffers' });
+  await chat.applyStopOffers(['unknown']);
+  expect(interpret).toHaveBeenCalledOnce();
+  await chat.applyStopOffers(['first', 'second']);
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({
+    road_trip_token: 'road-token-2',
+    version_token: 'road-preview-token',
+    road_trip_offer_ids: ['first', 'second'],
+    messages: [{ role: 'user', text: 'Добавь «Кызыл-Чин», «Перевал»' }],
+  });
+  expect(previewRoad.mock.calls[1]?.[0]).toEqual({ road_trip_token: 'selected-road' });
+  expect(chat.stopOffers.value).toEqual([]);
+  expect(chat.preview.value).toEqual(roadPreview);
+  await chat.applyStopOffers(['first']);
+  expect(interpret).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a shown plan visible without saving it after a change fails, then shows incomplete stops on retry', async () => {
+  const stops = [{ name: 'Ледник Водопадный', visit_minutes: 240 }];
+  const unresolved = [{ name: stops[0]!.name, reason: 'unreachable' as const }];
+  const incomplete = { ...roadPreview, version_id: 'incomplete', road_trip: {
+    ...roadDetails,
+    unresolved_stops: unresolved,
+    save_unavailable: 'stops' as const,
+  } };
+  vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'updated-road', context: { ...readyRoadTrip.context, stops } });
+  const confirm = vi.spyOn(aiTripApi, 'confirm');
+  vi.spyOn(aiTripApi, 'previewRoadTrip')
+    .mockResolvedValueOnce(roadPreview)
+    .mockRejectedValueOnce(new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' }))
+    .mockResolvedValueOnce(incomplete);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  await chat.send('Хочу заехать на ледник Водопадный на четыре часа');
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.previousRoadPreview.value).toBe(true);
+  expect(chat.canSave.value).toBe(false);
+  await chat.save();
+  expect(confirm).not.toHaveBeenCalled();
+
+  await chat.build();
+  expect(chat.preview.value).toEqual(incomplete);
+  expect(chat.previousRoadPreview.value).toBe(false);
+  expect(chat.canSave.value).toBe(false);
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripIncomplete', stops: unresolved });
+});
+
+it('can decline suggestions without adding a stop and continue with the road plan', async () => {
+  const stop = {
+    place_id: 'stop',
+    name: 'Перевал',
+    source_url: 'https://www.openstreetmap.org/node/1',
+    distance_from_route_m: 3000,
+    added_distance_m: 6000,
+  };
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'offer-context', context: { ...readyRoadTrip.context, suggest_stops: true } })
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'transit', context: { ...readyRoadTrip.context, suggest_stops: false } });
+  vi.spyOn(aiTripApi, 'previewRoadTrip')
+    .mockResolvedValueOnce(roadPreview)
+    .mockResolvedValueOnce({ ...roadPreview, road_trip: { ...roadDetails, stop_offers: [stop] } })
+    .mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  await chat.send('Предложи места по пути');
+  expect(chat.previousRoadPreview.value).toBe(true);
+  await chat.applyStopOffers([]);
+  expect(interpret.mock.calls[2]?.[0]).toMatchObject({
+    road_trip_token: 'offer-context',
+    messages: [{ role: 'user', text: 'Продолжить транзитом' }],
+  });
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('version_token');
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('road_trip_offer_ids');
+  expect(chat.stopOffers.value).toEqual([]);
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.canSave.value).toBe(true);
+});
+
+it('sends an offered clarification to replace the unresolved stop in the current road context', async () => {
+  const name = 'Марс';
+  const option = 'Марс-1, Республика Алтай';
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({ ...readyRoadTrip, context: { ...readyRoadTrip.context, stops: [{ name, visit_minutes: 480 }] } })
+    .mockResolvedValueOnce({ ...readyRoadTrip, context_token: 'clarified', context: {
+      ...readyRoadTrip.context,
+      stops: [{ name: option, visit_minutes: 480 }],
+    } });
+  vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce({
+    ...roadPreview,
+    road_trip: { ...roadDetails, save_unavailable: 'stops', unresolved_stops: [{ name, reason: 'ambiguous', options: [option] }] },
+  }).mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  await chat.refineRoadStop(name, 'Не предложенное место');
+  expect(interpret).toHaveBeenCalledOnce();
+  await chat.refineRoadStop(name, option);
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({
+    road_trip_token: 'road-token-2',
+    messages: [{ role: 'user', text: 'Замени «Марс» на «Марс-1, Республика Алтай»' }],
+  });
+  expect(chat.canSave.value).toBe(true);
+});
+
+it('lets the server ask for the city when a compact route names a country', async () => {
+  const phrase = 'маршрут томск-монголия';
+  const interpret = vi.spyOn(aiTripApi, 'interpret').mockResolvedValueOnce({
+    action: 'road_trip',
+    context_token: 'country-context',
+    context: { origin: 'Томск', destination_country: 'Монголия' },
+    question: 'destination_city',
+  });
+  const preview = vi.spyOn(aiTripApi, 'preview').mockResolvedValueOnce(result);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send(phrase);
+  expect(preview).not.toHaveBeenCalled();
+  expect(interpret.mock.calls[0]?.[0]).toMatchObject({ messages: [{ role: 'user', text: phrase }] });
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTrip', question: 'destination_city' });
 });
 
 it('ignores a cancelled road calculation and can retry the same context', async () => {

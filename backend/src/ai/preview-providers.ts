@@ -35,6 +35,7 @@ export interface AiCandidate {
   area: string;
   position: { lon: number; lat: number };
   sourceUrl: string;
+  touristPriority?: number;
 }
 
 export type AiRoadTripCity = AiCandidate & { countryCode: string; country: string; bounds?: AiArea['bounds']; settlement?: 'city' | 'town' };
@@ -69,6 +70,7 @@ export interface AiPreviewProviders {
   resolveRoadTripCity?(city: string, signal: AbortSignal): Promise<AiRoadTripCity>;
   findRoadTripDestinations?(start: AiRoadTripCity, radiusKm: number, signal: AbortSignal): Promise<readonly AiRoadTripCity[]>;
   findRoadTripLandmarks?(center: LonLat, radiusKm: number, signal: AbortSignal): Promise<readonly AiCandidate[]>;
+  resolveRoadTripStop?(name: string, around: LonLat, signal: AbortSignal, corridor?: GeoLine): Promise<AiCandidate | undefined>;
   findDistrictAlternatives?(destination: AiDestination, areaName: string, excludedSources: ReadonlySet<string>, signal: AbortSignal): Promise<AiCandidate[]>;
   findOvernightHotels?(center: AiArea['center'], signal: AbortSignal, radiusKm?: number): Promise<readonly AiCandidate[]>;
   findDrivingWaypoints?(from: LonLat, to: LonLat, signal: AbortSignal): Promise<readonly LonLat[]>;
@@ -103,6 +105,15 @@ const categories = new Map([
 ]);
 const osmTypes = new Map([['N', 'node'], ['W', 'way'], ['R', 'relation']]);
 const landmarkTags = ['tourism:museum', 'tourism:attraction', 'amenity:place_of_worship', 'historic:monument', 'leisure:park'];
+const roadTripStopTags = new Map([...categories,
+  ['natural:glacier', 'glacier'], ['natural:peak', 'peak'], ['natural:waterfall', 'waterfall'],
+  ['natural:water', 'water'], ['waterway:waterfall', 'waterfall'], ['natural:gorge', 'gorge'], ['natural:valley', 'valley'],
+  ['place:locality', 'locality'], ['historic:archaeological_site', 'archaeological_site'],
+]);
+const roadTripLandmarkTags = [...landmarkTags, 'tourism:viewpoint', 'waterway:waterfall', 'natural:gorge', 'historic:archaeological_site'];
+const publicPlaceName = /^[\p{L}\p{M}\d][\p{L}\p{M}\d .,'’«»()–—-]{0,119}$/u;
+const stopKindPrefix = /^(ледник|урочище|гора|озеро|водопад|ущелье)\s+/iu;
+const stopKinds = new Map([['ледник', 'glacier'], ['гора', 'peak'], ['озеро', 'water'], ['водопад', 'waterfall'], ['ущелье', 'gorge']]);
 const walkingCategories = new Set(['park', 'garden', 'square', 'viewpoint']);
 const cafeTags = new Map([['amenity:cafe', 'cafe']]);
 const hotelTags = new Map([['tourism:hotel', 'hotel']]);
@@ -256,6 +267,31 @@ function roadTripLandmarkArea(feature: unknown) {
     }
   }
   return '';
+}
+
+function normalizedStopName(name: string) {
+  return name.normalize('NFKC').toLocaleLowerCase('ru').replaceAll('ё', 'е').replace(/[^\p{L}\p{M}\d]+/gu, ' ').trim();
+}
+
+function oneLetterDifference(left: string, right: string) {
+  return left.length === right.length && left.length >= 7
+    && Array.from(left).filter((letter, index) => letter !== right[index]).length === 1;
+}
+
+function stopFeatureNames(properties: Record<string, unknown>, expectedKind?: string) {
+  const extra = record(properties.extra);
+  return [properties.name, extra?.alt_name, extra?.['name:ru']].flatMap(value => typeof value === 'string'
+    ? value.slice(0, 500).split(';').flatMap(name => [name, ...(expectedKind || stopKindPrefix.test(name) ? [name.replace(stopKindPrefix, '')] : [])])
+        .map(normalizedStopName)
+    : []);
+}
+
+function landmarkPriority(feature: unknown, category: string) {
+  const extra = record(record(record(feature)?.properties)?.extra);
+  const reference = (typeof extra?.wikipedia === 'string' && /^[a-z-]+:[^<>\p{C}]{1,250}$/u.test(extra.wikipedia))
+    || (typeof extra?.wikidata === 'string' && /^Q[1-9]\d{0,14}$/u.test(extra.wikidata));
+  const tourism = ['attraction', 'museum', 'viewpoint', 'archaeological_site'].includes(category);
+  return Number(reference) * 2 + Number(tourism);
 }
 
 function diverseLandmarks(candidates: AiCandidate[], interests: readonly AiInterest[]): AiCandidate[] {
@@ -471,12 +507,119 @@ export class ConfiguredAiPreviewProviders implements AiPreviewProviders {
     return [...destinations.values()];
   }
 
+  async resolveRoadTripStop(label: string, around: LonLat, signal: AbortSignal, corridor?: GeoLine): Promise<AiCandidate | undefined> {
+    const [name, ...qualifiers] = label.normalize('NFKC').split(',').map(value => value.trim());
+    if (!name || !publicPlaceName.test(label) || /(?:^|\s)(?:улица|квартира|мой адрес|паспорт|пароль)(?=\s|$)/iu.test(label)) {
+      return;
+    }
+    const kind = stopKindPrefix.exec(name)?.[1]?.toLocaleLowerCase('ru');
+    const expectedKind = kind ? stopKinds.get(kind) : undefined;
+    const bareName = name.replace(stopKindPrefix, '');
+    const expectedName = normalizedStopName(bareName);
+    const find = async (term: string, bounds?: string) => {
+      const url = new URL(this.photonEndpoint);
+      url.searchParams.set('q', term);
+      url.searchParams.set('limit', '15');
+      if (bounds) {
+        url.searchParams.set('bbox', bounds);
+      }
+      if (validCoordinate(around)) {
+        url.searchParams.set('lon', String(around.lon));
+        url.searchParams.set('lat', String(around.lat));
+        url.searchParams.set('zoom', '6');
+        url.searchParams.set('location_bias_scale', '0.2');
+      }
+      return this.photonFeatures(url, signal);
+    };
+    const choose = (features: readonly unknown[], areaSpelling = expectedName, route?: GeoLine) => {
+      const matches = features.flatMap((feature) => {
+        const properties = record(record(feature)?.properties);
+        if (!properties) {
+          return [];
+        }
+        const region = [properties.city, properties.town, properties.village, properties.county, properties.state, properties.country]
+          .filter((value): value is string => typeof value === 'string').map(normalizedStopName);
+        if (!qualifiers.every(qualifier => region.some(value => ` ${value} `.includes(` ${normalizedStopName(qualifier)} `)))) {
+          return [];
+        }
+        const regionalLabel = [properties.county, properties.state, properties.country].find((value): value is string =>
+          typeof value === 'string' && value.length <= 60 && publicPlaceName.test(value),
+        );
+        const area = roadTripLandmarkArea(feature) || regionalLabel || '';
+        const candidate = photonCandidate(feature, { name: area, center: around, bounds: [-180, -90, 180, 90] }, undefined, roadTripStopTags);
+        if (!candidate || (expectedKind && candidate.category !== expectedKind)) {
+          return [];
+        }
+        const names = stopFeatureNames(properties, expectedKind);
+        const distance = route ? distanceFromPointToLine(candidate.position, route) : undefined;
+        const numbered = distance !== undefined && distance <= 250_000
+          && names.some(name => name.startsWith(expectedName) && /^[- ]\d{1,2}$/u.test(name.slice(expectedName.length)));
+        if (distance !== undefined && distance > 50_000) {
+          return numbered ? [{ candidate, rank: 2 }] : [];
+        }
+        const exact = names.includes(expectedName);
+        const approximate = names.some(name => oneLetterDifference(expectedName, name));
+        const relatedArea = kind === 'урочище' && names.some(name => ['', 'а', 'ы'].some(ending => ` ${name} `.includes(` ${areaSpelling}${ending} `)));
+        return exact || approximate || relatedArea || numbered ? [{ candidate, rank: exact ? 4 : approximate ? 3 : numbered ? 2 : 1 }] : [];
+      });
+      const rank = Math.max(0, ...matches.map(match => match.rank));
+      const distinct: AiCandidate[] = [];
+      for (const { candidate } of matches.filter(match => match.rank === rank)) {
+        if (!distinct.some(place => place.sourceUrl === candidate.sourceUrl || (normalizedStopName(place.name) === normalizedStopName(candidate.name)
+          && distanceBetween(place.position, candidate.position) < 150))) {
+          distinct.push(candidate);
+        }
+      }
+      if (distinct.length > 1 || rank === 1 || rank === 2) {
+        const options = [...new Set(distinct.map(place => distinct.some(other => other !== place && normalizedStopName(other.name) === normalizedStopName(place.name)) && place.area
+          ? `${place.name}, ${place.area}`
+          : place.name))];
+        const destinationOptions = options.filter((option, index) => option.length <= 80 && !/[«»"]/u.test(option)
+          && normalizedStopName(option) !== normalizedStopName(label)
+          && !options.some((other, otherIndex) => otherIndex !== index && normalizedStopName(other) === normalizedStopName(option))).slice(0, 4);
+        throw new BffProblem('AI_DESTINATION_AMBIGUOUS', { destinationOptions });
+      }
+      return distinct[0];
+    };
+    if (corridor?.length && !qualifiers.length && !kind && expectedName.length <= 16) {
+      let west = 180;
+      let south = 90;
+      let east = -180;
+      let north = -90;
+      for (const [lon, lat] of corridor) {
+        west = Math.min(west, lon);
+        south = Math.min(south, lat);
+        east = Math.max(east, lon);
+        north = Math.max(north, lat);
+      }
+      if (east - west < 180) {
+        const lonPadding = Math.min(10, 2.5 / Math.cos(Math.max(Math.abs(south), Math.abs(north)) * Math.PI / 180));
+        const bounds = [Math.max(-180, west - lonPadding), Math.max(-90, south - 2.5), Math.min(180, east + lonPadding), Math.min(90, north + 2.5)].join(',');
+        const nearby = choose(await find(bareName, bounds), expectedName, corridor);
+        if (nearby) {
+          return nearby;
+        }
+      }
+    }
+    const found = choose(await find(bareName));
+    if (found) {
+      return found;
+    }
+    const fallback = qualifiers.length ? `${bareName}, ${qualifiers.join(', ')}` : name;
+    const alternative = fallback !== bareName ? choose(await find(fallback)) : undefined;
+    if (alternative) {
+      return alternative;
+    }
+    const corrected = kind === 'урочище' ? bareName.replace(/([ -])ш/iu, '$1ч') : bareName;
+    return corrected !== bareName ? choose(await find(corrected), normalizedStopName(corrected)) : undefined;
+  }
+
   async findRoadTripLandmarks(center: LonLat, radiusKm: number, signal: AbortSignal): Promise<readonly AiCandidate[]> {
     if (!validCoordinate(center) || !Number.isFinite(radiusKm) || radiusKm <= 0) {
       return [];
     }
     const radius = Math.min(radiusKm, roadTripLandmarkRadiusKm);
-    const url = this.reverseUrl(center, landmarkTags, roadTripLandmarkResultLimit, radius);
+    const url = this.reverseUrl(center, roadTripLandmarkTags, roadTripLandmarkResultLimit, radius);
     const features = await this.photonFeatures(url, signal);
     const visited = new Set<string>();
     return features.slice(0, roadTripLandmarkResultLimit).flatMap((feature) => {
@@ -485,12 +628,12 @@ export class ConfiguredAiPreviewProviders implements AiPreviewProviders {
         center,
         bounds: [-180, -90, 180, 90],
       };
-      const candidate = photonCandidate(feature, area, undefined);
+      const candidate = photonCandidate(feature, area, undefined, roadTripStopTags);
       if (!candidate || visited.has(candidate.sourceUrl) || distanceBetween(center, candidate.position) > radius * 1000) {
         return [];
       }
       visited.add(candidate.sourceUrl);
-      return [candidate];
+      return [{ ...candidate, touristPriority: landmarkPriority(feature, candidate.category) }];
     });
   }
 

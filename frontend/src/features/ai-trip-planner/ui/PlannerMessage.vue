@@ -29,6 +29,9 @@ const emit = defineEmits<{ action: [] }>();
     <div class="planner-bubble">
       <strong class="planner-message-author">{{ author }}</strong>
       <p><slot /></p>
+      <div v-if="$slots.details" class="planner-message-details">
+        <slot name="details" />
+      </div>
       <div v-if="action" class="planner-message-action">
         <UiButton
           :aria-label="action.label"
@@ -100,6 +103,12 @@ const emit = defineEmits<{ action: [] }>();
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.45;
+}
+
+.planner-message-details {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  margin-block-start: var(--tk-space-2);
 }
 
 .planner-message-action {

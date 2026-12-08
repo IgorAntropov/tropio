@@ -208,7 +208,12 @@ export class AiPreviewController {
       throw new BffProblem('INVALID_REQUEST');
     }
     const context = this.roadTripDialog.readyContext(ownerId, token);
-    return this.showPreview(ownerId, response, signal => this.roadTripPlanner.preview(context, signal));
+    return this.showPreview(ownerId, response, async (signal) => {
+      const preview = await this.roadTripPlanner.preview(context, signal);
+      return preview.roadTrip?.stop_offers?.length || preview.verifiedRoadTripStops?.length
+        ? { ...preview, roadTripOfferContextToken: token }
+        : preview;
+    });
   }
 
   @Post('preview/avoid-borders')
@@ -317,7 +322,22 @@ export class AiPreviewController {
         center: snapshot.center,
         transport_mode: snapshot.transportMode ?? 'foot',
         ...(snapshot.originCity ? { origin_city: snapshot.originCity } : {}),
-        ...(snapshot.roadTrip ? { road_trip: snapshot.roadTrip } : {}),
+        ...(snapshot.roadTrip
+          ? { road_trip: {
+              ...snapshot.roadTrip,
+              ...(snapshot.roadTrip.stop_offers
+                ? { stop_offers: snapshot.roadTrip.stop_offers.map(offer => ({
+                    place_id: offer.place_id,
+                    name: offer.name,
+                    source_url: offer.source_url,
+                    category: offer.category,
+                    position: offer.position,
+                    distance_from_route_m: offer.distance_from_route_m,
+                    added_distance_m: offer.added_distance_m,
+                  })) }
+                : {}),
+            } }
+          : {}),
         ...(snapshot.avoidBorders ? { avoid_borders: true } : {}),
         ...(snapshot.overnightBaseUnavailable ? { overnight_base_unavailable: true } : {}),
         ...(reportBorders ? { border_data: sections.every(completeBorderData) ? 'available' : 'incomplete', borders } : {}),
@@ -328,12 +348,13 @@ export class AiPreviewController {
           return ({
             day: index + 1,
             area: description,
-            stops: stops.map(({ id, name, category, position, sourceUrl }, stopIndex) => ({
+            stops: stops.map(({ id, name, category, position, sourceUrl, visitMinutes }, stopIndex) => ({
               id,
               name,
               category,
               position,
               source_url: sourceUrl,
+              visit_minutes: visitMinutes,
               can_insert_after: snapshot.roadTrip || (endsAtHotel && stopIndex === stops.length - 1) ? false : undefined,
               can_reposition: !snapshot.roadTrip && !(endsAtHotel && stopIndex === stops.length - 1)
                 && stopIndex >= (car.length ? 2 : snapshot.linkedDays && index > 0 ? 1 : 0) && isNearbyPlaceCategory(category)

@@ -32,6 +32,7 @@ interface ImportStop {
   sourceUrl?: string;
   category?: string;
   position: LonLat;
+  visitMinutes?: number;
 }
 
 interface ImportSegment {
@@ -84,7 +85,8 @@ function snapshotFor(input: AiRouteImport): Snapshot {
     if (!stop || (stop.category === 'current_location'
       ? index !== 0 || stop.sourceUrl !== undefined
       : typeof stop.sourceUrl !== 'string' || !sourceUrlPattern.test(stop.sourceUrl))
-    || typeof stop.name !== 'string' || !stop.name.trim() || stop.name.length > 120 || /[<>\p{C}]/u.test(stop.name)) {
+    || typeof stop.name !== 'string' || !stop.name.trim() || stop.name.length > 120 || /[<>\p{C}]/u.test(stop.name)
+    || (stop.visitMinutes !== undefined && (!Number.isInteger(stop.visitMinutes) || stop.visitMinutes < 1 || stop.visitMinutes > 1440))) {
       throw new BffProblem('INVALID_REQUEST');
     }
     const [lon, lat] = vertices[index]!;
@@ -98,7 +100,9 @@ function snapshotFor(input: AiRouteImport): Snapshot {
       requested_position: stop.position,
       snapped_position: snapped,
       name: stop.name,
-      description: stop.sourceUrl ?? null,
+      description: stop.visitMinutes === undefined
+        ? stop.sourceUrl ?? null
+        : [stop.sourceUrl, `На посещение — ${stop.visitMinutes} мин.`].filter(Boolean).join('\n'),
     };
   });
   return {
@@ -130,7 +134,9 @@ function importFingerprint(input: AiRouteImport): string {
   return createHash('sha256').update(JSON.stringify([
     'ai-preview-import',
     input.graphVersion,
-    input.stops.map(({ name, sourceUrl, position }) => [name, sourceUrl, position.lon, position.lat]),
+    input.stops.map(({ name, sourceUrl, position, visitMinutes }) => [name, sourceUrl, position.lon, position.lat,
+      ...(visitMinutes === undefined ? [] : [visitMinutes]),
+    ]),
     input.segments.map(({ geometry, distance_m, duration_s, transportMode }) => transportMode ? [geometry, distance_m, duration_s, transportMode] : [geometry, distance_m, duration_s]),
   ])).digest('hex');
 }

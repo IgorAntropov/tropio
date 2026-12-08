@@ -42,6 +42,7 @@ const russianCountry = new Intl.DisplayNames(['ru'], { type: 'region', fallback:
 const englishCountry = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' });
 const countryAliases = new Map([['сша', 'US'], ['usa', 'US'], ['великобритания', 'GB'], ['чехия', 'CZ'], ['чешская республика', 'CZ']]);
 const countryCodes = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+let namesToCountry: ReadonlyMap<string, string> | undefined;
 const degreesPerKm = 1 / 111.195;
 const groupRadiusKm = 1.2;
 const maximumGroupingProbes = 10_000;
@@ -84,23 +85,38 @@ export function matchesPhotonCity(properties: Record<string, unknown>, city: AiD
     .some(field => typeof field === 'string' && knownNames.has(comparable(field)));
 }
 
-function countryCodeFor(input: string): string | undefined {
-  const normalized = comparable(input);
-  const known = countryAliases.get(normalized);
-  if (known) {
-    return known;
-  }
-  if (/^[A-Za-z]{2}$/u.test(input) && englishCountry.of(input.toUpperCase())) {
-    return new Intl.Locale(`und-${input.toUpperCase()}`).region;
-  }
+function indexCountryNames() {
+  const names = new Map(countryAliases);
   for (const first of countryCodes) {
     for (const second of countryCodes) {
       const code = first + second;
-      const localized = russianCountry.of(code);
-      const english = englishCountry.of(code);
-      if ((localized && comparable(localized) === normalized) || (english && comparable(english) === normalized)) {
-        return new Intl.Locale(`und-${code}`).region;
+      for (const localized of [russianCountry.of(code), englishCountry.of(code)]) {
+        if (localized && !names.has(comparable(localized))) {
+          names.set(comparable(localized), new Intl.Locale(`und-${code}`).region!);
+        }
       }
+    }
+  }
+  return names;
+}
+
+function countryCodeFor(input: string): string | undefined {
+  if (/^[A-Za-z]{2}$/u.test(input) && englishCountry.of(input.toUpperCase())) {
+    return new Intl.Locale(`und-${input.toUpperCase()}`).region;
+  }
+  namesToCountry ??= indexCountryNames();
+  return namesToCountry.get(comparable(input));
+}
+
+export function photonCountryName(input: string): string | undefined {
+  const forms: [RegExp, string][] = [
+    [/и[ию]$/iu, 'ия'], [/ую$/iu, 'ая'], [/ой$/iu, 'ая'],
+    [/у$/iu, 'а'], [/ю$/iu, 'я'], [/я$/iu, 'й'], [/[ауы]$/iu, ''],
+  ];
+  for (const candidate of [input, ...forms.filter(([ending]) => ending.test(input)).map(([ending, suffix]) => input.replace(ending, suffix))]) {
+    const code = countryCodeFor(candidate);
+    if (code) {
+      return russianCountry.of(code);
     }
   }
 }

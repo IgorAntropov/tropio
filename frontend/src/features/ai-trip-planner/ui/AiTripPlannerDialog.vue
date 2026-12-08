@@ -92,6 +92,7 @@ const { t, locale } = useI18n({
       locationUnavailable: 'Не получилось определить, где ты сейчас. Разреши геопозицию и напиши «рядом» ещё раз, или укажи город.',
       destinationNotFound: 'Не удалось найти этот город. Проверь название или напиши город и страну через запятую.',
       roadTripQuestion: {
+        destination_city: 'Какой населённый пункт будет финишем в стране «{country}»?',
         origin: 'Город старта по геопозиции не определён. Из какого города выезжаешь?',
         confirm_origin: 'По геопозиции нашла {city}. Стартуем оттуда?',
         duration: 'Сколько дней есть на всю поездку?',
@@ -110,7 +111,7 @@ const { t, locale } = useI18n({
       roadTripOneWay: 'Поездка в одну сторону.',
       roadTripRound: 'С возвращением к месту старта.',
       roadTripSightseeing: 'С заездами к достопримечательностям.',
-      roadTripSkipSightseeing: 'Без заездов к достопримечательностям.',
+      roadTripSkipSightseeing: 'Без дополнительных заездов.',
       roadTripCityLimit: 'На осмотр одного города — максимум {days}.',
       roadTripTransit: 'Города без интересных мест — транзитом.',
       roadTripDetour: 'Отклонение от маршрута — до {distance}.',
@@ -132,6 +133,26 @@ const { t, locale } = useI18n({
       roadTripFuelUnit: 'л',
       roadTripElectricUnit: 'кВт·ч',
       roadTripLoading: 'Рассчитываю дорогу, остановки и смету…',
+      roadTripOffers: 'Нашла интересные места по пути. Какие добавим?',
+      roadTripOfferExtra: '+{distance} к дороге',
+      roadTripOfferSource: 'Источник',
+      roadTripOfferSourceLabel: 'Источник сведений о месте «{name}»',
+      roadTripAddOffers: 'Добавить выбранные места',
+      roadTripContinueTransit: 'Продолжить транзитом',
+      roadTripPlaces: 'Остановки по твоему запросу',
+      roadTripVisit: 'На посещение · {time}',
+      roadTripVisitHours: '{hours} ч',
+      roadTripRequestedStopsExtra: 'С выбранными остановками путь длиннее на {distance}.',
+      roadTripRequestedStopsShorter: 'С выбранными остановками путь короче на {distance}.',
+      roadTripPreviousPlan: 'Показан предыдущий вариант. Для сохранения нужен пересчёт.',
+      roadTripIncomplete: 'Уточни остановку командой «Замени … на …» или убери её командой «Убери …».',
+      roadTripStopIssue: {
+        not_found: '«{name}» — не нашла место с таким названием.',
+        ambiguous: '«{name}» — нашла несколько вариантов. Уточни, где это место.',
+        unreachable: '«{name}» — не смогла подтвердить проезд.',
+      },
+      roadTripStopOptions: 'Варианты для остановки «{name}»',
+      roadTripStopOption: 'Заменить «{name}» на «{option}»',
       roadTripReady: 'Составила маршрут {from} → {to} на {days}. Программа и смета доступны в плане.',
       roadTripReadyRound: 'Составила маршрут {from} → {to} на {days} с возвращением к месту старта. Программа и смета доступны в плане.',
       roadTripReadyWithoutOrigin: 'Маршрут до «{city}» рассчитан на {days}. Программа доступна в плане.',
@@ -168,6 +189,7 @@ const { t, locale } = useI18n({
         duration: 'Сохранение недоступно для поездок длиннее 14 дней.',
         budget: 'Сохранение недоступно. Лимит бюджета пока не подтверждён.',
         overBudget: 'Сохранение недоступно. Расходы превышают лимит.',
+        stops: 'Чтобы сохранить план, уточни остановки или убери их из маршрута.',
       },
       input: 'Сообщение',
       inputRequired: 'Напиши сообщение.',
@@ -265,7 +287,8 @@ const { t, locale } = useI18n({
 
 const {
   prompt, messages, preview, recalculatedDay, operation, feedback, touched, sessionBlocked, confirmation,
-  canSend, canSave, canAdd, isRoadTrip, collectingRoadTrip, build, placeAfter, send, save, cancel, reset,
+  canSend, canSave, canAdd, isRoadTrip, collectingRoadTrip, previousRoadPreview,
+  stopOffers, canUseStopOffers, applyStopOffers, refineRoadStop, build, placeAfter, send, save, cancel, reset,
 } = useAiTripPlanner(() => open.value, props.openDraft, replyText);
 const { public: { routeMapStyle } } = useRuntimeConfig();
 const workspaceMember = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
@@ -276,6 +299,11 @@ const mapCenter = computed(() => preview.value?.center ?? preview.value?.days[0]
 const roadTrip = computed(() => preview.value?.road_trip);
 const roadBudget = computed(() => roadTrip.value?.budget);
 const roadDetours = computed(() => new Map(roadTrip.value?.detours.map(detour => [detour.place_id, detour])));
+const stopOffersMessage = computed(() => messages.value.findLastIndex(message => message.author === 'trulya' && message.reply === 'roadTripOffers'));
+const stopOptionsMessage = computed(() => previousRoadPreview.value || !roadTrip.value?.unresolved_stops?.some(stop => stop.options?.length)
+  ? -1
+  : messages.value.findLastIndex(message => message.author === 'trulya' && message.reply === 'roadTripIncomplete'));
+const selectedStopOffers = ref<string[]>([]);
 const planTitle = computed(() => {
   const plan = preview.value;
   if (!plan) {
@@ -375,6 +403,9 @@ const status = computed(() => {
   if (operation.value === 'save') {
     return t(confirmation.value ? 'opening' : 'saving');
   }
+  if (previousRoadPreview.value) {
+    return t('roadTripPreviousPlan');
+  }
   if (roadTrip.value?.save_unavailable) {
     const reason = roadTrip.value.save_unavailable === 'budget' && roadTrip.value.budget.status === 'over_limit'
       ? 'overBudget'
@@ -438,6 +469,30 @@ watch(open, (opening) => {
     placeDetails.value = undefined;
   }
 });
+
+watch(stopOffers, () => {
+  selectedStopOffers.value = [];
+});
+
+function toggleStopOffer(id: string) {
+  selectedStopOffers.value = selectedStopOffers.value.includes(id)
+    ? selectedStopOffers.value.filter(selected => selected !== id)
+    : [...selectedStopOffers.value, id];
+}
+
+async function submitRoadTripAction(event: MouseEvent, apply: () => Promise<void>) {
+  const trigger = event.currentTarget;
+  await apply();
+  if (open.value && document.activeElement === document.body && trigger instanceof HTMLElement) {
+    await nextTick();
+    if (trigger.isConnected) {
+      trigger.focus({ preventScroll: true });
+    }
+    else {
+      composer.value?.querySelector('input')?.focus({ preventScroll: true });
+    }
+  }
+}
 
 function showLatestMessage() {
   const viewport = scroll.value?.viewport;
@@ -508,6 +563,9 @@ function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadT
   if (question === 'confirm_origin') {
     return originSuggestion ? t('roadTripQuestion.confirm_origin', { city: originSuggestion }) : t('roadTripQuestion.origin');
   }
+  if (question === 'destination_city') {
+    return t('roadTripQuestion.destination_city', { country: context.destination_country });
+  }
   if (question) {
     return t('roadTripQuestion.' + question);
   }
@@ -534,6 +592,13 @@ function roadTripReplyText({ context, question, originSuggestion }: PlannerRoadT
   }
   if (context.max_detour_km !== undefined) {
     lines.push(context.max_detour_km === 0 ? t('roadTripNoDetours') : t('roadTripDetour', { distance: distance(context.max_detour_km * 1000) }));
+  }
+  if (context.stops?.length) {
+    lines.push(t('roadTripPlaces'));
+    for (const [index, stop] of context.stops.entries()) {
+      const time = stop.visit_minutes === undefined ? '' : ` · ${visitDuration(stop.visit_minutes)}`;
+      lines.push(`${index + 1}. ${stop.name}${time}`);
+    }
   }
   if (context.budget_open) {
     lines.push(t('roadTripOpenBudget'));
@@ -571,6 +636,8 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
       return message.originCity
         ? t(message.roundTrip ? 'roadTripReadyRound' : 'roadTripReady', { from: message.originCity, to: message.city, days: dayCount(message.days) })
         : t('roadTripReadyWithoutOrigin', { city: message.city, days: dayCount(message.days) });
+    case 'roadTripIncomplete':
+      return [...message.stops.map(stop => t('roadTripStopIssue.' + stop.reason, { name: stop.name })), t('roadTripIncomplete')].join('\n');
     case 'destinationAmbiguous':
       return message.options.length
         ? t(message.roadTrip ? 'roadTripAmbiguousWithOptions' : 'destinationAmbiguousWithOptions', { options: message.options.join('\n') })
@@ -585,6 +652,8 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
         : t('citySummary', { city: message.city });
     case 'placeUpdated':
       return t('placeUpdated', { day: message.day });
+    case 'roadTripOffers':
+    case 'roadTripUnchanged':
     case 'clarifyRequest':
     case 'clarifyPlace':
     case 'clarifyDuration':
@@ -777,6 +846,10 @@ function duration(seconds: number) {
     : t('duration', { minutes });
 }
 
+function visitDuration(minutes: number) {
+  return minutes % 60 === 0 ? t('roadTripVisitHours', { hours: minutes / 60 }) : duration(minutes * 60);
+}
+
 function dayCount(count: number) {
   return t('dayCount.' + plural.value.select(count), { count });
 }
@@ -862,6 +935,71 @@ function sourceHref(source?: string) {
                   @action="build"
                 >
                   {{ replyText(message) }}
+                  <template v-if="(index === stopOffersMessage && stopOffers.length) || index === stopOptionsMessage" #details>
+                    <template v-if="index === stopOffersMessage">
+                      <ul :aria-label="t('roadTripOffers')" class="planner-road-offers">
+                        <li v-for="offer in stopOffers" :key="offer.place_id">
+                          <UiButton
+                            :aria-pressed="selectedStopOffers.includes(offer.place_id)"
+                            class="planner-road-offer"
+                            :disabled="!canUseStopOffers"
+                            variant="secondary"
+                            @click="toggleStopOffer(offer.place_id)"
+                          >
+                            <span>{{ offer.name }}</span>
+                            <UiIcon v-if="selectedStopOffers.includes(offer.place_id)" aria-hidden="true" name="check" />
+                          </UiButton>
+                          <div class="planner-road-offer-info tk-muted">
+                            <small>{{ t('roadTripOfferExtra', { distance: distance(offer.added_distance_m) }) }}</small>
+                            <a
+                              v-if="sourceHref(offer.source_url)"
+                              :aria-label="t('roadTripOfferSourceLabel', { name: offer.name })"
+                              class="tk-text-link"
+                              :href="sourceHref(offer.source_url)"
+                              rel="noreferrer noopener"
+                              target="_blank"
+                            >{{ t('roadTripOfferSource') }}</a>
+                          </div>
+                        </li>
+                      </ul>
+                      <div class="planner-road-offer-actions">
+                        <UiButton
+                          :disabled="!canUseStopOffers || !selectedStopOffers.length"
+                          variant="primary"
+                          @click="submitRoadTripAction($event, () => applyStopOffers(selectedStopOffers))"
+                        >
+                          {{ t('roadTripAddOffers') }}
+                        </UiButton>
+                        <UiButton
+                          :disabled="!canUseStopOffers"
+                          variant="ghost"
+                          @click="submitRoadTripAction($event, () => applyStopOffers([]))"
+                        >
+                          {{ t('roadTripContinueTransit') }}
+                        </UiButton>
+                      </div>
+                    </template>
+                    <template v-else-if="message.reply === 'roadTripIncomplete'">
+                      <div
+                        v-for="stop in message.stops.filter(item => item.options?.length)"
+                        :key="stop.name"
+                        :aria-label="t('roadTripStopOptions', { name: stop.name })"
+                        class="planner-road-offer-actions"
+                        role="group"
+                      >
+                        <UiButton
+                          v-for="option in stop.options"
+                          :key="option"
+                          :aria-label="t('roadTripStopOption', { name: stop.name, option })"
+                          :disabled="Boolean(operation || confirmation || sessionBlocked)"
+                          variant="secondary"
+                          @click="submitRoadTripAction($event, () => refineRoadStop(stop.name, option))"
+                        >
+                          {{ option }}
+                        </UiButton>
+                      </div>
+                    </template>
+                  </template>
                 </PlannerMessage>
               </template>
               <PlannerMessage
@@ -908,6 +1046,11 @@ function sourceHref(source?: string) {
                     <p v-if="preview.country" class="tk-muted">{{ preview.country }}</p>
                     <p v-if="roadTrip?.requested_days !== undefined && roadTrip.requested_days !== preview.days.length" class="tk-muted">
                       {{ t('roadTripRequestedDays', { days: dayCount(roadTrip.requested_days) }) }}
+                    </p>
+                    <p v-if="roadTrip?.requested_stops_added_m" class="tk-muted">
+                      {{ t(roadTrip.requested_stops_added_m > 0 ? 'roadTripRequestedStopsExtra' : 'roadTripRequestedStopsShorter', {
+                        distance: distance(Math.abs(roadTrip.requested_stops_added_m)),
+                      }) }}
                     </p>
                     <p v-if="roadTrip?.detours.length" class="tk-muted">{{ t('roadTripDetourAvailability') }}</p>
                     <p v-else-if="roadTrip?.sightseeing_requested" class="tk-muted">{{ t('roadTripNoVerifiedDetours') }}</p>
@@ -997,6 +1140,9 @@ function sourceHref(source?: string) {
                         <span v-else>{{ stop.name }}</span>
                         <small v-if="roadDetours.has(stop.id)" class="planner-stop-detour tk-muted">
                           {{ detourText(stop.id) }}
+                        </small>
+                        <small v-if="stop.visit_minutes !== undefined" class="planner-stop-detour tk-muted">
+                          {{ t('roadTripVisit', { time: visitDuration(stop.visit_minutes) }) }}
                         </small>
                         <UiButton
                           v-if="stop.can_reposition && !isRoadTrip"

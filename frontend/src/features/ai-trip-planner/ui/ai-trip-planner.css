@@ -104,6 +104,62 @@
   padding-inline-end: var(--tk-space-2);
 }
 
+.planner-road-offers {
+  display: grid;
+  gap: var(--tk-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planner-road-offer.tk-ui-button {
+  inline-size: 100%;
+  min-block-size: var(--tk-target);
+  white-space: normal;
+  text-align: start;
+}
+
+.planner-road-offer :deep(.tk-ui-button-content) {
+  justify-content: space-between;
+  inline-size: 100%;
+}
+
+.planner-road-offer[aria-pressed='true'] {
+  border-color: var(--tk-accent);
+  background: var(--tk-selected);
+}
+
+.planner-road-offer-info,
+.planner-road-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tk-space-2);
+}
+
+.planner-road-offer-info {
+  font-size: var(--tk-text-xs);
+}
+
+.planner-road-offer-info small {
+  font-size: inherit;
+}
+
+.planner-road-offer-info a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tk-target);
+}
+
+.planner-road-offer-actions {
+  margin-block-start: var(--tk-space-2);
+}
+
+.planner-road-offer-actions > .tk-ui-button {
+  min-block-size: var(--tk-target);
+  white-space: normal;
+}
+
 .planner-chat,
 .planner-map-note {
   overflow-wrap: anywhere;

@@ -223,6 +223,9 @@ function bodyLimit(methodPath: string) {
   if (methodPath === aiDialogPost) {
     return 768 * 1024;
   }
+  if (methodPath === aiRoadTripPost) {
+    return 16 * 1024;
+  }
   if ([aiConfirmationPost, aiRecalculatePost, aiAvoidBordersPost, aiPreviewPlacesPost].includes(methodPath)) {
     return 512 * 1024;
   }
