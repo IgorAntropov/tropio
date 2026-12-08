@@ -25,7 +25,7 @@ import { readRoadTripFuelPrice } from './road-trip-fuel-prices.js';
 interface AiPreviewOptions {
   providers: AiPreviewProviders;
   signingKey: Buffer;
-  routing?: Pick<GeoProviders, 'preview' | 'routingGraph'>;
+  routing?: Pick<GeoProviders, 'preview' | 'routingGraph'> & Partial<Pick<GeoProviders, 'locateRoadPoint'>>;
   routeIntervalMs?: number;
   overturePath?: string;
   placeDetails?: Pick<AiPlaceDetails, 'read'>;

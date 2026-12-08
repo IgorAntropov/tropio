@@ -272,6 +272,41 @@ it('round-trips compressed preview geometry and refuses to sign a snapshot beyon
   expect(() => versions.issue('owner', snapshot(100_000))).toThrow('ROUTE_BUILD_UNAVAILABLE');
 });
 
+it('signs a dense route above the legacy token limit with exact geometry', () => {
+  const versions = new AiPreviewVersions(Buffer.alloc(32, 1));
+  let longitude = 30_000_001;
+  let latitude = 54_000_001;
+  let seed = 23_589;
+  function step() {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return (seed >>> 16) % 1001 - 500;
+  }
+  const geometry: GeoLine = Array.from({ length: 80_000 }, () => {
+    longitude += step();
+    latitude += step();
+    return [longitude / 1e6, latitude / 1e6];
+  });
+  const snapshot = {
+    graphVersion: 'test-graph',
+    days: [{
+      description: 'Переезд',
+      stops: [],
+      sections: [
+        { geometry, distance_m: 3_000_000, duration_s: 32_400 },
+        { geometry: [[30.000000123, 54], [30.000000234, 54]] as GeoLine, distance_m: 1, duration_s: 1 },
+      ],
+    }],
+  };
+  const { version_token } = versions.issue('owner', snapshot);
+  expect(version_token).toMatch(/^g-/u);
+  expect(version_token.length).toBeGreaterThan(200_000);
+  expect(version_token.length).toBeLessThanOrEqual(500_000);
+  expect(versions.read(version_token, 'owner').days).toEqual(snapshot.days);
+  expect(() => versions.read(version_token, 'another-owner')).toThrow('NOT_FOUND');
+  const [payload, signature] = version_token.split('.');
+  expect(() => versions.read(`a${payload!.slice(1)}.${signature}`, 'owner')).toThrow('INVALID_REQUEST');
+});
+
 describe('AI walking preview BFF', () => {
   let app: NestNodeApplication;
   let url: string;

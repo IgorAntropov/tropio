@@ -22,6 +22,7 @@ import type {
   DrivingDay,
   DrivingRoute,
 } from './driving-itinerary.js';
+import { highwayWaypoints } from './highway-waypoints.js';
 import type {
   AiCandidate,
   AiPreviewProviders,
@@ -47,6 +48,7 @@ const settlementRank = { city: 2, town: 1 } as const;
 type Drive = (from: LonLat, to: LonLat) => Promise<DrivingRoute | typeof drivingRouteDistanceLimit | undefined>;
 type RoadTripProviders = Pick<AiPreviewProviders, 'resolveRoadTripCity' | 'findRoadTripDestinations'
   | 'findRoadTripLandmarks' | 'findOvernightHotels' | 'findDrivingWaypoints'>;
+type RoadTripGeo = Pick<GeoProviders, 'preview' | 'routingGraph'> & Partial<Pick<GeoProviders, 'locateRoadPoint'>>;
 type FuelPrice = (context: RoadTripContext, signal: AbortSignal) => Promise<RoadTripFuelPrice | undefined>;
 type RoadDay = DrivingDay<AiCandidate>;
 
@@ -110,7 +112,7 @@ export class AiRoadTripPlanner {
 
   constructor(
     private readonly providers: RoadTripProviders,
-    private readonly geo: Pick<GeoProviders, 'preview' | 'routingGraph'>,
+    private readonly geo: RoadTripGeo,
     private readonly routeIntervalMs = 1100,
     private readonly priceFuel?: FuelPrice,
   ) {}
@@ -148,14 +150,22 @@ export class AiRoadTripPlanner {
       }
       throw error;
     });
-    const start = await verifiedCity(context.origin, 'Старт');
+    const origin = await verifiedCity(context.origin, 'Старт');
     const destinations = context.destination
       ? [await verifiedCity(context.destination, 'Финиш')]
-      : await this.openDestinations(start, context, signal);
+      : await this.openDestinations(origin, context, signal);
     const graphVersion = await geo.routingGraph(signal);
     const drive = this.driver(graphVersion, signal);
+    let anchoredOrigin: AiRoadTripCity | undefined;
     let short = false;
-    for (const destination of destinations) {
+    for (const city of destinations) {
+      if (distanceBetween(origin.position, city.position) < 1000) {
+        continue;
+      }
+      const direct = await drive(origin.position, city.position);
+      const needsRoadPoint = !direct || direct === drivingRouteDistanceLimit;
+      const start = needsRoadPoint ? anchoredOrigin ??= await this.anchorCity(origin, signal) : origin;
+      const destination = needsRoadPoint ? await this.anchorCity(city, signal) : city;
       const reachable = await this.itinerary(start, destination, context, drive, signal).catch((error: unknown) => {
         if (!(error instanceof BffProblem) || !['AI_TRIP_DURATION_TOO_SHORT', 'ROUTE_BUILD_UNAVAILABLE'].includes(error.code)) {
           throw error;
@@ -182,7 +192,7 @@ export class AiRoadTripPlanner {
         originCity: start.name,
         city: destination.name,
         country: destination.country,
-        center: destination.position,
+        center: city.position,
         graphVersion,
         linkedDays: true,
         days,
@@ -197,6 +207,25 @@ export class AiRoadTripPlanner {
       };
     }
     throw new BffProblem(short ? 'AI_TRIP_DURATION_TOO_SHORT' : 'ROUTE_BUILD_UNAVAILABLE');
+  }
+
+  private async anchorCity(city: AiRoadTripCity, signal: AbortSignal): Promise<AiRoadTripCity> {
+    const point = await this.geo.locateRoadPoint?.(city.position, signal).catch((error: unknown) => {
+      signal.throwIfAborted();
+      if (!(error instanceof BffProblem) || error.code !== 'DEPENDENCY_UNAVAILABLE') {
+        throw error;
+      }
+    });
+    if (!point) {
+      return city;
+    }
+    if (city.bounds) {
+      const [west, south, east, north] = city.bounds;
+      if (point.lon < west || point.lon > east || point.lat < south || point.lat > north) {
+        return city;
+      }
+    }
+    return { ...city, position: point };
   }
 
   private async openDestinations(start: AiRoadTripCity, context: RoadTripContext, signal: AbortSignal) {
@@ -231,11 +260,15 @@ export class AiRoadTripPlanner {
     }
     const findHotels = (center: LonLat, lookupSignal: AbortSignal, radiusKm?: number) => providers.findOvernightHotels?.(center, lookupSignal, radiusKm) ?? Promise.resolve([]);
     const waypoints = providers.findDrivingWaypoints?.bind(providers);
-    const build = (from: AiCandidate, to: AiCandidate) => buildDrivingItinerary(from, to, drive, findHotels, signal, waypoints, maximumRoadTripPreviewDays);
+    const hasHighwayCoverage = start.countryCode === 'RU' && destination.countryCode === 'RU';
+    const build = (from: AiCandidate, to: AiCandidate, preferredDays?: number) => buildDrivingItinerary(
+      from, to, drive, findHotels, signal, waypoints, maximumRoadTripPreviewDays,
+      hasHighwayCoverage ? highwayWaypoints(from.position, to.position) : undefined, preferredDays,
+    );
     const availableDays = Math.min(context.duration_days ?? maximumRoadTripPreviewDays, maximumRoadTripPreviewDays);
     const home = { ...start, id: randomUUID() };
     if (!context.round_trip) {
-      const legs = await build(start, destination);
+      const legs = await build(start, destination, context.duration_days === undefined ? undefined : availableDays);
       if (legs.length > availableDays) {
         throw new BffProblem('AI_TRIP_DURATION_TOO_SHORT');
       }
@@ -262,7 +295,7 @@ export class AiRoadTripPlanner {
         },
       ]), 1, 'Поездка с возвращением');
     }
-    const outward = await build(start, destination);
+    const outward = await build(start, destination, context.duration_days === undefined ? undefined : Math.max(1, availableDays - 1));
     if (outward.length >= availableDays) {
       throw new BffProblem('AI_TRIP_DURATION_TOO_SHORT');
     }
@@ -276,7 +309,7 @@ export class AiRoadTripPlanner {
           continue;
         }
         const parked = { ...hotel, position: geometryEnd(hotelApproach) };
-        const inward = await build(parked, home);
+        const inward = await build(parked, home, context.duration_days === undefined ? undefined : availableDays - outward.length);
         if (outward.length + inward.length > availableDays) {
           short = true;
           continue;

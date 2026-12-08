@@ -69,6 +69,7 @@ const countryCrossingPenaltySeconds = 43_200;
 const maxBorderBypassAttempts = 2;
 const maxExcludedBorderLocations = 16;
 const borderBypassCarTimeoutMs = 20_000;
+const roadPointRadiusM = 300;
 const maxResponseBytes = 2_097_152;
 const seasonalCrossingName = /(?:зимн|ледов|льдов).*переправ|(?:ice|winter)\s+(?:road|crossing)/iu;
 const lowerBestyakhYakutskIceRoad = { lon: 129.8836892, lat: 62.0224247 };
@@ -112,6 +113,16 @@ function validBounds(bounds: unknown): bounds is Coverage {
   return south <= north && validCoordinate({ lon: west, lat: south }) && validCoordinate({ lon: east, lat: north });
 }
 
+function routingLocation({ lon, lat }: LonLat, radius: number) {
+  return {
+    lon,
+    lat,
+    radius,
+    search_cutoff: radius,
+    search_filter: { exclude_ferry: true },
+  };
+}
+
 function decodePolyline(shape: string): GeoLine {
   if (typeof shape !== 'string') {
     throw new Error('Missing Valhalla shape');
@@ -150,7 +161,7 @@ function decodePolyline(shape: string): GeoLine {
   return line;
 }
 
-async function responseData(response: Response): Promise<ValhallaResponse> {
+async function responseData<T = ValhallaResponse>(response: Response): Promise<T> {
   if (!response.body) {
     throw new Error('Missing Valhalla response');
   }
@@ -170,11 +181,42 @@ async function responseData(response: Response): Promise<ValhallaResponse> {
       }
       text += decoder.decode(chunk.value, { stream: true });
     }
-    return JSON.parse(text + decoder.decode()) as ValhallaResponse;
+    return JSON.parse(text + decoder.decode()) as T;
   }
   finally {
     await reader.cancel();
   }
+}
+
+function nearestRoadPoint(result: unknown, from: LonLat, coverage: Coverage[]): LonLat | undefined {
+  if (!Array.isArray(result) || result.length !== 1) {
+    throw new Error('Invalid Valhalla locate response');
+  }
+  const location: unknown = result[0];
+  if (typeof location !== 'object' || location === null || !('edges' in location)
+    || (location.edges !== null && !Array.isArray(location.edges))) {
+    throw new Error('Invalid Valhalla locate edges');
+  }
+  let nearest: LonLat | undefined;
+  let nearestDistance = Infinity;
+  const edges: unknown[] = location.edges ?? [];
+  for (const edge of edges) {
+    if (typeof edge !== 'object' || edge === null || !('correlated_lon' in edge) || !('correlated_lat' in edge)
+      || typeof edge.correlated_lon !== 'number' || typeof edge.correlated_lat !== 'number') {
+      throw new Error('Missing Valhalla locate coordinate');
+    }
+    const point = { lon: edge.correlated_lon, lat: edge.correlated_lat };
+    if (!validCoordinate(point)) {
+      throw new Error('Invalid Valhalla locate coordinate');
+    }
+    const distance = distanceBetween(from, point);
+    if (distance <= roadPointRadiusM && distance < nearestDistance
+      && (!coverage.length || coverage.some(bounds => insideCoverage(point, bounds)))) {
+      nearest = point;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 type ValhallaAdminSummary = {
@@ -312,6 +354,51 @@ export class Valhalla {
       return `${result.version}/${String(result.tileset_last_modified)}`;
     }
     catch {
+      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+    }
+  }
+
+  async locateRoadPoint(point: LonLat, signal: AbortSignal): Promise<LonLat | undefined> {
+    signal.throwIfAborted();
+    if (!validCoordinate(point)) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    try {
+      const base = this.options.valhallaUrl ?? process.env.TROPIO_VALHALLA_URL;
+      if (!base) {
+        throw new Error('Valhalla graph is unconfigured');
+      }
+      const coverage = this.options.coverage ?? configuredCoverage();
+      if (coverage.some(bounds => !validBounds(bounds))) {
+        throw new Error('Invalid Valhalla coverage');
+      }
+      if (coverage.length && !coverage.some(bounds => insideCoverage(point, bounds))) {
+        return;
+      }
+      const url = new URL('locate', `${base.replace(/\/+$/, '')}/`);
+      const response = await this.fetcher(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept': 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
+        body: JSON.stringify({
+          locations: [routingLocation(point, roadPointRadiusM)],
+          costing: costing.car,
+          costing_options: { auto: { use_ferry: 0, exclude_ferries: true } },
+        }),
+      });
+      const result = await responseData<unknown>(response);
+      signal.throwIfAborted();
+      if (!response.ok) {
+        if (response.status === 400 && typeof result === 'object' && result !== null && 'error_code' in result && result.error_code === 171) {
+          return;
+        }
+        throw new Error('Invalid Valhalla locate response');
+      }
+      return nearestRoadPoint(result, point, coverage);
+    }
+    catch {
+      signal.throwIfAborted();
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
   }
@@ -462,12 +549,7 @@ export class Valhalla {
       redirect: 'error',
       signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
       body: JSON.stringify({
-        locations: [request.from, request.to].map(point => ({
-          ...point,
-          radius: snapLimit,
-          search_cutoff: snapLimit,
-          search_filter: { exclude_ferry: true },
-        })),
+        locations: [request.from, request.to].map(point => routingLocation(point, snapLimit)),
         costing: profile,
         costing_options: {
           [profile]: {

@@ -96,6 +96,177 @@ it('plans overnight stops through verified waypoints when the graph rejects a lo
   expect(Math.round(days.reduce((total, day) => total + day.route.distance_m, 0))).toBe(3_000_000);
 });
 
+it('keeps a verified motorway suffix and uses segment times to find overnight stops', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 18);
+  const firstJunction = stop('First junction', 6).position;
+  const lastJunction = stop('Last junction', 12).position;
+  const calls: [number, number][] = [];
+  const hotelTargets: number[] = [];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    calls.push([from.lon, to.lon]);
+    const advance = to.lon - from.lon;
+    if (advance > 6) {
+      return drivingRouteDistanceLimit;
+    }
+    const secondsPerDegree = from.lon < 6 ? 3_000 : from.lon < 12 ? 8_000 : 3_500;
+    return {
+      ...road(from, to, advance * 100_000, advance * secondsPerDegree),
+      ...(from.lon === 0 ? { borders: [{ from: 'DE', to: 'AT' }] } : {}),
+    };
+  }, async (position) => {
+    hotelTargets.push(position.lon);
+    return [stop('Hotel', position.lon)];
+  }, signal, undefined, 30, [firstJunction, lastJunction]);
+
+  expect(calls.slice(0, 4)).toEqual([[0, 18], [0, 6], [6, 12], [12, 18]]);
+  expect(calls.filter(([, end]) => end === 18)).toEqual([[0, 18], [12, 18]]);
+  expect(hotelTargets).toEqual([expect.closeTo(7.375), expect.closeTo(11)]);
+  expect(days.map(day => day.route.duration_s)).toEqual([expect.closeTo(29_000), expect.closeTo(29_000), expect.closeTo(29_000)]);
+  expect(days[0]!.route).toMatchObject({ borders: [{ from: 'DE', to: 'AT' }], borderDataIncomplete: true });
+  expect(days.slice(1).map(day => day.route.geometry[0])).toEqual(days.slice(0, -1).map(day => day.route.geometry.at(-1)));
+  expect(days.at(-1)!.to).toBe(finish);
+});
+
+it('falls back to the existing search when a motorway junction does not connect', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 16);
+  const failedJunction = stop('Disconnected junction', 6).position;
+  const waypoint = stop('Fallback junction', 8).position;
+  const calls: [number, number][] = [];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    calls.push([from.lon, to.lon]);
+    if (from.lon === 0 && to.lon === 16) {
+      return drivingRouteDistanceLimit;
+    }
+    if (to.lon === failedJunction.lon) {
+      return;
+    }
+    return road(from, to, 800_000, 18_000);
+  }, hotelLookup, signal, async () => [waypoint], 30, [failedJunction]);
+
+  expect(calls).toEqual([[0, 16], [0, 6], [0, 8], [8, 16]]);
+  expect(days[0]!.route.geometry).toEqual([[0, 0], [8, 0], [16, 0]]);
+});
+
+it.each([1, 30])('falls back when the verified motorway exceeds the available overnight options or days (%d)', async (maximumDays) => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 16);
+  const motorwayJunction = stop('Motorway junction', 6).position;
+  const fallbackJunction = stop('Fallback junction', 8).position;
+  const calls: [number, number][] = [];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    calls.push([from.lon, to.lon]);
+    if (from.lon === 0 && to.lon === 16) {
+      return drivingRouteDistanceLimit;
+    }
+    const motorway = from.lon === motorwayJunction.lon || to.lon === motorwayJunction.lon;
+    return road(from, to, (to.lon - from.lon) * 100_000, motorway ? 28_000 : 18_000);
+  }, hotelLookup, signal, async () => [fallbackJunction], maximumDays, [motorwayJunction]);
+
+  expect(calls.slice(0, 3)).toEqual([[0, 16], [0, 6], [6, 16]]);
+  expect(calls.slice(-2)).toEqual([[0, 8], [8, 16]]);
+  expect(days).toHaveLength(1);
+  expect(days[0]!.route.geometry).toEqual([[0, 0], [8, 0], [16, 0]]);
+  expect(days[0]!.route.duration_s).toBe(maximumDailyDrivingSeconds);
+});
+
+it.each([
+  {
+    preferredDays: 2,
+    fallbackDuration: 33_000,
+    expectedDays: 2,
+    expectedSearches: 1,
+  },
+  {
+    preferredDays: 2,
+    fallbackDuration: 40_000,
+    expectedDays: 3,
+    expectedSearches: 1,
+  },
+  {
+    preferredDays: 2,
+    fallbackDuration: undefined,
+    expectedDays: 3,
+    expectedSearches: 1,
+  },
+  {
+    preferredDays: 3,
+    fallbackDuration: 33_000,
+    expectedDays: 3,
+    expectedSearches: 0,
+  },
+])('uses the existing search when needed for a $preferredDays-day trip ($fallbackDuration seconds per fallback segment)', async ({ preferredDays, fallbackDuration, expectedDays, expectedSearches }) => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 18);
+  const junctions = [stop('First junction', 6).position, stop('Last junction', 12).position];
+  const alternative = stop('Fallback junction', 9).position;
+  let fallbackSearches = 0;
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    const advance = to.lon - from.lon;
+    if (advance > 9.00001) {
+      return drivingRouteDistanceLimit;
+    }
+    if ((from.lon === 0 && Math.abs(to.lon - 9) < 0.00001) || (Math.abs(from.lon - 9) < 0.00001 && to.lon === 18)) {
+      return fallbackDuration === undefined ? undefined : road(from, to, advance * 100_000, fallbackDuration);
+    }
+    const secondsPerDegree = from.lon < 6 ? 3_000 : from.lon < 12 ? 8_000 : 3_500;
+    return road(from, to, advance * 100_000, advance * secondsPerDegree);
+  }, async position => [stop('Hotel', position.lon)], signal, async (from, to) => {
+    if (from.lon === 0 && to.lon === 18) {
+      fallbackSearches++;
+    }
+    return [alternative];
+  }, 30, junctions, preferredDays);
+
+  expect(fallbackSearches).toBe(expectedSearches);
+  expect(days).toHaveLength(expectedDays);
+  expect(days.every(day => day.route.duration_s <= maximumDailyDrivingSeconds)).toBe(true);
+});
+
+it('propagates cancellation when a search for a shorter trip returns no candidates', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 13);
+  const junctions = [stop('First junction', 6).position, stop('Last junction', 12).position];
+  const request = new AbortController();
+  const cancelled = new Error('Trip cancelled');
+
+  await expect(buildDrivingItinerary(start, finish, async (from, to) => {
+    const advance = to.lon - from.lon;
+    return advance > 6 ? drivingRouteDistanceLimit : road(from, to, advance * 100_000, advance * 4_000);
+  }, async position => [stop('Hotel', position.lon)], request.signal, async () => {
+    request.abort(cancelled);
+    return [];
+  }, 30, junctions, 1)).rejects.toBe(cancelled);
+});
+
+it('skips a motorway hotel when its departure snaps to another carriageway', async () => {
+  const start = stop('Start', 0);
+  const finish = stop('Destination', 16);
+  const junction = stop('Junction', 8).position;
+  const disconnected = stop('Disconnected hotel', 4);
+  const reachable = stop('Reachable hotel', 5);
+  const second = stop('Second hotel', 10.5);
+  const departures: number[] = [];
+  const days = await buildDrivingItinerary(start, finish, async (from, to) => {
+    const advance = to.lon - from.lon;
+    if (advance > 8) {
+      return drivingRouteDistanceLimit;
+    }
+    let end = to;
+    if (to.lon === junction.lon && from.lon > 0) {
+      departures.push(from.lon);
+      end = { lon: to.lon + (from.lon === disconnected.position.lon ? 0.00003 : 0.00001), lat: to.lat };
+    }
+    return road(from, end, advance * 100_000, advance * 6_000);
+  }, async position => position.lon < 8 ? [disconnected, reachable] : [second], signal, undefined, 30, [junction]);
+
+  expect(departures).toEqual([4, 5]);
+  expect(days.map(day => day.to.name)).toEqual(['Reachable hotel', 'Second hotel', 'Destination']);
+  expect(days[1]!.route.geometry).toContainEqual([junction.lon, junction.lat]);
+  expect(days[1]!.route.geometry).not.toContainEqual([8.00001, 0]);
+});
+
 it('rejects a distance-limited route if the intermediate point cannot connect to the destination', async () => {
   const start = stop('Start', 0);
   const finish = stop('Destination', 30);

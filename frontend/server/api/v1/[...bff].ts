@@ -221,9 +221,12 @@ function bodyLimit(methodPath: string) {
     return 32 * 1024;
   }
   if (methodPath === aiDialogPost) {
-    return 384 * 1024;
+    return 768 * 1024;
   }
-  return [aiConfirmationPost, aiRecalculatePost, aiAvoidBordersPost, aiPreviewPlacesPost].includes(methodPath) || routeReorderCommandPath.test(methodPath)
+  if ([aiConfirmationPost, aiRecalculatePost, aiAvoidBordersPost, aiPreviewPlacesPost].includes(methodPath)) {
+    return 512 * 1024;
+  }
+  return routeReorderCommandPath.test(methodPath)
     || /^POST trips\/[^/]+\/publish$/.test(methodPath) || /^PUT (?:days\/[^/]+\/route|routes\/[^/]+)$/.test(methodPath)
     ? 256 * 1024
     : 8 * 1024;

@@ -44,6 +44,7 @@ const chatEmailPath = '/api/v1/notifications/chat-email/preferences';
 const aiPreviewPath = '/api/v1/ai/preview';
 const aiRoadTripPath = '/api/v1/ai/preview/road-trip';
 const aiConfirmPath = '/api/v1/ai/preview/confirm';
+const aiDialogPath = '/api/v1/ai/dialog/interpret';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
 const chatPushPath = `${pushConfigPath}/chat-messages/${routeId}/${invitationId}`;
@@ -106,7 +107,7 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
-  if (request.method === 'POST' && (request.url === aiPreviewPath || request.url === aiRoadTripPath || request.url === aiConfirmPath)) {
+  if (request.method === 'POST' && [aiPreviewPath, aiRoadTripPath, aiConfirmPath, aiDialogPath].some(path => request.url === path)) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
@@ -1104,7 +1105,11 @@ it('proxies only the allowed AI preview operations with session, origin and CSRF
       interests: ['culture'],
     })],
     [aiRoadTripPath, JSON.stringify({ road_trip_token: 'payload.signature' })],
-    [aiConfirmPath, JSON.stringify({ version_token: 'a'.repeat(199_996) + '.sig' })],
+    [aiConfirmPath, JSON.stringify({ version_token: 'a'.repeat(499_996) + '.sig' })],
+    [aiDialogPath, JSON.stringify({
+      messages: Array.from({ length: 50 }, () => ({ role: 'user', text: 'а'.repeat(500) })),
+      version_token: 'a'.repeat(499_996) + '.sig',
+    })],
   ] as const) {
     const response = await fetch(url, { method: 'POST', headers, body });
     expect(response.status).toBe(200);
@@ -1123,7 +1128,7 @@ it('proxies only the allowed AI preview operations with session, origin and CSRF
   }
   const confirmedBody = forwardedBody;
   for (const [url, method, status, body] of [
-    [aiConfirmPath, 'POST', 400, JSON.stringify({ version_token: 'a'.repeat(256 * 1024) })],
+    [aiConfirmPath, 'POST', 400, JSON.stringify({ version_token: 'a'.repeat(512 * 1024) })],
     [aiPreviewPath, 'POST', 400, JSON.stringify({ unexpected: 'a'.repeat(8192) })],
     [aiRoadTripPath, 'POST', 400, JSON.stringify({ road_trip_token: 'a'.repeat(8192) })],
     [aiConfirmPath, 'GET', 404, undefined],

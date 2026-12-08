@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.32.0
+  version: 0.33.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -8147,7 +8147,7 @@ components:
             properties:
               role: {type: string, enum: [user, assistant]}
               text: {type: string, minLength: 1, maxLength: 500}
-        version_token: {type: string, minLength: 1, maxLength: 200000}
+        version_token: {type: string, minLength: 1, maxLength: 500000}
         road_trip_token:
           type: string
           minLength: 1
@@ -8358,7 +8358,7 @@ components:
         version_token:
           type: string
           minLength: 1
-          maxLength: 200000
+          maxLength: 500000
           description: Непрозрачная подписанная версия. Передаётся без изменений при подтверждении.
         expires_at: {type: string, format: date-time, description: Срок начала импорта.}
         days:
@@ -8461,7 +8461,7 @@ components:
       additionalProperties: false
       required: [version_token, day, place_id]
       properties:
-        version_token: {type: string, minLength: 1, maxLength: 200000}
+        version_token: {type: string, minLength: 1, maxLength: 500000}
         day: {type: integer, minimum: 1, maximum: 14}
         place_id: {$ref: '#/components/schemas/Uuid'}
         after_stop_id:
@@ -8472,7 +8472,7 @@ components:
       additionalProperties: false
       required: [version_token]
       properties:
-        version_token: {type: string, minLength: 1, maxLength: 200000}
+        version_token: {type: string, minLength: 1, maxLength: 500000}
         day: {type: integer, minimum: 1, maximum: 30}
         place_id: {$ref: '#/components/schemas/Uuid', description: Идентификатор предложения или остановки с источником из подписанной версии.}
     AiTripPreviewPlaces:
@@ -8518,7 +8518,7 @@ components:
       additionalProperties: false
       required: [version_token]
       properties:
-        version_token: {type: string, minLength: 1, maxLength: 200000}
+        version_token: {type: string, minLength: 1, maxLength: 500000}
     AiTripPreviewConfirmation:
       type: object
       additionalProperties: false

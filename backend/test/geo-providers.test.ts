@@ -79,6 +79,74 @@ function adapter(fetcher: typeof fetch) {
   });
 }
 
+describe('Valhalla road point lookup', () => {
+  it('finds the nearest valid car edge beyond the editor snap limit', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json([{
+      edges: [
+        { correlated_lon: from.lon, correlated_lat: from.lat + 0.003 },
+        { correlated_lon: from.lon, correlated_lat: from.lat + 0.001 },
+        { correlated_lon: from.lon, correlated_lat: from.lat + 0.0006 },
+      ],
+    }]));
+
+    await expect(adapter(fetcher).locateRoadPoint(from, new AbortController().signal))
+      .resolves.toEqual({ lon: from.lon, lat: from.lat + 0.0006 });
+    const [url, options] = fetcher.mock.calls[0]!;
+    expect(String(url)).toBe('http://localhost:8002/locate');
+    expect(options).toMatchObject({ method: 'POST', redirect: 'error' });
+    expect(JSON.parse(String(options?.body))).toEqual({
+      locations: [{
+        ...from,
+        radius: 300,
+        search_cutoff: 300,
+        search_filter: { exclude_ferry: true },
+      }],
+      costing: 'auto',
+      costing_options: { auto: { use_ferry: 0, exclude_ferries: true } },
+    });
+  });
+
+  it('leaves a city unmatched when the nearest edge falls beyond the configured search distance', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json([{ edges: [
+      { correlated_lon: from.lon, correlated_lat: from.lat + 0.003 },
+    ] }])).mockResolvedValueOnce(Response.json([{ edges: null, nodes: null }]));
+    const provider = adapter(fetcher);
+    const signal = new AbortController().signal;
+
+    await expect(provider.locateRoadPoint(from, signal)).resolves.toBeUndefined();
+    await expect(provider.locateRoadPoint(from, signal)).resolves.toBeUndefined();
+    await expect(provider.locateRoadPoint({ lon: 0, lat: 0 }, signal)).resolves.toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes malformed payloads and upstream errors from valid misses', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([{ edges: [{ correlated_lat: 200, correlated_lon: from.lon }] }]))
+      .mockResolvedValueOnce(Response.json({ error_code: 171 }, { status: 503 }));
+    const provider = adapter(fetcher);
+    const signal = new AbortController().signal;
+
+    await expect(provider.locateRoadPoint(from, signal)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    await expect(provider.locateRoadPoint(from, signal)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+  });
+
+  it('propagates cancellation through the configured fetcher', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_input, options) => {
+      await new Promise<void>((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true });
+      });
+      return Response.json([{ edges: null }]);
+    });
+    const controller = new AbortController();
+    const result = adapter(fetcher).locateRoadPoint(from, controller.signal);
+    const reason = new Error('Cancel road point lookup');
+    controller.abort(reason);
+
+    await expect(result).rejects.toBe(reason);
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  });
+});
+
 describe('Valhalla preview', () => {
   it.each([
     [{ admins: [{ country_code: 'RU' }] }, 'available'],

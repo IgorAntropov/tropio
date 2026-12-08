@@ -4,8 +4,11 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import {
+  brotliCompressSync,
+  brotliDecompressSync,
   deflateRawSync,
   inflateRawSync,
+  constants as zlibConstants,
 } from 'node:zlib';
 import type {
   GeoLine,
@@ -19,6 +22,10 @@ import type {
 } from './ai-program-options.js';
 import type { AiSuggestedPlace } from './preview-providers.js';
 import type { AiRoadTripPreviewDetails } from './ai-road-trip-planner.js';
+import {
+  packPreviewGeometry,
+  unpackPreviewGeometry,
+} from './preview-geometry-codec.js';
 
 export interface AiPreviewSection {
   geometry: GeoLine;
@@ -67,10 +74,59 @@ interface AiPreviewVersion extends AiPreviewSnapshot {
   expiresAt: number;
 }
 
-export const maxAiPreviewTokenLength = 200_000;
+type SectionWithPackedGeometry = Omit<AiPreviewSection, 'geometry'> & { geometry: GeoLine | string };
+type DayWithPackedGeometry = Omit<AiImportDay, 'sections'> & { sections: readonly SectionWithPackedGeometry[] };
+type PreviewWithPackedGeometry = Omit<AiPreviewVersion, 'days'> & { days: readonly DayWithPackedGeometry[] };
+
+export const maxAiPreviewTokenLength = 500_000;
+const maxPayloadLength = maxAiPreviewTokenLength - 44;
+const legacyPayloadLength = 200_000 - 44;
 const maxSnapshotBytes = 2_000_000;
+const maxSnapshotPoints = Math.floor(maxSnapshotBytes / '[0,0],'.length);
+const packedPrefix = 'g-';
 const lifetimeMs = 60 * 60 * 1000;
 const encoded = /^[A-Za-z0-9_-]+$/u;
+
+function packVersion(version: AiPreviewVersion) {
+  const packed: PreviewWithPackedGeometry = {
+    ...version,
+    days: version.days.map(day => ({
+      ...day,
+      sections: day.sections.map(section => ({ ...section, geometry: packPreviewGeometry(section.geometry) })),
+    })),
+  };
+  const data = Buffer.from(JSON.stringify(packed));
+  if (data.length > maxSnapshotBytes) {
+    return;
+  }
+  return packedPrefix + brotliCompressSync(data, {
+    params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 7 },
+  }).toString('base64url');
+}
+
+function unpackVersion(packed: PreviewWithPackedGeometry): AiPreviewVersion {
+  let remainingPoints = maxSnapshotPoints;
+  const version: AiPreviewVersion = {
+    ...packed,
+    days: packed.days.map(day => ({
+      ...day,
+      sections: day.sections.map((section) => {
+        const geometry = typeof section.geometry === 'string'
+          ? unpackPreviewGeometry(section.geometry, remainingPoints)
+          : section.geometry;
+        remainingPoints -= geometry.length;
+        if (remainingPoints < 0) {
+          throw new BffProblem('INVALID_REQUEST');
+        }
+        return { ...section, geometry };
+      }),
+    })),
+  };
+  if (Buffer.byteLength(JSON.stringify(version)) > maxSnapshotBytes) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return version;
+}
 
 export class AiPreviewVersions {
   constructor(private readonly signingKey: Buffer) {
@@ -91,11 +147,13 @@ export class AiPreviewVersions {
       throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
     }
     const raw = data.toString('base64url');
-    const payload = raw.length < maxAiPreviewTokenLength - 44 ? raw : `z-${deflateRawSync(data).toString('base64url')}`;
-    const token = `${payload}.${this.sign(payload).toString('base64url')}`;
-    if (token.length > maxAiPreviewTokenLength) {
+    const compressed = raw.length <= legacyPayloadLength ? raw : `z-${deflateRawSync(data).toString('base64url')}`;
+    const packed = compressed.length > legacyPayloadLength ? packVersion(version) : undefined;
+    const payload = packed && packed.length < compressed.length ? packed : compressed;
+    if (payload.length > maxPayloadLength) {
       throw new BffProblem('ROUTE_BUILD_UNAVAILABLE');
     }
+    const token = `${payload}.${this.sign(payload).toString('base64url')}`;
     return { version_id: version.versionId, version_token: token, expires_at: new Date(version.expiresAt).toISOString() };
   }
 
@@ -109,6 +167,14 @@ export class AiPreviewVersions {
     const expected = this.sign(payload);
     if (received.length !== expected.length || received.toString('base64url') !== signature || !timingSafeEqual(received, expected)) {
       throw new BffProblem('INVALID_REQUEST');
+    }
+    if (payload.startsWith(packedPrefix)) {
+      const packedData = brotliDecompressSync(Buffer.from(payload.slice(packedPrefix.length), 'base64url'), { maxOutputLength: maxSnapshotBytes });
+      const packed = JSON.parse(packedData.toString('utf8')) as PreviewWithPackedGeometry;
+      if (packed.ownerId !== ownerId) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return unpackVersion(packed);
     }
     const data = payload.startsWith('z-')
       ? inflateRawSync(Buffer.from(payload.slice(2), 'base64url'), { maxOutputLength: maxSnapshotBytes })

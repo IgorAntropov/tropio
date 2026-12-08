@@ -37,7 +37,7 @@ export interface AiCandidate {
   sourceUrl: string;
 }
 
-export type AiRoadTripCity = AiCandidate & { countryCode: string; country: string; settlement?: 'city' | 'town' };
+export type AiRoadTripCity = AiCandidate & { countryCode: string; country: string; bounds?: AiArea['bounds']; settlement?: 'city' | 'town' };
 
 export const aiPlaceTypes = ['cafe', 'coffee_shop', 'hotel'] as const;
 export type AiPlaceType = typeof aiPlaceTypes[number];
@@ -226,6 +226,7 @@ function roadTripCityFromPhoton(location: ReturnType<typeof photonCityAt>): AiRo
     sourceUrl: `https://www.openstreetmap.org/${osmTypes.get(osmType!)!}/${osmId}`,
     countryCode: location.countryCode,
     country: location.country,
+    bounds: location.bounds,
   };
 }
 

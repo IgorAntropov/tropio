@@ -2,7 +2,10 @@ import { BffProblem } from '../../http/bff-problem.js';
 import { CopernicusDem } from './copernicus-dem.js';
 import { externalValhalla } from './external-valhalla.js';
 import { Valhalla } from './valhalla.js';
-import type { GeoLine } from './geometry.js';
+import type {
+  GeoLine,
+  LonLat,
+} from './geometry.js';
 import type {
   Preview,
   PreviewRequest,
@@ -40,6 +43,10 @@ export class GeoProviders {
 
   routingGraph(signal: AbortSignal): Promise<string> {
     return this.valhalla.routingGraph(signal);
+  }
+
+  locateRoadPoint(point: LonLat, signal: AbortSignal): Promise<LonLat | undefined> {
+    return this.valhalla.locateRoadPoint(point, signal);
   }
 
   async withStableGraph<T>(build: (router: Pick<GeoProviders, 'preview' | 'elevation'>) => Promise<T>): Promise<T> {

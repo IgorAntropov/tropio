@@ -6,10 +6,14 @@ import {
   vi,
 } from 'vitest';
 import { AiRoadTripPlanner } from '../src/ai/ai-road-trip-planner.js';
+import type { AiRoadTripCity } from '../src/ai/preview-providers.js';
 import type {
+  LonLat,
   Preview,
   PreviewRequest,
 } from '../src/geo/providers/index.js';
+import { BffProblem } from '../src/http/bff-problem.js';
+import { distanceBetween } from '../src/geo/providers/geometry.js';
 
 const origin = city('Томск', 85);
 const destination = city('Красноярск', 93);
@@ -20,7 +24,7 @@ const hotel = {
   position: { lon: 93.01, lat: 56 },
 };
 
-function city(name: string, lon: number) {
+function city(name: string, lon: number): AiRoadTripCity {
   return {
     id: randomUUID(),
     name,
@@ -33,7 +37,7 @@ function city(name: string, lon: number) {
   };
 }
 
-function setup(seconds = 29_000) {
+function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<LonLat | undefined>) {
   const routingGraph = vi.fn().mockResolvedValue('test');
   const preview = vi.fn(async ({ from, to }: PreviewRequest): Promise<Preview> => ({
     status: 'available',
@@ -53,7 +57,7 @@ function setup(seconds = 29_000) {
     findOvernightHotels: vi.fn().mockResolvedValue([hotel]),
   };
   return {
-    planner: new AiRoadTripPlanner(providers, { preview, routingGraph }, 0),
+    planner: new AiRoadTripPlanner(providers, { preview, routingGraph, locateRoadPoint }, 0),
     providers,
     preview,
     routingGraph,
@@ -61,6 +65,90 @@ function setup(seconds = 29_000) {
 }
 
 describe('road trip planning', () => {
+  it('uses verified road points for the cities while retaining their names and search center', async () => {
+    const locateRoadPoint = vi.fn(async (point: LonLat) => ({ ...point, lat: point.lat + 0.0006 }));
+    const { planner, preview } = setup(2400, locateRoadPoint);
+    const available = preview.getMockImplementation()!;
+    preview.mockImplementation(async (request) => {
+      const base = await available(request);
+      return request.from.lat === origin.position.lat
+        ? {
+            ...base,
+            status: 'unavailable',
+            geometry: null,
+            reason: 'no_edge',
+          }
+        : base;
+    });
+    const result = await planner.preview({ origin: origin.name, destination: destination.name }, new AbortController().signal);
+    const start = { ...origin.position, lat: 56.0006 };
+    const finish = { ...destination.position, lat: 56.0006 };
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ from: start, to: finish, graphVersion: 'test' }));
+    expect(result.center).toEqual(destination.position);
+    expect(result.days[0]?.stops).toMatchObject([{ name: origin.name, position: start }, { name: destination.name, position: finish }]);
+  });
+
+  it('keeps the original endpoint when the returned road point is outside its geocoded extent', async () => {
+    const locateRoadPoint = vi.fn(async (point: LonLat) => ({ ...point, lat: point.lat + 0.0006 }));
+    const { planner, providers, preview } = setup(2400, locateRoadPoint);
+    providers.resolveRoadTripCity.mockResolvedValueOnce(origin).mockResolvedValueOnce({
+      ...destination,
+      bounds: [92.99, 55.999, 93.01, 56.0001],
+    });
+    const available = preview.getMockImplementation()!;
+    preview.mockImplementation(async (request) => {
+      const base = await available(request);
+      return request.from.lat === origin.position.lat
+        ? {
+            ...base,
+            status: 'unavailable',
+            geometry: null,
+            reason: 'no_edge',
+          }
+        : base;
+    });
+    await planner.preview({ origin: origin.name, destination: destination.name }, new AbortController().signal);
+    expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ from: { ...origin.position, lat: 56.0006 }, to: destination.position }));
+  });
+
+  it('does not request new road points when the original city coordinates already have a valid route', async () => {
+    const locateRoadPoint = vi.fn().mockRejectedValue(new BffProblem('DEPENDENCY_UNAVAILABLE'));
+    const { planner, preview } = setup(2400, locateRoadPoint);
+    const result = await planner.preview({ origin: origin.name, destination: destination.name }, new AbortController().signal);
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({ from: origin.position, to: destination.position }));
+    expect(locateRoadPoint).not.toHaveBeenCalled();
+    expect(result.days).toHaveLength(1);
+  });
+
+  it.each([false, true])('uses an ordered highway corridor when the direct distance exceeds the routing limit, reversed: %s', async (reverse) => {
+    const east = { ...origin, name: 'Владивосток', position: { lon: 131.885526, lat: 43.114574 } };
+    const west = { ...destination, name: 'Калининград', position: { lon: 20.510346, lat: 54.709614 } };
+    const [start, finish] = reverse ? [west, east] : [east, west];
+    const { planner, providers, preview } = setup(2400);
+    providers.resolveRoadTripCity.mockResolvedValueOnce(start).mockResolvedValueOnce(finish);
+    const available = preview.getMockImplementation()!;
+    preview.mockImplementation(async (request) => {
+      const base = await available(request);
+      return distanceBetween(request.from, request.to) > 1_500_000
+        ? {
+            ...base,
+            status: 'unavailable',
+            geometry: null,
+            distanceLimitExceeded: true,
+          }
+        : base;
+    });
+    const result = await planner.preview({ origin: start.name, destination: finish.name }, new AbortController().signal);
+    expect(result.days).toHaveLength(1);
+    expect(result.days[0]?.stops.map(stop => stop.name)).toEqual([start.name, finish.name]);
+    const line = result.days[0]?.sections[0]?.geometry;
+    expect(line?.[0]).toEqual([start.position.lon, start.position.lat]);
+    expect(line?.at(-1)).toEqual([finish.position.lon, finish.position.lat]);
+    expect(line?.slice(1, -1)).toEqual(expect.arrayContaining([
+      expect.arrayContaining([expect.closeTo(104.28, 1), expect.closeTo(52.29, 1)]),
+      expect.arrayContaining([expect.closeTo(82.92, 1), expect.closeTo(55.03, 1)]),
+    ]));
+  });
   it('builds a return separately, with a confirmed overnight and one seamless itinerary', async () => {
     const { planner, preview, providers } = setup();
     const result = await planner.preview({
