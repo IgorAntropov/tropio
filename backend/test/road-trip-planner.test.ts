@@ -37,7 +37,12 @@ function city(name: string, lon: number): AiRoadTripCity {
   };
 }
 
-function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<LonLat | undefined>, priceAccommodation?: ConstructorParameters<typeof AiRoadTripPlanner>[4]) {
+function setup(
+  seconds = 29_000,
+  locateRoadPoint?: (point: LonLat) => Promise<LonLat | undefined>,
+  priceAccommodation?: ConstructorParameters<typeof AiRoadTripPlanner>[4],
+  priceFood?: ConstructorParameters<typeof AiRoadTripPlanner>[5],
+) {
   const routingGraph = vi.fn().mockResolvedValue('test');
   const preview = vi.fn(async ({ from, to }: PreviewRequest): Promise<Preview> => ({
     status: 'available',
@@ -59,7 +64,7 @@ function setup(seconds = 29_000, locateRoadPoint?: (point: LonLat) => Promise<Lo
     findOvernightHotels: vi.fn().mockResolvedValue([hotel]),
   };
   return {
-    planner: new AiRoadTripPlanner(providers, { preview, routingGraph, locateRoadPoint }, 0, undefined, priceAccommodation),
+    planner: new AiRoadTripPlanner(providers, { preview, routingGraph, locateRoadPoint }, 0, undefined, priceAccommodation, priceFood),
     providers,
     preview,
     routingGraph,
@@ -374,6 +379,41 @@ describe('road trip planning', () => {
       fuel_in_budget: false,
     }, new AbortController().signal);
     expect(result.roadTrip).toMatchObject({ save_unavailable: 'budget', budget: { status: 'limit_unverified' } });
+  });
+
+  it('prices a daily lunch for each traveler using the calculated days only for ruble itineraries', async () => {
+    const price = vi.fn().mockResolvedValue({
+      amount: 637.51,
+      currency: 'RUB',
+      source_url: 'https://prices.example/lunch',
+      checked_at: new Date(Date.now() - 1000).toISOString(),
+      valid_until: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const { planner } = setup(29_000, undefined, undefined, price);
+    const context = {
+      origin: origin.name,
+      destination: destination.name,
+      round_trip: true,
+      budget_open: true as const,
+      party_size: 2,
+      food_lunches: 'daily' as const,
+    };
+    const signal = new AbortController().signal;
+    const priced = await planner.preview(context, signal);
+    expect(priced.days).toHaveLength(2);
+    expect(priced.roadTrip?.budget).toMatchObject({
+      party_size: 2,
+      lunches_per_traveler: 2,
+      lines: expect.arrayContaining([expect.objectContaining({ category: 'food', status: 'estimated', amount: 2550.04 })]),
+    });
+
+    const extra = await planner.preview({ ...context, food_lunches: 3 }, signal);
+    expect(extra.roadTrip?.budget?.food_inputs_needed).toBe(true);
+    const foreign = await planner.preview({ ...context, budget_currency: 'EUR' }, signal);
+    expect(foreign.roadTrip?.budget?.food_inputs_needed).toBeUndefined();
+    const excluded = await planner.preview({ ...context, food_in_budget: false }, signal);
+    expect(excluded.roadTrip?.budget?.lines[2]).toEqual({ category: 'food', status: 'excluded' });
+    expect(price).toHaveBeenCalledOnce();
   });
 
   it('asks for lodging inputs only when the itinerary has nights and applicable pricing', async () => {

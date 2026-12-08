@@ -710,6 +710,8 @@ export interface components {
             budget_open?: true;
             party_size?: number;
             accommodation_class?: components["schemas"]["AiRoadTripAccommodationClass"];
+            food_in_budget?: boolean;
+            food_lunches?: number | "daily";
             fuel_in_budget?: boolean;
             fuel_type?: "gasoline" | "diesel" | "lpg" | "electric";
             fuel_grade?: "92" | "95" | "98" | "100";
@@ -819,6 +821,8 @@ export interface components {
                 party_size?: number;
                 accommodation_class?: components["schemas"]["AiRoadTripAccommodationClass"];
                 accommodation_inputs_needed?: true;
+                lunches_per_traveler?: number;
+                food_inputs_needed?: true;
                 estimated_subtotal?: number;
                 lines: {
                     category: "fuel" | "accommodation" | "food" | "visits" | "road_fees";

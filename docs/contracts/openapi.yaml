@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.35.0
+  version: 0.36.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -8293,8 +8293,14 @@ components:
         budget_currency: {type: string, enum: [RUB, USD, EUR]}
         budget_limit: {const: true, description: Пользователь указал жёсткий предел бюджета.}
         budget_open: {const: true, description: Пользователь указал отсутствие ограничения бюджета.}
-        party_size: {type: integer, minimum: 1, maximum: 50, description: Общее число путешественников для оценки ночлега.}
+        party_size: {type: integer, minimum: 1, maximum: 50, description: Общее число путешественников для оценки ночлега и обедов.}
         accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
+        food_in_budget: {type: boolean, description: Учитывать питание в смете поездки.}
+        food_lunches:
+          description: Число обедов на человека за поездку либо один обед на человека в каждый день плана.
+          oneOf:
+            - {type: integer, minimum: 1, maximum: 30}
+            - {type: string, const: daily}
         fuel_in_budget: {type: boolean}
         fuel_type: {type: string, enum: [gasoline, diesel, lpg, electric]}
         fuel_grade: {type: string, enum: ['92', '95', '98', '100']}
@@ -8497,9 +8503,11 @@ components:
             limit: {type: boolean}
             status: {type: string, enum: [partial, over_limit, limit_unverified]}
             nights: {type: integer, minimum: 0}
-            party_size: {type: integer, minimum: 1, maximum: 50, description: Число путешественников, учтённое в оценке ночлега.}
+            party_size: {type: integer, minimum: 1, maximum: 50, description: Число путешественников, учтённое в оценке ночлега или обедов.}
             accommodation_class: {$ref: '#/components/schemas/AiRoadTripAccommodationClass'}
             accommodation_inputs_needed: {const: true, description: Для оценки ночлега нужно уточнить число путешественников или категорию проживания.}
+            lunches_per_traveler: {type: integer, minimum: 1, maximum: 30, description: Число обедов на одного путешественника в оценке.}
+            food_inputs_needed: {const: true, description: Для оценки обедов нужно уточнить число гостей или число обедов на человека.}
             estimated_subtotal: {type: number, minimum: 0, description: Сумма известных оценок без расходов с неизвестными ценами.}
             lines:
               type: array
@@ -8509,7 +8517,7 @@ components:
                 additionalProperties: false
                 required: [category, status]
                 properties:
-                  category: {type: string, enum: [fuel, accommodation, food, visits, road_fees]}
+                  category: {type: string, enum: [fuel, accommodation, food, visits, road_fees], description: Оценка для food охватывает обеды.}
                   status: {type: string, enum: [unknown, estimated, excluded]}
                   amount: {type: number, minimum: 0}
                   quantity: {type: number, minimum: 0}

@@ -12,8 +12,8 @@ const refreshInterval = 6 * 3_600_000;
 const retryInterval = 15 * 60_000;
 const workbookTimeout = 7_000;
 const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-type PriceItem = 'gasoline' | 'diesel' | '92' | '95' | '98' | NonNullable<RoadTripContext['accommodation_class']>;
-const priceFamilies = ['fuel', 'accommodation'] as const;
+type PriceItem = 'gasoline' | 'diesel' | '92' | '95' | '98' | NonNullable<RoadTripContext['accommodation_class']> | 'lunch';
+const priceFamilies = ['fuel', 'accommodation', 'food'] as const;
 type PriceFamily = (typeof priceFamilies)[number];
 const priceLabels = new Map<string, readonly [PriceFamily, PriceItem]>([
   ['бензин автомобильный', ['fuel', 'gasoline']],
@@ -26,6 +26,7 @@ const priceLabels = new Map<string, readonly [PriceFamily, PriceItem]>([
   ['проживание в гостинице 3*, сутки с человека', ['accommodation', 'hotel_3']],
   ['проживание в гостинице 4*-5*, сутки с человека', ['accommodation', 'hotel_4_5']],
   ['проживание в хостеле, сутки с человека', ['accommodation', 'hostel']],
+  ['обед в столовой, кафе, закусочной (кроме столовой в организации), на 1 человека', ['food', 'lunch']],
 ]);
 
 type WorkbookLoader = (signal: AbortSignal) => Promise<readonly RosstatFuelSheet[]>;
@@ -81,7 +82,11 @@ function latestObservations(sheets: readonly RosstatFuelSheet[], now: number): P
       if (date === undefined || date > now || date <= now - maximumObservationAge) {
         continue;
       }
-      const prices = { fuel: new Map<PriceItem, number>(), accommodation: new Map<PriceItem, number>() };
+      const prices = {
+        fuel: new Map<PriceItem, number>(),
+        accommodation: new Map<PriceItem, number>(),
+        food: new Map<PriceItem, number>(),
+      };
       for (const [item, { family, cells }] of rows) {
         const price = cells[column];
         if (typeof price === 'number' && Number.isFinite(price) && price >= 0.01) {
@@ -120,7 +125,7 @@ function canUseRubPrices({ budget_currency, budget_amount }: RoadTripContext) {
 
 export function createRoadTripPriceReaders(load: WorkbookLoader = fetchRosstatFuelWorkbook) {
   const observations: PriceObservations = {};
-  const nextRefreshAt: Record<PriceFamily, number> = { fuel: 0, accommodation: 0 };
+  const nextRefreshAt: Record<PriceFamily, number> = { fuel: 0, accommodation: 0, food: 0 };
   let refresh: Promise<void> | undefined;
 
   async function refreshPrices() {
@@ -188,6 +193,14 @@ export function createRoadTripPriceReaders(load: WorkbookLoader = fetchRosstatFu
         return readPrice('accommodation', accommodation_class, signal);
       }
     },
+    async readFoodPrice(context: RoadTripContext, signal: AbortSignal) {
+      signal.throwIfAborted();
+      const { food_in_budget, food_lunches, party_size } = context;
+      const plansLunches = food_lunches === 'daily' || (typeof food_lunches === 'number' && Number.isSafeInteger(food_lunches) && food_lunches > 0);
+      if (food_in_budget !== false && plansLunches && party_size !== undefined && Number.isSafeInteger(party_size) && party_size > 0 && canUseRubPrices(context)) {
+        return readPrice('food', 'lunch', signal);
+      }
+    },
   };
 }
 
@@ -198,4 +211,5 @@ export function createRoadTripFuelPriceReader(load?: WorkbookLoader) {
 export const {
   readFuelPrice: readRoadTripFuelPrice,
   readAccommodationPrice: readRoadTripAccommodationPrice,
+  readFoodPrice: readRoadTripFoodPrice,
 } = createRoadTripPriceReaders();

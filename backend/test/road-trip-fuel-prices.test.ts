@@ -16,6 +16,7 @@ import { readRosstatFuelWorkbook } from '../src/ai/rosstat-fuel-workbook.js';
 const source = 'https://rosstat.gov.ru/storage/mediabank/Nedel_sred_cen.xlsx';
 const fuel: RoadTripContext = { fuel_in_budget: true, fuel_type: 'gasoline', fuel_grade: '95' };
 const accommodation: RoadTripContext = { party_size: 2, accommodation_class: 'hotel_2' };
+const food: RoadTripContext = { party_size: 2, food_lunches: 'daily' };
 const signal = new AbortController().signal;
 
 function workbook(dates: string[] = ['на 23 ноября', 'на 30 ноября'], prices: (number | null)[] = [76.58, 77.12]) {
@@ -33,6 +34,7 @@ function workbook(dates: string[] = ['на 23 ноября', 'на 30 ноябр
     ['Проживание в гостинице 3*, сутки с человека', 2_443.2, 2_560.75],
     ['Проживание в гостинице 4*-5*, сутки с человека', 4_510.45, 4_670.33],
     ['Проживание в хостеле, сутки с человека', 814.7, 846.49],
+    ['Обед в столовой, кафе, закусочной (кроме столовой в организации), на 1 человека', 628.2, 637.51],
   ] }];
 }
 
@@ -226,6 +228,61 @@ describe('Rosstat national accommodation prices', () => {
     expect(fuelPrice).toMatchObject({ amount: isFuel ? 77.46 : 77.12, checked_at: isFuel ? nextDate : previousDate });
     expect(overnightPrice).toMatchObject({ amount: isFuel ? 1_945.56 : 2_025.6, checked_at: isFuel ? previousDate : nextDate });
     expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Rosstat national food prices', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('returns the unit price for an explicitly planned lunch and shares one download with fuel and lodging', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-07T09:00:00Z'));
+    const load = vi.fn().mockResolvedValue(workbook());
+    const { readFuelPrice, readAccommodationPrice, readFoodPrice } = createRoadTripPriceReaders(load);
+    const [lunch, gas, hotel] = await Promise.all([
+      readFoodPrice(food, signal),
+      readFuelPrice(fuel, signal),
+      readAccommodationPrice(accommodation, signal),
+    ]);
+
+    expect([lunch?.amount, gas?.amount, hotel?.amount]).toEqual([637.51, 77.12, 1_945.56]);
+    expect(lunch).toMatchObject({ currency: 'RUB', source_url: source, checked_at: '2026-11-30T00:00:00.000Z' });
+    await expect(readFoodPrice({ ...food, food_lunches: 3 }, signal)).resolves.toEqual(lunch);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<RoadTripContext>([
+    { food_lunches: undefined },
+    { food_lunches: 0 },
+    { party_size: undefined },
+    { party_size: 0 },
+    { food_in_budget: false },
+    { budget_currency: 'EUR' },
+    { budget_amount: 80_000 },
+  ])('skips the network when lunch cannot be priced: %o', async (context) => {
+    const load = vi.fn();
+    const { readFoodPrice } = createRoadTripPriceReaders(load);
+
+    await expect(readFoodPrice({ ...food, ...context }, signal)).resolves.toBeUndefined();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it.each(['fuel', 'food'] as const)('ages lunch, fuel and lodging independently when only %s updates', async (family) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-08T09:00:00Z'));
+    const [sheet] = workbook();
+    sheet!.data[2]!.push('на 7 декабря');
+    for (const row of sheet!.data.slice(3)) {
+      row[3] = null;
+    }
+    const isFood = family === 'food';
+    sheet!.data.find(row => String(row[0]).startsWith(isFood ? 'Обед в столовой' : 'Бензин автомобильный марки АИ-95'))![3] = isFood ? 641.55 : 78.26;
+    const { readFoodPrice, readFuelPrice, readAccommodationPrice } = createRoadTripPriceReaders(vi.fn().mockResolvedValue([sheet]));
+    const [lunch, gas, hotel] = await Promise.all([readFoodPrice(food, signal), readFuelPrice(fuel, signal), readAccommodationPrice(accommodation, signal)]);
+    const previousDate = '2026-11-30T00:00:00.000Z';
+    const nextDate = '2026-12-07T00:00:00.000Z';
+
+    expect(lunch).toMatchObject({ amount: isFood ? 641.55 : 637.51, checked_at: isFood ? nextDate : previousDate });
+    expect(gas).toMatchObject({ amount: isFood ? 77.12 : 78.26, checked_at: isFood ? previousDate : nextDate });
+    expect(hotel).toMatchObject({ amount: 1_945.56, checked_at: previousDate });
   });
 });
 

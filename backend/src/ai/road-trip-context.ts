@@ -8,6 +8,7 @@ import type { AiCandidate } from './preview-providers.js';
 export type RoadTripStop = { name: string; visit_minutes?: number; offeredPlace?: AiCandidate };
 export type RoadTripAccommodationClass = 'motel' | 'hotel_2' | 'hotel_3' | 'hotel_4_5' | 'hostel';
 export const maximumRoadTripPartySize = 50;
+export const maximumRoadTripLunches = 30;
 
 export type RoadTripContext = {
   origin?: string;
@@ -27,6 +28,8 @@ export type RoadTripContext = {
   budget_open?: true;
   party_size?: number;
   accommodation_class?: RoadTripAccommodationClass;
+  food_in_budget?: boolean;
+  food_lunches?: number | 'daily';
   fuel_in_budget?: boolean;
   fuel_type?: 'gasoline' | 'diesel' | 'lpg' | 'electric';
   fuel_grade?: '92' | '95' | '98' | '100';
@@ -68,6 +71,11 @@ const numberText = new Map([
 ]);
 const writtenNumber = [...numberText.keys()].sort((a, b) => b.length - a.length).join('|');
 const count = String.raw`\d+|(?:${writtenNumber})(?:\s+(?:${writtenNumber}))?`;
+const lunchCount = new RegExp(String.raw`(?<![\p{L}\d.,-])(${count})\s+обед(?:а|ов)?(?!\p{L})(?:\s+на\s+(человека|каждого(?:\s+(?:гостя|путешественника))?|всех)(?!\p{L}))?`, 'u');
+const dailyLunch = /(?<!\p{L})(?:обед\p{L}*[^,.;!?]{0,40}(?:каждый\s+день|ежедневно)|(?:каждый\s+день|ежедневно)\s+обед\p{L}*)(?!\p{L})/u;
+const lunchPlanRevoked = /(?<!\p{L})(?:обед\p{L}*[^,.;!?]{0,40}не\s+(?:каждый\s+день|ежедневно|будем|нужно|планируем)|не\s+обеда\p{L}*|без\s+обедов|обед\p{L}*\s+из\s+(?:дома|запасов))(?!\p{L})/u;
+const foodOutsideBudget = /(?<!\p{L})(?:(?:питани[ея]|ед[ау])\s+(?:отдельно|вне\s+(?:сметы|бюджета)|не\s+(?:входит|включай|включать|учитывай|учитывать)|(?:(?:берем|беру)\s+)?из\s+(?:дома|запасов))|(?:исключи|не\s+(?:включай|включать|учитывай|учитывать))\s+(?:питание|еду))(?!\p{L})/u;
+const foodIntoBudget = /(?<!\p{L})(?:(?:включи|учти|учесть|добавь)\s+(?:в\s+(?:смету|бюджет)\s+)?(?:питание|еду)|питание\s+(?:включить|входит\s+в\s+(?:бюджет|смету)))(?!\p{L})/u;
 const collectives = new Map([['двое', 2], ['трое', 3], ['четверо', 4], ['пятеро', 5], ['шестеро', 6]]);
 const guestCount = String.raw`${count}|${[...collectives.keys()].join('|')}`;
 const totalGuests = new RegExp(String.raw`(?<![\p{L}\d.,-])(${guestCount})\s+(?:человек(?:а)?|гост(?:ь|я|ей)|путешественник(?:а|ов)?)(?!\p{L})`, 'u');
@@ -141,6 +149,10 @@ function label(text: string | undefined) {
   const place = text?.split(/[,:;.?!()]/u, 1)[0]?.trim().replace(/^(?:(?:из|от)\s+)?(?:город(?:а|е)?\s+)?/iu, '');
   if (!place || place.length > 80 || place.split(' ').length > 5 || !cityText.test(place) || privateLocation.test(place) || travelExpense.test(place)
     || /(?:^|\s)(?:бюджет\p{L}*|маршрут|дорог\p{L}*|трасс\p{L}*|достопримечательност\p{L}*|места|интересн\p{L}*|поездк\p{L}*|остановк\p{L}*|да|нет|не|спасибо|благодарю|домой|любой|местн\p{L}*|страна|город\p{L}*|я|мы|буду|будем|тогда|другом|там|тут|оттуда)(?=\s|$)/iu.test(place)) {
+    return;
+  }
+  const phrase = comparison(place);
+  if ([travelingTogether, totalGuests, lunchCount, dailyLunch, lunchPlanRevoked, foodOutsideBudget, foodIntoBudget].some(pattern => pattern.test(phrase))) {
     return;
   }
   return place;
@@ -500,8 +512,7 @@ function fuelContext(text: string, current: RoadTripContext, question?: RoadTrip
   }
 }
 
-function lodgingContext(message: string, context: RoadTripContext) {
-  const text = message.replace(/(?<!\p{L})не\s+[^,.;!?]{1,60},?\s+а\s+/gu, '');
+function lodgingContext(text: string, context: RoadTripContext) {
   const people = (value: string | undefined) => value ? collectives.get(value) ?? asNumber(value) : undefined;
   const explicitTotal = people(totalGuests.exec(text)?.[1]);
   const adults = people(adultGuests.exec(text)?.[1]);
@@ -535,6 +546,36 @@ function lodgingContext(message: string, context: RoadTripContext) {
   }
   else if (lodgingWithoutClass.test(text)) {
     delete context.accommodation_class;
+  }
+}
+
+function foodContext(text: string, context: RoadTripContext) {
+  if (foodOutsideBudget.test(text)) {
+    context.food_in_budget = false;
+    return;
+  }
+  const [, statedLunches, scope] = lunchCount.exec(text) ?? [];
+  if (lunchPlanRevoked.test(text)) {
+    delete context.food_lunches;
+  }
+  else if (statedLunches) {
+    const numberOfLunches = positiveInt(asNumber(statedLunches));
+    const everyDay = dailyLunch.test(text);
+    if (scope !== 'всех' && numberOfLunches !== undefined
+      && (everyDay ? numberOfLunches === 1 : scope && numberOfLunches <= maximumRoadTripLunches)) {
+      context.food_lunches = everyDay ? 'daily' : numberOfLunches;
+      context.food_in_budget = true;
+    }
+    else {
+      delete context.food_lunches;
+    }
+  }
+  else if (dailyLunch.test(text)) {
+    context.food_lunches = 'daily';
+    context.food_in_budget = true;
+  }
+  if (foodIntoBudget.test(text)) {
+    context.food_in_budget = true;
   }
 }
 
@@ -665,7 +706,9 @@ export function updateRoadTrip(
     next.fuel_in_budget = included;
   }
   fuelContext(value, next, question);
-  lodgingContext(value, next);
+  const preferences = value.replace(/(?<!\p{L})не\s+[^,.;!?]{1,60},?\s+а\s+/gu, '');
+  lodgingContext(preferences, next);
+  foodContext(preferences, next);
   return next;
 }
 

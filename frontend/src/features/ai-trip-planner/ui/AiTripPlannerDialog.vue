@@ -173,6 +173,7 @@ const { t, locale } = useI18n({
         visits: 'Посещение мест',
         road_fees: 'Дорожные сборы',
       },
+      roadTripBudgetLunches: 'Обеды',
       roadTripBudgetLine: {
         unknown: 'Цена неизвестна',
         excluded: 'Вне бюджета',
@@ -187,13 +188,21 @@ const { t, locale } = useI18n({
         hotel_4_5: 'гостиница 4–5★',
         hostel: 'хостел',
       },
-      roadTripAccommodationGuests: {
+      roadTripBudgetGuests: {
         one: '{count} гость',
         few: '{count} гостя',
         many: '{count} гостей',
         other: '{count} гостей',
       },
       roadTripAccommodationExample: 'Для оценки напиши, например, «Едем вдвоём, гостиница 2 звезды».',
+      roadTripFoodBasis: 'Средняя цена по России · {guests} · {lunches}',
+      roadTripLunchCount: {
+        one: '{count} обед на человека',
+        few: '{count} обеда на человека',
+        many: '{count} обедов на человека',
+        other: '{count} обеда на человека',
+      },
+      roadTripFoodExample: 'Для оценки напиши, например, «Едем вдвоём, обедаем в кафе каждый день».',
       roadTripBudgetKnownTotal: 'Оценка учтённых расходов · {amount}',
       roadTripBudgetSource: 'Источник цены',
       roadTripBudgetSourceLabel: 'Источник цены · {category}',
@@ -313,14 +322,28 @@ const plural = computed(() => new Intl.PluralRules(locale.value));
 const mapCenter = computed(() => preview.value?.center ?? preview.value?.days[0]?.stops[0]?.position);
 const roadTrip = computed(() => preview.value?.road_trip);
 const roadBudget = computed(() => roadTrip.value?.budget);
+const budgetGuests = computed(() => {
+  const count = roadBudget.value?.party_size;
+  return count === undefined ? undefined : t('roadTripBudgetGuests.' + plural.value.select(count), { count });
+});
 const accommodationBasis = computed(() => {
-  const budget = roadBudget.value;
-  if (budget?.party_size === undefined || !budget.accommodation_class) {
+  const accommodationClass = roadBudget.value?.accommodation_class;
+  if (!accommodationClass || !budgetGuests.value) {
     return undefined;
   }
   return t('roadTripAccommodationBasis', {
-    type: t('roadTripAccommodationClass.' + budget.accommodation_class),
-    guests: t('roadTripAccommodationGuests.' + plural.value.select(budget.party_size), { count: budget.party_size }),
+    type: t('roadTripAccommodationClass.' + accommodationClass),
+    guests: budgetGuests.value,
+  });
+});
+const foodBasis = computed(() => {
+  const count = roadBudget.value?.lunches_per_traveler;
+  if (count === undefined || !budgetGuests.value) {
+    return undefined;
+  }
+  return t('roadTripFoodBasis', {
+    guests: budgetGuests.value,
+    lunches: t('roadTripLunchCount.' + plural.value.select(count), { count }),
   });
 });
 const roadDetours = computed(() => new Map(roadTrip.value?.detours.map(detour => [detour.place_id, detour])));
@@ -841,6 +864,12 @@ function currencyAmount(amount: number, currency: string) {
   return new Intl.NumberFormat(locale.value, { style: 'currency', currency }).format(amount);
 }
 
+function budgetLineLabel(line: NonNullable<typeof roadBudget.value>['lines'][number]) {
+  return t(line.category === 'food' && line.status === 'estimated'
+    ? 'roadTripBudgetLunches'
+    : 'roadTripBudgetCategory.' + line.category);
+}
+
 function budgetSourceHref(source?: string) {
   if (!source || !URL.canParse(source)) {
     return undefined;
@@ -1101,15 +1130,18 @@ function sourceHref(source?: string) {
                       <div
                         v-for="line in roadBudget.lines"
                         :key="line.category"
-                        :class="{ 'planner-budget-accommodation': line.category === 'accommodation' }"
+                        :class="{
+                          'planner-budget-accommodation': line.category === 'accommodation',
+                          'planner-budget-food': line.category === 'food',
+                        }"
                       >
-                        <dt>{{ t('roadTripBudgetCategory.' + line.category) }}</dt>
+                        <dt>{{ budgetLineLabel(line) }}</dt>
                         <dd>
                           <span v-if="line.status === 'estimated' && line.amount !== undefined && roadBudget.currency">
                             {{ t('roadTripBudgetLine.estimated', { amount: currencyAmount(line.amount, roadBudget.currency) }) }}
                           </span>
                           <span v-else class="tk-muted">{{ t(line.status === 'excluded'
-                            ? (line.category === 'fuel' ? 'roadTripBudgetLine.excluded' : 'roadTripBudgetLine.notNeeded')
+                            ? (line.category === 'fuel' || line.category === 'food' ? 'roadTripBudgetLine.excluded' : 'roadTripBudgetLine.notNeeded')
                             : 'roadTripBudgetLine.unknown') }}</span>
                           <small
                             v-if="line.category === 'accommodation' && line.status === 'estimated' && accommodationBasis"
@@ -1123,6 +1155,15 @@ function sourceHref(source?: string) {
                           >
                             {{ t('roadTripAccommodationExample') }}
                           </small>
+                          <small v-else-if="line.category === 'food' && line.status === 'estimated' && foodBasis" class="tk-muted">
+                            {{ foodBasis }}
+                          </small>
+                          <small
+                            v-else-if="line.category === 'food' && line.status === 'unknown' && roadBudget.food_inputs_needed"
+                            class="tk-muted"
+                          >
+                            {{ t('roadTripFoodExample') }}
+                          </small>
                           <small v-if="line.quantity !== undefined && line.unit" class="tk-muted">
                             {{ t('roadTripBudgetQuantity', { amount: new Intl.NumberFormat(locale).format(line.quantity), unit: t(line.unit === 'kwh' ? 'roadTripElectricUnit' : 'roadTripFuelUnit') }) }}
                           </small>
@@ -1131,7 +1172,7 @@ function sourceHref(source?: string) {
                           </small>
                           <a
                             v-if="budgetSourceHref(line.source_url)"
-                            :aria-label="t('roadTripBudgetSourceLabel', { category: t('roadTripBudgetCategory.' + line.category) })"
+                            :aria-label="t('roadTripBudgetSourceLabel', { category: budgetLineLabel(line) })"
                             class="tk-text-link"
                             :href="budgetSourceHref(line.source_url)"
                             rel="noreferrer noopener"

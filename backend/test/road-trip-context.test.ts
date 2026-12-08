@@ -13,6 +13,26 @@ import {
 } from '../src/ai/road-trip-context.js';
 
 describe('road trip context', () => {
+  it('keeps an explicit lunch schedule across turns and lets the traveler revise it', () => {
+    const round = updateRoadTrip({}, 'Автопутешествие из Томска до Барнаула. Едем вдвоём, обедаем в кафе каждый день.');
+    expect(round).toMatchObject({ party_size: 2, food_in_budget: true, food_lunches: 'daily' });
+    expect(updateRoadTrip(round, 'Теперь 3 человека')).toMatchObject({ party_size: 3, food_lunches: 'daily' });
+    expect(updateRoadTrip(round, 'Обеды не каждый день, а один обед на человека за поездку.')).toMatchObject({ food_lunches: 1 });
+    for (const reply of ['Питание отдельно', 'Питание не включать в бюджет', 'Еду не учитывай в смете']) {
+      expect(updateRoadTrip(round, reply)).toMatchObject({ food_in_budget: false });
+    }
+  });
+
+  it('leaves lunch count unknown for the whole party and for unspecified meal plans', () => {
+    expect(updateRoadTrip({}, 'Учти питание на двоих')).not.toHaveProperty('food_lunches');
+    expect(updateRoadTrip({}, 'На весь маршрут 3 обеда на всех')).not.toHaveProperty('food_lunches');
+    const daily = updateRoadTrip({}, 'Обедаем каждый день');
+    for (const reply of ['Обеды не каждый день', 'Обедать каждый день не будем', 'Два обеда на человека каждый день',
+      'Учти два обеда каждый день', 'На весь маршрут 3 обеда на всех']) {
+      expect(updateRoadTrip(daily, reply)).not.toHaveProperty('food_lunches');
+    }
+    expect(updateRoadTrip({}, 'Один обед на человека каждый день')).toMatchObject({ food_lunches: 'daily' });
+  });
   it('retains the party size and lodging category across itinerary changes', () => {
     const route = updateRoadTrip({}, 'Автопутешествие из Томска до Омска. Едем вдвоём, гостиница 2 звезды. Без жёсткого бюджета.');
     expect(route).toMatchObject({ party_size: 2, accommodation_class: 'hotel_2' });
@@ -229,6 +249,16 @@ describe('road trip context', () => {
     expect(returning.destination).toBeUndefined();
     expect(returning.round_trip).toBe(true);
     expect(nextRoadTripQuestion(returning)).toBe('destination_city');
+  });
+
+  it('records lunch preferences while waiting for the destination city', () => {
+    const initial = updateRoadTrip({}, 'Маршрут Томск–Монголия');
+    const preferences = updateRoadTrip(initial, 'Едем вдвоём, обедаем в кафе каждый день', 'destination_city');
+    expect(preferences).toMatchObject({ destination_country: 'Монголия', party_size: 2, food_lunches: 'daily' });
+    expect(preferences.destination).toBeUndefined();
+    expect(nextRoadTripQuestion(preferences)).toBe('destination_city');
+    expect(updateRoadTrip(preferences, 'Улан-Батор. Питание отдельно.', 'destination_city'))
+      .toMatchObject({ destination: 'Улан-Батор, Монголия', food_in_budget: false });
   });
 
   it('adds or removes chosen offers and keeps explicit visits after declining more offers', () => {

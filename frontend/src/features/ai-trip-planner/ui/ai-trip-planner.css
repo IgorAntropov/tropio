@@ -246,7 +246,8 @@
   gap: var(--tk-space-2);
 }
 
-.planner-budget-lines > .planner-budget-accommodation {
+.planner-budget-lines > .planner-budget-accommodation,
+.planner-budget-lines > .planner-budget-food {
   grid-template-columns: minmax(max-content, 1fr) minmax(0, auto);
 }
 

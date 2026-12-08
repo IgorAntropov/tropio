@@ -84,6 +84,41 @@ describe('road trip budget', () => {
     });
   });
 
+  it('adds only the agreed lunches for each guest and planned travel day', () => {
+    const context: RoadTripContext = {
+      ...withFuel,
+      party_size: 2,
+      accommodation_class: 'hotel_2',
+      food_lunches: 'daily',
+      budget_currency: 'RUB',
+      budget_limit: true,
+      budget_amount: 20000,
+    };
+    const estimate = estimateRoadTripBudget(context, 500_000, 1, fuelPrice, { ...fuelPrice, amount: 1945.56 }, {
+      lunchesPerTraveler: 2,
+      price: { ...fuelPrice, amount: 637.51, source_url: 'https://prices.example/lunch' },
+    });
+    expect(estimate.lines[2]).toMatchObject({
+      category: 'food',
+      status: 'estimated',
+      amount: 2550.04,
+      source_url: 'https://prices.example/lunch',
+    });
+    expect(estimate).toMatchObject({
+      party_size: 2,
+      lunches_per_traveler: 2,
+      estimated_subtotal: 9203.66,
+      status: 'limit_unverified',
+    });
+  });
+
+  it('does not charge explicitly excluded food or show an expired lunch price', () => {
+    const context: RoadTripContext = { party_size: 2, food_lunches: 1 };
+    const lunch = { lunchesPerTraveler: 1, price: { ...fuelPrice, amount: 637.51 } };
+    expect(estimateRoadTripBudget({ ...context, food_in_budget: false }, 0, 0, undefined, undefined, lunch).lines[2]?.status).toBe('excluded');
+    expect(estimateRoadTripBudget(context, 0, 0, undefined, undefined, { ...lunch, price: { ...lunch.price, valid_until: '2026-12-07T09:00:00Z' } }).lines[2]?.status).toBe('unknown');
+  });
+
   it('keeps an expired lodging price unknown and does not add it to the subtotal', () => {
     const budget = estimateRoadTripBudget({ party_size: 2, accommodation_class: 'motel' }, 100_000, 1, undefined,
       { ...fuelPrice, amount: 1845.78, valid_until: '2026-12-07T09:00:00.000Z' });

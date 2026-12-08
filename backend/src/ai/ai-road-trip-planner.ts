@@ -28,7 +28,10 @@ import type {
   AiPreviewProviders,
   AiRoadTripCity,
 } from './preview-providers.js';
-import { estimateRoadTripBudget } from './road-trip-budget.js';
+import {
+  estimateRoadTripBudget,
+  plannedLunchesPerTraveler,
+} from './road-trip-budget.js';
 import type {
   RoadTripBudget,
   RoadTripFuelPrice,
@@ -141,6 +144,7 @@ export class AiRoadTripPlanner {
     private readonly routeIntervalMs = 1100,
     private readonly priceFuel?: PriceReader,
     private readonly priceAccommodation?: PriceReader,
+    private readonly priceFood?: PriceReader,
   ) {}
 
   async preview(context: RoadTripContext, clientSignal: AbortSignal): Promise<AiPreviewSnapshot> {
@@ -262,16 +266,25 @@ export class AiRoadTripPlanner {
     const withinRussia = start.countryCode === 'RU' && destination.countryCode === 'RU'
       && sections.every(section => !section.borderDataIncomplete && section.borders?.length === 0);
     const nights = days.filter(day => day.endsAtHotel).length;
-    const accommodationApplicable = withinRussia && nights > 0
+    const rublePricesApplicable = withinRussia
       && (context.budget_currency === 'RUB' || (context.budget_currency === undefined && context.budget_amount === undefined));
+    const accommodationApplicable = rublePricesApplicable && nights > 0;
     const accommodationReady = Boolean(context.party_size && context.accommodation_class);
-    const [fuelPrice, accommodationPrice] = await Promise.all([
+    const foodApplicable = rublePricesApplicable && context.food_in_budget !== false;
+    const lunchesPerTraveler = plannedLunchesPerTraveler(context, days.length);
+    const foodReady = Boolean(context.party_size && lunchesPerTraveler);
+    const [fuelPrice, accommodationPrice, foodPrice] = await Promise.all([
       withinRussia && context.fuel_in_budget ? this.priceFuel?.(context, signal) : undefined,
       accommodationApplicable && accommodationReady ? this.priceAccommodation?.(context, signal) : undefined,
+      foodApplicable && foodReady ? this.priceFood?.(context, signal) : undefined,
     ]);
-    const budget = estimateRoadTripBudget(context, distance, nights, fuelPrice, accommodationPrice);
+    const budget = estimateRoadTripBudget(context, distance, nights, fuelPrice, accommodationPrice,
+      lunchesPerTraveler === undefined ? undefined : { lunchesPerTraveler, price: foodPrice });
     if (accommodationApplicable && !accommodationReady && this.priceAccommodation) {
       budget.accommodation_inputs_needed = true;
+    }
+    if (foodApplicable && !foodReady && this.priceFood) {
+      budget.food_inputs_needed = true;
     }
     const saveUnavailable = required?.unresolved.length
       ? 'stops'

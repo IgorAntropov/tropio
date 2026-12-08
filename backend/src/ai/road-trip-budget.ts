@@ -1,4 +1,7 @@
-import { maximumRoadTripPartySize } from './road-trip-context.js';
+import {
+  maximumRoadTripLunches,
+  maximumRoadTripPartySize,
+} from './road-trip-context.js';
 import type {
   RoadTripAccommodationClass,
   RoadTripContext,
@@ -33,6 +36,8 @@ export interface RoadTripBudget {
   party_size?: number;
   accommodation_class?: RoadTripAccommodationClass;
   accommodation_inputs_needed?: true;
+  lunches_per_traveler?: number;
+  food_inputs_needed?: true;
   lines: readonly RoadTripBudgetLine[];
   estimated_subtotal?: number;
 }
@@ -75,14 +80,33 @@ function applyPrice(line: RoadTripBudgetLine, quantity: number, context: RoadTri
   };
 }
 
-function estimateAccommodation(context: RoadTripContext, nights: number, price: RoadTripFuelPrice | undefined, currency: Currency | undefined) {
+function estimateAccommodation(context: RoadTripContext, partySize: number | undefined, nights: number, price: RoadTripFuelPrice | undefined, currency: Currency | undefined) {
   const line: RoadTripBudgetLine = { category: 'accommodation', status: nights === 0 ? 'excluded' : 'unknown' };
-  const { party_size, accommodation_class } = context;
-  if (!nights || !accommodation_class || party_size === undefined || !Number.isInteger(party_size)
-    || party_size < 1 || party_size > maximumRoadTripPartySize || price?.currency !== 'RUB' || price.amount <= 0 || (currency && currency !== price.currency)) {
+  if (!nights || !context.accommodation_class || !partySize
+    || price?.currency !== 'RUB' || price.amount <= 0 || (currency && currency !== price.currency)) {
     return line;
   }
-  return applyPrice(line, nights * party_size, context, price);
+  return applyPrice(line, nights * partySize, context, price);
+}
+
+type LunchEstimate = { lunchesPerTraveler: number; price?: RoadTripFuelPrice };
+
+function estimateLunches(context: RoadTripContext, partySize: number | undefined, lunch: LunchEstimate | undefined, currency: Currency | undefined) {
+  const line: RoadTripBudgetLine = { category: 'food', status: context.food_in_budget === false ? 'excluded' : 'unknown' };
+  if (line.status === 'excluded' || !partySize || lunch?.price?.currency !== 'RUB' || lunch.price.amount <= 0
+    || (currency && currency !== 'RUB') || !Number.isInteger(lunch.lunchesPerTraveler)
+    || lunch.lunchesPerTraveler < 1 || lunch.lunchesPerTraveler > maximumRoadTripLunches) {
+    return line;
+  }
+  return applyPrice(line, lunch.lunchesPerTraveler * partySize, context, lunch.price);
+}
+
+export function plannedLunchesPerTraveler(context: RoadTripContext, days: number) {
+  const lunches = context.food_lunches === 'daily' ? days : context.food_lunches;
+  if (context.food_in_budget !== false && lunches !== undefined && Number.isInteger(lunches) && lunches >= 1
+    && lunches <= days && lunches <= maximumRoadTripLunches) {
+    return lunches;
+  }
 }
 
 export function estimateRoadTripBudget(
@@ -91,20 +115,26 @@ export function estimateRoadTripBudget(
   nights: number,
   fuelPrice?: RoadTripFuelPrice,
   accommodationPrice?: RoadTripFuelPrice,
+  lunch?: LunchEstimate,
 ): RoadTripBudget {
+  const { party_size } = context;
+  const travelers = party_size !== undefined && Number.isInteger(party_size) && party_size > 0 && party_size <= maximumRoadTripPartySize
+    ? party_size
+    : undefined;
   const fuel = estimateFuel(context, drivingDistanceM, fuelPrice);
   const fuelCurrency = fuel.amount === undefined ? undefined : fuelPrice?.currency;
-  const accommodation = estimateAccommodation(context, nights, accommodationPrice, fuelCurrency);
+  const accommodation = estimateAccommodation(context, travelers, nights, accommodationPrice, fuelCurrency);
+  const food = estimateLunches(context, travelers, lunch, fuelCurrency);
   const lines: readonly RoadTripBudgetLine[] = [
     fuel,
     accommodation,
-    { category: 'food', status: 'unknown' },
+    food,
     { category: 'visits', status: context.sightseeing === false ? 'excluded' : 'unknown' },
     { category: 'road_fees', status: 'unknown' },
   ];
   const amounts = lines.flatMap(line => line.amount === undefined ? [] : [line.amount]);
   const estimatedSubtotal = amounts.length ? Number(amounts.reduce((sum, amount) => sum + amount, 0).toFixed(2)) : undefined;
-  const currency = context.budget_currency ?? fuelCurrency ?? (accommodation.amount === undefined ? undefined : accommodationPrice?.currency);
+  const currency = context.budget_currency ?? fuelCurrency ?? (accommodation.amount !== undefined || food.amount !== undefined ? 'RUB' : undefined);
   const requestedAmount = context.budget_amount;
   const limit = context.budget_limit === true;
   const overLimit = estimatedSubtotal !== undefined && requestedAmount !== undefined && estimatedSubtotal > requestedAmount;
@@ -114,7 +144,9 @@ export function estimateRoadTripBudget(
     limit,
     status: limit ? overLimit ? 'over_limit' : 'limit_unverified' : 'partial',
     nights,
-    ...(accommodation.amount === undefined ? {} : { party_size: context.party_size, accommodation_class: context.accommodation_class }),
+    ...(accommodation.amount !== undefined || food.amount !== undefined ? { party_size: travelers } : {}),
+    ...(accommodation.amount === undefined ? {} : { accommodation_class: context.accommodation_class }),
+    ...(food.amount === undefined ? {} : { lunches_per_traveler: lunch?.lunchesPerTraveler }),
     lines,
     ...(estimatedSubtotal === undefined ? {} : { estimated_subtotal: estimatedSubtotal }),
   };
