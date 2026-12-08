@@ -12,6 +12,8 @@ import type {
   AiProgramTransport,
 } from './ai-program-options.js';
 import { maximumAiProgramDays } from './ai-program-options.js';
+import { isCrossingDate } from './road-trip-crossing-dialog.js';
+import type { CrossingDialogContext } from './road-trip-crossing-dialog.js';
 import { maximumRoadTripTokenLength } from './ai-road-trip-dialog.js';
 import type {
   AiInterest,
@@ -26,7 +28,14 @@ export const aiDialogMessageLimit = 50;
 const messageLength = 500;
 
 type Message = { role: 'user' | 'assistant'; text: string };
-export type AiDialogInput = { messages: Message[]; version?: string; roadTripToken?: string; roadTripPosition?: LonLat; roadTripOfferIds?: string[] };
+export type AiDialogInput = {
+  messages: Message[];
+  version?: string;
+  roadTripToken?: string;
+  roadTripPosition?: LonLat;
+  roadTripOfferIds?: string[];
+  crossingContext?: CrossingDialogContext;
+};
 type Destination = { city: string; country?: string };
 type Preferences = {
   interests?: AiInterest[];
@@ -119,7 +128,8 @@ export function readAiDialogInput(body: unknown): AiDialogInput {
   const roadTripToken = request?.road_trip_token;
   const position = request?.road_trip_position;
   const offerIds = request?.road_trip_offer_ids;
-  if (!request || Object.keys(request).some(field => !['messages', 'version_token', 'road_trip_token', 'road_trip_position', 'road_trip_offer_ids'].includes(field))
+  const crossing = request?.crossing_context;
+  if (!request || Object.keys(request).some(field => !['messages', 'version_token', 'road_trip_token', 'road_trip_position', 'road_trip_offer_ids', 'crossing_context'].includes(field))
     || !Array.isArray(messages) || messages.length < 1 || messages.length > aiDialogMessageLimit
     || (version !== undefined && (typeof version !== 'string' || !version || version.length > maxAiPreviewTokenLength))
     || (roadTripToken !== undefined && (typeof roadTripToken !== 'string' || !roadTripToken || roadTripToken.length > maximumRoadTripTokenLength))
@@ -149,13 +159,30 @@ export function readAiDialogInput(body: unknown): AiDialogInput {
   if (turns.at(-1)?.role !== 'user') {
     throw new BffProblem('INVALID_REQUEST');
   }
+  const crossingContext = crossing === undefined ? undefined : readCrossingContext(crossing);
+  if (crossingContext && (roadTripPosition || offerIds)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
   return {
     messages: turns,
     version,
     roadTripToken,
     roadTripPosition,
     roadTripOfferIds: offerIds,
+    crossingContext,
   };
+}
+
+function readCrossingContext(input: unknown): CrossingDialogContext {
+  const context = asRecord(input);
+  const { crossing_id: id, date } = context ?? {};
+  if (!context || Object.keys(context).some(field => field !== 'crossing_id' && field !== 'date')
+    || (id === undefined && date === undefined)
+    || (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(id)))
+    || (date !== undefined && (typeof date !== 'string' || !isCrossingDate(date)))) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { crossing_id: id?.toLowerCase(), date };
 }
 
 function searchable(text: string): string {

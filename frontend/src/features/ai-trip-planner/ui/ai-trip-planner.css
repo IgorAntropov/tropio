@@ -151,6 +151,30 @@
   min-block-size: var(--tk-target);
 }
 
+.planner-crossing-details .tk-text-link {
+  color: var(--tk-accent);
+}
+
+.planner-crossing-details,
+.planner-crossing-source,
+.planner-crossing-departures {
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-1);
+}
+
+.planner-crossing-departures {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.planner-crossing-source a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tk-target);
+}
+
 .planner-road-offer-actions {
   margin-block-start: var(--tk-space-2);
 }

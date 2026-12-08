@@ -34,6 +34,7 @@ import type {
 export type PlannedDraft = { tripId: string; dayId: string };
 
 type RoadTripInterpretation = Extract<AiDialogInterpretation, { action: 'road_trip' }>;
+type CrossingInterpretation = Extract<AiDialogInterpretation, { action: 'crossing_status' }>;
 type RoadTripDetails = NonNullable<AiTripPreview['road_trip']>;
 type RoadTripStopOffer = NonNullable<RoadTripDetails['stop_offers']>[number];
 type UnresolvedRoadTripStop = NonNullable<RoadTripDetails['unresolved_stops']>[number];
@@ -59,11 +60,13 @@ type PlannerReply = { reply: PreviewFailure | 'clarify' | 'clarifyRequest' | 'cl
   | { reply: 'programReady'; city: string; originCity?: string; days: number; transportMode: PlannerTransportMode }
   | { reply: 'roadTripReady'; city: string; originCity?: string; days: number; roundTrip?: boolean }
   | { reply: 'roadTripIncomplete'; stops: readonly UnresolvedRoadTripStop[] }
+  | { reply: 'crossingStatus'; crossing: CrossingInterpretation }
   | PlannerRoadTripReply;
 export type PlannerMessage = { author: 'user'; text: string } | ({ author: 'trulya' } & PlannerReply);
 type Operation = 'interpret' | 'avoidBorders' | 'preview' | 'roadTripPreview' | 'recalculate' | 'save';
 type Feedback = PreviewFailure | 'expired' | 'session' | 'saveFailed' | 'editorFailed'
   | 'recalculateFailed' | 'recalculateRateLimited' | 'recalculateCancelled';
+const crossingWords = /(?<!\p{L})(?:паром|переправ|зимник|ледов(?:ая|ой|ую)\s+дорог)\p{L}*/iu;
 
 function quotedRoadStop(name: string) {
   return `«${name.replace(/[«»]/gu, '')}»`;
@@ -108,6 +111,7 @@ export function useAiTripPlanner(
   let request: AbortController | undefined;
   let roadTripLocationAttempted = false;
   let roadTripContext: RoadTripInterpretation['context'] | undefined;
+  let crossingContext: Parameters<typeof aiTripApi.interpret>[0]['crossing_context'];
   let dialogRevision = 0;
 
   function finish(controller: AbortController) {
@@ -165,6 +169,7 @@ export function useAiTripPlanner(
     stopOfferPreview.value = undefined;
     roadTripLocationAttempted = false;
     roadTripContext = undefined;
+    crossingContext = undefined;
     feedback.value = undefined;
     touched.value = false;
   }
@@ -419,6 +424,7 @@ export function useAiTripPlanner(
   }
 
   async function interpret(offerAction?: RoadTripOfferAction): Promise<AiDialogInterpretation | undefined> {
+    const previousFeedback = feedback.value;
     const controller = begin('interpret');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     try {
@@ -432,6 +438,7 @@ export function useAiTripPlanner(
         : selectedOffer?.versionToken ?? (preview.value?.road_trip ? preview.value.version_token : undefined);
       const result = await aiTripApi.interpret({
         messages: turns,
+        ...(!offerAction && crossingContext ? { crossing_context: crossingContext } : {}),
         ...(roadTripToken.value
           ? {
               road_trip_token: roadTripToken.value,
@@ -441,6 +448,10 @@ export function useAiTripPlanner(
           : preview.value ? { version_token: preview.value.version_token } : {}),
       }, { csrf, signal });
       signal.throwIfAborted();
+      if (result.action === 'crossing_status') {
+        feedback.value = previousFeedback;
+        return result;
+      }
       if (result.action === 'road_trip' && result.question === 'origin' && !roadTripLocationAttempted) {
         roadTripLocationAttempted = true;
         const locationSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
@@ -489,6 +500,18 @@ export function useAiTripPlanner(
   }
 
   async function applyInterpretation(result: AiDialogInterpretation) {
+    if (result.action === 'crossing_status') {
+      crossingContext = undefined;
+      if (result.question === 'crossing' && result.date) {
+        crossingContext = { date: result.date };
+      }
+      else if (result.question !== 'crossing' && result.crossing_id) {
+        crossingContext = { crossing_id: result.crossing_id };
+      }
+      reply({ reply: 'crossingStatus', crossing: result });
+      return;
+    }
+    crossingContext = undefined;
     switch (result.action) {
       case 'road_trip': {
         const sameContext = roadTripReady.value && !result.question && !result.requires_preview
@@ -627,7 +650,9 @@ export function useAiTripPlanner(
     if (!open() || !message || text.length > plannerPromptLimit || operation.value || confirmation.value || sessionBlocked.value) {
       return;
     }
-    const requested = messages.value.length === 0 ? resolvePlannerPrompt(message, null, { defaultsOnly: true }) : null;
+    const requested = messages.value.length === 0 && !crossingWords.test(message)
+      ? resolvePlannerPrompt(message, null, { defaultsOnly: true })
+      : null;
     messages.value.push({ author: 'user', text: message });
     prompt.value = '';
     touched.value = false;

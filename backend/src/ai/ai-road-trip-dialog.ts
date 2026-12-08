@@ -13,6 +13,7 @@ import {
   startsRoadTrip,
   updateRoadTrip,
 } from './road-trip-context.js';
+import type { RoadTripCrossingDialog } from './road-trip-crossing-dialog.js';
 import {
   roadTripExpenseContextDigest,
   roadTripExpenseScope,
@@ -31,6 +32,7 @@ export class AiRoadTripDialog {
     private readonly signingKey: Buffer,
     private readonly resolveOrigin?: ResolveOrigin,
     private readonly versions?: AiPreviewVersions,
+    private readonly crossing?: RoadTripCrossingDialog,
   ) {}
 
   readyContext(ownerId: string, token: string) {
@@ -42,6 +44,16 @@ export class AiRoadTripDialog {
       throw new BffProblem('INVALID_REQUEST');
     }
     return context;
+  }
+
+  interpretCrossing(ownerId: string, input: AiDialogInput, signal: AbortSignal) {
+    if (!this.crossing || input.roadTripPosition || input.roadTripOfferIds) {
+      return;
+    }
+    if (input.roadTripToken) {
+      this.read(input.roadTripToken, ownerId);
+    }
+    return this.crossing.interpret(input.messages.at(-1)!.text, input.crossingContext, signal);
   }
 
   async interpret(ownerId: string, input: AiDialogInput, signal: AbortSignal) {

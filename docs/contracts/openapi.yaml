@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.37.0
+  version: 0.38.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -8149,6 +8149,14 @@ components:
               role: {type: string, enum: [user, assistant]}
               text: {type: string, minLength: 1, maxLength: 500}
         version_token: {type: string, minLength: 1, maxLength: 500000}
+        crossing_context:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          description: Название по идентификатору или местная дата из предыдущего уточнения о переправе.
+          properties:
+            crossing_id: {$ref: '#/components/schemas/Uuid'}
+            date: {type: string, format: date}
         road_trip_token:
           type: string
           minLength: 1
@@ -8231,6 +8239,7 @@ components:
           properties:
             action: {const: answer}
             reason: {type: string, enum: [directions, border_documents]}
+        - $ref: '#/components/schemas/AiCrossingStatus'
         - type: object
           additionalProperties: false
           required: [action, reason]
@@ -8265,6 +8274,41 @@ components:
               minLength: 1
               maxLength: 80
               description: Город, предложенный по геолокации для отдельного подтверждения старта.
+    AiCrossingStatus:
+      type: object
+      additionalProperties: false
+      required: [action, status]
+      description: Сведения источника на местную дату перехода. Ответ не изменяет план и не разрешает импорт сезонного участка.
+      properties:
+        action: {const: crossing_status}
+        status: {type: string, enum: [unknown, planned, scheduled, reported_open, reported_closed]}
+        question: {type: string, enum: [crossing, date]}
+        crossing_id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        kind: {type: string, enum: [ice_road, ferry]}
+        date: {type: string, format: date}
+        planned_opening: {type: string, format: date}
+        max_vehicle_mass_kg: {type: integer, minimum: 1}
+        source:
+          type: object
+          additionalProperties: false
+          required: [name, url]
+          properties:
+            name: {type: string}
+            url: {type: string, format: uri}
+            published_on: {type: string, format: date}
+            checked_at: {type: string, format: date-time}
+        departures:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, time]
+            properties:
+              from: {type: string}
+              to: {type: string}
+              time: {type: string, pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'}
     AiRoadTripContext:
       type: object
       additionalProperties: false

@@ -42,6 +42,10 @@ export class AiDialogController {
     requireJson(request);
     const input = readAiDialogInput(body);
     return withClientSignal(response, async (signal) => {
+      const crossing = await this.roadTrip.interpretCrossing(ownerId, input, signal);
+      if (crossing) {
+        return crossing;
+      }
       const roadTrip = await this.roadTrip.interpret(ownerId, input, signal);
       return roadTrip ?? this.dialog.interpretProgram(ownerId, input);
     });

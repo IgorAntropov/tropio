@@ -159,6 +159,87 @@ it('keeps the existing itinerary when a reply changes no road trip conditions', 
   expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'roadTripUnchanged' });
 });
 
+it('keeps the itinerary and its token while checking crossing dates', async () => {
+  const crossingId = '497141b9-9fb0-405e-8e90-0c8d97217eb2';
+  const crossing = {
+    action: 'crossing_status',
+    crossing_id: crossingId,
+    name: 'Якутск — Нижний Бестях',
+    status: 'unknown',
+  } as const;
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ ...crossing, question: 'date' })
+    .mockResolvedValueOnce({
+      ...crossing,
+      date: '2027-01-05',
+      status: 'planned',
+      planned_opening: '2027-01-05',
+    })
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce(readyRoadTrip);
+  const previewRoad = vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(roadPreview);
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  await chat.send('Работает ли переправа Якутск — Нижний Бестях?');
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'crossingStatus', crossing: { question: 'date' } });
+  await chat.send('5 января 2027');
+  expect(interpret.mock.calls[2]?.[0]).toMatchObject({
+    crossing_context: { crossing_id: crossingId },
+    road_trip_token: 'road-token-2',
+    version_token: 'road-preview-token',
+    messages: [{ role: 'user', text: '5 января 2027' }],
+  });
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'crossingStatus', crossing: { status: 'planned', date: '2027-01-05' } });
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.canSave.value).toBe(true);
+  await chat.send('Спасибо');
+  await chat.send('Всё транзитом');
+  expect(interpret.mock.calls[4]?.[0]).not.toHaveProperty('crossing_context');
+  expect(previewRoad).toHaveBeenCalledOnce();
+});
+
+it('sends a first crossing name to dialogue interpretation and clears its date on reset', async () => {
+  const interpret = vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce({
+      action: 'crossing_status',
+      status: 'unknown',
+      question: 'crossing',
+      date: '2027-01-05',
+    })
+    .mockResolvedValue({ action: 'crossing_status', status: 'unknown', question: 'crossing' });
+  const preview = vi.spyOn(aiTripApi, 'preview');
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Переправа Лена 5 января 2027');
+  await chat.send('Якутск — Нижний Бестях');
+  expect(interpret.mock.calls[1]?.[0]).toMatchObject({ crossing_context: { date: '2027-01-05' } });
+  chat.reset();
+  await chat.send('Зимник через Лену');
+  expect(interpret.mock.calls[2]?.[0]).not.toHaveProperty('crossing_context');
+  expect(preview).not.toHaveBeenCalled();
+});
+
+it('keeps an expired road preview ineligible for saving after a crossing answer', async () => {
+  vi.spyOn(aiTripApi, 'interpret')
+    .mockResolvedValueOnce(readyRoadTrip)
+    .mockResolvedValueOnce({ action: 'crossing_status', status: 'unknown', date: '2027-01-05' });
+  vi.spyOn(aiTripApi, 'previewRoadTrip').mockResolvedValueOnce(roadPreview);
+  const confirm = vi.spyOn(aiTripApi, 'confirm').mockRejectedValueOnce(new EditorResponseError(404, { code: 'NOT_FOUND' }));
+  const chat = scope.run(() => useAiTripPlanner(() => open.value, vi.fn(), message => message.reply))!;
+
+  await chat.send('Придумай автопутешествие');
+  await chat.save();
+  expect(chat.feedback.value).toBe('expired');
+  await chat.send('Работает ли переправа через Лену 5 января 2027?');
+  expect(chat.messages.value.at(-1)).toMatchObject({ reply: 'crossingStatus' });
+  expect(chat.preview.value).toEqual(roadPreview);
+  expect(chat.canSave.value).toBe(false);
+  await chat.save();
+  expect(confirm).toHaveBeenCalledOnce();
+});
+
 it('offers verified stops before showing a road plan and sends the selected names in one turn', async () => {
   const stopOffers = [
     {

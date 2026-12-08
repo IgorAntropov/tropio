@@ -89,6 +89,26 @@ const { t, locale } = useI18n({
       roadTripAmbiguousWithOptions: 'Нашла несколько городов с таким названием:\n{options}\nНапиши подходящий вариант целиком, со словом «Старт» или «Финиш».',
       roadTripAmbiguous: 'Напиши «Старт» или «Финиш», название города и его страну или регион через запятую.',
       roadTripUnchanged: 'Условия поездки остались прежними. Если хочешь изменить маршрут, напиши, что поменять.',
+      crossingQuestion: {
+        crossing: 'Какую переправу проверить? Напиши названия обоих берегов.',
+        date: 'На какой день нужен проезд? Напиши дату с годом, например 5 января 2027.',
+      },
+      crossingRequestedDate: 'Дата проезда — {date}.',
+      crossingStatus: {
+        unknown: 'Проезд на эту дату не подтверждён.',
+        planned: 'Проезд на эту дату не подтверждён. Опубликована предварительная дата открытия.',
+        scheduled: 'Рейс есть в расписании. Наличие места для машины нужно уточнить у оператора.',
+        reported_open: 'Оператор сообщил об открытии проезда.',
+        reported_closed: 'Оператор сообщил о закрытии проезда.',
+      },
+      crossingPlannedOpening: 'Плановая дата открытия — {date}\nПроезд на выбранную дату не подтверждён.',
+      crossingMassLimit: 'Предел массы в сообщении — {mass}.',
+      crossingRouteCheck: 'Перед включением в маршрут нужна отдельная проверка проезда.',
+      crossingDeparture: '{from} → {to} · {time}',
+      crossingDepartures: 'Отправление по местному времени',
+      crossingSource: 'Источник — {name}',
+      crossingPublished: 'Опубликовано {date}',
+      crossingChecked: 'Источник проверен {date}',
       locationUnavailable: 'Не получилось определить, где ты сейчас. Разреши геопозицию и напиши «рядом» ещё раз, или укажи город.',
       destinationNotFound: 'Не удалось найти этот город. Проверь название или напиши город и страну через запятую.',
       roadTripQuestion: {
@@ -689,6 +709,8 @@ function replyText(message: Extract<Message, { author: 'trulya' }>) {
   switch (message.reply) {
     case 'roadTrip':
       return roadTripReplyText(message);
+    case 'crossingStatus':
+      return crossingReplyText(message.crossing);
     case 'roadTripReady':
       return message.originCity
         ? t(message.roundTrip ? 'roadTripReadyRound' : 'roadTripReady', { from: message.originCity, to: message.city, days: dayCount(message.days) })
@@ -879,7 +901,7 @@ function budgetLineLabel(line: NonNullable<typeof roadBudget.value>['lines'][num
     : 'roadTripBudgetCategory.' + line.category);
 }
 
-function budgetSourceHref(source?: string) {
+function externalSourceHref(source?: string) {
   if (!source || !URL.canParse(source)) {
     return undefined;
   }
@@ -890,6 +912,32 @@ function budgetSourceHref(source?: string) {
 function budgetCheckedDate(value?: string) {
   const timestamp = value ? Date.parse(value) : Number.NaN;
   return Number.isFinite(timestamp) ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(timestamp) : undefined;
+}
+
+function crossingCalendarDate(value?: string) {
+  const timestamp = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(timestamp)
+    ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'long', timeZone: 'UTC' }).format(timestamp)
+    : undefined;
+}
+
+function crossingReplyText({ name, date, status, question, planned_opening, max_vehicle_mass_kg }: Extract<Message, { reply: 'crossingStatus' }>['crossing']) {
+  const day = crossingCalendarDate(date);
+  const title = [name, day].filter(Boolean).join(' · ');
+  if (question) {
+    return [name || (day ? t('crossingRequestedDate', { date: day }) : undefined), t('crossingQuestion.' + question)].filter(Boolean).join('\n');
+  }
+  const planned = crossingCalendarDate(planned_opening);
+  const statusText = status === 'planned' && planned
+    ? t('crossingPlannedOpening', { date: planned })
+    : t('crossingStatus.' + status);
+  const mass = max_vehicle_mass_kg && new Intl.NumberFormat(locale.value, { style: 'unit', unit: 'kilogram' }).format(max_vehicle_mass_kg);
+  return [
+    title,
+    statusText,
+    mass ? t('crossingMassLimit', { mass }) : undefined,
+    status === 'reported_open' || status === 'scheduled' ? t('crossingRouteCheck') : undefined,
+  ].filter(Boolean).join('\n');
 }
 
 function detourText(placeId: string) {
@@ -998,8 +1046,38 @@ function sourceHref(source?: string) {
                   @action="build"
                 >
                   {{ replyText(message) }}
-                  <template v-if="(index === stopOffersMessage && stopOffers.length) || index === stopOptionsMessage" #details>
-                    <template v-if="index === stopOffersMessage">
+                  <template
+                    v-if="(message.reply === 'crossingStatus' && (message.crossing.departures?.length || message.crossing.source))
+                      || (index === stopOffersMessage && stopOffers.length) || index === stopOptionsMessage"
+                    #details
+                  >
+                    <div v-if="message.reply === 'crossingStatus'" class="planner-crossing-details">
+                      <template v-if="message.crossing.departures?.length">
+                        <small class="tk-muted">{{ t('crossingDepartures') }}</small>
+                        <ul class="planner-crossing-departures" role="list">
+                          <li v-for="departure in message.crossing.departures" :key="departure.from + departure.to + departure.time">
+                            {{ t('crossingDeparture', departure) }}
+                          </li>
+                        </ul>
+                      </template>
+                      <div v-if="message.crossing.source" class="planner-crossing-source">
+                        <a
+                          v-if="externalSourceHref(message.crossing.source.url)"
+                          class="tk-text-link"
+                          :href="externalSourceHref(message.crossing.source.url)"
+                          rel="noopener noreferrer"
+                          target="_blank"
+                        >{{ t('crossingSource', { name: message.crossing.source.name }) }}</a>
+                        <span v-else>{{ t('crossingSource', { name: message.crossing.source.name }) }}</span>
+                        <small v-if="crossingCalendarDate(message.crossing.source.published_on)" class="tk-muted">
+                          {{ t('crossingPublished', { date: crossingCalendarDate(message.crossing.source.published_on) }) }}
+                        </small>
+                        <small v-if="budgetCheckedDate(message.crossing.source.checked_at)" class="tk-muted">
+                          {{ t('crossingChecked', { date: budgetCheckedDate(message.crossing.source.checked_at) }) }}
+                        </small>
+                      </div>
+                    </div>
+                    <template v-else-if="index === stopOffersMessage">
                       <ul :aria-label="t('roadTripOffers')" class="planner-road-offers">
                         <li v-for="offer in stopOffers" :key="offer.place_id">
                           <UiButton
@@ -1188,10 +1266,10 @@ function sourceHref(source?: string) {
                             {{ t('roadTripBudgetChecked', { date: budgetCheckedDate(line.checked_at) }) }}
                           </small>
                           <a
-                            v-if="budgetSourceHref(line.source_url)"
+                            v-if="externalSourceHref(line.source_url)"
                             :aria-label="t('roadTripBudgetSourceLabel', { category: budgetLineLabel(line) })"
                             class="tk-text-link"
-                            :href="budgetSourceHref(line.source_url)"
+                            :href="externalSourceHref(line.source_url)"
                             rel="noreferrer noopener"
                             target="_blank"
                           >{{ t('roadTripBudgetSource') }}</a>
@@ -1199,9 +1277,9 @@ function sourceHref(source?: string) {
                         <dd v-if="line.category === 'road_fees' && roadBudget.road_toll" class="planner-budget-road-fee-details">
                           <small class="tk-muted">{{ t('roadTripTollStatus.' + roadBudget.road_toll) }}</small>
                           <a
-                            v-if="roadBudget.road_toll === 'present' && budgetSourceHref(roadBudget.road_tariff_url)"
+                            v-if="roadBudget.road_toll === 'present' && externalSourceHref(roadBudget.road_tariff_url)"
                             class="tk-text-link"
-                            :href="budgetSourceHref(roadBudget.road_tariff_url)"
+                            :href="externalSourceHref(roadBudget.road_tariff_url)"
                             rel="noreferrer noopener"
                             target="_blank"
                           >{{ t('roadTripRoadTariffs') }}</a>
@@ -1218,15 +1296,15 @@ function sourceHref(source?: string) {
                                 {{ t('roadTripBudgetLine.estimated', { amount: currencyAmount(visit.amount, visit.currency) }) }}
                               </span>
                               <span v-else class="planner-budget-visit-amount tk-muted">{{ t('roadTripBudgetLine.unknown') }}</span>
-                              <div v-if="budgetCheckedDate(visit.checked_at) || budgetSourceHref(visit.source_url)" class="planner-budget-visit-source">
+                              <div v-if="budgetCheckedDate(visit.checked_at) || externalSourceHref(visit.source_url)" class="planner-budget-visit-source">
                                 <small v-if="budgetCheckedDate(visit.checked_at)" class="tk-muted">
                                   {{ t('roadTripBudgetChecked', { date: budgetCheckedDate(visit.checked_at) }) }}
                                 </small>
                                 <a
-                                  v-if="budgetSourceHref(visit.source_url)"
+                                  v-if="externalSourceHref(visit.source_url)"
                                   :aria-label="t('roadTripBudgetSourceLabel', { category: visit.name })"
                                   class="tk-text-link"
-                                  :href="budgetSourceHref(visit.source_url)"
+                                  :href="externalSourceHref(visit.source_url)"
                                   rel="noreferrer noopener"
                                   target="_blank"
                                 >{{ t('roadTripBudgetSource') }}</a>

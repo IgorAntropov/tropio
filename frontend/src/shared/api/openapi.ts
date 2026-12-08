@@ -638,6 +638,10 @@ export interface components {
                 text: string;
             }[];
             version_token?: string;
+            crossing_context?: {
+                crossing_id?: components["schemas"]["Uuid"];
+                date?: string;
+            };
             road_trip_token?: string;
             road_trip_position?: components["schemas"]["LonLat"];
             road_trip_offer_ids?: components["schemas"]["Uuid"][];
@@ -677,7 +681,7 @@ export interface components {
         } | {
             action: "answer";
             reason: "directions" | "border_documents";
-        } | {
+        } | components["schemas"]["AiCrossingStatus"] | {
             action: "unchanged";
             reason: "borders";
         } | {
@@ -689,6 +693,28 @@ export interface components {
             requires_preview?: true;
             question?: "origin" | "confirm_origin" | "destination_city" | "duration" | "return" | "budget" | "currency" | "fuel_in_budget" | "fuel_type" | "consumption";
             origin_suggestion?: string;
+        };
+        AiCrossingStatus: {
+            action: "crossing_status";
+            status: "unknown" | "planned" | "scheduled" | "reported_open" | "reported_closed";
+            question?: "crossing" | "date";
+            crossing_id?: components["schemas"]["Uuid"];
+            name?: string;
+            kind?: "ice_road" | "ferry";
+            date?: string;
+            planned_opening?: string;
+            max_vehicle_mass_kg?: number;
+            source?: {
+                name: string;
+                url: string;
+                published_on?: string;
+                checked_at?: string;
+            };
+            departures?: {
+                from: string;
+                to: string;
+                time: string;
+            }[];
         };
         AiRoadTripContext: {
             origin?: string;

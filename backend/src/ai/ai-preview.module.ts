@@ -21,6 +21,8 @@ import { AiRoadTripPlanner } from './ai-road-trip-planner.js';
 import { PlaceOpenData } from './place-open-data.js';
 import type { AiPreviewProviders } from './preview-providers.js';
 import { ConfiguredAiPreviewProviders } from './preview-providers.js';
+import { RoadTripCrossingDialog } from './road-trip-crossing-dialog.js';
+import { createCrossingSourceReader } from './road-trip-crossing-sources.js';
 import {
   readRoadTripAccommodationPrice,
   readRoadTripFoodPrice,
@@ -36,6 +38,7 @@ interface AiPreviewOptions {
   overturePath?: string;
   placeDetails?: Pick<AiPlaceDetails, 'read'>;
   visitPrices?: ReturnType<typeof createRoadTripVisitPriceReader>;
+  crossing?: RoadTripCrossingDialog;
 }
 
 @Module({})
@@ -75,6 +78,7 @@ export class AiPreviewModule {
       routeIntervalMs: aiRoutingUrl || sharedLiveUrl ? 0 : undefined,
       overturePath: process.env.TROPIO_AI_OVERTURE_PATH?.trim(),
       visitPrices: createRoadTripVisitPriceReader(new PlaceOpenData(fetch)),
+      crossing: new RoadTripCrossingDialog(createCrossingSourceReader()),
     })];
   }
 
@@ -100,7 +104,8 @@ export class AiPreviewModule {
         {
           provide: AiRoadTripDialog,
           inject: [AiPreviewVersions],
-          useFactory: (versions: AiPreviewVersions) => new AiRoadTripDialog(options.signingKey, options.providers.resolveRoadTripOrigin?.bind(options.providers), versions),
+          useFactory: (versions: AiPreviewVersions) => new AiRoadTripDialog(options.signingKey,
+            options.providers.resolveRoadTripOrigin?.bind(options.providers), versions, options.crossing),
         },
         {
           provide: AiPlaceDetails,
