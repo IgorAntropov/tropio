@@ -269,7 +269,8 @@ export interface SaveOperation {
   actorId: string;
   key: string;
   fingerprint: string;
-  kind: 'replace' | 'split' | 'merge' | 'reorder' | 'delete-track' | 'connect-gap' | 'restore' | 'text' | 'media';
+  kind: 'replace' | 'split' | 'merge' | 'reorder' | 'delete-track' | 'connect-gap' | 'restore' | 'text' | 'media'
+    | 'poi-replacement' | 'poi-replacement-undo';
   details?: Record<string, unknown>;
 }
 

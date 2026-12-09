@@ -121,7 +121,7 @@ export type EditorTrackMergeChange = {
   media_ids: string[];
 };
 
-export type EditorPoi = { name: string; description?: string; media?: readonly { href: string; media_id: string }[] };
+export type EditorPoi = { poi_id?: string; name: string; description?: string; media?: readonly { href: string; media_id: string }[] };
 export type EditorPoiInput = {
   position: EditorPosition;
   categories: readonly { category_id: string; label: string }[];
@@ -148,9 +148,38 @@ export type EditorPoiSearchModel = EditorPoiSearchCriteria & {
   items: readonly EditorPoiMatch[];
   pendingId?: string;
   actionIssue?: string;
+  suggested?: boolean;
 };
 export type EditorPoiDuplicates = {
   items: readonly (EditorPoiMatch & { kind: 'likely' | 'similar' })[];
+};
+
+export type EditorPoiReplacementDay = {
+  routeId: string;
+  label: string;
+  points: readonly { id: string; name?: string }[];
+  hasTrackChanges: boolean;
+  issue?: string;
+  publicationRestricted: boolean;
+};
+
+export type EditorPoiReplacementModel = {
+  status: 'loading' | 'ready' | 'error';
+  source?: EditorPoiMatch;
+  target?: EditorPoiMatch;
+  replacesMarker?: boolean;
+  days?: readonly EditorPoiReplacementDay[];
+  selectedRouteId?: string;
+  canConfirm?: boolean;
+  busy?: boolean;
+  issue?: string;
+};
+
+export type EditorPoiReplacementResult = {
+  message: string;
+  canUndo?: boolean;
+  busy?: boolean;
+  issue?: string;
 };
 
 export type EditorObject = { type: 'point'; point: EditorPoint } | { type: 'track'; track: EditorTrack };
@@ -211,6 +240,12 @@ export type EditorProps = {
   poiSearch?: EditorPoiSearchModel | null;
   poiDuplicates?: EditorPoiDuplicates | null;
   poiDuplicateOnMap?: boolean;
+  canReplaceActivePoi?: boolean;
+  canReplacePointPoi?: boolean;
+  poiReplacementSourceId?: string;
+  poiReplacement?: EditorPoiReplacementModel | null;
+  poiReplacementOnMap?: boolean;
+  poiReplacementResult?: EditorPoiReplacementResult | null;
   photoSource?: { routeId: string; revisionId: string };
   canAddPhoto?: boolean;
   canRetryPhoto?: boolean;

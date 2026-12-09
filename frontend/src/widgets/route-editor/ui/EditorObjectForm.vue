@@ -40,6 +40,7 @@ const props = defineProps<{
   disabled?: boolean;
   canRemove?: boolean;
   canRemoveTrack?: boolean;
+  canReplacePoi?: boolean;
   canEdit?: boolean;
   meetingPoint?: boolean;
   dayDate?: string | null;
@@ -59,6 +60,7 @@ const emit = defineEmits<{
   requestTrackRemoval: [id: string];
   upload: [ImageUpload];
   retryPhoto: [];
+  replacePoi: [id: string];
 }>();
 
 const { t } = useEditorCopy();
@@ -70,6 +72,10 @@ const lon = ref(initialPosition ? String(initialPosition.lon) : '');
 const showPosition = ref(false);
 const coordinateFields = ref<HTMLDivElement>();
 const savedSchedule = props.object.type === 'point' ? props.object.point.schedule : undefined;
+const savedLocalTime = savedSchedule?.local_time;
+const normalizedSavedLocalTime = savedLocalTime?.length === 8 && savedLocalTime.endsWith(':00')
+  ? savedLocalTime.slice(0, 5)
+  : savedLocalTime;
 const showSchedule = ref(Boolean(savedSchedule));
 const scheduleFields = ref<HTMLDivElement>();
 const scheduleTrigger = ref<HTMLButtonElement>();
@@ -151,6 +157,13 @@ const { valid: scheduleValid, errors: scheduleErrors, touch: touchSchedule, rese
 const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value && scheduleValid.value
   && !props.canRetryPhoto && !confirmingRemoval.value
   && (props.object.type === 'point' || props.geometryLocked || (!!selectedTransport.value && !!selectedBuild.value)));
+const hasUnsavedPointFields = computed(() => props.object.type === 'point'
+  && (name.value.trim() !== (props.object.point.name?.trim() ?? '')
+    || description.value.trim() !== (props.object.point.description?.trim() ?? '')
+    || showSchedule.value !== Boolean(savedSchedule)
+    || (showSchedule.value && ((scheduleDate.value || null) !== (savedSchedule?.local_date ?? null)
+      || parsedTime.value !== normalizedSavedLocalTime
+      || timezone.value[0] !== savedSchedule?.timezone))));
 
 async function editPosition() {
   showPosition.value = true;
@@ -327,6 +340,14 @@ function submit(rebuildPreservedGeometry = false) {
             @blur="touch('longitude')"
           />
         </div>
+        <div v-if="canReplacePoi && object.point.poi_id" class="editor-linked-poi">
+          <UiButton
+            :disabled="disabled || hasUnsavedPointFields || canRetryPhoto"
+            variant="secondary"
+            @click="emit('replacePoi', object.point.poi_id)"
+          >Заменить в этой поездке</UiButton>
+          <p v-if="hasUnsavedPointFields" class="editor-support">Сначала сохрани правки остановки.</p>
+        </div>
         <div v-if="(meetingPoint && canEdit) || showSchedule" class="editor-meeting">
           <div class="editor-meeting-heading">
             <h3>{{ t(meetingPoint ? 'meetingSchedule' : 'pointSchedule') }}</h3>
@@ -467,6 +488,16 @@ function submit(rebuildPreservedGeometry = false) {
 </template>
 
 <style scoped>
+.editor-linked-poi {
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-2);
+}
+
+.editor-linked-poi p {
+  margin: 0;
+}
+
 .editor-preserved-geometry {
   display: grid;
   justify-items: start;

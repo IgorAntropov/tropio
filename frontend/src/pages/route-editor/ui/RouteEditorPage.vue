@@ -23,6 +23,7 @@ import type {
 import {
   geodesicTrack,
   measurePath,
+  normalizeMapBounds,
   RouteMap,
 } from '@fsd/shared/map';
 import type {
@@ -43,6 +44,7 @@ import type {
   DraftDay,
   Poi,
   PoiCategories,
+  PoiReplacementResult,
   Position,
   ReadableRouteDraft,
   Track,
@@ -72,6 +74,7 @@ import { routePair } from '../model/route-reorder-plan';
 import { routeStartLabel } from '../model/route-start-label';
 import { useRoutePointReorder } from '../model/use-route-point-reorder';
 import { useRoutePoiCreation } from '../model/use-route-poi-creation';
+import { useRoutePoiReplacement } from '../model/use-route-poi-replacement';
 import { useRoutePoiSearch } from '../model/use-route-poi-search';
 import RouteChangeDialogs from './RouteChangeDialogs.vue';
 import type { TrackDeletionDialog } from './RouteChangeDialogs.vue';
@@ -133,6 +136,22 @@ async function renewCsrf(signal: AbortSignal) {
 
 const editor = useRouteEditor(() => day.value?.route_id ?? '', () => csrf.value, renewCsrf);
 const poiSearch = useRoutePoiSearch(() => props.tripId);
+const poiReplacement = useRoutePoiReplacement({
+  tripId: () => props.tripId,
+  routeId: () => day.value?.route_id,
+  dayLabel: id => t('catalog.day', { day: loaded.value?.days.find(item => item.route_id === id)?.position ?? '–' }),
+  hasPublication: () => Boolean(loaded.value?.publication_id),
+  signal: () => request.signal,
+  request: editor.requestWithSession,
+  async refreshDays(routeIds, signal) {
+    if (routeIds.some(id => !loaded.value?.days.some(item => item.route_id === id))) {
+      const current = await editorApi.getTrip(props.tripId, signal);
+      signal.throwIfAborted();
+      loaded.value = current;
+    }
+  },
+  finish: refreshAfterReplacement,
+});
 const poiCreation = useRoutePoiCreation({
   tripId: () => props.tripId,
   position: () => pendingPoi.value?.position,
@@ -264,6 +283,14 @@ const shownDraft = computed(() => overview.value
     }
   : draft.value);
 const shownSelection = computed(() => overview.value ? viewSelection.value : selection.value);
+const canReplacePoi = computed(() => routeAvailable.value && map.value?.ready === true && !readOnly.value && !!csrf.value
+  && !preparing.value && !poiBusy.value && !poiReplacement.busy.value && !poiReplacement.sourceId.value && !reordering.value
+  && !pendingPoi.value && !measurement.value && !preview.value && !trackMerge.value && !gapConnection.value
+  && !confirmingClear.value && !trackDeletion.value && (mode.value === 'view' || mode.value === 'draw'));
+const activePoiCanBeReplaced = computed(() => {
+  const id = activePoi.value?.poi_id;
+  return Boolean(canReplacePoi.value && id && (pois.value.some(poi => poi.poi_id === id) || draft.value.points.some(point => point.poi_id === id)));
+});
 watch(scheme, (next) => {
   const item = selectionToRestore.value;
   if (next && item) {
@@ -324,29 +351,42 @@ const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
 })));
 const editorMode = computed<EditorMode>(() => measurement.value ? 'measure' : mode.value);
 const mapMode = computed(() => {
-  if (duplicateOnMap.value) {
+  if (duplicateOnMap.value || poiReplacement.onMap.value) {
     return 'view';
   }
   return editorMode.value === 'draw' ? 'build' : editorMode.value;
 });
-const mapSelection = computed(() => !reordering.value && shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
-const mapPoints = computed(() => reorder.preview.value
-  ? reorder.preview.value.points.map((point, index) => ({
-      id: point.point_id,
-      position: point.position,
-      label: reorder.model.value?.points[index]?.label,
-      number: index + 1,
-    }))
-  : overview.value
-    ? viewport.points.value
-    : draft.value.points.map((point, index) => ({
+const mapSelection = computed(() => !reordering.value && !poiReplacement.onMap.value && shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
+const mapPoints = computed(() => poiReplacement.onMap.value
+  ? []
+  : reorder.preview.value
+    ? reorder.preview.value.points.map((point, index) => ({
         id: point.point_id,
         position: point.position,
-        label: point.name || `Точка ${index + 1}`,
+        label: reorder.model.value?.points[index]?.label,
         number: index + 1,
-        movable: canMoveMapPoint.value && !point.poi_id,
-      })));
+      }))
+    : overview.value
+      ? viewport.points.value
+      : draft.value.points.map((point, index) => ({
+          id: point.point_id,
+          position: point.position,
+          label: point.name || `Точка ${index + 1}`,
+          number: index + 1,
+          movable: canMoveMapPoint.value && !point.poi_id,
+        })));
 const mapTracks = computed<MapTrack[]>(() => {
+  if (poiReplacement.onMap.value) {
+    return (poiReplacement.selectedDay.value?.tracks ?? []).flatMap(track => [
+      { id: `${track.track_id}:before`, coordinates: geodesicTrack(track.before.coordinates), interactive: false },
+      {
+        id: `${track.track_id}:after`,
+        coordinates: geodesicTrack(track.after.coordinates),
+        dashed: true,
+        interactive: false,
+      },
+    ]);
+  }
   if (reorder.preview.value) {
     const newPairs = new Set(reorder.model.value?.connections.map(leg => leg.id));
     return reorder.preview.value.tracks.map(track => ({
@@ -385,6 +425,13 @@ const mapTracks = computed<MapTrack[]>(() => {
 const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
   && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
 const mapPois = computed(() => {
+  const replacementPreview = poiReplacement.preview.value;
+  if (poiReplacement.onMap.value && replacementPreview) {
+    return [
+      { id: replacementPreview.source.poi.poi_id, position: replacementPreview.source.poi.position, label: `Исходное: ${replacementPreview.source.poi.name}` },
+      { id: replacementPreview.target.poi.poi_id, position: replacementPreview.target.poi.position, label: `Выбранное: ${replacementPreview.target.poi.name}` },
+    ];
+  }
   const marks = new Map(pois.value.map(poi => [poi.poi_id, { id: poi.poi_id, position: poi.position, label: poi.name }]));
   if (locatedPoi.value) {
     const { poi_id, position, name } = locatedPoi.value;
@@ -434,6 +481,7 @@ function hidePoiData() {
   locatedPoi.value = null;
   duplicateOnMap.value = null;
   poiSearch.close();
+  poiReplacement.close();
   poiCreation.reset();
   closePoi();
 }
@@ -549,6 +597,7 @@ function resetDay() {
   markerFocus.value = null;
   pendingPoi.value = null;
   poiSearch.close();
+  poiReplacement.close();
   poiCreation.reset();
   locatedPoi.value = null;
   duplicateOnMap.value = null;
@@ -1071,7 +1120,7 @@ function fitRoute() {
 }
 
 async function pickMapItem(item: MapSelection, position: Position) {
-  if (reordering.value || duplicateOnMap.value) {
+  if (reordering.value || duplicateOnMap.value || poiReplacement.onMap.value) {
     return;
   }
   if (!routeAvailable.value || preparing.value) {
@@ -1128,6 +1177,135 @@ function openPoiSearch() {
   if (canSearchPoi.value && bounds) {
     poiSearch.open(bounds);
   }
+}
+
+function showReplacementSearch() {
+  const bounds = map.value?.getViewport()?.bounds;
+  const sourceId = poiReplacement.sourceId.value;
+  if (!bounds || !sourceId) {
+    return;
+  }
+  poiReplacement.changeTarget();
+  poiSearch.open(bounds, async (cancel) => {
+    const signal = AbortSignal.any([request.signal, cancel]);
+    const source = pois.value.find(poi => poi.poi_id === sourceId) ?? await editorApi.getPoi(sourceId, signal);
+    const { items } = await editor.requestWithSession(csrf => editorApi.checkPoiDuplicates({
+      name: source.name,
+      category_id: source.category_id,
+      position: source.position,
+      visibility: 'trip',
+      scope_trip_id: props.tripId,
+    }, { csrf, signal }), signal);
+    return items.filter(hit => hit.poi.poi_id !== sourceId);
+  });
+}
+
+function openPoiReplacement(sourceId: string) {
+  if (!canReplacePoi.value) {
+    return;
+  }
+  if (changed.value || busy.value || localVersion.value || conflict.value) {
+    viewIssue.value = 'Сохрани текущие правки маршрута перед заменой места.';
+    return;
+  }
+  closePoi();
+  editor.closeEditor();
+  editor.setMode('view');
+  poiReplacement.start(sourceId);
+  showReplacementSearch();
+}
+
+function choosePoiReplacement(match: EditorPoiMatch) {
+  if (match.id !== poiReplacement.sourceId.value && poiSearch.hit(match.id)) {
+    poiSearch.close();
+    void poiReplacement.selectTarget(match.id);
+  }
+}
+
+function closePoiReplacement() {
+  if (!poiReplacement.busy.value) {
+    poiSearch.close();
+    poiReplacement.close();
+    markerFocus.value = null;
+  }
+}
+
+function showPoiReplacementMap() {
+  const current = poiReplacement.preview.value;
+  if (!current) {
+    return;
+  }
+  const { position: source } = current.source.poi;
+  const { position: target } = current.target.poi;
+  const frameLongitude = (value: number) => value + 360 * Math.round((target.lon - value) / 360);
+  const sourceLongitude = frameLongitude(source.lon);
+  let west = Math.min(sourceLongitude, target.lon);
+  let east = Math.max(sourceLongitude, target.lon);
+  let south = Math.min(source.lat, target.lat);
+  let north = Math.max(source.lat, target.lat);
+  for (const track of poiReplacement.selectedDay.value?.tracks ?? []) {
+    for (const [lon, lat] of [...track.before.coordinates, ...track.after.coordinates]) {
+      west = Math.min(west, frameLongitude(lon));
+      east = Math.max(east, frameLongitude(lon));
+      south = Math.min(south, lat);
+      north = Math.max(north, lat);
+    }
+  }
+  poiReplacement.onMap.value = true;
+  markerFocus.value = west === east && south === north
+    ? {
+        kind: 'poi',
+        id: current.target.poi.poi_id,
+        position: target,
+        request: ++focusRequest,
+      }
+    : {
+        kind: 'track',
+        id: 'poi-replacement',
+        bounds: normalizeMapBounds([west, south, east, north]),
+        request: ++focusRequest,
+      };
+}
+
+function returnToPoiReplacement() {
+  poiReplacement.onMap.value = false;
+  markerFocus.value = null;
+}
+
+function refreshAfterReplacement(result: PoiReplacementResult) {
+  for (const changedRoute of result.routes) {
+    const changedDay = loaded.value?.days.find(item => item.route_id === changedRoute.route_id);
+    if (changedDay) {
+      daySelections.delete(changedDay.day_id);
+    }
+  }
+  pois.value = [];
+  resetDay();
+  const { signal } = request;
+  void load().then(async () => {
+    if (signal.aborted || !routeAvailable.value || readOnly.value) {
+      return;
+    }
+    try {
+      const poi = await editorApi.getPoi(result.poi_id, signal);
+      if (!signal.aborted) {
+        focusPoi(poi, pois.value.some(item => item.poi_id === poi.poi_id), false);
+      }
+    }
+    catch (error) {
+      if (!signal.aborted) {
+        poiIssue.value = describeEditorError(error);
+      }
+    }
+  });
+}
+
+function undoPoiReplacement() {
+  if (changed.value || busy.value || localVersion.value || conflict.value || poiReplacement.sourceId.value) {
+    viewIssue.value = 'Сохрани текущие правки маршрута перед отменой замены.';
+    return;
+  }
+  return poiReplacement.undo();
 }
 
 function changePoiSearch(input: Pick<EditorPoiSearchModel, 'query' | 'scope' | 'wholeMap'>) {
@@ -1202,7 +1380,7 @@ function stopPoi() {
 }
 
 function guardUnsaved(event: BeforeUnloadEvent) {
-  if (!changed.value && !busy.value && !reorder.dirty.value) {
+  if (!changed.value && !busy.value && !reorder.dirty.value && !poiReplacement.busy.value) {
     return;
   }
   event.preventDefault();
@@ -1210,7 +1388,7 @@ function guardUnsaved(event: BeforeUnloadEvent) {
 }
 
 function confirmRouteChange() {
-  return (!changed.value && !busy.value && !reorder.dirty.value)
+  return (!changed.value && !busy.value && !reorder.dirty.value && !poiReplacement.busy.value)
     || window.confirm('Маршрут содержит несохранённые изменения. Выйти из редактора?');
 }
 
@@ -1229,6 +1407,7 @@ onBeforeUnmount(() => {
   reorder.close();
   closePoi();
   poiSearch.close();
+  poiReplacement.close();
   editor.dispose();
 });
 </script>
@@ -1240,7 +1419,7 @@ onBeforeUnmount(() => {
     :back-label="fromMap ? t('workspace.backToMap') : undefined"
     :back-to="backTo"
     :build-mode="buildMode"
-    :busy="busy || poiBusy || preparing"
+    :busy="busy || poiBusy || preparing || poiReplacement.busy.value"
     :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
     :can-connect-gap="canConnectGap"
@@ -1251,6 +1430,8 @@ onBeforeUnmount(() => {
     :can-redo="canRedo"
     :can-remove-track="canRemoveTrack"
     :can-reorder-points="canReorderPoints"
+    :can-replace-active-poi="activePoiCanBeReplaced"
+    :can-replace-point-poi="canReplacePoi"
     :can-retry-photo="canRetryPhoto"
     :can-retry-track-merge="canRetryTrackMerge"
     :can-search-poi="canSearchPoi"
@@ -1279,6 +1460,10 @@ onBeforeUnmount(() => {
     :photo-source="photoSource"
     :poi-duplicate-on-map="Boolean(duplicateOnMap)"
     :poi-duplicates="poiCreation.model.value"
+    :poi-replacement="poiReplacement.model.value"
+    :poi-replacement-on-map="poiReplacement.onMap.value"
+    :poi-replacement-result="poiReplacement.result.value"
+    :poi-replacement-source-id="poiReplacement.sourceId.value"
     :poi-search="poiSearch.model.value"
     :point-reorder="reorder.model.value"
     :preparing-edit="preparing"
@@ -1303,6 +1488,7 @@ onBeforeUnmount(() => {
     @cancel-poi="stopPoi"
     @cancel-preview="editor.cancelPreview"
     @cancel-server="editor.cancelServer"
+    @change-poi-replacement-target="showReplacementSearch"
     @change-poi-search="changePoiSearch"
     @choose-alternative="editWorking(() => editor.chooseAlternative($event))"
     @clear-measurement="clearMeasurement"
@@ -1310,11 +1496,14 @@ onBeforeUnmount(() => {
     @close-day-elevation="dayElevation.close"
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
+    @close-poi-replacement="closePoiReplacement"
     @close-poi-search="poiSearch.close"
     @close-track-merge="trackMerge = undefined"
+    @confirm-poi-replacement="poiReplacement.confirm"
     @connect-gap="openGap"
     @create-distinct-poi="poiCreation.createDistinct"
     @create-poi="poiCreation.submit"
+    @dismiss-poi-replacement-result="poiReplacement.dismissResult"
     @edit-poi-fields="poiCreation.backToFields"
     @fit-route="fitRoute"
     @keep-local="editor.keepLocal"
@@ -1324,6 +1513,7 @@ onBeforeUnmount(() => {
     @mode-change="setMode"
     @move-point="moveFromScheme"
     @open-day-elevation="dayElevation.open"
+    @open-poi-replacement="openPoiReplacement"
     @open-poi-search="openPoiSearch"
     @open-point-reorder="openPointReorder"
     @open-track-merge="openTrackMerge"
@@ -1339,14 +1529,20 @@ onBeforeUnmount(() => {
     @reorder-transfer="reorder.transfer"
     @retry="editor.retry"
     @retry-photo="editor.retry"
+    @retry-poi-replacement="poiReplacement.retry"
     @retry-poi-search="poiSearch.retry"
     @return-to-poi-duplicates="closePoiDuplicateMap"
+    @return-to-poi-replacement="returnToPoiReplacement"
     @scheme-visible="schemeVisible = $event"
     @select="focus"
+    @select-poi-replacement="choosePoiReplacement"
+    @select-poi-replacement-day="poiReplacement.selectDay"
+    @show-poi-replacement-map="showPoiReplacementMap"
     @split-track="splitFromScheme"
     @submit-track-merge="submitTrackMerge"
     @transport-change="transportMode = $event"
     @undo="editWorking(editor.undo)"
+    @undo-poi-replacement="undoPoiReplacement"
     @update-point="editWorking(() => editor.updatePoint($event))"
     @update-track="editWorking(() => editor.changeTrack($event))"
     @use-server="editor.useServer"
@@ -1355,7 +1551,7 @@ onBeforeUnmount(() => {
       <ClientOnly>
         <RouteMap
           ref="routeMap"
-          :bounds="overview?.bounds"
+          :bounds="poiReplacement.onMap.value ? undefined : overview?.bounds"
           :center="center"
           :focus="markerFocus"
           :hint="mapHint"
@@ -1366,12 +1562,12 @@ onBeforeUnmount(() => {
           :mode="mapMode"
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"
-          :report-viewport="Boolean(overview)"
-          :route-key="reorder.preview.value ? `${mapRouteKey}:reorder` : mapRouteKey"
-          :selected-track="viewport.selectedTrack.value"
+          :report-viewport="Boolean(overview) && !poiReplacement.onMap.value"
+          :route-key="poiReplacement.onMap.value ? `${mapRouteKey}:poi-replacement` : reorder.preview.value ? `${mapRouteKey}:reorder` : mapRouteKey"
+          :selected-track="poiReplacement.onMap.value ? undefined : viewport.selectedTrack.value"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
-          :track-double-click="!reordering && workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
+          :track-double-click="!reordering && !poiReplacement.onMap.value && workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
           :tracks="mapTracks"
           @coordinate="pickCoordinate"
           @point-drag-end="moveFromMap"

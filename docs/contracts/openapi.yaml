@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.43.0
+  version: 0.44.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5174,6 +5174,116 @@ paths:
           $ref: '#/components/responses/GeoPoiConflict'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /trips/{tripId}/poi-replacements/preview:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    post:
+      operationId: previewTripPoiReplacement
+      tags: [Geo]
+      summary: Проверить замену POI в черновике поездки
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiReplacementPair'}
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReplacementPreview'}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '422':
+          $ref: '#/components/responses/GeoPoiReplacementRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /trips/{tripId}/poi-replacements:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    post:
+      operationId: replaceTripPoi
+      tags: [Geo]
+      summary: Заменить POI в черновике поездки
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiReplacementConfirmation'}
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReplacementResult'}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoPoiReplacementPreviewConflict'
+        '422':
+          $ref: '#/components/responses/GeoPoiReplacementRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /trips/{tripId}/poi-replacements/{operationId}/undo:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - name: operationId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    post:
+      operationId: undoTripPoiReplacement
+      tags: [Geo]
+      summary: Отменить замену POI в черновике поездки
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReplacementResult'}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoPoiReplacementUndoConflict'
+        '422':
+          $ref: '#/components/responses/GeoPoiReplacementRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /trips/{tripId}/pois/{poiId}:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -6490,6 +6600,39 @@ components:
                 properties:
                   status: {const: 409}
                   code: {const: IDEMPOTENCY_KEY_REUSED}
+    GeoPoiReplacementPreviewConflict:
+      description: Требуется заново проверить замену или ключ повтора уже использован.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [POI_REPLACEMENT_PREVIEW_CHANGED, IDEMPOTENCY_KEY_REUSED]}
+    GeoPoiReplacementUndoConflict:
+      description: Черновик изменился после замены или ключ повтора уже использован.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [POI_REPLACEMENT_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+    GeoPoiReplacementRejected:
+      description: Область POI или геометрия черновика ограничена.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 422}
+                  code: {enum: [POI_SCOPE_RESTRICTED, ROUTE_GEOMETRY_RESTRICTED]}
     GeoPoiDuplicateConflict:
       description: Ключ повтора занят или для доступных совпадений нужен актуальный выбор.
       content:
@@ -11026,6 +11169,89 @@ components:
           items:
             $ref: '#/components/schemas/Poi'
         next_cursor: {type: [string, 'null']}
+    PoiReplacementPair:
+      type: object
+      additionalProperties: false
+      required: [source_poi_id, target_poi_id]
+      properties:
+        source_poi_id: {$ref: '#/components/schemas/Uuid'}
+        target_poi_id: {$ref: '#/components/schemas/Uuid'}
+    PoiReplacementConfirmation:
+      type: object
+      additionalProperties: false
+      required: [source_poi_id, target_poi_id, preview_token]
+      properties:
+        source_poi_id: {$ref: '#/components/schemas/Uuid'}
+        target_poi_id: {$ref: '#/components/schemas/Uuid'}
+        preview_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+    PoiReplacementPreview:
+      type: object
+      additionalProperties: false
+      required: [source, target, replaces_marker, days]
+      properties:
+        source: {$ref: '#/components/schemas/PoiSearchHit'}
+        target: {$ref: '#/components/schemas/PoiSearchHit'}
+        replaces_marker: {type: boolean}
+        days:
+          type: array
+          items: {$ref: '#/components/schemas/PoiReplacementDay'}
+        preview_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+    PoiReplacementDay:
+      type: object
+      additionalProperties: false
+      required: [route_id, route_revision_id, points, tracks, publication_restricted]
+      properties:
+        route_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        points:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [point_id]
+            properties:
+              point_id: {$ref: '#/components/schemas/Uuid'}
+              name: {type: string}
+        tracks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [track_id, before, after]
+            properties:
+              track_id: {$ref: '#/components/schemas/Uuid'}
+              before: {$ref: '#/components/schemas/LineString'}
+              after: {$ref: '#/components/schemas/LineString'}
+        publication_restricted: {type: boolean}
+        issue: {$ref: '#/components/schemas/RouteConnectionProblemDetails'}
+        issue_points:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [point_id, number]
+            properties:
+              point_id: {$ref: '#/components/schemas/Uuid'}
+              name: {type: string}
+              number: {type: integer, minimum: 1}
+    PoiReplacementResult:
+      type: object
+      additionalProperties: false
+      required: [operation_id, poi_id, replaced_stops, routes]
+      properties:
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        replaced_stops: {type: integer, minimum: 0}
+        routes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [route_id, route_revision_id]
+            properties:
+              route_id: {$ref: '#/components/schemas/Uuid'}
+              route_revision_id: {$ref: '#/components/schemas/Uuid'}
     PoiSearchHit:
       type: object
       additionalProperties: false

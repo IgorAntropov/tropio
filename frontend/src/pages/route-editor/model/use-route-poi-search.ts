@@ -44,6 +44,7 @@ export function useRoutePoiSearch(tripId: () => string) {
   let bounds: MapBounds | undefined;
   let request: AbortController | undefined;
   let debounce: ReturnType<typeof setTimeout> | undefined;
+  let suggest: ((signal: AbortSignal) => Promise<PoiSearchHit[]>) | undefined;
 
   function cancelSearch() {
     clearTimeout(debounce);
@@ -54,18 +55,45 @@ export function useRoutePoiSearch(tripId: () => string) {
     cancelSearch();
     model.value = null;
     hits.clear();
+    suggest = undefined;
   }
 
-  function open(area: MapBounds) {
+  function open(area: MapBounds, suggestions?: (signal: AbortSignal) => Promise<PoiSearchHit[]>) {
     close();
     bounds = area;
+    suggest = suggestions;
     model.value = {
       query: '',
       scope: 'global',
       wholeMap: false,
-      status: 'idle',
+      status: suggestions ? 'loading' : 'idle',
       items: [],
+      suggested: Boolean(suggestions),
     };
+    if (suggestions) {
+      void loadSuggestions(suggestions);
+    }
+  }
+
+  async function loadSuggestions(suggest: (signal: AbortSignal) => Promise<PoiSearchHit[]>) {
+    const { signal } = request = new AbortController();
+    try {
+      const items = await suggest(signal);
+      if (!signal.aborted && model.value) {
+        hits = new Map(items.map(item => [item.poi.poi_id, item]));
+        model.value = { ...model.value, status: 'ready', items: [...hits.values()].map(editorPoiMatch) };
+      }
+    }
+    catch (error) {
+      if (!signal.aborted && model.value) {
+        model.value = {
+          ...model.value,
+          status: 'error',
+          issue: describeEditorError(error),
+          items: [],
+        };
+      }
+    }
   }
 
   async function search(input: SearchInput) {
@@ -117,6 +145,11 @@ export function useRoutePoiSearch(tripId: () => string) {
   function retry() {
     const current = model.value;
     if (current?.status === 'error') {
+      if (current.suggested && suggest) {
+        model.value = { ...current, status: 'loading', issue: undefined };
+        void loadSuggestions(suggest);
+        return;
+      }
       change({ query: current.query, scope: current.scope, wholeMap: current.wholeMap });
     }
   }

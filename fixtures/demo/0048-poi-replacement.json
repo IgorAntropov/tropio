@@ -1,0 +1,45 @@
+{
+  "version": 48,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "f94e19c4-5c0c-4c0e-bbfa-cea5166065c9",
+      "slug": "weekend-on-tom-river",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Два дня над Томью",
+      "summary": "Две короткие прогулки вдоль реки со встречей у смотровой площадки.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "pois": [
+        { "name": "Тропинка над Томью", "category": "viewpoint", "description": "Место, отмеченное при составлении маршрута.", "lon": 84.9482, "lat": 56.4483 },
+        { "name": "Береговой обзор", "category": "viewpoint", "description": "Площадка с видом на реку.", "lon": 84.948, "lat": 56.448 }
+      ],
+      "days": [
+        {
+          "description": "От входа в парк к высокой площадке, затем вниз к берегу.",
+          "stops": [
+            { "name": "Вход в парк", "lon": 84.9521, "lat": 56.4485 },
+            { "name": "Смотровая остановка", "lon": 84.9482, "lat": 56.4483, "poi": 0 },
+            { "name": "Спуск к берегу", "lon": 84.946, "lat": 56.4494 }
+          ]
+        },
+        {
+          "description": "Встреча на площадке и прогулка до северной аллеи.",
+          "stops": [
+            { "name": "Место встречи", "lon": 84.9482, "lat": 56.4483, "poi": 0 },
+            { "name": "Северная аллея", "lon": 84.9491, "lat": 56.451 }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -67,6 +67,7 @@ const paidPublicationMigrations = ['0005_paid_departure_publications.sql', '0035
 const checkoutMigration = '0006_catalog_checkout_orders.sql';
 const partnerVerificationMigration = '0007_partner_verifications.sql';
 const verifiedFerryMigration = '0010_verified_vehicle_ferry.sql';
+const poiReplacementMigration = '0011_poi_replacements.sql';
 const travelMigrationsSinceOrganizationCompletion = readdirSync(join(migrationDirectory, 'travel'))
   .filter(name => name.endsWith('.sql') && name.slice(0, 4) >= '0036');
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
@@ -624,7 +625,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== verifiedFerryMigration });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![verifiedFerryMigration, poiReplacementMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     applyMigrations({ database });
@@ -632,6 +633,34 @@ inTestDatabase((database, sql) => {
     checkFerryMigration(sql);
     assert.equal(applyMigrations({ database }), '');
     log('Geo 0010 сохраняет старую ревизию и проверяет происхождение водного участка.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-replacement-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiReplacementMigration });
+    applyMigrations({ database, directory: prior });
+    seedFerryMigrationGeometry(sql);
+    const geometry = 'COPY (SELECT track_id, ST_AsText(geom) FROM geo.tracks ORDER BY track_id) TO STDOUT;';
+    const previous = sql(geometry);
+    applyMigrations({ database });
+    assert.equal(sql(geometry), previous);
+    assert.equal(sql(`COPY (SELECT
+      has_table_privilege('tropio_geo_runtime', 'geo.trip_poi_hides', 'SELECT')
+      AND has_table_privilege('tropio_geo_runtime', 'geo.trip_poi_hides', 'INSERT')
+      AND has_table_privilege('tropio_geo_runtime', 'geo.trip_poi_hides', 'DELETE')
+      AND NOT has_table_privilege('tropio_geo_runtime', 'geo.trip_poi_hides', 'UPDATE')
+      AND NOT has_table_privilege('tropio_geo_runtime', 'geo.poi_replacement_commands', 'UPDATE')
+      AND NOT has_table_privilege('tropio_geo_runtime', 'geo.poi_replacement_commands', 'DELETE')
+      AND NOT has_table_privilege('tropio_travel_runtime', 'geo.poi_replacement_commands', 'SELECT')
+    ) TO STDOUT;`), 't');
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Geo 0011 сохраняет прежнюю геометрию и ограничивает права на слой POI и историю замен.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

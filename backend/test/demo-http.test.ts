@@ -61,6 +61,7 @@ import partnerDemoVersion from '../../fixtures/demo/0045-partner-verification.js
 import checkoutDemoVersion from '../../fixtures/demo/0044-organizations.json' with { type: 'json' };
 import mergeTracksVersion from '../../fixtures/demo/0046-route-track-merge.json' with { type: 'json' };
 import poiSearchVersion from '../../fixtures/demo/0047-poi-search-route.json' with { type: 'json' };
+import poiReplacementVersion from '../../fixtures/demo/0048-poi-replacement.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -2651,6 +2652,42 @@ it('adds a draft for POI search and comparison while preserving the catalog and 
   expect(await read(draftPath, auth)).toMatchObject({ title, trip_revision_id: edited.trip_revision_id });
 }, 120_000);
 
+it('adds a draft with the same POI used in two days and preserves edits when rerun', async () => {
+  const fixture = poiReplacementVersion.trips[0]!;
+  const draftPath = `/trips/${fixture.id}/draft`;
+  const catalogPath = '/catalog/trips?limit=100';
+  const personalPath = '/me/trips?collection=created&status=draft&limit=100';
+  const catalogBefore = await read(catalogPath);
+  const personalBefore = await read<{ items: Trip[] }>(personalPath, auth);
+  const filename = '0048-poi-replacement.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const draft = await read<Trip & { days: { route_id: string }[] }>(draftPath, auth);
+  const { items } = await read<{ items: { poi_id: string; name: string }[] }>(`/pois?scope=trip&trip_id=${fixture.id}`, auth);
+  const source = items.find(item => item.name === fixture.pois[0]!.name)!;
+  const target = items.find(item => item.name === fixture.pois[1]!.name)!;
+  const prefix = base + `/trips/${fixture.id}/poi-replacements`;
+  const pair = { source_poi_id: source.poi_id, target_poi_id: target.poi_id };
+  const headers = { ...auth, origin, 'content-type': 'application/json' };
+  const previewResponse = await fetch(prefix + '/preview', { method: 'POST', headers, body: JSON.stringify(pair) });
+  expect(previewResponse.status).toBe(200);
+  const preview = await previewResponse.json() as { preview_token: string; days: { route_id: string }[] };
+  expect(preview.days.map(day => day.route_id)).toEqual(draft.days.map(day => day.route_id));
+  const replaced = await fetch(prefix, {
+    method: 'POST',
+    headers: { ...headers, 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ ...pair, preview_token: preview.preview_token }),
+  });
+  expect(replaced.status).toBe(200);
+  expect(await replaced.json()).toMatchObject({ poi_id: target.poi_id, replaced_stops: 2 });
+  const editedRoutes = await Promise.all(draft.days.map(day => read(`/routes/${day.route_id}`, auth)));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await Promise.all(draft.days.map(day => read(`/routes/${day.route_id}`, auth)))).toEqual(editedRoutes);
+  expect(await read(catalogPath)).toEqual(catalogBefore);
+  expect((await read<{ items: Trip[] }>(personalPath, auth)).items.map(item => item.trip_id).sort())
+    .toEqual([...personalBefore.items.map(item => item.trip_id), fixture.id].sort());
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2660,7 +2697,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiSearchVersion.version + 1;
+  const version = poiReplacementVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2724,7 +2761,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiSearchVersion.version + 2;
+  const version = poiReplacementVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

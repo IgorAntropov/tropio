@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  computed,
   nextTick,
   onMounted,
   shallowRef,
@@ -23,17 +24,21 @@ import type {
 import EditorIssue from './EditorIssue.vue';
 import EditorPoiMatch from './EditorPoiMatch.vue';
 
-const props = defineProps<{ model: EditorPoiSearchModel }>();
+const props = defineProps<{ model: EditorPoiSearchModel; replacementSourceId?: string }>();
 const emit = defineEmits<{
   change: [criteria: EditorPoiSearchCriteria];
   retry: [];
   close: [];
   locate: [match: PoiMatch];
   attach: [match: PoiMatch];
+  select: [match: PoiMatch];
 }>();
 const search = useTemplateRef<InstanceType<typeof UiSearchField>>('search');
 const results = useTemplateRef<InstanceType<typeof UiScrollArea>>('results');
 const pendingAction = shallowRef<'locate' | 'attach'>();
+const items = computed(() => props.replacementSourceId
+  ? props.model.items.filter(match => match.id !== props.replacementSourceId)
+  : props.model.items);
 const scopes = [
   { value: 'global', label: 'Глобальные' },
   { value: 'mine', label: 'Мои' },
@@ -84,7 +89,7 @@ watch([() => props.model.query, () => props.model.scope, () => props.model.whole
     class="editor-dialog editor-poi-search"
     :model-value="true"
     :persistent="Boolean(model.pendingId)"
-    title="Поиск POI"
+    :title="replacementSourceId ? 'Выбрать место для замены' : 'Поиск POI'"
     @update:model-value="!$event && emit('close')"
   >
     <div class="editor-poi-search-controls">
@@ -114,12 +119,13 @@ watch([() => props.model.query, () => props.model.scope, () => props.model.whole
     </div>
     <UiScrollArea
       ref="results"
-      aria-label="Результаты поиска"
+      :aria-label="model.suggested ? 'Похожие места' : 'Результаты поиска'"
       class="editor-poi-search-results"
       role="region"
     >
+      <h3 v-if="model.suggested" class="editor-poi-search-heading">Похожие места</h3>
       <div v-if="model.status === 'loading'" class="editor-poi-search-list">
-        <p class="tk-sr-only" role="status">Ищем места…</p>
+        <p class="tk-sr-only" role="status">{{ model.suggested ? 'Ищем похожие места…' : 'Ищем места…' }}</p>
         <UiSkeleton v-for="index in 3" :key="index" class="editor-poi-search-skeleton" />
       </div>
       <div v-else-if="model.status === 'error'" class="editor-poi-search-list">
@@ -127,25 +133,34 @@ watch([() => props.model.query, () => props.model.scope, () => props.model.whole
         <UiButton variant="secondary" @click="emit('retry')">Повторить поиск</UiButton>
       </div>
       <p v-else-if="model.status === 'idle'" class="editor-poi-search-message" role="status">
-        Введи хотя бы два символа названия.
+        {{ model.suggested ? 'Совпадений рядом нет. Введи название места для поиска.' : 'Введи хотя бы два символа названия.' }}
       </p>
-      <EditorIssue v-else-if="!model.items.length && model.actionIssue" compact :issue="model.actionIssue" />
-      <p v-else-if="!model.items.length" class="editor-poi-search-message" role="status">
-        Места не найдены.
+      <EditorIssue v-else-if="!items.length && model.actionIssue" compact :issue="model.actionIssue" />
+      <p v-else-if="!items.length" class="editor-poi-search-message" role="status">
+        {{ model.suggested ? 'Совпадений рядом нет. Введи название места для поиска.' : 'Места не найдены.' }}
       </p>
       <div v-else class="editor-poi-search-list">
-        <p class="tk-sr-only" role="status">Найдено мест — {{ model.items.length }}</p>
+        <p class="tk-sr-only" role="status">Найдено мест — {{ items.length }}</p>
         <EditorIssue v-if="model.actionIssue" compact :issue="model.actionIssue" />
-        <EditorPoiMatch v-for="match in model.items" :key="match.id" :match="match">
+        <EditorPoiMatch v-for="match in items" :key="match.id" :match="match">
           <template #actions>
             <UiButton
+              v-if="replacementSourceId"
+              :aria-label="`Выбрать для замены · ${match.name}`"
+              :disabled="Boolean(model.pendingId)"
+              :loading="model.pendingId === match.id"
+              variant="primary"
+              @click="emit('select', match)"
+            >Выбрать для замены</UiButton>
+            <UiButton
+              v-else
               :aria-label="`На карте · ${match.name}`"
               :disabled="Boolean(model.pendingId)"
               :loading="model.pendingId === match.id && pendingAction === 'locate'"
               @click="locate(match)"
             >На карте</UiButton>
             <UiButton
-              v-if="!match.inTrip"
+              v-if="!replacementSourceId && !match.inTrip"
               :aria-label="`Добавить в путешествие · ${match.name}`"
               :disabled="Boolean(model.pendingId)"
               :loading="model.pendingId === match.id && pendingAction === 'attach'"
@@ -189,6 +204,11 @@ watch([() => props.model.query, () => props.model.scope, () => props.model.whole
 .editor-poi-search-list {
   display: grid;
   gap: var(--tk-space-2);
+}
+
+.editor-poi-search-heading {
+  margin: 0 0 var(--tk-space-2);
+  font-size: var(--tk-text-sm);
 }
 
 .editor-poi-search-skeleton {

@@ -45,6 +45,7 @@ import EditorObjectForm from './EditorObjectForm.vue';
 import EditorObjectLoading from './EditorObjectLoading.vue';
 import EditorPoiDetails from './EditorPoiDetails.vue';
 import EditorPoiForm from './EditorPoiForm.vue';
+import EditorPoiReplacement from './EditorPoiReplacement.vue';
 import EditorPoiSearch from './EditorPoiSearch.vue';
 import EditorPointReorder from './EditorPointReorder.vue';
 import EditorRoutePreview from './EditorRoutePreview.vue';
@@ -114,6 +115,17 @@ const emit = defineEmits<{
   'return-to-poi-duplicates': [];
   'create-distinct-poi': [reason: string];
   'edit-poi-fields': [];
+  'open-poi-replacement': [sourcePoiId: string];
+  'select-poi-replacement': [match: EditorPoiMatch];
+  'select-poi-replacement-day': [routeId: string];
+  'show-poi-replacement-map': [];
+  'return-to-poi-replacement': [];
+  'change-poi-replacement-target': [];
+  'retry-poi-replacement': [];
+  'confirm-poi-replacement': [];
+  'close-poi-replacement': [];
+  'undo-poi-replacement': [];
+  'dismiss-poi-replacement-result': [];
   'add-photo': [ImageUpload];
   'retry-photo': [];
 }>();
@@ -133,11 +145,13 @@ const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButt
 const mobileToolsButton = useTemplateRef<InstanceType<typeof UiButton>>('mobileToolsButton');
 const poiSearchButton = useTemplateRef<HTMLElement>('poiSearchButton');
 const poiMapReturn = useTemplateRef<InstanceType<typeof UiButton>>('poiMapReturn');
+const replacementMapReturn = useTemplateRef<InstanceType<typeof UiButton>>('replacementMapReturn');
 const mapToolsId = useId();
 const mapToolsOpen = ref(false);
 const schemeVisible = ref(false);
 const waitingScheme = computed(() => props.loading || props.loadingScheme);
 let objectInvoker: HTMLElement | undefined;
+let replacementInvoker: { view: string; element?: HTMLElement } | undefined;
 let elevationInvoker: HTMLElement | undefined;
 let pointMoveOrigin: string | undefined;
 let trackMergeOrigin: { pointId: string; dayId?: string; routeId?: string } | undefined;
@@ -377,10 +391,34 @@ function openPoiSearch() {
 }
 
 async function closePoiSearch() {
+  if (props.poiReplacementSourceId) {
+    await closePoiReplacement();
+    return;
+  }
   emit('close-poi-search');
   await nextTick();
   const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
   (launcher?.offsetWidth ? launcher : poiSearchButton.value)?.focus({ preventScroll: true });
+}
+
+async function closePoiReplacement() {
+  const invoker = replacementInvoker;
+  replacementInvoker = undefined;
+  emit('close-poi-replacement');
+  if (invoker?.element?.isConnected) {
+    view.value = invoker.view;
+  }
+  await nextTick();
+  if (!props.activePoi && !props.editing) {
+    const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
+    const fallback = launcher?.offsetWidth ? launcher : poiSearchButton.value;
+    (invoker?.element?.offsetWidth ? invoker.element : fallback)?.focus({ preventScroll: true });
+  }
+}
+
+function openPoiReplacement(sourceId: string) {
+  replacementInvoker = { view: view.value, element: props.editing ? objectInvoker : undefined };
+  emit('open-poi-replacement', sourceId);
 }
 
 watch(() => props.poiDuplicateOnMap, async (showing) => {
@@ -388,6 +426,15 @@ watch(() => props.poiDuplicateOnMap, async (showing) => {
     view.value = 'map';
     await nextTick();
     poiMapReturn.value?.$el.focus({ preventScroll: true });
+  }
+});
+
+watch(() => props.poiReplacementOnMap, async (showing) => {
+  if (showing) {
+    view.value = 'map';
+    mapToolsOpen.value = false;
+    await nextTick();
+    replacementMapReturn.value?.$el.focus({ preventScroll: true });
   }
 });
 
@@ -407,6 +454,10 @@ function escapeMapTool(event: KeyboardEvent) {
   }
   if (props.poiDuplicateOnMap) {
     emit('return-to-poi-duplicates');
+  }
+  else if (props.poiReplacementOnMap) {
+    event.preventDefault();
+    emit('return-to-poi-replacement');
   }
   else if (props.pointReorder) {
     cancelReorder();
@@ -487,6 +538,8 @@ const buildOptions = computed(() => [
 const blocked = computed(() => props.busy || props.readOnly || props.loading);
 const isBuild = computed(() => props.mode === 'draw');
 const dayIndex = computed(() => props.otherDays?.findIndex(day => props.dayId ? day.id === props.dayId : day.label === props.dayLabel) ?? -1);
+const poiReplacementDay = computed(() => props.poiReplacement?.days?.find(day => day.routeId === props.poiReplacement?.selectedRouteId)
+  ?? props.poiReplacement?.days?.[0]);
 
 const object = computed<EditorObject | null>(() => {
   const selection = props.selection;
@@ -583,6 +636,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 <template>
   <main
     class="workspace-frame route-editor"
+    :data-poi-replacement-map="poiReplacementOnMap || undefined"
     :data-reordering="Boolean(pointReorder) || undefined"
     data-scroll-region="route-editor"
     :data-view="view"
@@ -592,7 +646,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     <span class="tk-sr-only" role="status">
       {{ mode === 'move' ? t('moveWithKeyboard') : mode === 'measure' ? t('measureKeyboard') : '' }}
     </span>
-    <header class="editor-header" :inert="poiDuplicateOnMap">
+    <header class="editor-header" :inert="poiDuplicateOnMap || poiReplacementOnMap">
       <div class="editor-page-title">
         <UiBackLink
           v-if="backTo"
@@ -603,7 +657,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           <span aria-hidden="true">←</span>
         </UiBackLink>
         <div class="editor-title-copy">
-          <p v-if="dayLabel || titlePending">
+          <p v-if="!poiReplacementOnMap && (dayLabel || titlePending)">
             <UiSkeleton v-if="titlePending" class="editor-day-skeleton" />
             <template v-else>{{ dayLabel }}</template>
           </p>
@@ -616,10 +670,10 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </h1>
         </div>
       </div>
-      <div class="editor-mobile-switch">
+      <div v-if="!poiReplacementOnMap" class="editor-mobile-switch">
         <UiSegmented v-model="view" :label="t('mapScheme')" :options="viewOptions" />
       </div>
-      <div class="editor-status-group">
+      <div v-if="!poiReplacementOnMap" class="editor-status-group">
         <UiSkeleton v-if="loading" class="editor-status-skeleton" />
         <UiStatus v-else-if="preparingEdit" tone="pending">{{ t('preparingEdit') }}</UiStatus>
         <UiStatus v-else-if="pointReorder?.dirty && !pointReorder.saving" tone="warning">Не сохранено</UiStatus>
@@ -662,6 +716,31 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 
     <EditorIssue v-if="issue && !pendingPoi && !editing" :issue="issue" :sign-in-required="signInRequired" />
 
+    <section
+      v-if="poiReplacementResult && !poiReplacement && !poiReplacementSourceId"
+      aria-label="Результат замены POI"
+      class="editor-poi-replacement-result"
+    >
+      <p role="status">{{ poiReplacementResult.message }}</p>
+      <div class="editor-poi-replacement-result-actions">
+        <UiButton
+          v-if="poiReplacementResult.canUndo"
+          :disabled="poiReplacementResult.busy"
+          :loading="poiReplacementResult.busy"
+          variant="secondary"
+          @click="emit('undo-poi-replacement')"
+        >Отменить замену</UiButton>
+        <UiButton
+          aria-label="Закрыть результат замены"
+          :disabled="poiReplacementResult.busy"
+          icon-only
+          variant="ghost"
+          @click="emit('dismiss-poi-replacement-result')"
+        ><UiIcon name="close" /></UiButton>
+      </div>
+      <EditorIssue v-if="poiReplacementResult.issue" compact :issue="poiReplacementResult.issue" />
+    </section>
+
     <div class="editor-workspace">
       <section
         :aria-busy="loading"
@@ -671,7 +750,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
         <span v-if="mode === 'split' || mode === 'move' || mode === 'measure'" aria-hidden="true" class="editor-position-reticle" />
-        <div v-if="!poiDuplicateOnMap && !pointReorder && !loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
+        <div v-if="!poiDuplicateOnMap && !poiReplacementOnMap && !pointReorder && !loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
           <section v-if="measurement" :aria-label="t('measure')" class="editor-measurement">
             <p class="editor-measurement-title">{{ t('measure') }}</p>
             <p class="editor-measurement-hint">{{ t('measureHint') }}</p>
@@ -751,8 +830,38 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           >К сравнению POI</UiButton>
         </div>
 
+        <div v-if="poiReplacementOnMap" class="editor-map-guidance">
+          <section aria-label="Предпросмотр замены POI" class="editor-poi-replacement-map-card">
+            <h2>{{ poiReplacementDay?.label ?? 'Метка поездки' }}</h2>
+            <dl class="editor-poi-replacement-map-places">
+              <div v-if="poiReplacement?.source">
+                <dt>Исходное</dt>
+                <dd :title="poiReplacement.source.name">{{ poiReplacement.source.name }}</dd>
+              </div>
+              <div v-if="poiReplacement?.target">
+                <dt>Выбранное</dt>
+                <dd :title="poiReplacement.target.name">{{ poiReplacement.target.name }}</dd>
+              </div>
+            </dl>
+            <div
+              v-if="poiReplacementDay?.hasTrackChanges"
+              aria-label="Линии предпросмотра"
+              class="editor-poi-replacement-legend"
+              role="group"
+            >
+              <span class="editor-poi-replacement-key">Текущий трек</span>
+              <span class="editor-poi-replacement-key editor-poi-replacement-key-new">Новый трек</span>
+            </div>
+          </section>
+          <UiButton
+            ref="replacementMapReturn"
+            class="editor-poi-map-return"
+            @click="emit('return-to-poi-replacement')"
+          >К предпросмотру замены</UiButton>
+        </div>
+
         <UiButton
-          v-show="!pointReorder && !poiDuplicateOnMap"
+          v-show="!pointReorder && !poiDuplicateOnMap && !poiReplacementOnMap"
           ref="mobileToolsButton"
           :aria-controls="mapToolsId"
           :aria-expanded="mapToolsOpen"
@@ -763,7 +872,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           @click="mapToolsOpen = !mapToolsOpen"
         ><UiIcon :name="mapToolsOpen ? 'close' : 'tools'" /></UiButton>
         <div
-          v-show="!pointReorder && !poiDuplicateOnMap"
+          v-show="!pointReorder && !poiDuplicateOnMap && !poiReplacementOnMap"
           :id="mapToolsId"
           :aria-label="t('tools')"
           class="editor-tools tk-map-controls tk-map-controls-surface"
@@ -838,11 +947,12 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       </section>
 
       <aside
+        v-show="!poiReplacementOnMap"
         ref="schemePanel"
         :aria-busy="waitingScheme"
         :aria-label="t('scheme')"
         class="editor-scheme"
-        :inert="poiDuplicateOnMap"
+        :inert="poiDuplicateOnMap || poiReplacementOnMap"
       >
         <header v-if="pointReorder" class="editor-scheme-heading">
           <h2 ref="reorderHeading" tabindex="-1">Изменить порядок</h2>
@@ -1009,13 +1119,32 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     <EditorPoiSearch
       v-else-if="poiSearch"
       :model="poiSearch"
+      :replacement-source-id="poiReplacementSourceId"
       @attach="emit('attach-poi', $event)"
       @change="emit('change-poi-search', $event)"
       @close="closePoiSearch"
       @locate="emit('locate-poi', $event)"
       @retry="emit('retry-poi-search')"
+      @select="emit('select-poi-replacement', $event)"
     />
-    <EditorPoiDetails v-else-if="activePoi" :poi="activePoi" @close="emit('close-poi')" />
+    <EditorPoiReplacement
+      v-else-if="poiReplacement"
+      :model="poiReplacement"
+      :on-map="poiReplacementOnMap"
+      @change-target="emit('change-poi-replacement-target')"
+      @close="closePoiReplacement"
+      @confirm="emit('confirm-poi-replacement')"
+      @retry="emit('retry-poi-replacement')"
+      @select-day="emit('select-poi-replacement-day', $event)"
+      @show-map="emit('show-poi-replacement-map')"
+    />
+    <EditorPoiDetails
+      v-else-if="activePoi"
+      :can-replace="canReplaceActivePoi && !blocked"
+      :poi="activePoi"
+      @close="emit('close-poi')"
+      @replace="openPoiReplacement"
+    />
     <EditorObjectLoading v-else-if="pendingObject" :kind="pendingObject" @close="closeObjectForm" />
     <EditorTrackMerge
       v-else-if="trackMerge"
@@ -1042,6 +1171,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       :can-edit="!readOnly"
       :can-remove="!geometryLocked && draft.points.length > 1"
       :can-remove-track="canRemoveTrack"
+      :can-replace-poi="canReplacePointPoi"
       :can-retry-photo="canRetryPhoto"
       :day-date="dayDate"
       :disabled="blocked"
@@ -1055,6 +1185,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       @close="closeObjectForm"
       @point="emit('update-point', $event)"
       @remove="emit('remove-point', $event)"
+      @replace-poi="openPoiReplacement"
       @request-track-removal="emit('remove-track', $event)"
       @retry-photo="emit('retry-photo')"
       @track="emit('update-track', $event)"
@@ -1064,3 +1195,104 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 </template>
 
 <style src="./editor.css"></style>
+
+<style scoped>
+.editor-poi-replacement-result {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--tk-space-2);
+  margin-block-end: var(--tk-space-3);
+  padding: var(--tk-space-2) var(--tk-space-3);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: var(--tk-surface);
+}
+
+.editor-poi-replacement-result p {
+  flex: 1 1 12rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-poi-replacement-result-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--tk-space-1);
+}
+
+.editor-poi-replacement-result :deep(.editor-form-issue) {
+  inline-size: 100%;
+}
+
+.route-editor[data-poi-replacement-map] .editor-workspace {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.editor-poi-replacement-map-card {
+  display: grid;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  gap: var(--tk-space-1);
+  padding: var(--tk-space-2) var(--tk-space-3);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: var(--tk-surface);
+  font-size: var(--tk-text-sm);
+}
+
+.editor-poi-replacement-map-card h2 {
+  margin: 0;
+  font-size: var(--tk-text-base);
+  overflow-wrap: anywhere;
+}
+
+.editor-poi-replacement-map-places {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--tk-space-2);
+  margin: 0;
+}
+
+.editor-poi-replacement-map-places div {
+  min-inline-size: 0;
+}
+
+.editor-poi-replacement-map-places dt {
+  color: var(--tk-muted);
+  font-size: var(--tk-text-xs);
+}
+
+.editor-poi-replacement-map-places dd {
+  margin: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-poi-replacement-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tk-space-1) var(--tk-space-3);
+}
+
+.editor-poi-replacement-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tk-space-2);
+}
+
+.editor-poi-replacement-key::before {
+  content: "";
+  inline-size: 1.5rem;
+  border-block-start: 3px solid currentColor;
+}
+
+.editor-poi-replacement-key-new::before {
+  border-block-start-style: dashed;
+}
+</style>

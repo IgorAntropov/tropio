@@ -59,11 +59,12 @@ interface DemoStop {
   name?: string;
   lon: number;
   lat: number;
+  poi?: number;
   incomingTrack?: Pick<TrackInput, 'name' | 'description'> & { transport_mode?: TrackInput['transport_mode'] };
   schedule?: NonNullable<PointInput['schedule']>;
 }
 
-type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'schedule'> & { name: string; category: string; description: string };
+type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'schedule' | 'poi'> & { name: string; category: string; description: string };
 
 interface DemoTrip {
   id: string;
@@ -373,7 +374,7 @@ async function unlessTripChanged<T>(operation: Promise<T>, skip: BffProblem['cod
 async function seedTripPois(pois: PoiService, actorId: string, tripId: string, version: number, places: DemoPoi[], moderatorId?: string) {
   const { items } = await pois.categories();
   const categories = new Map(items.map(({ code, category_id }) => [code, category_id]));
-  const published: string[] = [];
+  const placeIds: string[] = [];
   for (const [index, { name, lon, lat, category, description }] of places.entries()) {
     const categoryId = categories.get(category);
     if (!categoryId) {
@@ -387,7 +388,10 @@ async function seedTripPois(pois: PoiService, actorId: string, tripId: string, v
       ...(moderatorId ? { visibility: 'global' } : { visibility: 'trip', scope_trip_id: tripId }),
     });
     if (!moderatorId) {
-      await unlessTripChanged(pois.create(actorId, commandKey(tripId, version, `poi/${index}`), input), ['NOT_FOUND']);
+      const place = await unlessTripChanged(pois.create(actorId, commandKey(tripId, version, `poi/${index}`), input), ['NOT_FOUND']);
+      if (place) {
+        placeIds[index] = place.poi_id;
+      }
       continue;
     }
     const place = await pois.create(actorId, commandKey(tripId, version, `public-poi/${index}`), input);
@@ -396,9 +400,9 @@ async function seedTripPois(pois: PoiService, actorId: string, tripId: string, v
       decision: 'approved',
     });
     await pois.attach(actorId, tripId, place.poi_id, commandKey(tripId, version, `attach-poi/${index}`));
-    published.push(place.poi_id);
+    placeIds[index] = place.poi_id;
   }
-  return published;
+  return placeIds;
 }
 
 async function prepareTripSeeder(application: INestApplicationContext, version: number, assetsDirectory?: string, moderatorId?: string) {
@@ -435,6 +439,8 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       ...(cover && { cover: { content_type: cover.contentType, data_base64: cover.bytes.toString('base64') } }),
     });
     let draft = await travel.createTrip(editor, key('create'), fields, trip.id);
+    const linkedPois = trip.days.some(day => day.stops.some(stop => stop.poi !== undefined));
+    const draftPois = linkedPois && trip.pois?.length ? await seedTripPois(pois, editor.userId, trip.id, version, trip.pois) : [];
     const routes: ReturnType<typeof publishInput>['routes'] = [];
     for (const [index, day] of trip.days.entries()) {
       if (day.stops.length < 2) {
@@ -453,11 +459,18 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       const routeId = draft.days[index]!.route_id!;
       const geometry = await geo.replace(editor.userId, routeId, key(`geometry/${index}`), {
         route_revision_id: null,
-        points: day.stops.map(({ name, lon, lat, schedule }) => ({
-          name,
-          position: { lon, lat },
-          ...(schedule && { schedule }),
-        })),
+        points: day.stops.map(({ name, lon, lat, schedule, poi }) => {
+          const poiId = poi === undefined ? undefined : draftPois[poi];
+          if (poi !== undefined && (!Number.isInteger(poi) || poi < 0 || !poiId)) {
+            throw new Error(`Неизвестная POI остановки в демопоездке ${trip.id}`);
+          }
+          return {
+            name,
+            position: { lon, lat },
+            ...(poiId && { poi_id: poiId }),
+            ...(schedule && { schedule }),
+          };
+        }),
         tracks: day.stops.slice(1).map(({ incomingTrack }) => ({
           build_mode: 'straight',
           transport_mode: trip.transportMode,
@@ -480,7 +493,7 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       }
       routes.push({ day_id: dayId, route_id: routeId, route_revision_id: routeRevision });
     }
-    if (trip.pois?.length) {
+    if (trip.pois?.length && !linkedPois) {
       await seedTripPois(pois, editor.userId, trip.id, version, trip.pois);
     }
     if (trip.status === 'published') {

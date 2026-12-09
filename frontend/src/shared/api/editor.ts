@@ -94,6 +94,9 @@ export type PoiSearchQuery = operations['searchPois']['parameters']['query'];
 export type PoiSearchHit = Schemas['PoiSearchHit'];
 export type PoiDuplicateHit = Schemas['PoiDuplicateHit'];
 export type PoiDuplicateCheck = Output<'checkPoiDuplicates'>;
+export type PoiReplacementPair = Input<'previewTripPoiReplacement'>;
+export type PoiReplacementPreview = Output<'previewTripPoiReplacement'>;
+export type PoiReplacementResult = Output<'replaceTripPoi'>;
 
 export class EditorResponseError extends Error {
   readonly code: string;
@@ -480,6 +483,12 @@ export const editorApi = {
     call<PoiDuplicateCheck>('/pois/duplicate-check', { ...options, method: 'POST', body }),
   attachPoi: (tripId: string, poiId: string, command: EditorCommand, review?: Input<'attachExistingPoi'>) =>
     call<undefined>(`/trips/${encodeURIComponent(tripId)}/pois/${encodeURIComponent(poiId)}`, { ...command, method: 'PUT', body: review }),
+  previewPoiReplacement: (tripId: string, body: PoiReplacementPair, request: EditorRequest) =>
+    call<PoiReplacementPreview>(`/trips/${encodeURIComponent(tripId)}/poi-replacements/preview`, { ...request, method: 'POST', body }),
+  replaceTripPoi: (tripId: string, body: Input<'replaceTripPoi'>, command: EditorCommand) =>
+    call<PoiReplacementResult>(`/trips/${encodeURIComponent(tripId)}/poi-replacements`, { ...command, method: 'POST', body }),
+  undoTripPoiReplacement: (tripId: string, operationId: string, command: EditorCommand) =>
+    call<PoiReplacementResult>(`/trips/${encodeURIComponent(tripId)}/poi-replacements/${encodeURIComponent(operationId)}/undo`, { ...command, method: 'POST' }),
   getPoi: (poiId: string, signal?: AbortSignal, scope?: NonNullable<operations['getPoi']['parameters']['query']>['scope']) =>
     call<Poi>(queryPath(`/pois/${encodeURIComponent(poiId)}`, { scope }), { signal }),
   createPoi: (body: CreatePoiRequest, command: EditorCommand) => call<Poi>('/pois', { ...command, method: 'POST', body }),

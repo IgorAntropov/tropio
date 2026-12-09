@@ -20,6 +20,7 @@ import {
   getPoiRow,
   insertRevision,
   listPoiRows,
+  lockTripPoiLayer,
   nearbyPoiRows,
   poiView,
   searchPoiRows,
@@ -451,6 +452,7 @@ export class PoiService {
     const cmd = command(actorId, 'attach', poiId, key, expected ?? null, tripId);
     await this.access.requireTrip(actorId, tripId);
     await this.database.transaction(async (client) => {
+      await lockTripPoiLayer(client, tripId);
       const row = await this.requireReadable(client, actorId, poiId, 'share');
       await this.access.requireTrip(actorId, tripId);
       if (!fitsTripScope(row, tripId)) {
@@ -471,6 +473,7 @@ export class PoiService {
         'INSERT INTO geo.trip_pois (trip_id, poi_id, added_by_user_id) VALUES ($1,$2,$3) ON CONFLICT (trip_id, poi_id) DO NOTHING',
         [tripId, poiId, actorId],
       );
+      await client.query('DELETE FROM geo.trip_poi_hides WHERE (trip_id, poi_id) = ($1,$2)', [tripId, poiId]);
       await storeReceipt(client, cmd, row, null);
     });
   }

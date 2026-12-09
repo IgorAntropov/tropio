@@ -12,6 +12,7 @@ import {
   fitsTripScope,
 } from '../src/geo/pois/poi-access.js';
 import type { PoiRow } from '../src/geo/pois/poi-data.js';
+import type { PoiReplacementService } from '../src/geo/pois/poi-replacement.service.js';
 import type { PoiService } from '../src/geo/pois/poi.service.js';
 import type { GeoProviders } from '../src/geo/providers/index.js';
 import type { RouteService } from '../src/geo/routes/route.service.js';
@@ -93,6 +94,7 @@ describe('Current POI policy', () => {
           return { bytes: Buffer.of(1), contentType: 'image/png' };
         },
       } as unknown as PoiService,
+      {} as PoiReplacementService,
       {} as GeoProviders,
     );
     const request = {} as NodeRequest;

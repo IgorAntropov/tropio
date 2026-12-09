@@ -57,6 +57,26 @@ type RouteTextResult = {
 
 type PoiSearchResult = { items: { poi: Poi; category_label: string; distance_m?: number; in_trip: boolean }[] };
 type PoiDuplicateResult = { items: { poi: Poi; kind: 'likely' | 'similar'; distance_m: number }[]; review_token: string };
+type PoiReplacementPreview = {
+  source: { poi: Poi; in_trip: boolean };
+  target: { poi: Poi; in_trip: boolean };
+  replaces_marker: boolean;
+  days: {
+    route_id: string;
+    route_revision_id: string;
+    points: { point_id: string; name?: string }[];
+    tracks: { track_id: string; before: unknown; after: unknown }[];
+    issue?: { reason: string };
+    publication_restricted: boolean;
+  }[];
+  preview_token?: string;
+};
+type PoiReplacementResult = {
+  operation_id: string;
+  poi_id: string;
+  replaced_stops: number;
+  routes: { route_id: string; route_revision_id: string }[];
+};
 
 function fromEquatorialMetres(lon: number, metres: number): Position {
   return { lon: lon + metres * 180 / (Math.PI * 6_378_137), lat: 0 };
@@ -67,6 +87,9 @@ const reorderPreviewApi = `${reorderApi}/preview`;
 const trackDeletionPreviewApi = '/routes/{routeId}/tracks/{trackId}/deletion-preview';
 const trackDeletionApi = '/routes/{routeId}/delete-track';
 const gapConnectionApi = '/routes/{routeId}/connect-gap';
+const poiReplacementApi = '/trips/{tripId}/poi-replacements';
+const poiReplacementPreviewApi = `${poiReplacementApi}/preview`;
+const poiReplacementUndoApi = `${poiReplacementApi}/{operationId}/undo`;
 
 function connection(start_point_id: string, end_point_id: string, build_mode = 'straight', transport_mode = 'foot') {
   return {
@@ -86,6 +109,194 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it('replaces an implicit POI marker only in the selected trip and can bring it back', async () => {
+    const draft = await trip(owner);
+    const source = await createPoi(owner, 'trip', draft.trip_id);
+    const target = await createPoi(owner, 'private');
+    const base = `/trips/${draft.trip_id}/poi-replacements`;
+    const pair = { source_poi_id: source.poi_id, target_poi_id: target.poi_id };
+    const attached = () => send('GET', `/pois?scope=trip&trip_id=${draft.trip_id}`, owner)
+      .then(result => json<{ items: Poi[] }>(result, 200)).then(result => result.items.map(item => item.poi_id));
+    expect(await attached()).toEqual([source.poi_id]);
+    const preview = await json<PoiReplacementPreview>(await send('POST', `${base}/preview`, owner, pair), 200);
+    expect(preview).toMatchObject({
+      replaces_marker: true,
+      source: { in_trip: true },
+      target: { in_trip: false },
+      days: [],
+    });
+    const replacement = await json<PoiReplacementResult>(await send('POST', base, owner, { ...pair, preview_token: preview.preview_token }), 200);
+    expect(replacement).toMatchObject({ poi_id: target.poi_id, replaced_stops: 0, routes: [] });
+    expect(await attached()).toEqual([target.poi_id]);
+    expect(await json<Poi>(await send('GET', `/pois/${source.poi_id}`, owner), 200)).toEqual(source);
+    const undo = await json<PoiReplacementResult>(await send('POST', `${base}/${replacement.operation_id}/undo`, owner), 200);
+    expect(undo).toMatchObject({ poi_id: source.poi_id, routes: [] });
+    expect(await attached()).toEqual([source.poi_id]);
+
+    const next = await json<PoiReplacementPreview>(await send('POST', `${base}/preview`, owner, pair), 200);
+    const repeated = await json<PoiReplacementResult>(await send('POST', base, owner, { ...pair, preview_token: next.preview_token }), 200);
+    expect((await send('PUT', `/trips/${draft.trip_id}/pois/${source.poi_id}`, owner)).status).toBe(204);
+    expect(await attached()).toEqual(expect.arrayContaining([source.poi_id, target.poi_id]));
+    await problem(await send('POST', `${base}/${repeated.operation_id}/undo`, owner),
+      'POST', poiReplacementUndoApi, 409, 'POI_REPLACEMENT_CONFLICT');
+  });
+
+  it('refuses to undo a replacement when a later replacement uses the same destination marker', async () => {
+    const draft = await trip(owner);
+    const first = await createPoi(owner, 'trip', draft.trip_id);
+    const second = await createPoi(owner, 'trip', draft.trip_id);
+    const destination = await createPoi(owner, 'private');
+    const base = `/trips/${draft.trip_id}/poi-replacements`;
+    async function replace(source: Poi) {
+      const pair = { source_poi_id: source.poi_id, target_poi_id: destination.poi_id };
+      const preview = await json<PoiReplacementPreview>(await send('POST', `${base}/preview`, owner, pair), 200);
+      return json<PoiReplacementResult>(await send('POST', base, owner, { ...pair, preview_token: preview.preview_token }), 200);
+    }
+    const operation = await replace(first);
+    await replace(second);
+    await problem(await send('POST', `${base}/${operation.operation_id}/undo`, owner),
+      'POST', poiReplacementUndoApi, 409, 'POI_REPLACEMENT_CONFLICT');
+    const layer = await json<{ items: Poi[] }>(await send('GET', `/pois?scope=trip&trip_id=${draft.trip_id}`, owner), 200);
+    expect(layer.items.map(item => item.poi_id)).toEqual([destination.poi_id]);
+  });
+
+  it('keeps the active marker if the original card changed its implicit trip membership', async () => {
+    const draft = await trip(owner);
+    const source = await createPoi(owner, 'trip', draft.trip_id);
+    const destination = await createPoi(owner, 'private');
+    const base = `/trips/${draft.trip_id}/poi-replacements`;
+    const pair = { source_poi_id: source.poi_id, target_poi_id: destination.poi_id };
+    const preview = await json<PoiReplacementPreview>(await send('POST', `${base}/preview`, owner, pair), 200);
+    const saved = await json<PoiReplacementResult>(await send('POST', base, owner, { ...pair, preview_token: preview.preview_token }), 200);
+    expect((await send('PATCH', `/pois/${source.poi_id}/visibility`, owner, { poi_revision_id: source.poi_revision_id, visibility: 'private' })).status).toBe(200);
+    await problem(await send('POST', `${base}/${saved.operation_id}/undo`, owner),
+      'POST', poiReplacementUndoApi, 409, 'POI_REPLACEMENT_CONFLICT');
+    const layer = await json<{ items: Poi[] }>(await send('GET', `/pois?scope=trip&trip_id=${draft.trip_id}`, owner), 200);
+    expect(layer.items.map(item => item.poi_id)).toEqual([destination.poi_id]);
+  });
+
+  it('replaces stops in two days as one operation and preserves the earlier publication', async () => {
+    const geo = server.app.get(GeoPublicationService);
+    const initial = await trip(owner);
+    const withDay = await json<Trip>(await send('POST', `/trips/${initial.trip_id}/days`, owner, { trip_revision_id: initial.trip_revision_id }), 201);
+    const draft = await json<Trip>(await send('PUT', `/days/${withDay.days[1]!.day_id}/route`, owner, { trip_revision_id: withDay.trip_revision_id }), 200);
+    const source = await createPoi(owner, 'global');
+    const target = await json<Poi>(await send('POST', '/pois', owner, {
+      category_id: categoryId,
+      name: 'Западная опора замены',
+      position: positions[1],
+      visibility: 'global',
+    }), 201);
+    await approve(source);
+    await approve(target);
+    expect((await send('PUT', `/trips/${draft.trip_id}/pois/${source.poi_id}`, owner)).status).toBe(204);
+    const base = `/trips/${draft.trip_id}/poi-replacements`;
+    const pair = { source_poi_id: source.poi_id, target_poi_id: target.poi_id };
+    const original: Route[] = [];
+    const build = draftBody([positions[0], positions[3]], ['foot']);
+    for (const day of draft.days) {
+      original.push(await json<Route>(await send('PUT', `/routes/${day.route_id}`, owner, {
+        ...build,
+        points: [{ ...build.points[0], poi_id: source.poi_id, name: 'Остановка у воды' }, build.points[1]],
+      }), 200));
+    }
+    const manifest = {
+      operationId: randomUUID(),
+      tripId: draft.trip_id,
+      routes: draft.days.map((item, index) => ({ day_id: item.day_id, route_id: item.route_id, route_revision_id: original[index]!.route_revision_id })),
+      poiIds: [source.poi_id],
+    };
+    await geo.prepare(manifest);
+    const published = await geo.read(manifest);
+    expect(published).not.toBeNull();
+    const preview = await json<PoiReplacementPreview>(await send('POST', `${base}/preview`, owner, pair), 200);
+    expect(preview.days).toHaveLength(2);
+    for (const day of preview.days) {
+      expect(day.tracks).toHaveLength(1);
+      expect(day.tracks[0]?.before).not.toEqual(day.tracks[0]?.after);
+    }
+    expect(preview.preview_token).toMatch(/^[a-f0-9]{64}$/);
+    const body = { ...pair, preview_token: preview.preview_token };
+    const key = randomUUID();
+    await problem(await send('POST', base, owner, { ...pair, preview_token: '0'.repeat(64) }),
+      'POST', poiReplacementApi, 409, 'POI_REPLACEMENT_PREVIEW_CHANGED');
+    const saved = await json<PoiReplacementResult>(await send('POST', base, owner, body, { key }), 200);
+    expect(saved).toMatchObject({ poi_id: target.poi_id, replaced_stops: 2 });
+    expect(saved.routes).toHaveLength(2);
+    expect(await json<PoiReplacementResult>(await send('POST', base, owner, body, { key }), 200)).toEqual(saved);
+    await problem(await send('POST', base, owner, { ...pair, preview_token: '0'.repeat(64) }, { key }),
+      'POST', poiReplacementApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+    for (const route of original) {
+      const current = await json<Route>(await send('GET', `/routes/${route.route_id}`, owner), 200);
+      expect(current.points[0]).toMatchObject({ point_id: route.points[0]!.point_id, poi_id: target.poi_id, name: 'Остановка у воды' });
+      expect(current.points[1]).toEqual(route.points[1]);
+      expect(current.tracks[0]?.track_id).toBe(route.tracks[0]?.track_id);
+    }
+    expect(await geo.read(manifest)).toEqual(published);
+    await expect(geo.prepare({ ...manifest, operationId: randomUUID(), routes: manifest.routes.map(entry => ({
+      ...entry,
+      route_revision_id: saved.routes.find(route => route.route_id === entry.route_id)!.route_revision_id,
+    })) })).rejects.toMatchObject({ code: 'POI_PUBLICATION_RESTRICTED' });
+    const undoPath = `${base}/${saved.operation_id}/undo`;
+    const undoKey = randomUUID();
+    await problem(await send('POST', undoPath, owner, undefined, { key }),
+      'POST', poiReplacementUndoApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+    const undone = await json<PoiReplacementResult>(await send('POST', undoPath, owner, undefined, { key: undoKey }), 200);
+    expect(undone).toMatchObject({ poi_id: source.poi_id, replaced_stops: 2 });
+    expect(await json<PoiReplacementResult>(await send('POST', undoPath, owner, undefined, { key: undoKey }), 200)).toEqual(undone);
+    for (const route of original) {
+      const current = await json<Route>(await send('GET', `/routes/${route.route_id}`, owner), 200);
+      expect(current.points).toEqual(route.points);
+      expect(current.tracks).toEqual(route.tracks);
+    }
+    expect(await geo.read(manifest)).toEqual(published);
+  });
+
+  it('refuses scope changes and obsolete position dependencies before replacing or undoing POIs', async () => {
+    const draft = await trip(owner);
+    const other = await trip(owner);
+    const source = await createPoi(owner, 'trip', draft.trip_id);
+    const foreign = await createPoi(owner, 'trip', other.trip_id);
+    const target = await createPoi(owner, 'private');
+    const path = routePath(draft);
+    const base = `/trips/${draft.trip_id}/poi-replacements`;
+    const pair = { source_poi_id: source.poi_id, target_poi_id: target.poi_id };
+    const forbidden = { ...pair, target_poi_id: foreign.poi_id };
+    const input = draftBody([positions[0], positions[3]], ['foot']);
+    await json<Route>(await send('PUT', path, owner, {
+      ...input,
+      points: [{ ...input.points[0], poi_id: source.poi_id }, input.points[1]],
+    }), 200);
+    await problem(await send('POST', `${base}/preview`, owner, forbidden), 'POST', poiReplacementPreviewApi, 422, 'POI_SCOPE_RESTRICTED');
+    await problem(await send('POST', base, owner, { ...forbidden, preview_token: '0'.repeat(64) }), 'POST', poiReplacementApi, 422, 'POI_SCOPE_RESTRICTED');
+    const preview = await json<PoiReplacementPreview>(await send('POST', `${base}/preview`, owner, pair), 200);
+    const body = { ...pair, preview_token: preview.preview_token };
+    const saved = await json<PoiReplacementResult>(await send('POST', base, owner, body), 200);
+    const undo = `${base}/${saved.operation_id}/undo`;
+    const setVisibility = (revision: string, visibility: 'trip' | 'private', scope?: string) => send('PATCH', `/pois/${target.poi_id}/visibility`, owner, {
+      poi_revision_id: revision,
+      visibility,
+      ...(scope && { scope_trip_id: scope }),
+    }).then(result => json<{ poi_revision_id: string }>(result, 200));
+    const hidden = await setVisibility(target.poi_revision_id!, 'trip', other.trip_id);
+    await problem(await send('POST', undo, owner), 'POST', poiReplacementUndoApi, 422, 'POI_SCOPE_RESTRICTED');
+    await setVisibility(hidden.poi_revision_id, 'private');
+    await json<Poi>(await send('PATCH', `/pois/${source.poi_id}`, owner, { poi_revision_id: source.poi_revision_id, position: positions[1] }), 200);
+    await problem(await send('POST', undo, owner), 'POST', poiReplacementUndoApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+
+    const restrictedDraft = await trip(owner);
+    const restrictedSource = await createPoi(owner, 'trip', restrictedDraft.trip_id);
+    const restrictedBase = `/trips/${restrictedDraft.trip_id}/poi-replacements`;
+    await json<Route>(await send('PUT', routePath(restrictedDraft), owner, {
+      ...input,
+      points: [{ ...input.points[0], poi_id: restrictedSource.poi_id }, input.points[1]],
+    }), 200);
+    await json<Poi>(await send('PATCH', `/pois/${restrictedSource.poi_id}`, owner, { poi_revision_id: restrictedSource.poi_revision_id, position: positions[1] }), 200);
+    const invalidated = { ...pair, source_poi_id: restrictedSource.poi_id };
+    await problem(await send('POST', `${restrictedBase}/preview`, owner, invalidated), 'POST', poiReplacementPreviewApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', restrictedBase, owner, { ...invalidated, preview_token: '0'.repeat(64) }), 'POST', poiReplacementApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+  }, 15_000);
+
   it('ranks readable search results, keeps trip membership, and searches across the antimeridian', async () => {
     const searchTrip = await trip(visitor);
     const body = { category_id: categoryId, visibility: 'global' };
@@ -1437,6 +1648,20 @@ describe('GIS-04 through the BFF', () => {
       visibility: 'private',
     };
     const operations: ErrorProbe[] = [
+      ...[poiReplacementPreviewApi, poiReplacementApi, poiReplacementUndoApi].map(api => ({
+        method: 'POST' as const,
+        path: api,
+        endpoint: api.replace('{tripId}', ownerTrip.trip_id).replace('{operationId}', randomUUID()),
+        actor: owner,
+        foreignActor: visitor,
+        body: api === poiReplacementUndoApi
+          ? undefined
+          : {
+              source_poi_id: place.poi_id,
+              target_poi_id: randomUUID(),
+              ...(api === poiReplacementApi && { preview_token: '0'.repeat(64) }),
+            },
+      })),
       {
         method: 'GET',
         path: '/routes/{routeId}',
@@ -1652,7 +1877,7 @@ describe('GIS-04 through the BFF', () => {
       }
       if (method !== 'GET') {
         await check(send(method, endpoint, actor, body, { origin: 'https://invalid.example' }), 403, 'CSRF_REJECTED');
-        if (path === '/routing/calculate' || path === reorderPreviewApi || path === '/pois/duplicate-check') {
+        if (path === '/routing/calculate' || path === reorderPreviewApi || path === '/pois/duplicate-check' || path === poiReplacementPreviewApi) {
           await check(send(method, endpoint, actor, {}), 400, 'INVALID_REQUEST');
         }
         else {
@@ -1802,7 +2027,7 @@ describe('GIS-04 through the BFF', () => {
       'DELETE', poiApi, 409, 'IDEMPOTENCY_KEY_REUSED');
     await problem(await send('POST', '/pois', owner, createBody, { key: createKey }), 'POST', createApi, 404, 'NOT_FOUND');
     expect([...seen].sort()).toEqual(declaredErrors().sort());
-  });
+  }, 20_000);
 });
 
 describe('Geo publication holds', () => {

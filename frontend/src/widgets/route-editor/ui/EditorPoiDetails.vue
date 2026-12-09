@@ -3,12 +3,15 @@ import {
   computed,
   ref,
 } from 'vue';
-import { UiDialog } from '@fsd/shared/ui/kit';
+import {
+  UiButton,
+  UiDialog,
+} from '@fsd/shared/ui/kit';
 import type { EditorPoi } from '../types';
 import { useEditorCopy } from './presentation';
 
-const props = defineProps<{ poi: EditorPoi }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ poi: EditorPoi; canReplace?: boolean }>();
+const emit = defineEmits<{ close: []; replace: [id: string] }>();
 const { t } = useEditorCopy();
 const selected = ref<number | null>(null);
 const media = computed(() => props.poi.media ?? []);
@@ -88,6 +91,16 @@ function onTouchEnd(event: TouchEvent) {
           <img alt="" loading="lazy" :src="item.href">
         </button>
       </div>
+      <div v-if="canReplace && poi.poi_id" class="editor-poi-details-actions">
+        <UiButton variant="secondary" @click="emit('replace', poi.poi_id)">Заменить в этой поездке</UiButton>
+      </div>
     </template>
   </UiDialog>
 </template>
+
+<style scoped>
+.editor-poi-details-actions {
+  display: flex;
+  margin-block-start: var(--tk-space-2);
+}
+</style>

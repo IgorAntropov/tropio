@@ -32,6 +32,10 @@ import {
   poiSearchInput,
   poiVisibilityInput,
 } from './pois/poi-input.js';
+import {
+  poiReplacementInput,
+  PoiReplacementService,
+} from './pois/poi-replacement.service.js';
 import { PoiService } from './pois/poi.service.js';
 import { GeoProviders } from './providers/index.js';
 import {
@@ -66,6 +70,7 @@ export class GeoController {
     @Inject(GeoAccess) private readonly access: GeoAccess,
     @Inject(RouteService) private readonly routes: RouteService,
     @Inject(PoiService) private readonly pois: PoiService,
+    @Inject(PoiReplacementService) private readonly replacements: PoiReplacementService,
     @Inject(GeoProviders) private readonly providers: GeoProviders,
   ) {}
 
@@ -297,6 +302,39 @@ export class GeoController {
     const hasBody = body !== undefined || Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding'] !== undefined;
     const { actorId, key } = await this.access.mutation(request, hasBody);
     await this.pois.attach(actorId, id(tripId), id(poiId), key, hasBody ? poiAttachReview(body) : undefined);
+  }
+
+  @Post('trips/:tripId/poi-replacements/preview')
+  @HttpCode(200)
+  async previewPoiReplacement(
+    @Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse, @Param('tripId') tripId: string, @Body() body: unknown,
+  ) {
+    const actor = await this.access.confirmMutation(request, true);
+    const input = poiReplacementInput(body);
+    return withClientSignal(response, signal => this.replacements.preview(actor, id(tripId), input, signal));
+  }
+
+  @Post('trips/:tripId/poi-replacements')
+  @HttpCode(200)
+  async applyPoiReplacement(
+    @Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse, @Param('tripId') tripId: string, @Body() body: unknown,
+  ) {
+    const { actorId, key } = await this.access.mutation(request);
+    const input = poiReplacementInput(body, true);
+    return withClientSignal(response, signal => this.replacements.apply(actorId, id(tripId), key, input, signal));
+  }
+
+  @Post('trips/:tripId/poi-replacements/:operationId/undo')
+  @HttpCode(200)
+  async undoPoiReplacement(
+    @Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse, @Param('tripId') tripId: string,
+    @Param('operationId') operationId: string, @Body() body: unknown,
+  ) {
+    const { actorId, key } = await this.access.mutation(request, false);
+    if (body !== undefined || Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding'] !== undefined) {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return withClientSignal(response, signal => this.replacements.undo(actorId, id(tripId), key, id(operationId), signal));
   }
 
   @Get('pois/:poiId/media/:mediaId')

@@ -9,6 +9,7 @@ import {
   ref,
 } from 'vue';
 import { useRoutePoiCreation } from '../src/pages/route-editor/model/use-route-poi-creation';
+import { useRoutePoiReplacement } from '../src/pages/route-editor/model/use-route-poi-replacement';
 import { useRoutePoiSearch } from '../src/pages/route-editor/model/use-route-poi-search';
 import type { PoiSearchHit } from '../src/shared/api';
 
@@ -174,4 +175,57 @@ it('cancels the older search and uses the opening map bounds until the search ar
   expect(latestSearch.searchParams.get('scope')).toBe('trip');
   expect(model.model.value?.items[0]?.id).toBe(hit.poi.poi_id);
   scope.stop();
+});
+
+it('refreshes a stale replacement preview and uses the same apply and undo keys after lost responses', async () => {
+  const alternate = '4c4a7546-81d0-41f0-81d5-d67faaaf495a';
+  const operation = {
+    operation_id: '0d47975e-cabd-43fc-88e8-0a40fd19e4a6',
+    poi_id: alternate,
+    replaced_stops: 0,
+    routes: [],
+  };
+  const preview = {
+    source: hit,
+    target: { ...hit, poi: { ...hit.poi, poi_id: alternate } },
+    replaces_marker: true,
+    days: [],
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ ...preview, preview_token: 'before' }))
+    .mockResolvedValueOnce(Response.json({ code: 'POI_REPLACEMENT_PREVIEW_CHANGED' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...preview, preview_token: 'after' }))
+    .mockRejectedValueOnce(new TypeError('Network interrupted'))
+    .mockResolvedValueOnce(Response.json(operation))
+    .mockRejectedValueOnce(new TypeError('Network interrupted'))
+    .mockResolvedValueOnce(Response.json({ ...operation, poi_id: hit.poi.poi_id }));
+  vi.stubGlobal('fetch', fetch);
+  const finish = vi.fn();
+  const { signal } = new AbortController();
+  const model = useRoutePoiReplacement({
+    tripId: () => tripId,
+    routeId: () => null,
+    dayLabel: id => id,
+    signal: () => signal,
+    request: send => send('csrf'),
+    finish,
+  });
+
+  model.start(hit.poi.poi_id);
+  await model.selectTarget(alternate);
+  await model.confirm();
+  expect(finish).not.toHaveBeenCalled();
+  expect(model.model.value?.issue).toContain('новый предпросмотр');
+  await model.confirm();
+  await model.confirm();
+  expect(finish).toHaveBeenCalledExactlyOnceWith(operation, false);
+  expect(model.result.value?.canUndo).toBe(true);
+  await model.undo();
+  await model.undo();
+  const idempotencyKey = (index: number) => new Headers(fetch.mock.calls[index]?.[1]?.headers).get('idempotency-key');
+  expect(idempotencyKey(3)).toEqual(idempotencyKey(4));
+  expect(idempotencyKey(1)).not.toEqual(idempotencyKey(3));
+  expect(idempotencyKey(5)).toEqual(idempotencyKey(6));
+  expect(model.result.value?.canUndo).toBe(false);
+  expect(finish).toHaveBeenLastCalledWith({ ...operation, poi_id: hit.poi.poi_id }, true);
 });

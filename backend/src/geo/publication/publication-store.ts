@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
+import { visibleTripPoiSql } from '../pois/poi-data.js';
 import type {
   GeoLine,
   LonLat,
@@ -177,7 +178,9 @@ export async function selectedPois(client: PoolClient, manifest: GeoManifest, re
      FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
      JOIN geo.poi_position_revisions pos ON (pos.poi_id, pos.id) = (r.poi_id, r.position_revision_id)
      WHERE p.id = ANY($1::uuid[]) AND ${publicPoiRevisionSql}
-       AND (NOT $2::boolean OR EXISTS (SELECT FROM geo.trip_pois tp WHERE (tp.trip_id, tp.poi_id) = ($3, p.id)))
+       AND (NOT $2::boolean OR (${visibleTripPoiSql('$3::uuid')} AND EXISTS (
+         SELECT FROM geo.trip_pois tp WHERE (tp.trip_id, tp.poi_id) = ($3, p.id)
+       )))
      ORDER BY p.id`,
     [manifest.poiIds, requireAttachment, manifest.tripId],
   );

@@ -2066,6 +2066,51 @@ export interface components {
             items: components["schemas"]["Poi"][];
             next_cursor: string | null;
         };
+        PoiReplacementPair: {
+            source_poi_id: components["schemas"]["Uuid"];
+            target_poi_id: components["schemas"]["Uuid"];
+        };
+        PoiReplacementConfirmation: {
+            source_poi_id: components["schemas"]["Uuid"];
+            target_poi_id: components["schemas"]["Uuid"];
+            preview_token: string;
+        };
+        PoiReplacementPreview: {
+            source: components["schemas"]["PoiSearchHit"];
+            target: components["schemas"]["PoiSearchHit"];
+            replaces_marker: boolean;
+            days: components["schemas"]["PoiReplacementDay"][];
+            preview_token?: string;
+        };
+        PoiReplacementDay: {
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            points: {
+                point_id: components["schemas"]["Uuid"];
+                name?: string;
+            }[];
+            tracks: {
+                track_id: components["schemas"]["Uuid"];
+                before: components["schemas"]["LineString"];
+                after: components["schemas"]["LineString"];
+            }[];
+            publication_restricted: boolean;
+            issue?: components["schemas"]["RouteConnectionProblemDetails"];
+            issue_points?: {
+                point_id: components["schemas"]["Uuid"];
+                name?: string;
+                number: number;
+            }[];
+        };
+        PoiReplacementResult: {
+            operation_id: components["schemas"]["Uuid"];
+            poi_id: components["schemas"]["Uuid"];
+            replaced_stops: number;
+            routes: {
+                route_id: components["schemas"]["Uuid"];
+                route_revision_id: components["schemas"]["Uuid"];
+            }[];
+        };
         PoiSearchHit: {
             poi: components["schemas"]["Poi"];
             category_label: string;
@@ -2266,6 +2311,39 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
                     code?: "ROUTE_REVISION_CONFLICT";
+                };
+            };
+        };
+        GeoPoiReplacementPreviewConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_REPLACEMENT_PREVIEW_CHANGED" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        GeoPoiReplacementUndoConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_REPLACEMENT_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        GeoPoiReplacementRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "POI_SCOPE_RESTRICTED" | "ROUTE_GEOMETRY_RESTRICTED";
                 };
             };
         };
@@ -8375,6 +8453,106 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoPoiDuplicateConflict"];
             422: components["responses"]["GeoPoiScopeRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    previewTripPoiReplacement: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiReplacementPair"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReplacementPreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            422: components["responses"]["GeoPoiReplacementRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    replaceTripPoi: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiReplacementConfirmation"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReplacementResult"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiReplacementPreviewConflict"];
+            422: components["responses"]["GeoPoiReplacementRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    undoTripPoiReplacement: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+                operationId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReplacementResult"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiReplacementUndoConflict"];
+            422: components["responses"]["GeoPoiReplacementRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

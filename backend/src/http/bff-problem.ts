@@ -46,6 +46,8 @@ const problems = {
   AI_PREVIEW_STALE: [409, 'AI preview is stale'],
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
   POI_DUPLICATE_CONFIRMATION_REQUIRED: [409, 'POI duplicate confirmation required'],
+  POI_REPLACEMENT_PREVIEW_CHANGED: [409, 'POI replacement preview changed'],
+  POI_REPLACEMENT_CONFLICT: [409, 'POI replacement conflict'],
   INVALID_PUBLICATION_MANIFEST: [422, 'Invalid publication manifest'],
   ROUTE_NOT_READY: [422, 'Route is not ready'],
   POI_PUBLICATION_RESTRICTED: [422, 'Publication is restricted'],

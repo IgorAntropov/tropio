@@ -199,6 +199,9 @@ const editorOperations = [
   'getPoi',
   'createPoi',
   'attachExistingPoi',
+  'previewTripPoiReplacement',
+  'replaceTripPoi',
+  'undoTripPoiReplacement',
 ];
 
 const contract = new URL('../../docs/contracts/openapi.yaml', import.meta.url);
