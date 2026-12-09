@@ -71,6 +71,7 @@ export type MapScene = {
 
 export interface MapRendererAdapter {
   setScene(scene: MapScene): void;
+  getViewport(): MapViewport;
   setStyle(styleUrl?: string): void;
   approachTrip(flight: MapTripFlight, scene: MapScene): MapFlightPhase;
   leaveTrip(): boolean;

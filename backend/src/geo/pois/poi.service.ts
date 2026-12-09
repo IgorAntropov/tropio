@@ -20,22 +20,34 @@ import {
   getPoiRow,
   insertRevision,
   listPoiRows,
+  nearbyPoiRows,
   poiView,
+  searchPoiRows,
   storePosition,
   visibilityView,
 } from './poi-data.js';
-import type { PoiRow } from './poi-data.js';
 import type {
+  NearbyPoiRow,
+  PoiRow,
+  SearchPoiRow,
+} from './poi-data.js';
+import type {
+  PoiAttachReview,
   PoiCreateInput,
   PoiEditInput,
   PoiListInput,
   PoiModerationInput,
   PoiRemoveInput,
   PoiScope,
+  PoiSearchInput,
   PoiVisibilityInput,
 } from './poi-input.js';
 import { imageType } from '../../http/image-format.js';
 import { readPrivatePoiMedia } from './poi-storage.js';
+import {
+  normalizePoiName,
+  poiMatchKind,
+} from './poi-match.js';
 
 type PoiView = ReturnType<typeof poiView>;
 type VisibilityView = ReturnType<typeof visibilityView>;
@@ -131,6 +143,33 @@ function nextRevision(row: PoiRow, patch: Partial<PoiRow> = {}): PoiRow {
   };
 }
 
+function searchHit(row: SearchPoiRow, actorId: string | null) {
+  return {
+    poi: poiView(row, row.author_user_id === actorId),
+    category_label: row.category_label,
+    ...(row.distance_m === null ? {} : { distance_m: row.distance_m }),
+    in_trip: row.in_trip,
+  };
+}
+
+function duplicateHit(row: NearbyPoiRow, actorId: string, kind: 'likely' | 'similar') {
+  return { ...searchHit(row, actorId), distance_m: row.distance_m, kind };
+}
+
+async function reviewDuplicates(client: PoolClient, actorId: string, input: PoiCreateInput) {
+  const name = normalizePoiName(input.name);
+  const rows = name ? await nearbyPoiRows(client, actorId, input.scope_trip_id, input.position, input.category_id) : [];
+  const candidates = rows.flatMap((row) => {
+    const kind = poiMatchKind(name, row.name, row.distance_m);
+    return kind ? [{ row, kind }] : [];
+  }).sort((left, right) => Number(right.kind === 'likely') - Number(left.kind === 'likely'));
+  return {
+    items: candidates.slice(0, 12).map(({ row, kind }) => duplicateHit(row, actorId, kind)),
+    review_token: fingerprint([actorId, input.visibility, input.scope_trip_id, input.category_id, name, input.position,
+      candidates.map(({ row, kind }) => [row.poi_id, row.poi_revision_id, kind])]),
+  };
+}
+
 @Injectable()
 export class PoiService {
   constructor(
@@ -145,6 +184,47 @@ export class PoiService {
         'SELECT id AS category_id, code, label FROM geo.poi_categories WHERE active ORDER BY code',
       );
       return { items: rows };
+    });
+  }
+
+  async search(actorId: string | null, input: PoiSearchInput) {
+    if ((input.scope !== 'global' || input.trip_id) && !actorId) {
+      throw new BffProblem('SESSION_REQUIRED');
+    }
+    if (actorId && input.trip_id) {
+      await this.access.requireTrip(actorId, input.trip_id);
+    }
+    const name = normalizePoiName(input.q);
+    if (!name) {
+      return { items: [] };
+    }
+    const permissions = new Map<string, Promise<boolean>>();
+    const canReadSourceTrip = (id: string, tripId: string) => {
+      const permission = permissions.get(tripId) ?? this.access.canEditTrip(id, tripId);
+      permissions.set(tripId, permission);
+      return permission;
+    };
+
+    return this.database.transaction(async (client) => {
+      const items: ReturnType<typeof searchHit>[] = [];
+      const batch = Math.max(input.limit, 50);
+      for (let offset = 0; items.length < input.limit; offset += batch) {
+        const rows = await searchPoiRows(client, actorId, input, name, offset, batch);
+        const allowed = await Promise.all(rows.map(row => canReadPoi(row, actorId, canReadSourceTrip)));
+        items.push(...rows.filter((_, index) => allowed[index]).map(row => searchHit(row, actorId)));
+        if (rows.length < batch) {
+          break;
+        }
+      }
+      return { items: items.slice(0, input.limit) };
+    });
+  }
+
+  async duplicateCheck(actorId: string, input: PoiCreateInput) {
+    return this.database.transaction(async (client) => {
+      await this.requireNewScope(actorId, input);
+      await requireCategory(client, input.category_id);
+      return reviewDuplicates(client, actorId, input);
     });
   }
 
@@ -236,7 +316,7 @@ export class PoiService {
     const { description, ...rest } = input;
     const cmd = command(actorId, 'create', actorId, key, { ...rest, description: description ?? null });
     return this.database.transaction(async (client) => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(cmd.keys)]);
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`geo.poi.create:${actorId}`]);
       await this.requireNewScope(actorId, input);
       const previous = await receipt<PoiView>(client, cmd);
       if (previous) {
@@ -245,6 +325,12 @@ export class PoiService {
         return previous.response;
       }
       await requireCategory(client, input.category_id);
+      const review = await reviewDuplicates(client, actorId, input);
+      const confirmation = input.duplicate_confirmation;
+      const staleReview = (confirmation !== undefined || review.items.length > 0) && confirmation?.review_token !== review.review_token;
+      if (staleReview || (review.items.some(item => item.kind === 'likely') && !confirmation?.reason)) {
+        throw new BffProblem('POI_DUPLICATE_CONFIRMATION_REQUIRED');
+      }
       const row: PoiRow = {
         poi_id: randomUUID(),
         author_user_id: actorId,
@@ -361,8 +447,8 @@ export class PoiService {
     });
   }
 
-  async attach(actorId: string, tripId: string, poiId: string, key: string): Promise<void> {
-    const cmd = command(actorId, 'attach', poiId, key, null, tripId);
+  async attach(actorId: string, tripId: string, poiId: string, key: string, expected?: PoiAttachReview): Promise<void> {
+    const cmd = command(actorId, 'attach', poiId, key, expected ?? null, tripId);
     await this.access.requireTrip(actorId, tripId);
     await this.database.transaction(async (client) => {
       const row = await this.requireReadable(client, actorId, poiId, 'share');
@@ -374,6 +460,12 @@ export class PoiService {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
       if (await receipt<null>(client, cmd)) {
         return;
+      }
+      if (expected) {
+        const review = await reviewDuplicates(client, actorId, { ...expected, visibility: 'trip', scope_trip_id: tripId });
+        if (review.review_token !== expected.review_token || !review.items.some(item => item.poi.poi_id === poiId)) {
+          throw new BffProblem('POI_DUPLICATE_CONFIRMATION_REQUIRED');
+        }
       }
       await client.query(
         'INSERT INTO geo.trip_pois (trip_id, poi_id, added_by_user_id) VALUES ($1,$2,$3) ON CONFLICT (trip_id, poi_id) DO NOTHING',

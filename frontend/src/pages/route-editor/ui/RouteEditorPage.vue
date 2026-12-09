@@ -14,6 +14,8 @@ import type {
   EditorBuildMode,
   EditorDraft,
   EditorMode,
+  EditorPoiMatch,
+  EditorPoiSearchModel,
   EditorTrackMerge,
   EditorTrackMergeChange,
   EditorTransportMode,
@@ -69,6 +71,8 @@ import { useRouteDayElevation } from '../model/use-route-day-elevation';
 import { routePair } from '../model/route-reorder-plan';
 import { routeStartLabel } from '../model/route-start-label';
 import { useRoutePointReorder } from '../model/use-route-point-reorder';
+import { useRoutePoiCreation } from '../model/use-route-poi-creation';
+import { useRoutePoiSearch } from '../model/use-route-poi-search';
 import RouteChangeDialogs from './RouteChangeDialogs.vue';
 import type { TrackDeletionDialog } from './RouteChangeDialogs.vue';
 
@@ -90,6 +94,8 @@ const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
 const activePoi = shallowRef<Poi | null>(null);
+const locatedPoi = shallowRef<Poi | null>(null);
+const duplicateOnMap = shallowRef<EditorPoiMatch | null>(null);
 const pendingPoi = shallowRef<{ position: Position; categories: PoiCategories['items'] } | null>(null);
 const poiIssue = ref('');
 const poiBusy = ref(false);
@@ -110,7 +116,7 @@ const connectionSubmitted = ref(false);
 const gapBuildMode = ref<EditorBuildMode>('automatic');
 const gapTransportMode = ref<EditorTransportMode>('car');
 const center: Position = { lon: 84.9565, lat: 56.4805 };
-let poiCommand: { token: string; key: string } | null = null;
+let poiAttachment: { poiId: string; key: string } | undefined;
 let focusRequest = 0;
 let poiRequest: AbortController | null = null;
 let poiListRequest = 0;
@@ -126,6 +132,21 @@ async function renewCsrf(signal: AbortSignal) {
 }
 
 const editor = useRouteEditor(() => day.value?.route_id ?? '', () => csrf.value, renewCsrf);
+const poiSearch = useRoutePoiSearch(() => props.tripId);
+const poiCreation = useRoutePoiCreation({
+  tripId: () => props.tripId,
+  position: () => pendingPoi.value?.position,
+  signal: () => request.signal,
+  request: editor.requestWithSession,
+  busy: poiBusy,
+  issue: poiIssue,
+  finish(poi) {
+    pendingPoi.value = null;
+    duplicateOnMap.value = null;
+    editor.setMode('view');
+    focusPoi(poi, true);
+  },
+});
 const {
   draft, mode, selection, editing, status, issue, busy, changed, readOnly, buildMode, transportMode,
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
@@ -202,6 +223,10 @@ const workingReady = computed(() => routeAvailable.value && !overview.value && !
 const canMeasure = computed(() => routeAvailable.value && map.value?.ready === true && !readOnly.value
   && !busy.value && !preparing.value && !editing.value && !preview.value && !poiBusy.value && !pendingPoi.value
   && !activePoi.value && !confirmingClear.value);
+const canSearchPoi = computed(() => routeAvailable.value && map.value?.ready === true && Boolean(csrf.value) && !readOnly.value && !loading.value
+  && !preparing.value && !busy.value && !poiBusy.value && !editing.value && !reordering.value && !pendingPoi.value
+  && !activePoi.value && !measurement.value && !preview.value && !trackMerge.value && !gapConnection.value
+  && !confirmingClear.value && !trackDeletion.value && (mode.value === 'view' || mode.value === 'draw'));
 const measurementSummary = computed(() => measurement.value && {
   ...measurePath(measurement.value),
   pointCount: measurement.value.length,
@@ -298,7 +323,12 @@ const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
   to: `${tripPath.value}/days/${item.day_id}/route${fromMap.value ? '?from=map' : ''}`,
 })));
 const editorMode = computed<EditorMode>(() => measurement.value ? 'measure' : mode.value);
-const mapMode = computed(() => editorMode.value === 'draw' ? 'build' as const : editorMode.value);
+const mapMode = computed(() => {
+  if (duplicateOnMap.value) {
+    return 'view';
+  }
+  return editorMode.value === 'draw' ? 'build' : editorMode.value;
+});
 const mapSelection = computed(() => !reordering.value && shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
 const mapPoints = computed(() => reorder.preview.value
   ? reorder.preview.value.points.map((point, index) => ({
@@ -354,7 +384,18 @@ const mapTracks = computed<MapTrack[]>(() => {
 });
 const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
   && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
-const mapPois = computed(() => pois.value.map(poi => ({ id: poi.poi_id, position: poi.position, label: poi.name })));
+const mapPois = computed(() => {
+  const marks = new Map(pois.value.map(poi => [poi.poi_id, { id: poi.poi_id, position: poi.position, label: poi.name }]));
+  if (locatedPoi.value) {
+    const { poi_id, position, name } = locatedPoi.value;
+    marks.set(poi_id, { id: poi_id, position, label: name });
+  }
+  if (duplicateOnMap.value) {
+    const { id, position, name } = duplicateOnMap.value;
+    marks.set(id, { id, position, label: name });
+  }
+  return [...marks.values()];
+});
 const mapHint = computed(() => preview.value
   ? {
       from: preview.value.from.requested,
@@ -390,6 +431,10 @@ function showLoadError(error: unknown) {
 function hidePoiData() {
   poiListRequest++;
   pois.value = [];
+  locatedPoi.value = null;
+  duplicateOnMap.value = null;
+  poiSearch.close();
+  poiCreation.reset();
   closePoi();
 }
 
@@ -503,7 +548,11 @@ function resetDay() {
   key.value = '';
   markerFocus.value = null;
   pendingPoi.value = null;
-  poiCommand = null;
+  poiSearch.close();
+  poiCreation.reset();
+  locatedPoi.value = null;
+  duplicateOnMap.value = null;
+  poiAttachment = undefined;
   poiIssue.value = '';
   poiBusy.value = false;
   confirmingClear.value = false;
@@ -840,6 +889,7 @@ function connectGap() {
 async function clearRoute() {
   confirmingClear.value = false;
   markerFocus.value = null;
+  locatedPoi.value = null;
   await editRoute(editor.clearRoute);
 }
 
@@ -938,7 +988,8 @@ async function pickPoi(position: Position) {
     const result = await editorApi.listPoiCategories(signal);
     if (!signal.aborted) {
       pendingPoi.value = { position, categories: result.items };
-      poiCommand = null;
+      locatedPoi.value = null;
+      poiCreation.reset();
     }
   }
   catch (error) {
@@ -954,6 +1005,9 @@ async function pickPoi(position: Position) {
 }
 
 async function pickCoordinate(position: Position) {
+  if (duplicateOnMap.value) {
+    return;
+  }
   const path = measurement.value;
   if (path) {
     const previous = path.at(-1);
@@ -1017,7 +1071,7 @@ function fitRoute() {
 }
 
 async function pickMapItem(item: MapSelection, position: Position) {
-  if (reordering.value) {
+  if (reordering.value || duplicateOnMap.value) {
     return;
   }
   if (!routeAvailable.value || preparing.value) {
@@ -1054,41 +1108,66 @@ async function pickMapItem(item: MapSelection, position: Position) {
   }
 }
 
-async function createPoi(input: { name: string; description: string; category_id: string }) {
-  if (!workingReady.value || !pendingPoi.value || poiBusy.value) {
+function focusPoi(poi: Poi, inTrip: boolean, showDetails = true) {
+  if (inTrip) {
+    const contains = pois.value.some(item => item.poi_id === poi.poi_id);
+    pois.value = contains ? pois.value.map(item => item.poi_id === poi.poi_id ? poi : item) : [...pois.value, poi];
+  }
+  locatedPoi.value = inTrip ? null : poi;
+  activePoi.value = showDetails ? poi : null;
+  markerFocus.value = {
+    kind: 'poi',
+    id: poi.poi_id,
+    position: poi.position,
+    request: ++focusRequest,
+  };
+}
+
+function openPoiSearch() {
+  const bounds = map.value?.getViewport()?.bounds;
+  if (canSearchPoi.value && bounds) {
+    poiSearch.open(bounds);
+  }
+}
+
+function changePoiSearch(input: Pick<EditorPoiSearchModel, 'query' | 'scope' | 'wholeMap'>) {
+  poiSearch.change(input);
+}
+
+async function openFoundPoi(match: EditorPoiMatch, attach: boolean) {
+  const hit = poiSearch.hit(match.id);
+  if (!hit || poiBusy.value || !canSearchPoi.value) {
     return;
   }
-  const body = {
-    ...input,
-    position: pendingPoi.value.position,
-    visibility: 'trip' as const,
-    scope_trip_id: props.tripId,
-  };
-  const token = JSON.stringify(body);
-  if (poiCommand?.token !== token) {
-    poiCommand = { token, key: crypto.randomUUID() };
-  }
-  const commandKey = poiCommand.key;
   const { signal } = request;
+  poiSearch.attachPending(match.id);
   poiBusy.value = true;
   poiIssue.value = '';
   try {
-    const result = await editor.requestWithSession(csrf => editorApi.createPoi(body, {
-      csrf,
-      key: commandKey,
-      signal,
-    }), signal);
-    if (signal.aborted) {
-      return;
+    if (attach && !hit.in_trip) {
+      if (poiAttachment?.poiId !== match.id) {
+        poiAttachment = { poiId: match.id, key: crypto.randomUUID() };
+      }
+      const { key } = poiAttachment;
+      await editor.requestWithSession(csrf => editorApi.attachPoi(props.tripId, match.id, { csrf, key, signal }), signal);
+      signal.throwIfAborted();
     }
-    pois.value = [...pois.value, result];
-    pendingPoi.value = null;
+    const poi = await editorApi.getPoi(match.id, signal);
+    signal.throwIfAborted();
+    poiAttachment = undefined;
+    poiSearch.close();
     editor.setMode('view');
-    activePoi.value = result;
+    focusPoi(poi, attach || hit.in_trip, attach);
   }
   catch (error) {
     if (!signal.aborted) {
-      poiIssue.value = describeEditorError(error);
+      const code = editorProblemCode(error);
+      if (code === 'NOT_FOUND' || code === 'POI_SCOPE_RESTRICTED') {
+        poiSearch.discardHit(match.id, 'Выбранное место больше недоступно.');
+      }
+      else {
+        poiSearch.attachPending(undefined, describeEditorError(error));
+      }
     }
   }
   finally {
@@ -1098,7 +1177,25 @@ async function createPoi(input: { name: string; description: string; category_id
   }
 }
 
+function focusPoiDuplicate(match: EditorPoiMatch) {
+  if (!poiBusy.value && poiCreation.model.value?.items.some(item => item.id === match.id)) {
+    duplicateOnMap.value = match;
+    markerFocus.value = {
+      kind: 'poi',
+      id: match.id,
+      position: match.position,
+      request: ++focusRequest,
+    };
+  }
+}
+
+function closePoiDuplicateMap() {
+  duplicateOnMap.value = null;
+}
+
 function stopPoi() {
+  poiCreation.reset();
+  duplicateOnMap.value = null;
   pendingPoi.value = null;
   poiIssue.value = '';
   editor.setMode('view');
@@ -1131,6 +1228,7 @@ onBeforeUnmount(() => {
   closeGap(false);
   reorder.close();
   closePoi();
+  poiSearch.close();
   editor.dispose();
 });
 </script>
@@ -1155,6 +1253,7 @@ onBeforeUnmount(() => {
     :can-reorder-points="canReorderPoints"
     :can-retry-photo="canRetryPhoto"
     :can-retry-track-merge="canRetryTrackMerge"
+    :can-search-poi="canSearchPoi"
     :can-show-day-elevation="canShowDayElevation"
     :can-split-track="canSplitTrack"
     :can-undo="canUndo"
@@ -1178,6 +1277,9 @@ onBeforeUnmount(() => {
     :pending-object="pendingObject"
     :pending-poi="pendingPoi"
     :photo-source="photoSource"
+    :poi-duplicate-on-map="Boolean(duplicateOnMap)"
+    :poi-duplicates="poiCreation.model.value"
+    :poi-search="poiSearch.model.value"
     :point-reorder="reorder.model.value"
     :preparing-edit="preparing"
     :preview="preview"
@@ -1192,28 +1294,37 @@ onBeforeUnmount(() => {
     :track-merge="trackMerge"
     :transport-mode="transportMode"
     :viewing-local="reviewingLocal"
+    @accept-poi-duplicate="(match: EditorPoiMatch) => poiCreation.reuse(match.id)"
     @accept-preview="editWorking(editor.acceptPreview)"
     @add-photo="editWorking(() => editor.addPhoto($event))"
+    @attach-poi="(match: EditorPoiMatch) => openFoundPoi(match, true)"
     @build-change="buildMode = $event"
     @cancel-opening="viewport.cancelEdit"
     @cancel-poi="stopPoi"
     @cancel-preview="editor.cancelPreview"
     @cancel-server="editor.cancelServer"
+    @change-poi-search="changePoiSearch"
     @choose-alternative="editWorking(() => editor.chooseAlternative($event))"
     @clear-measurement="clearMeasurement"
     @clear-route="requestClear"
     @close-day-elevation="dayElevation.close"
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
+    @close-poi-search="poiSearch.close"
     @close-track-merge="trackMerge = undefined"
     @connect-gap="openGap"
-    @create-poi="createPoi"
+    @create-distinct-poi="poiCreation.createDistinct"
+    @create-poi="poiCreation.submit"
+    @edit-poi-fields="poiCreation.backToFields"
     @fit-route="fitRoute"
     @keep-local="editor.keepLocal"
     @load-server="editor.loadServer"
+    @locate-poi="(match: EditorPoiMatch) => openFoundPoi(match, false)"
+    @locate-poi-duplicate="focusPoiDuplicate"
     @mode-change="setMode"
     @move-point="moveFromScheme"
     @open-day-elevation="dayElevation.open"
+    @open-poi-search="openPoiSearch"
     @open-point-reorder="openPointReorder"
     @open-track-merge="openTrackMerge"
     @redo="editWorking(editor.redo)"
@@ -1228,6 +1339,8 @@ onBeforeUnmount(() => {
     @reorder-transfer="reorder.transfer"
     @retry="editor.retry"
     @retry-photo="editor.retry"
+    @retry-poi-search="poiSearch.retry"
+    @return-to-poi-duplicates="closePoiDuplicateMap"
     @scheme-visible="schemeVisible = $event"
     @select="focus"
     @split-track="splitFromScheme"

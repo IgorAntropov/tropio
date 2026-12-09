@@ -10,6 +10,7 @@ export type PoiCreateInput = PoiScope & {
   name: string;
   description?: string | null;
   position: PoiPosition;
+  duplicate_confirmation?: { review_token: string; reason?: string };
 };
 export interface PoiEditInput {
   poi_revision_id: string;
@@ -20,6 +21,7 @@ export interface PoiEditInput {
 }
 export type PoiVisibilityInput = PoiScope & { poi_revision_id: string };
 export interface PoiRemoveInput { poi_revision_id: string }
+export type PoiAttachReview = Pick<PoiCreateInput, 'category_id' | 'name' | 'position'> & { review_token: string };
 export interface PoiModerationInput {
   poi_revision_id: string;
   decision: 'approved' | 'rejected';
@@ -33,6 +35,7 @@ export interface PoiListInput {
   cursor?: string;
   limit: number;
 }
+export type PoiSearchInput = Omit<PoiListInput, 'q' | 'cursor'> & { q: string; near?: PoiPosition };
 
 function object(value: unknown, allowed: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -84,14 +87,40 @@ function visibility(input: Record<string, unknown>): PoiScope {
   throw new BffProblem('INVALID_REQUEST');
 }
 
+function reviewToken(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return value;
+}
+
 export function poiCreateInput(value: unknown): PoiCreateInput {
-  const input = object(value, ['category_id', 'name', 'description', 'position', 'visibility', 'scope_trip_id']);
+  const input = object(value, ['category_id', 'name', 'description', 'position', 'visibility', 'scope_trip_id', 'duplicate_confirmation']);
+  let duplicateConfirmation: PoiCreateInput['duplicate_confirmation'];
+  if (Object.hasOwn(input, 'duplicate_confirmation')) {
+    const confirmation = object(input.duplicate_confirmation, ['review_token', 'reason']);
+    duplicateConfirmation = {
+      review_token: reviewToken(confirmation.review_token),
+      ...(Object.hasOwn(confirmation, 'reason') ? { reason: text(confirmation.reason, 1, 240) } : {}),
+    };
+  }
   return {
     category_id: normalizedUuid(input.category_id),
     name: text(input.name, 1, 120),
     ...(Object.hasOwn(input, 'description') ? { description: description(input.description) } : {}),
     position: position(input.position),
     ...visibility(input),
+    ...(duplicateConfirmation ? { duplicate_confirmation: duplicateConfirmation } : {}),
+  };
+}
+
+export function poiAttachReview(value: unknown): PoiAttachReview {
+  const input = object(value, ['category_id', 'name', 'position', 'review_token']);
+  return {
+    category_id: normalizedUuid(input.category_id),
+    name: text(input.name, 1, 120),
+    position: position(input.position),
+    review_token: reviewToken(input.review_token),
   };
 }
 
@@ -130,7 +159,7 @@ export function poiModerationInput(value: unknown): PoiModerationInput {
   };
 }
 
-function bbox(value: unknown): [number, number, number, number] {
+function bbox(value: unknown, allowAntimeridian = false): [number, number, number, number] {
   if (typeof value !== 'string') {
     throw new BffProblem('INVALID_REQUEST');
   }
@@ -142,10 +171,39 @@ function bbox(value: unknown): [number, number, number, number] {
   const south = coordinate(Number(parts[1]), 90);
   const east = coordinate(Number(parts[2]), 180);
   const north = coordinate(Number(parts[3]), 90);
-  if (west >= east || south >= north) {
+  if (west === east || (!allowAntimeridian && west > east) || south >= north) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return [west, south, east, north];
+}
+
+function nearPosition(value: unknown): PoiPosition {
+  if (typeof value !== 'string') {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const parts = value.split(',');
+  if (parts.length !== 2 || parts.some(part => !/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(part))) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { lon: coordinate(Number(parts[0]), 180), lat: coordinate(Number(parts[1]), 90) };
+}
+
+export function poiSearchInput(value: unknown): PoiSearchInput {
+  const input = object(value, ['scope', 'trip_id', 'bbox', 'q', 'near', 'limit']);
+  const { scope, limit = '30' } = input;
+  if ((scope !== 'global' && scope !== 'mine' && scope !== 'trip')
+    || (scope === 'trip' && !Object.hasOwn(input, 'trip_id'))
+    || typeof limit !== 'string' || !/^(?:[1-9][0-9]?|100)$/.test(limit)) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return {
+    scope,
+    q: text(input.q, 2, 120),
+    ...(Object.hasOwn(input, 'trip_id') ? { trip_id: normalizedUuid(input.trip_id) } : {}),
+    ...(Object.hasOwn(input, 'bbox') ? { bbox: bbox(input.bbox, true) } : {}),
+    ...(Object.hasOwn(input, 'near') ? { near: nearPosition(input.near) } : {}),
+    limit: Number(limit),
+  };
 }
 
 export function poiListInput(value: unknown): PoiListInput {

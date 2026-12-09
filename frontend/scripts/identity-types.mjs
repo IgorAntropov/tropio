@@ -194,8 +194,11 @@ const editorOperations = [
   'restoreRouteDraft',
   'listPoiCategories',
   'listPois',
+  'searchPois',
+  'checkPoiDuplicates',
   'getPoi',
   'createPoi',
+  'attachExistingPoi',
 ];
 
 const contract = new URL('../../docs/contracts/openapi.yaml', import.meta.url);

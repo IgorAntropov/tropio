@@ -132,6 +132,7 @@ const positions = [
   { lon: 84.95, lat: 56.48 },
   { lon: 84.96, lat: 56.48 },
 ] as const;
+let poiNumber = 0;
 
 function encodeShape(points: Position[]): string {
   let lastLat = 0;
@@ -332,7 +333,7 @@ function routePath(draft: Trip): string {
 async function createPoi(actor: Actor, visibility: 'private' | 'global' | 'trip', scopeTrip?: string) {
   return json<Poi>(await send('POST', '/pois', actor, {
     category_id: categoryId,
-    name: 'Вид на Томь',
+    name: `Вид на Томь ${++poiNumber}`,
     position: positions[0],
     visibility,
     ...(scopeTrip ? { scope_trip_id: scopeTrip } : {}),

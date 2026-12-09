@@ -189,6 +189,11 @@ body:has(.route-editor) {
   font-weight: 600;
 }
 
+.editor-poi-map-return {
+  inline-size: auto;
+  pointer-events: auto;
+}
+
 .editor-build-options + .editor-map-hint,
 .editor-build-options + .editor-map-hint > .tk-status {
   width: 100%;

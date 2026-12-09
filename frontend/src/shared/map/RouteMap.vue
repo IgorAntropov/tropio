@@ -126,6 +126,7 @@ function resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): strin
 
 defineExpose({
   focusCanvas: () => renderer?.focusCanvas(),
+  getViewport: () => renderer?.getViewport(),
   fitRoute,
   resolveTrack,
   ready: computed(() => !loading.value && !unavailable.value),

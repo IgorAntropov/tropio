@@ -90,6 +90,10 @@ export type Poi = Schemas['Poi'];
 export type PoiCategories = Output<'listPoiCategories'>;
 export type PoiPage = Output<'listPois'>;
 export type CreatePoiRequest = Input<'createPoi'>;
+export type PoiSearchQuery = operations['searchPois']['parameters']['query'];
+export type PoiSearchHit = Schemas['PoiSearchHit'];
+export type PoiDuplicateHit = Schemas['PoiDuplicateHit'];
+export type PoiDuplicateCheck = Output<'checkPoiDuplicates'>;
 
 export class EditorResponseError extends Error {
   readonly code: string;
@@ -470,6 +474,12 @@ export const editorApi = {
     }),
   listPoiCategories: (signal?: AbortSignal) => call<PoiCategories>('/poi-categories', { signal }),
   listPois: (query: PoiListQuery, signal?: AbortSignal) => call<PoiPage>(queryPath('/pois', query), { signal }),
+  searchPois: (query: PoiSearchQuery, signal?: AbortSignal) =>
+    call<Output<'searchPois'>>(queryPath('/pois/search', query), { signal }),
+  checkPoiDuplicates: (body: Input<'checkPoiDuplicates'>, options: EditorRequest) =>
+    call<PoiDuplicateCheck>('/pois/duplicate-check', { ...options, method: 'POST', body }),
+  attachPoi: (tripId: string, poiId: string, command: EditorCommand, review?: Input<'attachExistingPoi'>) =>
+    call<undefined>(`/trips/${encodeURIComponent(tripId)}/pois/${encodeURIComponent(poiId)}`, { ...command, method: 'PUT', body: review }),
   getPoi: (poiId: string, signal?: AbortSignal, scope?: NonNullable<operations['getPoi']['parameters']['query']>['scope']) =>
     call<Poi>(queryPath(`/pois/${encodeURIComponent(poiId)}`, { scope }), { signal }),
   createPoi: (body: CreatePoiRequest, command: EditorCommand) => call<Poi>('/pois', { ...command, method: 'POST', body }),

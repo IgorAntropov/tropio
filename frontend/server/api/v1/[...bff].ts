@@ -74,7 +74,9 @@ const editorRoutes = new Set([
   'POST routing/calculate',
   'GET poi-categories',
   'GET pois',
+  'GET pois/search',
   'POST pois',
+  'POST pois/duplicate-check',
 ]);
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
@@ -175,6 +177,7 @@ const editorPaths = [
   /^POST trips\/[^/]+\/(?:publish|unpublish|archive)$/,
   /^GET trips\/[^/]+\/publication-operations\/[^/]+$/,
   /^GET trips\/[^/]+\/draft$/,
+  /^PUT trips\/[^/]+\/pois\/[^/]+$/,
   /^GET trips\/[^/]+\/covers\/[^/]+$/,
   /^PUT days\/[^/]+\/route$/,
   /^(GET|PUT) routes\/[^/]+$/,

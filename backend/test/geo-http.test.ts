@@ -55,6 +55,13 @@ type RouteTextResult = {
   changes: { name?: string | null; description?: string | null };
 };
 
+type PoiSearchResult = { items: { poi: Poi; category_label: string; distance_m?: number; in_trip: boolean }[] };
+type PoiDuplicateResult = { items: { poi: Poi; kind: 'likely' | 'similar'; distance_m: number }[]; review_token: string };
+
+function fromEquatorialMetres(lon: number, metres: number): Position {
+  return { lon: lon + metres * 180 / (Math.PI * 6_378_137), lat: 0 };
+}
+
 const reorderApi = '/routes/{routeId}/reorder';
 const reorderPreviewApi = `${reorderApi}/preview`;
 const trackDeletionPreviewApi = '/routes/{routeId}/tracks/{trackId}/deletion-preview';
@@ -79,6 +86,153 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it('ranks readable search results, keeps trip membership, and searches across the antimeridian', async () => {
+    const searchTrip = await trip(visitor);
+    const body = { category_id: categoryId, visibility: 'global' };
+    const add = (name: string, position: Position) => send('POST', '/pois', owner, { ...body, name, position })
+      .then(result => json<Poi>(result, 201));
+    const exact = await add('«Ёлочный»', fromEquatorialMetres(115, 300));
+    const leading = await add('Зал Елочный', fromEquatorialMetres(115, 100));
+    const partial = await add('Староёлочный', fromEquatorialMetres(115, 0));
+    const pending = await add('Елочный', fromEquatorialMetres(118, 0));
+    await approve(exact);
+    await approve(leading);
+    await approve(partial);
+    const query = '/pois/search?scope=global&q=' + encodeURIComponent('  ЕЛОЧНЫЙ  ') + '&near=115,0';
+    const found = await json<PoiSearchResult>(await send('GET', query), 200);
+    expect(found.items.map(({ poi }) => poi.poi_id)).toEqual([exact.poi_id, leading.poi_id, partial.poi_id]);
+    expect(found.items[0]).toMatchObject({ category_label: expect.any(String), in_trip: false, distance_m: 300 });
+    expect(found.items[0]?.poi.poi_revision_id).toBeUndefined();
+    const bounded = await json<PoiSearchResult>(await send('GET', query + '&bbox=114.999,-1,115.001,1'), 200);
+    expect(bounded.items.map(({ poi }) => poi.poi_id)).toEqual([leading.poi_id, partial.poi_id]);
+    await expect(send('PUT', `/trips/${searchTrip.trip_id}/pois/${exact.poi_id}`, visitor)).resolves.toMatchObject({ status: 204 });
+    const tripHits = await json<PoiSearchResult>(await send('GET', `${query}&trip_id=${searchTrip.trip_id}`, visitor), 200);
+    expect(tripHits.items[0]).toMatchObject({ poi: { poi_id: exact.poi_id }, in_trip: true });
+    const mine = await json<PoiSearchResult>(await send('GET', query.replace('scope=global', 'scope=mine'), owner), 200);
+    expect(mine.items.map(({ poi }) => poi.poi_id)).toContain(pending.poi_id);
+    const scopeQuery = `/pois/search?scope=trip&trip_id=${searchTrip.trip_id}&q=${encodeURIComponent('елочный')}`;
+    expect((await json<PoiSearchResult>(await send('GET', scopeQuery, visitor), 200)).items.map(({ poi }) => poi.poi_id))
+      .toEqual([exact.poi_id]);
+
+    const east = await add('Мыс переход', { lon: 179.99, lat: 0 });
+    const west = await add('Мыс переход', { lon: -179.99, lat: 0 });
+    await approve(east);
+    await approve(west);
+    const crossing = await json<PoiSearchResult>(await send('GET', `/pois/search?scope=global&bbox=179,-1,-179,1&q=${encodeURIComponent('мыс переход')}`), 200);
+    expect(crossing.items.map(({ poi }) => poi.poi_id).sort()).toEqual([east.poi_id, west.poi_id].sort());
+  });
+
+  it('requires an up-to-date explicit duplicate decision at write time and replays its receipt', async () => {
+    const body = {
+      category_id: categoryId,
+      visibility: 'private',
+      name: 'Лесной приют',
+      position: fromEquatorialMetres(116, 0),
+    };
+    const first = await json<Poi>(await send('POST', '/pois', owner, body), 201);
+    const check = (metres: number, name = body.name) => send('POST', '/pois/duplicate-check', owner, {
+      ...body,
+      name,
+      position: fromEquatorialMetres(116, metres),
+    }).then(result => json<PoiDuplicateResult>(result, 200));
+    expect((await check(24.99)).items).toEqual([expect.objectContaining({ poi: expect.objectContaining({ poi_id: first.poi_id }), kind: 'likely' })]);
+    expect((await check(25.01)).items[0]?.kind).toBe('similar');
+    expect((await check(99.99)).items[0]?.kind).toBe('similar');
+    expect((await check(100.01)).items).toEqual([]);
+    expect((await check(0, 'Лесной приюд')).items[0]?.kind).toBe('similar');
+    expect((await check(0, 'Лесной приют 2')).items).toEqual([]);
+    expect((await check(0, 'Водопад')).items).toEqual([]);
+    const categories = await json<{ items: { category_id: string }[] }>(await send('GET', '/poi-categories'), 200);
+    const otherType = categories.items.find(item => item.category_id !== categoryId)!;
+    await json<Poi>(await send('POST', '/pois', owner, { ...body, category_id: otherType.category_id }), 201);
+    await problem(await send('POST', '/pois', owner, body), 'POST', '/pois', 409, 'POI_DUPLICATE_CONFIRMATION_REQUIRED');
+    const reviewed = await check(0);
+    await problem(await send('POST', '/pois', owner, { ...body, duplicate_confirmation: { review_token: reviewed.review_token } }),
+      'POST', '/pois', 409, 'POI_DUPLICATE_CONFIRMATION_REQUIRED');
+    const changed = await json<Poi>(await send('PATCH', `/pois/${first.poi_id}`, owner, { poi_revision_id: first.poi_revision_id, description: 'Проверили описание' }), 200);
+    const confirmation = { review_token: reviewed.review_token, reason: 'Отдельный вход рядом' };
+    await problem(await send('POST', '/pois', owner, { ...body, duplicate_confirmation: confirmation }),
+      'POST', '/pois', 409, 'POI_DUPLICATE_CONFIRMATION_REQUIRED');
+    const confirmedBody = { ...body, duplicate_confirmation: { ...confirmation, review_token: (await check(0)).review_token } };
+    const key = randomUUID();
+    const second = await json<Poi>(await send('POST', '/pois', owner, confirmedBody, { key }), 201);
+    expect(second.poi_id).not.toBe(first.poi_id);
+    expect(await json<Poi>(await send('POST', '/pois', owner, confirmedBody, { key }), 201)).toEqual(second);
+    const lastReview = { ...confirmation, review_token: (await check(0)).review_token };
+    for (const { poi_id, poi_revision_id } of [changed, second]) {
+      expect((await send('DELETE', `/pois/${poi_id}`, owner, { poi_revision_id })).status).toBe(204);
+    }
+    expect((await check(0)).items).toEqual([]);
+    await problem(await send('POST', '/pois', owner, { ...body, duplicate_confirmation: lastReview }),
+      'POST', '/pois', 409, 'POI_DUPLICATE_CONFIRMATION_REQUIRED');
+    await json<Poi>(await send('POST', '/pois', owner, body), 201);
+  });
+
+  it('rechecks the displayed candidates when reusing an existing POI', async () => {
+    const { trip_id: tripId } = await trip(owner);
+    const name = 'Вид с перевала'.padEnd(120, 'я');
+    const place = { category_id: categoryId, name, position: fromEquatorialMetres(115, 0) };
+    const poi = await json<Poi>(await send('POST', '/pois', owner, { ...place, visibility: 'private' }), 201);
+    const path = `/trips/${tripId}/pois/${poi.poi_id}`;
+    const check = () => send('POST', '/pois/duplicate-check', owner, { ...place, visibility: 'trip', scope_trip_id: tripId })
+      .then(result => json<PoiDuplicateResult>(result, 200));
+    const searchPath = `/pois/search?scope=mine&trip_id=${tripId}&q=${encodeURIComponent(name)}`;
+    const search = () => send('GET', searchPath, owner).then(result => json<PoiSearchResult>(result, 200));
+    const previous = await check();
+    expect(previous.items[0]?.poi.poi_id).toBe(poi.poi_id);
+    expect((await search()).items[0]).toMatchObject({ poi: { poi_id: poi.poi_id }, in_trip: false });
+    await json<Poi>(await send('PATCH', `/pois/${poi.poi_id}`, owner, { poi_revision_id: poi.poi_revision_id, position: fromEquatorialMetres(115, 45) }), 200);
+    await problem(await send('PUT', path, owner, { ...place, review_token: previous.review_token }),
+      'PUT', '/trips/{tripId}/pois/{poiId}', 409, 'POI_DUPLICATE_CONFIRMATION_REQUIRED');
+    expect((await search()).items[0]?.in_trip).toBe(false);
+    const review = { ...place, review_token: (await check()).review_token };
+    const invalidBody = await fetch(`${server.origin}/api/v1${path}`, {
+      method: 'PUT',
+      headers: {
+        'origin': browserOrigin,
+        'cookie': owner.cookie,
+        'x-csrf-token': owner.csrf,
+        'idempotency-key': randomUUID(),
+        'content-type': 'text/plain',
+      },
+      body: JSON.stringify(review),
+    });
+    await problem(invalidBody, 'PUT', '/trips/{tripId}/pois/{poiId}', 400, 'INVALID_REQUEST');
+    expect((await search()).items[0]?.in_trip).toBe(false);
+    const key = randomUUID();
+    expect((await send('PUT', path, owner, review, { key })).status).toBe(204);
+    expect((await send('PUT', path, owner, review, { key })).status).toBe(204);
+    await problem(await send('PUT', path, owner, { ...review, review_token: previous.review_token }, { key }),
+      'PUT', '/trips/{tripId}/pois/{poiId}', 409, 'IDEMPOTENCY_KEY_REUSED');
+    expect((await search()).items[0]).toMatchObject({ poi: { poi_id: poi.poi_id }, in_trip: true });
+  });
+
+  it('keeps hidden places out of duplicate signals and serializes parallel creates by the same author', async () => {
+    const body = {
+      category_id: categoryId,
+      visibility: 'private',
+      name: 'Станция на мысе',
+      position: fromEquatorialMetres(117, 0),
+    };
+    const review = () => send('POST', '/pois/duplicate-check', visitor, body).then(result => json<PoiDuplicateResult>(result, 200));
+    const before = await review();
+    const secret = await json<Poi>(await send('POST', '/pois', owner, body), 201);
+    expect(await review()).toEqual(before);
+    expect(before.items).toEqual([]);
+    const responses = await Promise.all([send('POST', '/pois', visitor, body), send('POST', '/pois', visitor, body)]);
+    expect(responses.map(result => result.status).sort()).toEqual([201, 409]);
+    for (const response of responses) {
+      if (response.status === 409) {
+        await problem(response, 'POST', '/pois', 409, 'POI_DUPLICATE_CONFIRMATION_REQUIRED');
+      }
+      else {
+        const created = await json<Poi>(response, 201);
+        expect(created.poi_id).not.toBe(secret.poi_id);
+        expect((await review()).items.map(({ poi }) => poi.poi_id)).toEqual([created.poi_id]);
+      }
+    }
+  });
+
   it('previews and deletes a track, keeps its shared points and old publication, and reconnects only its gap', async () => {
     const geo = server.app.get(GeoPublicationService);
     const draft = await trip(owner);
@@ -1414,6 +1568,21 @@ describe('GIS-04 through the BFF', () => {
       },
       {
         method: 'GET',
+        path: '/pois/search',
+        endpoint: `/pois/search?scope=trip&q=Tom&trip_id=${ownerTrip.trip_id}`,
+        actor: owner,
+        foreignActor: visitor,
+        badEndpoint: '/pois/search?scope=trip&q=Tom',
+      },
+      {
+        method: 'POST',
+        path: '/pois/duplicate-check',
+        endpoint: '/pois/duplicate-check',
+        actor: owner,
+        body: create,
+      },
+      {
+        method: 'GET',
         path: '/pois/{poiId}',
         endpoint: poi,
         actor: owner,
@@ -1478,12 +1647,12 @@ describe('GIS-04 through the BFF', () => {
       if (badEndpoint) {
         await check(send(method, badEndpoint, actor), 400, 'INVALID_REQUEST');
       }
-      if (actor && (method !== 'GET' || path.startsWith('/routes/{routeId}') || path === '/pois')) {
+      if (actor && (method !== 'GET' || path.startsWith('/routes/{routeId}') || path === '/pois' || path === '/pois/search')) {
         await check(send(method, endpoint, undefined, body), 401, 'SESSION_REQUIRED');
       }
       if (method !== 'GET') {
         await check(send(method, endpoint, actor, body, { origin: 'https://invalid.example' }), 403, 'CSRF_REJECTED');
-        if (path === '/routing/calculate' || path === reorderPreviewApi) {
+        if (path === '/routing/calculate' || path === reorderPreviewApi || path === '/pois/duplicate-check') {
           await check(send(method, endpoint, actor, {}), 400, 'INVALID_REQUEST');
         }
         else {
@@ -1571,9 +1740,13 @@ describe('GIS-04 through the BFF', () => {
     };
     await problem(await send('POST', '/pois', owner, { ...createBody, category_id: stale }),
       'POST', createApi, 422, 'INVALID_POI_CATEGORY');
+    await problem(await send('POST', '/pois/duplicate-check', owner, { ...createBody, category_id: stale }),
+      'POST', '/pois/duplicate-check', 422, 'INVALID_POI_CATEGORY');
     const deniedScope = { visibility: 'trip', scope_trip_id: visitorTrip.trip_id };
     await problem(await send('POST', '/pois', owner, { ...createBody, ...deniedScope }),
       'POST', createApi, 422, 'POI_SCOPE_RESTRICTED');
+    await problem(await send('POST', '/pois/duplicate-check', owner, { ...createBody, ...deniedScope }),
+      'POST', '/pois/duplicate-check', 422, 'POI_SCOPE_RESTRICTED');
     const createKey = randomUUID();
     const poi = await json<Poi>(await send('POST', '/pois', owner, createBody, { key: createKey }), 201);
     await problem(await send('POST', '/pois', owner, { ...createBody, name: 'Другое место' }, { key: createKey }),

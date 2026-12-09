@@ -23,11 +23,13 @@ import { BffProblem } from '../http/bff-problem.js';
 import { uuid } from '../identity/identity-input.js';
 import { GeoAccess } from './geo-access.js';
 import {
+  poiAttachReview,
   poiCreateInput,
   poiEditInput,
   poiListInput,
   poiModerationInput,
   poiRemoveInput,
+  poiSearchInput,
   poiVisibilityInput,
 } from './pois/poi-input.js';
 import { PoiService } from './pois/poi.service.js';
@@ -237,6 +239,20 @@ export class GeoController {
     return this.pois.list(actor, input);
   }
 
+  @Get('pois/search')
+  async searchPois(@Req() request: NodeRequest, @Query() query: unknown) {
+    const input = poiSearchInput(query);
+    const actor = input.scope === 'global' && !input.trip_id ? null : await this.access.viewer(request);
+    return this.pois.search(actor, input);
+  }
+
+  @Post('pois/duplicate-check')
+  @HttpCode(200)
+  async checkPoiDuplicates(@Req() request: NodeRequest, @Body() body: unknown) {
+    const actor = await this.access.confirmMutation(request, true);
+    return this.pois.duplicateCheck(actor, poiCreateInput(body));
+  }
+
   @Get('pois/:poiId')
   async readPoi(@Req() request: NodeRequest, @Param('poiId') poiId: string, @Query('scope') scope?: unknown) {
     return this.pois.get(await this.poiViewer(request, scope), id(poiId));
@@ -277,9 +293,10 @@ export class GeoController {
 
   @Put('trips/:tripId/pois/:poiId')
   @HttpCode(204)
-  async attachPoi(@Req() request: NodeRequest, @Param('tripId') tripId: string, @Param('poiId') poiId: string) {
-    const { actorId, key } = await this.access.mutation(request, false);
-    await this.pois.attach(actorId, id(tripId), id(poiId), key);
+  async attachPoi(@Req() request: NodeRequest, @Param('tripId') tripId: string, @Param('poiId') poiId: string, @Body() body: unknown) {
+    const hasBody = body !== undefined || Number(request.headers['content-length']) > 0 || request.headers['transfer-encoding'] !== undefined;
+    const { actorId, key } = await this.access.mutation(request, hasBody);
+    await this.pois.attach(actorId, id(tripId), id(poiId), key, hasBody ? poiAttachReview(body) : undefined);
   }
 
   @Get('pois/:poiId/media/:mediaId')

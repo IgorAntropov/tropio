@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.42.0
+  version: 0.43.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4911,7 +4911,93 @@ paths:
         '404':
           $ref: '#/components/responses/GeoNotFound'
         '409':
-          $ref: '#/components/responses/GeoKeyReused'
+          $ref: '#/components/responses/GeoPoiDuplicateConflict'
+        '422':
+          $ref: '#/components/responses/GeoPoiCreationRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /pois/search:
+    get:
+      operationId: searchPois
+      tags: [Geo]
+      summary: Найти доступные POI по названию
+      description: Для mine, trip и контекста trip_id нужна действующая сессия. Без trip_id слой global общедоступен.
+      security:
+        - session: []
+        - {}
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 120}
+        - name: scope
+          in: query
+          required: true
+          schema: {type: string, enum: [global, mine, trip]}
+        - name: trip_id
+          in: query
+          description: UUID редактируемой поездки для проверки возможности привязки. Для слоя trip обязателен.
+          schema: {$ref: '#/components/schemas/Uuid'}
+        - $ref: '#/components/parameters/Bbox'
+        - name: near
+          in: query
+          description: Центр для сортировки по расстоянию при равном совпадении. Долгота и широта через запятую.
+          schema: {type: string}
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Доступные совпадения в порядке релевантности.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/PoiSearchHit'}}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /pois/duplicate-check:
+    post:
+      operationId: checkPoiDuplicates
+      tags: [Geo]
+      summary: Проверить совпадающие места перед созданием POI
+      description: Проверяет доступные места в радиусе 100 м и возвращает токен для выбора по актуальному списку совпадений.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePoiRequest'
+      responses:
+        '200':
+          description: Доступные кандидаты и токен текущей проверки.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, review_token]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/PoiDuplicateHit'}}
+                  review_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
         '422':
           $ref: '#/components/responses/GeoPoiCreationRejected'
         '503':
@@ -5096,13 +5182,25 @@ paths:
       operationId: attachExistingPoi
       tags: [Geo]
       summary: Добавить существующую POI в поездку
-      description: Travel проверяет редактора целевой поездки. Geo повторно проверяет доступность исходного места.
+      description: Travel проверяет редактора целевой поездки. Geo повторно проверяет доступность исходного места и список совпадений при передаче токена сравнения.
       security:
         - session: []
           csrf: []
       parameters:
         - $ref: '#/components/parameters/IdentityOrigin'
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [category_id, name, position, review_token]
+              properties:
+                category_id: {$ref: '#/components/schemas/Uuid'}
+                name: {type: string, minLength: 1, maxLength: 120}
+                position: {$ref: '#/components/schemas/LonLat'}
+                review_token: {type: string, pattern: '^[a-f0-9]{64}$'}
       responses:
         '204':
           description: Операция выполнена.
@@ -5114,6 +5212,8 @@ paths:
           $ref: '#/components/responses/GeoCsrfRejected'
         '404':
           $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoPoiDuplicateConflict'
         '422':
           $ref: '#/components/responses/GeoPoiScopeRestricted'
         '503':
@@ -6390,6 +6490,17 @@ components:
                 properties:
                   status: {const: 409}
                   code: {const: IDEMPOTENCY_KEY_REUSED}
+    GeoPoiDuplicateConflict:
+      description: Ключ повтора занят или для доступных совпадений нужен актуальный выбор.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [IDEMPOTENCY_KEY_REUSED, POI_DUPLICATE_CONFIRMATION_REQUIRED]}
     GeoRouteRejected:
       description: Инварианты маршрута, дорожная привязка или текущий доступ к зависимости отклонили сохранение.
       content:
@@ -9061,6 +9172,13 @@ components:
         position: {$ref: '#/components/schemas/LonLat'}
         visibility: {type: string, enum: [global, private, trip]}
         scope_trip_id: {$ref: '#/components/schemas/Uuid'}
+        duplicate_confirmation:
+          type: object
+          additionalProperties: false
+          required: [review_token]
+          properties:
+            review_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+            reason: {type: string, minLength: 1, maxLength: 240}
       if:
         properties:
           visibility: {const: trip}
@@ -10908,6 +11026,25 @@ components:
           items:
             $ref: '#/components/schemas/Poi'
         next_cursor: {type: [string, 'null']}
+    PoiSearchHit:
+      type: object
+      additionalProperties: false
+      required: [poi, category_label, in_trip]
+      properties:
+        poi: {$ref: '#/components/schemas/Poi'}
+        category_label: {type: string}
+        distance_m: {type: number, minimum: 0}
+        in_trip: {type: boolean}
+    PoiDuplicateHit:
+      type: object
+      additionalProperties: false
+      required: [poi, category_label, distance_m, in_trip, kind]
+      properties:
+        poi: {$ref: '#/components/schemas/Poi'}
+        category_label: {type: string}
+        distance_m: {type: number, minimum: 0, maximum: 100}
+        in_trip: {type: boolean}
+        kind: {type: string, enum: [likely, similar]}
     ChangePoiVisibility:
       type: object
       additionalProperties: false

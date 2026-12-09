@@ -127,6 +127,31 @@ export type EditorPoiInput = {
   categories: readonly { category_id: string; label: string }[];
 };
 export type EditorPoiChange = { name: string; description: string; category_id: string };
+export type EditorPoiScope = 'global' | 'mine' | 'trip';
+export type EditorPoiMatch = {
+  id: string;
+  name: string;
+  categoryLabel: string;
+  distanceMeters?: number;
+  inTrip: boolean;
+  position: EditorPosition;
+  locationLabel?: string;
+};
+export type EditorPoiSearchCriteria = {
+  query: string;
+  scope: EditorPoiScope;
+  wholeMap: boolean;
+};
+export type EditorPoiSearchModel = EditorPoiSearchCriteria & {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  issue?: string;
+  items: readonly EditorPoiMatch[];
+  pendingId?: string;
+  actionIssue?: string;
+};
+export type EditorPoiDuplicates = {
+  items: readonly (EditorPoiMatch & { kind: 'likely' | 'similar' })[];
+};
 
 export type EditorObject = { type: 'point'; point: EditorPoint } | { type: 'track'; track: EditorTrack };
 
@@ -182,6 +207,10 @@ export type EditorProps = {
   conflict?: EditorConflict | null;
   pendingPoi?: EditorPoiInput | null;
   activePoi?: EditorPoi | null;
+  canSearchPoi?: boolean;
+  poiSearch?: EditorPoiSearchModel | null;
+  poiDuplicates?: EditorPoiDuplicates | null;
+  poiDuplicateOnMap?: boolean;
   photoSource?: { routeId: string; revisionId: string };
   canAddPhoto?: boolean;
   canRetryPhoto?: boolean;

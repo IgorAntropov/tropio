@@ -28,7 +28,9 @@ import type {
   EditorMode,
   EditorObject,
   EditorPoiChange,
+  EditorPoiMatch,
   EditorPointChange,
+  EditorPoiSearchCriteria,
   EditorProps,
   EditorSelection,
   EditorStatus,
@@ -43,6 +45,7 @@ import EditorObjectForm from './EditorObjectForm.vue';
 import EditorObjectLoading from './EditorObjectLoading.vue';
 import EditorPoiDetails from './EditorPoiDetails.vue';
 import EditorPoiForm from './EditorPoiForm.vue';
+import EditorPoiSearch from './EditorPoiSearch.vue';
 import EditorPointReorder from './EditorPointReorder.vue';
 import EditorRoutePreview from './EditorRoutePreview.vue';
 import EditorTimeline from './EditorTimeline.vue';
@@ -100,6 +103,17 @@ const emit = defineEmits<{
   'create-poi': [change: EditorPoiChange];
   'cancel-poi': [];
   'close-poi': [];
+  'open-poi-search': [];
+  'close-poi-search': [];
+  'change-poi-search': [criteria: EditorPoiSearchCriteria];
+  'retry-poi-search': [];
+  'locate-poi': [match: EditorPoiMatch];
+  'attach-poi': [match: EditorPoiMatch];
+  'accept-poi-duplicate': [match: EditorPoiMatch];
+  'locate-poi-duplicate': [match: EditorPoiMatch];
+  'return-to-poi-duplicates': [];
+  'create-distinct-poi': [reason: string];
+  'edit-poi-fields': [];
   'add-photo': [ImageUpload];
   'retry-photo': [];
 }>();
@@ -117,6 +131,8 @@ const dayScrollPositions = new Map<string, { routeId: string; position: SchemeSc
 const restoringDay = ref<string>();
 const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButton');
 const mobileToolsButton = useTemplateRef<InstanceType<typeof UiButton>>('mobileToolsButton');
+const poiSearchButton = useTemplateRef<HTMLElement>('poiSearchButton');
+const poiMapReturn = useTemplateRef<InstanceType<typeof UiButton>>('poiMapReturn');
 const mapToolsId = useId();
 const mapToolsOpen = ref(false);
 const schemeVisible = ref(false);
@@ -355,6 +371,26 @@ function selectMapMode(mode: EditorMode) {
   void closeMapTools();
 }
 
+function openPoiSearch() {
+  void closeMapTools(false);
+  emit('open-poi-search');
+}
+
+async function closePoiSearch() {
+  emit('close-poi-search');
+  await nextTick();
+  const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
+  (launcher?.offsetWidth ? launcher : poiSearchButton.value)?.focus({ preventScroll: true });
+}
+
+watch(() => props.poiDuplicateOnMap, async (showing) => {
+  if (showing) {
+    view.value = 'map';
+    await nextTick();
+    poiMapReturn.value?.$el.focus({ preventScroll: true });
+  }
+});
+
 function toggleMeasurement() {
   if (props.mode === 'measure') {
     void finishMeasurement();
@@ -369,7 +405,10 @@ function escapeMapTool(event: KeyboardEvent) {
   if (event.defaultPrevented || !(event.target instanceof Element) || event.target.closest('dialog')) {
     return;
   }
-  if (props.pointReorder) {
+  if (props.poiDuplicateOnMap) {
+    emit('return-to-poi-duplicates');
+  }
+  else if (props.pointReorder) {
     cancelReorder();
   }
   else if (mapToolsOpen.value) {
@@ -553,7 +592,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     <span class="tk-sr-only" role="status">
       {{ mode === 'move' ? t('moveWithKeyboard') : mode === 'measure' ? t('measureKeyboard') : '' }}
     </span>
-    <header class="editor-header">
+    <header class="editor-header" :inert="poiDuplicateOnMap">
       <div class="editor-page-title">
         <UiBackLink
           v-if="backTo"
@@ -632,7 +671,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
         <span v-if="mode === 'split' || mode === 'move' || mode === 'measure'" aria-hidden="true" class="editor-position-reticle" />
-        <div v-if="!pointReorder && !loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
+        <div v-if="!poiDuplicateOnMap && !pointReorder && !loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
           <section v-if="measurement" :aria-label="t('measure')" class="editor-measurement">
             <p class="editor-measurement-title">{{ t('measure') }}</p>
             <p class="editor-measurement-hint">{{ t('measureHint') }}</p>
@@ -704,8 +743,16 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
         </div>
 
+        <div v-if="poiDuplicateOnMap" class="editor-map-guidance">
+          <UiButton
+            ref="poiMapReturn"
+            class="editor-poi-map-return"
+            @click="emit('return-to-poi-duplicates')"
+          >К сравнению POI</UiButton>
+        </div>
+
         <UiButton
-          v-show="!pointReorder"
+          v-show="!pointReorder && !poiDuplicateOnMap"
           ref="mobileToolsButton"
           :aria-controls="mapToolsId"
           :aria-expanded="mapToolsOpen"
@@ -716,7 +763,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           @click="mapToolsOpen = !mapToolsOpen"
         ><UiIcon :name="mapToolsOpen ? 'close' : 'tools'" /></UiButton>
         <div
-          v-show="!pointReorder"
+          v-show="!pointReorder && !poiDuplicateOnMap"
           :id="mapToolsId"
           :aria-label="t('tools')"
           class="editor-tools tk-map-controls tk-map-controls-surface"
@@ -737,6 +784,18 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           >
             <UiIcon :name="tool.icon" />
             <span aria-hidden="true" class="editor-tool-label">{{ t(tool.shortLabel) }}</span>
+          </button>
+          <button
+            v-if="canSearchPoi"
+            ref="poiSearchButton"
+            aria-label="Поиск POI"
+            class="tk-button tk-icon-button editor-tool editor-tool-mode"
+            title="Поиск POI"
+            type="button"
+            @click="openPoiSearch"
+          >
+            <UiIcon name="search" />
+            <span aria-hidden="true" class="editor-tool-label">Поиск POI</span>
           </button>
           <UiButton
             ref="measureButton"
@@ -783,6 +842,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :aria-busy="waitingScheme"
         :aria-label="t('scheme')"
         class="editor-scheme"
+        :inert="poiDuplicateOnMap"
       >
         <header v-if="pointReorder" class="editor-scheme-heading">
           <h2 ref="reorderHeading" tabindex="-1">Изменить порядок</h2>
@@ -932,12 +992,28 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     />
     <EditorPoiForm
       v-else-if="pendingPoi"
+      :busy="busy"
       :data="pendingPoi"
       :disabled="blocked"
+      :duplicates="poiDuplicates"
       :issue="issue"
+      :on-map="poiDuplicateOnMap"
       :sign-in-required="signInRequired"
+      @accept="emit('accept-poi-duplicate', $event)"
       @close="emit('cancel-poi')"
+      @distinct="emit('create-distinct-poi', $event)"
+      @edit="emit('edit-poi-fields')"
+      @locate="emit('locate-poi-duplicate', $event)"
       @save="emit('create-poi', $event)"
+    />
+    <EditorPoiSearch
+      v-else-if="poiSearch"
+      :model="poiSearch"
+      @attach="emit('attach-poi', $event)"
+      @change="emit('change-poi-search', $event)"
+      @close="closePoiSearch"
+      @locate="emit('locate-poi', $event)"
+      @retry="emit('retry-poi-search')"
     />
     <EditorPoiDetails v-else-if="activePoi" :poi="activePoi" @close="emit('close-poi')" />
     <EditorObjectLoading v-else-if="pendingObject" :kind="pendingObject" @close="closeObjectForm" />

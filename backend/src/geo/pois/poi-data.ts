@@ -3,6 +3,7 @@ import type {
   PoiListInput,
   PoiPosition,
   PoiScope,
+  PoiSearchInput,
 } from './poi-input.js';
 
 export type ModerationStatus = 'pending' | 'approved' | 'rejected';
@@ -32,8 +33,8 @@ export interface PoiRow {
   media: MediaLink[];
 }
 
-const candidate = `
-SELECT p.id AS poi_id, p.author_user_id, r.id AS poi_revision_id, r.version,
+const poiFields = `
+       p.id AS poi_id, p.author_user_id, r.id AS poi_revision_id, r.version,
        r.position_revision_id, r.approved_position_revision_id, r.category_id, r.name, r.description, r.source,
        jsonb_build_object('lon', public.ST_X(pos.geom), 'lat', public.ST_Y(pos.geom)) AS position,
        r.visibility, r.scope_trip_id, r.moderation_status, r.primary_media_id, r.deleted_at IS NOT NULL AS deleted,
@@ -45,11 +46,73 @@ SELECT p.id AS poi_id, p.author_user_id, r.id AS poi_revision_id, r.version,
          FROM geo.poi_media m
          WHERE m.poi_id = p.id AND m.deleted_at IS NULL AND m.moderation_status = 'approved'
            AND m.media_type IN ('image/png', 'image/jpeg', 'image/webp')
-       ), '[]'::jsonb) AS media
+       ), '[]'::jsonb) AS media`;
+const poiRevisions = `
 FROM geo.pois p
 JOIN geo.poi_revisions r ON r.poi_id = p.id AND r.id = p.head_revision_id
 JOIN geo.poi_position_revisions pos ON pos.poi_id = p.id AND pos.id = r.position_revision_id
 `;
+const candidate = `SELECT ${poiFields} ${poiRevisions}`;
+
+const discoverable = `(r.visibility = 'global' AND r.moderation_status = 'approved'
+  AND r.approved_position_revision_id = r.position_revision_id)`;
+const inTrip = `coalesce(r.scope_trip_id = $2::uuid, false) OR EXISTS (
+  SELECT FROM geo.trip_pois tp WHERE tp.trip_id = $2::uuid AND tp.poi_id = p.id
+)`;
+const matchingColumns = `${poiFields}, c.label AS category_label, (${inTrip}) AS in_trip`;
+const matchingSource = `${poiRevisions} JOIN geo.poi_categories c ON c.id = r.category_id`;
+const referencePosition = 'public.ST_SetSRID(public.ST_MakePoint($3::float8, $4::float8), 4326)::public.geography';
+const poiDistance = `public.ST_Distance(pos.geom::public.geography, ${referencePosition})`;
+const searchName = `btrim(regexp_replace(translate(lower(normalize(r.name)), 'ё', 'е'), '[[:space:]"''«»„“”‘’–—-]+', ' ', 'g'))`;
+
+interface PoiMatchingRow extends PoiRow {
+  category_label: string;
+  in_trip: boolean;
+}
+
+export type NearbyPoiRow = PoiMatchingRow & { distance_m: number };
+export type SearchPoiRow = PoiMatchingRow & { distance_m: number | null };
+
+export async function searchPoiRows(
+  client: PoolClient, actorId: string | null, input: PoiSearchInput,
+  normalizedName: string, offset: number, batch: number,
+) {
+  const { rows } = await client.query<SearchPoiRow>(
+    `SELECT ${matchingColumns}, ${poiDistance} AS distance_m
+     ${matchingSource}
+     CROSS JOIN LATERAL (SELECT ${searchName} AS value) AS normalized
+     WHERE r.deleted_at IS NULL
+       AND ($2::uuid IS NULL OR r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
+       AND (($5 = 'global' AND ${discoverable}) OR ($5 = 'mine' AND p.author_user_id = $1::uuid)
+         OR ($5 = 'trip' AND (${inTrip}) AND (${discoverable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))
+       AND strpos(normalized.value, $6) > 0
+       AND ($7::float8 IS NULL OR (
+         ($7 <= $9 AND pos.geom OPERATOR(public.&&) public.ST_MakeEnvelope($7, $8, $9, $10, 4326))
+         OR ($7 > $9 AND (pos.geom OPERATOR(public.&&) public.ST_MakeEnvelope($7, $8, 180, $10, 4326)
+           OR pos.geom OPERATOR(public.&&) public.ST_MakeEnvelope(-180, $8, $9, $10, 4326)))
+       ))
+     ORDER BY CASE WHEN normalized.value = $6 THEN 0 WHEN strpos(' ' || normalized.value, ' ' || $6) > 0 THEN 1 ELSE 2 END,
+       distance_m NULLS LAST, p.id
+     OFFSET $11 LIMIT $12`,
+    [actorId, input.trip_id ?? null, input.near?.lon ?? null, input.near?.lat ?? null, input.scope,
+      normalizedName, ...(input.bbox ?? [null, null, null, null]), offset, batch],
+  );
+  return rows;
+}
+
+export async function nearbyPoiRows(client: PoolClient, actorId: string, tripId: string | undefined, point: PoiPosition, categoryId: string) {
+  const { rows } = await client.query<NearbyPoiRow>(
+    `SELECT ${matchingColumns}, ${poiDistance} AS distance_m
+     ${matchingSource}
+     WHERE r.deleted_at IS NULL AND r.category_id = $5::uuid
+       AND (r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
+       AND (${discoverable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)
+       AND public.ST_DWithin(pos.geom::public.geography, ${referencePosition}, 100)
+     ORDER BY distance_m, p.id`,
+    [actorId, tripId ?? null, point.lon, point.lat, categoryId],
+  );
+  return rows;
+}
 
 export async function getPoiRow(client: PoolClient, poiId: string, lock?: 'share' | 'update') {
   if (lock) {

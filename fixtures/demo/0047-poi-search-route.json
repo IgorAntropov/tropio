@@ -1,0 +1,34 @@
+{
+  "version": 47,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "8c18a00a-3bad-4fc6-93ed-b6e8f4e3dad9",
+      "slug": "tomsk-lagerny-garden-walk",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Прогулка по Лагерному саду",
+      "summary": "Пешеходный маршрут по парку с остановкой у смотровой площадки над Томью.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "days": [
+        {
+          "description": "Встреча в парке, затем прогулка вдоль высокого берега Томи.",
+          "stops": [
+            { "name": "Встреча у парка", "lon": 84.9521, "lat": 56.4485 },
+            { "name": "Остановка над Томью", "lon": 84.948, "lat": 56.448 },
+            { "name": "Дорожка вдоль берега", "lon": 84.9459, "lat": 56.4494 }
+          ]
+        }
+      ]
+    }
+  ]
+}

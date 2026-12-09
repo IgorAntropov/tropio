@@ -311,11 +311,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
         this.updatePointVisibility();
       }
       if (!('tripFlight' in event) && !('tripReturn' in event) && !('fitRoute' in event) && events.viewport?.()) {
-        const bounds = this.map.getBounds();
-        events.viewportChanged?.({
-          bounds: normalizeMapBounds([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]),
-          zoom: this.map.getZoom(),
-        });
+        events.viewportChanged?.(this.getViewport());
       }
     });
     this.map.on('resize', this.positionLabels);
@@ -1335,6 +1331,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
   fitRoute(): boolean {
     const paths = this.scene.tracks.flatMap(track => track.coordinates);
     return this.fit(paths.concat(this.scene.points.map(feature => coords(feature.position))), true, this.scene.bounds);
+  }
+
+  getViewport(): MapViewport {
+    const bounds = this.map.getBounds();
+    return {
+      bounds: normalizeMapBounds([bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]),
+      zoom: this.map.getZoom(),
+    };
   }
 
   zoomBy(step: -1 | 1, event: MouseEvent): void {

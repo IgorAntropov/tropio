@@ -1026,6 +1026,10 @@ export interface components {
             position: components["schemas"]["LonLat"];
             visibility: "global" | "private" | "trip";
             scope_trip_id?: components["schemas"]["Uuid"];
+            duplicate_confirmation?: {
+                review_token: string;
+                reason?: string;
+            };
         };
         RouteDraftView: {
             mode: "complete";
@@ -2062,6 +2066,19 @@ export interface components {
             items: components["schemas"]["Poi"][];
             next_cursor: string | null;
         };
+        PoiSearchHit: {
+            poi: components["schemas"]["Poi"];
+            category_label: string;
+            distance_m?: number;
+            in_trip: boolean;
+        };
+        PoiDuplicateHit: {
+            poi: components["schemas"]["Poi"];
+            category_label: string;
+            distance_m: number;
+            in_trip: boolean;
+            kind: "likely" | "similar";
+        };
         Problem: {
             type: string;
             title: string;
@@ -2252,14 +2269,14 @@ export interface components {
                 };
             };
         };
-        GeoKeyReused: {
+        GeoPoiDuplicateConflict: {
             headers: {
                 [name: string]: unknown;
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
-                    code?: "IDEMPOTENCY_KEY_REUSED";
+                    code?: "IDEMPOTENCY_KEY_REUSED" | "POI_DUPLICATE_CONFIRMATION_REQUIRED";
                 };
             };
         };
@@ -2382,6 +2399,17 @@ export interface components {
                     status?: 422;
                     code?: "POI_SCOPE_RESTRICTED";
                 });
+            };
+        };
+        GeoPoiScopeRestricted: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "POI_SCOPE_RESTRICTED";
+                };
             };
         };
         GeoUnavailable: {
@@ -8187,6 +8215,71 @@ export interface operations {
             503: components["responses"]["GeoUnavailable"];
         };
     };
+    searchPois: {
+        parameters: {
+            query: {
+                q: string;
+                scope: "global" | "mine" | "trip";
+                trip_id?: components["schemas"]["Uuid"];
+                bbox?: components["parameters"]["Bbox"];
+                near?: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["PoiSearchHit"][];
+                    };
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    checkPoiDuplicates: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePoiRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["PoiDuplicateHit"][];
+                        review_token: string;
+                    };
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
     getPoi: {
         parameters: {
             query?: {
@@ -8241,8 +8334,47 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
-            409: components["responses"]["GeoKeyReused"];
+            409: components["responses"]["GeoPoiDuplicateConflict"];
             422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    attachExistingPoi: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    category_id: components["schemas"]["Uuid"];
+                    name: string;
+                    position: components["schemas"]["LonLat"];
+                    review_token: string;
+                };
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiDuplicateConflict"];
+            422: components["responses"]["GeoPoiScopeRestricted"];
             503: components["responses"]["GeoUnavailable"];
         };
     };
