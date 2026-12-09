@@ -48,6 +48,8 @@ const aiDialogPath = '/api/v1/ai/dialog/interpret';
 const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
 const chatPushPath = `${pushConfigPath}/chat-messages/${routeId}/${invitationId}`;
+const reorderPreviewPath = `/api/v1/routes/${routeId}/reorder/preview`;
+const unavailableConnection = { start_point_id: dayId, end_point_id: invitationId, reason: 'unavailable' };
 const catalogTripPath = `/api/v1/catalog/trips/${routeId}`;
 const routeContext = `publication_id=${revision}&route_revision_id=${dayId}`;
 const routeViewReads = [
@@ -490,6 +492,16 @@ const upstream = createServer(async (request, response) => {
         target,
         changes,
       }));
+    return;
+  }
+  if (request.url === reorderPreviewPath && request.method === 'POST') {
+    forwarded = request.headers;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    response.writeHead(422, { 'content-type': 'application/problem+json', 'x-request-id': requestId }).end(JSON.stringify({
+      code: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE',
+      status: 422,
+      route_connection: unavailableConnection,
+    }));
     return;
   }
   if (request.url === `/api/v1/days/${dayId}/route`) {
@@ -1085,6 +1097,42 @@ it('rejects a route text edit above the 64 KiB proxy limit before forwarding', a
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ code: 'INVALID_REQUEST' });
   expect(forwardedBody).toBe(previousBody);
+});
+
+it('forwards a large route reorder preview with session and preserves the failing pair', async () => {
+  const body = JSON.stringify({
+    route_revision_id: revision,
+    point_ids: Array.from({ length: 250 }, (_, index) => `6933c278-1263-4f4e-a23e-${String(index).padStart(12, '0')}`),
+    connections: [{
+      start_point_id: dayId,
+      end_point_id: invitationId,
+      build_mode: 'automatic',
+      transport_mode: 'foot',
+    }],
+  });
+  const response = await fetch(reorderPreviewPath, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-csrf-token': 'csrf',
+      'origin': 'http://127.0.0.1:3000',
+      'cookie': 'tropio_session=active; tropio_registration=temporary',
+    },
+    body,
+  });
+  expect(response.status).toBe(422);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await response.json()).toMatchObject({
+    code: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE',
+    route_connection: unavailableConnection,
+  });
+  expect(forwarded).toMatchObject({
+    'x-csrf-token': 'csrf',
+    'origin': 'http://127.0.0.1:3000',
+    'cookie': 'tropio_session=active',
+  });
+  expect(forwarded['idempotency-key']).toBeUndefined();
+  expect(forwardedBody).toBe(body);
 });
 
 it('proxies only the allowed AI preview operations with session, origin and CSRF headers', async () => {

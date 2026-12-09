@@ -60,6 +60,8 @@ import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import '@fsd/shared/ui/kit/kit.css';
 import { useRouteDraftViewport } from '../model/use-route-draft-viewport';
 import { useRouteDayElevation } from '../model/use-route-day-elevation';
+import { routePair } from '../model/route-reorder-plan';
+import { useRoutePointReorder } from '../model/use-route-point-reorder';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
@@ -112,6 +114,19 @@ const {
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
   photoSource, canAddPhoto, canRetryPhoto, pendingSplitTrackIds, savedTrackKeys,
 } = editor;
+const reorder = useRoutePointReorder({
+  request: editor.requestWithSession,
+  save: editor.reorderPoints,
+  reload: reloadChangedRoute,
+  canEdit: () => canEdit.value && !changed.value,
+  saving: () => busy.value || changed.value,
+});
+const reordering = computed(() => Boolean(reorder.source.value));
+watch([() => editor.confirmedRoute.value?.route_revision_id, status], ([revision, state]) => {
+  if (reorder.source.value && (reorder.source.value.route.route_revision_id !== revision || state === 'conflict')) {
+    reorder.close();
+  }
+});
 const viewport = useRouteDraftViewport({
   schemeVisible,
   restoreSelection: restoringSelection,
@@ -172,11 +187,12 @@ watch(canMeasure, (enabled) => {
   }
 });
 const canMoveMapPoint = computed(() => workingReady.value && canEdit.value && !geometryLocked.value && !poiBusy.value && !editing.value
-  && !pendingPoi.value && !activePoi.value && !measurement.value);
+  && !pendingPoi.value && !activePoi.value && !measurement.value && !reordering.value);
 const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !geometryLocked.value && !changed.value
   && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
 const canMergeTrack = computed(() => canSplitTrack.value && (mode.value === 'view' || mode.value === 'draw')
   && !editing.value && !activePoi.value && !pendingPoi.value && !confirmingClear.value);
+const canReorderPoints = computed(() => canMergeTrack.value && shownDraft.value.points.length >= 2 && !trackMerge.value);
 const canRetryTrackMerge = computed(() => Boolean(trackMerge.value && !canEdit.value && !busy.value
   && (status.value === 'offline' || status.value === 'error')));
 watch([() => editor.confirmedRoute.value?.route_revision_id, status], ([revision, state]) => {
@@ -224,36 +240,59 @@ const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
 })));
 const editorMode = computed<EditorMode>(() => measurement.value ? 'measure' : mode.value);
 const mapMode = computed(() => editorMode.value === 'draw' ? 'build' as const : editorMode.value);
-const mapSelection = computed(() => shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
-const mapPoints = computed(() => overview.value
-  ? viewport.points.value
-  : draft.value.points.map((point, index) => ({
+const mapSelection = computed(() => !reordering.value && shownSelection.value ? { kind: shownSelection.value.type, id: shownSelection.value.id } : null);
+const mapPoints = computed(() => reorder.preview.value
+  ? reorder.preview.value.points.map((point, index) => ({
       id: point.point_id,
       position: point.position,
-      label: point.name || `Точка ${index + 1}`,
+      label: reorder.model.value?.points[index]?.label,
       number: index + 1,
-      movable: canMoveMapPoint.value && !point.poi_id,
-    })));
-const mapTracks = computed(() => overview.value
-  ? viewport.tracks.value
-  : draft.value.tracks
-      .filter(track => track.build_mode === 'straight' || track.status || track.confirm_snap)
-      .map((track) => {
-        const savedKey = savedTrackKeys.value.get(track.track_id);
-        const pending = pendingSplitTrackIds.value.has(savedKey ?? track.track_id);
-        return {
-          id: track.track_id,
-          startPointId: track.start_point_id,
-          endPointId: track.end_point_id,
-          coordinates: track.build_mode !== 'verified' && (track.status === 'ready' || pending)
-            ? geodesicTrack(track.coordinates)
-            : track.coordinates,
-          transportMode: track.transport_mode,
-          dashed: track.status !== 'ready' || (!track.geometry_preserved && track.build_mode === 'straight'),
-          doubleClick: pending || (!pendingSplitTrackIds.value.size && track.status === 'ready'),
-          doubleClickKey: savedKey ?? (pending ? track.track_id : undefined),
-        };
-      }));
+    }))
+  : overview.value
+    ? viewport.points.value
+    : draft.value.points.map((point, index) => ({
+        id: point.point_id,
+        position: point.position,
+        label: point.name || `Точка ${index + 1}`,
+        number: index + 1,
+        movable: canMoveMapPoint.value && !point.poi_id,
+      })));
+const mapTracks = computed<MapTrack[]>(() => {
+  if (reorder.preview.value) {
+    const newPairs = new Set(reorder.model.value?.connections.map(leg => leg.id));
+    return reorder.preview.value.tracks.map(track => ({
+      id: track.track_id,
+      startPointId: track.start_point_id,
+      endPointId: track.end_point_id,
+      coordinates: geodesicTrack(track.geometry.coordinates),
+      transportMode: track.transport_mode,
+      dashed: newPairs.has(routePair(track.start_point_id, track.end_point_id)),
+      interactive: false,
+      doubleClick: false,
+    }));
+  }
+  if (overview.value) {
+    return viewport.tracks.value;
+  }
+  return draft.value.tracks
+    .filter(track => track.build_mode === 'straight' || track.status || track.confirm_snap)
+    .map((track) => {
+      const savedKey = savedTrackKeys.value.get(track.track_id);
+      const pending = pendingSplitTrackIds.value.has(savedKey ?? track.track_id);
+      return {
+        id: track.track_id,
+        startPointId: track.start_point_id,
+        endPointId: track.end_point_id,
+        coordinates: track.build_mode !== 'verified' && (track.status === 'ready' || pending)
+          ? geodesicTrack(track.coordinates)
+          : track.coordinates,
+        transportMode: track.transport_mode,
+        dashed: track.status !== 'ready' || (!track.geometry_preserved && track.build_mode === 'straight'),
+        doubleClick: pending || (!pendingSplitTrackIds.value.size && track.status === 'ready'),
+        doubleClickKey: savedKey ?? (pending ? track.track_id : undefined),
+      };
+    });
+});
 const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
   && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
 const mapPois = computed(() => pois.value.map(poi => ({ id: poi.poi_id, position: poi.position, label: poi.name })));
@@ -392,6 +431,7 @@ function resetDay() {
   request.abort();
   request = new AbortController();
   viewport.clear();
+  reorder.close();
   editor.resetRoute();
   closePoi();
   ready.value = false;
@@ -503,7 +543,7 @@ async function startRoute() {
 }
 
 function editRoute(action: (data?: ReadableRouteDraft) => void | Promise<void>, object?: EditSelection['type']) {
-  if (!routeAvailable.value || preparing.value || !canEdit.value || poiBusy.value) {
+  if (!routeAvailable.value || preparing.value || !canEdit.value || poiBusy.value || reordering.value) {
     return;
   }
   if (overview.value) {
@@ -515,9 +555,28 @@ function editRoute(action: (data?: ReadableRouteDraft) => void | Promise<void>, 
 }
 
 function editWorking(action: () => void | Promise<void>) {
-  if (workingReady.value) {
+  if (workingReady.value && !reordering.value) {
     return action();
   }
+}
+
+function openPointReorder() {
+  if (!canReorderPoints.value || !csrf.value) {
+    return;
+  }
+  return editRoute((prepared) => {
+    const current = prepared ?? editor.confirmedRoute.value;
+    if (!current?.route_revision_id || current.points.length < 2) {
+      return;
+    }
+    editor.setMode('view');
+    markerFocus.value = null;
+    reorder.open({
+      route: current,
+      firstDay: activeDay.value?.position === 1,
+      defaults: { transportMode: transportMode.value, buildMode: buildMode.value },
+    });
+  });
 }
 
 function clearMeasurement() {
@@ -767,6 +826,9 @@ function fitRoute() {
 }
 
 async function pickMapItem(item: MapSelection, position: Position) {
+  if (reordering.value) {
+    return;
+  }
   if (!routeAvailable.value || preparing.value) {
     return;
   }
@@ -852,7 +914,7 @@ function stopPoi() {
 }
 
 function guardUnsaved(event: BeforeUnloadEvent) {
-  if (!changed.value && !busy.value) {
+  if (!changed.value && !busy.value && !reorder.dirty.value) {
     return;
   }
   event.preventDefault();
@@ -860,7 +922,7 @@ function guardUnsaved(event: BeforeUnloadEvent) {
 }
 
 function confirmRouteChange() {
-  return (!changed.value && !busy.value)
+  return (!changed.value && !busy.value && !reorder.dirty.value)
     || window.confirm('Маршрут содержит несохранённые изменения. Выйти из редактора?');
 }
 
@@ -874,6 +936,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', guardUnsaved);
   request.abort();
+  reorder.close();
   closePoi();
   editor.dispose();
 });
@@ -894,6 +957,7 @@ onBeforeUnmount(() => {
     :can-merge-track="canMergeTrack"
     :can-move-point="canMoveMapPoint"
     :can-redo="canRedo"
+    :can-reorder-points="canReorderPoints"
     :can-retry-photo="canRetryPhoto"
     :can-retry-track-merge="canRetryTrackMerge"
     :can-show-day-elevation="canShowDayElevation"
@@ -919,9 +983,11 @@ onBeforeUnmount(() => {
     :pending-object="pendingObject"
     :pending-poi="pendingPoi"
     :photo-source="photoSource"
+    :point-reorder="reorder.model.value"
     :preparing-edit="preparing"
     :preview="preview"
     :read-only="!routeAvailable || readOnly"
+    :reorder-preview-ready="Boolean(reorder.preview.value)"
     :scheme-route-id="mapRouteKey"
     :selection="shownSelection"
     :sign-in-required="signInRequired"
@@ -952,9 +1018,17 @@ onBeforeUnmount(() => {
     @mode-change="setMode"
     @move-point="moveFromScheme"
     @open-day-elevation="dayElevation.open"
+    @open-point-reorder="openPointReorder"
     @open-track-merge="openTrackMerge"
     @redo="editWorking(editor.redo)"
     @remove-point="editWorking(() => editor.dropPoint($event))"
+    @reorder-cancel="reorder.close"
+    @reorder-connection="reorder.connection"
+    @reorder-move="reorder.move"
+    @reorder-preview="reorder.calculate"
+    @reorder-retry-media="reorder.loadMedia"
+    @reorder-save="reorder.save"
+    @reorder-transfer="reorder.transfer"
     @retry="editor.retry"
     @retry-photo="editor.retry"
     @scheme-visible="schemeVisible = $event"
@@ -983,11 +1057,11 @@ onBeforeUnmount(() => {
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"
           :report-viewport="Boolean(overview)"
-          :route-key="mapRouteKey"
+          :route-key="reorder.preview.value ? `${mapRouteKey}:reorder` : mapRouteKey"
           :selected-track="viewport.selectedTrack.value"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
-          :track-double-click="workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
+          :track-double-click="!reordering && workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
           :tracks="mapTracks"
           @coordinate="pickCoordinate"
           @point-drag-end="moveFromMap"

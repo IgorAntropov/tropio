@@ -79,7 +79,7 @@ const editorRoutes = new Set([
 
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const routeMergeCommandPath = /^POST routes\/[^/]+\/merge$/;
-const routeReorderCommandPath = /^POST routes\/[^/]+\/reorder$/;
+const routeReorderCommandPath = /^POST routes\/[^/]+\/reorder(?:\/preview)?$/;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [

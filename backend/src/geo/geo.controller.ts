@@ -43,6 +43,21 @@ function id(value: unknown): string {
   return uuid(value).toLowerCase();
 }
 
+async function withClientSignal<T>(response: NodeResponse, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const client = new AbortController();
+  const abort = () => client.abort();
+  if (response.destroyed) {
+    abort();
+  }
+  response.once('close', abort);
+  try {
+    return await operation(client.signal);
+  }
+  finally {
+    response.off('close', abort);
+  }
+}
+
 @Controller()
 export class GeoController {
   constructor(
@@ -134,19 +149,22 @@ export class GeoController {
     @Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown,
     @Res({ passthrough: true }) response: NodeResponse,
   ) {
-    const client = new AbortController();
-    const abort = () => client.abort();
-    if (response.destroyed) {
-      abort();
-    }
-    response.once('close', abort);
-    try {
+    return withClientSignal(response, async (signal) => {
       const { actorId, key } = await this.access.mutation(request);
-      return await this.routes.reorder(actorId, id(routeId), key, body, client.signal);
-    }
-    finally {
-      response.off('close', abort);
-    }
+      return this.routes.reorder(actorId, id(routeId), key, body, signal);
+    });
+  }
+
+  @Post('routes/:routeId/reorder/preview')
+  @HttpCode(200)
+  async previewRouteReorder(
+    @Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    return withClientSignal(response, async (signal) => {
+      const actorId = await this.access.confirmMutation(request, true);
+      return this.routes.previewReorder(actorId, id(routeId), body, signal);
+    });
   }
 
   @Post('routing/calculate')

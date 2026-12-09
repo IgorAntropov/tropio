@@ -45,6 +45,7 @@ import {
 import type {
   DraftViewportQuery,
   PointInput,
+  RouteReorderInput,
 } from './route-input.js';
 import {
   readRouteImage,
@@ -105,6 +106,13 @@ function fingerprint(data: object): string {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
 }
 
+function reorderGeometryFingerprint({ points, tracks }: Snapshot): string {
+  return fingerprint({
+    points: points.map(({ point_id, position }) => [point_id, position.lon, position.lat]),
+    tracks: tracks.map(({ start_point_id, end_point_id, geometry }) => [start_point_id, end_point_id, geometry.coordinates]),
+  });
+}
+
 function latestRevision(current: Revision | null, expected: string | null): void {
   if ((current?.revision_id ?? null) !== expected) {
     throw new BffProblem('ROUTE_REVISION_CONFLICT', { currentRouteRevisionId: current?.revision_id });
@@ -161,9 +169,9 @@ function trackPayload(track: RouteTrack) {
   };
 }
 
-function assertEditableGeometry(snapshot: Snapshot) {
+function assertEditableGeometry(snapshot: Snapshot, code: 'INVALID_ROUTE_TOPOLOGY' | 'INVALID_ROUTE_REORDER' = 'INVALID_ROUTE_TOPOLOGY') {
   if (snapshot.tracks.some(track => track.ferry)) {
-    throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
+    throw new BffProblem(code);
   }
 }
 
@@ -577,19 +585,60 @@ export class RouteService {
     return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
   }
 
+  private async prepareReorder(
+    client: PoolClient, actorId: string, tripId: string, routeId: string, head: Revision | null,
+    input: RouteReorderInput, signal: AbortSignal,
+  ) {
+    if (!head) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const source = await readSnapshot(client, routeId, head.version);
+    await this.assertReadable(client, actorId, tripId, source.dependencies);
+    assertEditableGeometry(source, 'INVALID_ROUTE_REORDER');
+    const media = await readRouteMedia(client, routeId, head.version);
+    return () => this.providers.withStableGraph(providers => reorderSnapshot(providers, source, input, media, signal));
+  }
+
+  async previewReorder(actorId: string, routeId: string, body: unknown, signal: AbortSignal) {
+    const input = routeReorder(body);
+    const tripId = await this.access.routeTrip(actorId, routeId);
+    const calculate = await this.database.transaction(async (client) => {
+      const head = await readHead(client, routeId);
+      latestRevision(head, input.route_revision_id);
+      return this.prepareReorder(client, actorId, tripId, routeId, head, input, signal);
+    });
+    signal.throwIfAborted();
+    const { snapshot } = await calculate();
+    signal.throwIfAborted();
+
+    return this.database.transaction(async (client) => {
+      await finalizeDistances(client, snapshot.tracks, 'reorder');
+      if (await this.access.routeTrip(actorId, routeId) !== tripId) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      await this.assertReadable(client, actorId, tripId, snapshot.dependencies);
+      latestRevision(await readHead(client, routeId), input.route_revision_id);
+      signal.throwIfAborted();
+      return {
+        route_id: routeId,
+        route_revision_id: input.route_revision_id,
+        geometry_fingerprint: reorderGeometryFingerprint(snapshot),
+        points: snapshot.points.map(pointPayload),
+        tracks: snapshot.tracks.map(trackPayload),
+      };
+    });
+  }
+
   async reorder(actorId: string, routeId: string, key: string, body: unknown, signal: AbortSignal) {
     const input = routeReorder(body);
     const command = await this.initialize(actorId, routeId, key, 'reorder', input);
     const result = await this.execute(command, async (client, head) => {
-      if (!head) {
-        throw new BffProblem('NOT_FOUND');
-      }
-      const source = await readSnapshot(client, routeId, head.version);
-      await this.assertReadable(client, actorId, command.tripId, source.dependencies);
-      assertEditableGeometry(source);
-      const media = await readRouteMedia(client, routeId, head.version);
+      const calculate = await this.prepareReorder(client, actorId, command.tripId, routeId, head, input, signal);
       return async () => {
-        const { snapshot, mediaTransfers } = await this.providers.withStableGraph(providers => reorderSnapshot(providers, source, input, media, signal));
+        const { snapshot, mediaTransfers } = await calculate();
+        if (input.preview_geometry_fingerprint && reorderGeometryFingerprint(snapshot) !== input.preview_geometry_fingerprint) {
+          throw new BffProblem('ROUTE_REORDER_PREVIEW_CHANGED');
+        }
         return { snapshot, media: { track: { selections: mediaTransfers } } };
       };
     }, signal);

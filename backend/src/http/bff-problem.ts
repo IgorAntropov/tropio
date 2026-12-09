@@ -57,6 +57,7 @@ const problems = {
   ROUTE_MERGE_POINT_HAS_DATA: [422, 'Route merge point has data'],
   INVALID_ROUTE_REORDER: [422, 'Invalid route reorder'],
   ROUTE_REORDER_CONNECTION_UNAVAILABLE: [422, 'Route reorder connection is unavailable'],
+  ROUTE_REORDER_PREVIEW_CHANGED: [422, 'Route reorder preview geometry changed'],
   ROUTE_GEOMETRY_RESTRICTED: [422, 'Route geometry is restricted'],
   ROUTE_BUILD_UNAVAILABLE: [422, 'Route build unavailable'],
   AI_DESTINATION_NOT_FOUND: [422, 'Destination not found'],

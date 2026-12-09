@@ -54,6 +54,37 @@ function editor() {
   return useRouteEditor(() => routeId, () => 'csrf');
 }
 
+it('ends a reorder retry after a terminal denial without replacing the route', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  const rejected = vi.fn();
+  model.resetDraft(route(oldRevision));
+
+  await model.reorderPoints({
+    route_revision_id: oldRevision,
+    point_ids: [endId, startId],
+    connections: [{
+      start_point_id: endId,
+      end_point_id: startId,
+      build_mode: 'straight',
+      transport_mode: 'foot',
+    }],
+  }, rejected);
+  expect(model.changed.value).toBe(true);
+  await model.retry();
+  expect(model.changed.value).toBe(false);
+  expect(rejected).toHaveBeenCalledOnce();
+  await model.retry();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `/api/v1/routes/${routeId}/reorder`,
+    `/api/v1/routes/${routeId}/reorder`,
+  ]);
+  expect(model.confirmedRoute.value?.route_revision_id).toBe(oldRevision);
+});
+
 function pointConfirmation(revision: string, name: string, id = routeId) {
   return {
     route_id: id,

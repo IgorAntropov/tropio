@@ -13,6 +13,7 @@ import type {
   MergeResult,
   Position,
   ReadableRouteDraft,
+  ReorderCommand,
   RouteDraft,
   RoutePoint,
   RouteTrackPreview,
@@ -62,6 +63,7 @@ type EditCommandOptions = {
   textTarget?: TextTarget;
   photoTarget?: EditSelection;
   recover?: (error: unknown) => boolean;
+  failed?: (error: unknown) => void;
 };
 
 export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: (signal: AbortSignal) => Promise<string>) {
@@ -281,7 +283,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   async function execute<T>(
     command: (signal: AbortSignal) => Promise<T>,
     finish: (result: T) => (() => Promise<void>) | undefined,
-    { textTarget, photoTarget, recover }: EditCommandOptions = {},
+    { textTarget, photoTarget, recover, failed }: EditCommandOptions = {},
   ) {
     const { signal } = routeRequest;
     const run = async () => {
@@ -299,6 +301,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       catch (error) {
         if (!signal.aborted && !recover?.(error)) {
           runFailure(error, run, textTarget, photoTarget);
+          failed?.(error);
         }
       }
       finally {
@@ -639,6 +642,36 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
+  async function reorderPoints(input: ReorderCommand, rejected: (error: unknown) => void) {
+    const revision = saved.value?.route_revision_id;
+    if (!canEdit.value || !revision || revision !== input.route_revision_id || changed.value) {
+      return;
+    }
+    const id = routeId();
+    const key = crypto.randomUUID();
+    const previous = [...history.value.previous, revision];
+    rememberDraft();
+    changed.value = true;
+    await execute(signal => requestWithSession(token => editorApi.reorderPoints(id, input, { csrf: token, key, signal }), signal),
+      route => applySaved(route, { previous, next: [] }), {
+        recover(error) {
+          if (cancelRejectedEdit(error)) {
+            issue.value = null;
+            rejected(error);
+            return true;
+          }
+          return false;
+        },
+        failed(error) {
+          if (!retryAction.value) {
+            changed.value = false;
+            checkpoint = null;
+            rejected(error);
+          }
+        },
+      });
+  }
+
   function requestMapSplit(trackId: string, position: Position) {
     if (mode.value !== 'draw') {
       return;
@@ -867,6 +900,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     clearRoute,
     split,
     mergeTracks,
+    reorderPoints,
     requestMapSplit,
     requestWithSession,
     undo: () => reverse('undo'),

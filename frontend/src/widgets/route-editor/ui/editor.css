@@ -485,6 +485,35 @@ body:has(.route-editor) {
   overscroll-behavior: contain;
 }
 
+.editor-reorder-launcher {
+  flex: none;
+  padding: var(--tk-space-2) 18px;
+  border-bottom: 1px solid var(--tk-line);
+}
+
+@media (min-width: 768px) {
+  .route-editor[data-reordering] .editor-workspace {
+    grid-template-columns: minmax(0, 1fr) clamp(322px, 29vw, 394px);
+  }
+}
+
+.editor-reorder-map {
+  display: grid;
+  gap: var(--tk-space-2);
+}
+
+.editor-reorder-map-actions {
+  display: none;
+  flex-wrap: wrap;
+  gap: var(--tk-space-1);
+  width: fit-content;
+  padding: var(--tk-space-1);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  background: var(--tk-surface);
+  pointer-events: auto;
+}
+
 .editor-scheme-body[data-scroll-pending="true"] {
   overflow: hidden;
 }
@@ -807,6 +836,15 @@ body:has(.route-editor) {
   .editor-map-guidance {
     inset: 12px auto auto 12px;
     width: min(396px, calc(100% - 24px));
+  }
+
+  .editor-reorder-map-actions {
+    display: flex;
+  }
+
+  .editor-reorder-map-actions .tk-button {
+    inline-size: auto;
+    --tk-control-padding: var(--tk-space-2);
   }
 
   .editor-map > .editor-mobile-tools-button {

@@ -1,4 +1,12 @@
 export { default as RouteEditor } from './ui/RouteEditor.vue';
+export {
+  isReorderTrackTextValid,
+  reorderPhotoLimit,
+} from './model/reorder-panel';
+export type {
+  EditorPointReorderModel,
+  ReorderPanelPatch,
+} from './model/reorder-panel';
 export type {
   EditorBuildMode,
   EditorConflict,

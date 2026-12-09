@@ -52,6 +52,7 @@ export type RouteReorderInput = {
   route_revision_id: string;
   point_ids: string[];
   connections: RouteReorderConnection[];
+  preview_geometry_fingerprint?: string;
 };
 
 export type RouteObjectTarget = { kind: 'point' | 'track'; id: string };
@@ -326,8 +327,10 @@ function reorderConnection(input: unknown): RouteReorderConnection {
 }
 
 export function routeReorder(input: unknown): RouteReorderInput {
-  const body = object(input, ['route_revision_id', 'point_ids', 'connections']);
-  if (!Array.isArray(body.connections)) {
+  const body = object(input, ['route_revision_id', 'point_ids', 'connections', 'preview_geometry_fingerprint']);
+  const previewFingerprint = body.preview_geometry_fingerprint;
+  if (!Array.isArray(body.connections)
+    || (previewFingerprint !== undefined && (typeof previewFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(previewFingerprint)))) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const pointIds = reorderIds(body.point_ids);
@@ -338,6 +341,7 @@ export function routeReorder(input: unknown): RouteReorderInput {
     route_revision_id: routeUuid(body.route_revision_id),
     point_ids: pointIds,
     connections: body.connections.map(reorderConnection),
+    preview_geometry_fingerprint: previewFingerprint,
   };
 }
 

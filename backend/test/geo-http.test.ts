@@ -56,6 +56,7 @@ type RouteTextResult = {
 };
 
 const reorderApi = '/routes/{routeId}/reorder';
+const reorderPreviewApi = `${reorderApi}/preview`;
 
 function connection(start_point_id: string, end_point_id: string, build_mode = 'straight', transport_mode = 'foot') {
   return {
@@ -137,14 +138,30 @@ describe('GIS-04 through the BFF', () => {
         { ...body, connections: [body.connections[0], { ...body.connections[1], source_track_ids: [de.track_id] }, body.connections[2]] },
       ]) {
         await problem(await send('POST', endpoint, owner, invalid), 'POST', reorderApi, 422, 'INVALID_ROUTE_REORDER');
+        await problem(await send('POST', `${endpoint}/preview`, owner, invalid, { key: false }),
+          'POST', reorderPreviewApi, 422, 'INVALID_ROUTE_REORDER');
       }
       expect(await versions()).toBe(before);
       expect(routing).not.toHaveBeenCalled();
+
+      const preview = await json<Pick<Route, 'route_id' | 'route_revision_id' | 'points' | 'tracks'>>(
+        await send('POST', `${endpoint}/preview`, owner, body, { key: false }), 200,
+      );
+      expect(preview.route_id).toBe(initial.route_id);
+      expect(preview.route_revision_id).toBe(revision);
+      expect(await versions()).toBe(before);
+      expect(await mediaList(revision)).toEqual(initialMedia);
+      expect(await json<Route>(await send('GET', path, owner), 200)).toEqual({ ...initial, route_revision_id: revision });
+      expect(routing).toHaveBeenCalledOnce();
+      routing.mockClear();
 
       const key = randomUUID();
       const saved = await json<Route>(await send('POST', endpoint, owner, body, { key }), 200);
       expect(saved.route_revision_id).not.toBe(revision);
       expect(saved.points).toEqual(order.map(id => initial.points.find(point => point.point_id === id)));
+      expect(preview.points).toEqual(saved.points);
+      expect(preview.tracks[0]).toEqual(de);
+      expect(preview.tracks).toEqual(saved.tracks.map((track, index) => ({ ...track, track_id: preview.tracks[index]?.track_id })));
       const [kept, connector, transferred, reversed] = saved.tracks as [Track, Track, Track, Track];
       expect(kept).toEqual(de);
       expect(saved.tracks.map(({ start_point_id, end_point_id }) => [start_point_id, end_point_id]))
@@ -177,6 +194,9 @@ describe('GIS-04 through the BFF', () => {
         'POST', reorderApi, 409, 'IDEMPOTENCY_KEY_REUSED');
       const stale = await problem(await send('POST', endpoint, owner, body), 'POST', reorderApi, 409, 'ROUTE_REVISION_CONFLICT');
       expect(stale.current_route_revision_id).toBe(saved.route_revision_id);
+      const stalePreview = await problem(await send('POST', `${endpoint}/preview`, owner, body, { key: false }),
+        'POST', reorderPreviewApi, 409, 'ROUTE_REVISION_CONFLICT');
+      expect(stalePreview.current_route_revision_id).toBe(saved.route_revision_id);
 
       const restored = await json<Route>(await send('POST', `${path}/restore`, owner, {
         route_revision_id: saved.route_revision_id,
@@ -209,21 +229,24 @@ describe('GIS-04 through the BFF', () => {
       draftBody([positions[0], snap, unreachable], ['foot', 'foot'])), 200);
     const [a, b, c] = initial.points.map(point => point.point_id) as [string, string, string];
     const reorder = async (reason: string, connections: ReturnType<typeof connection>[], pair: { start_point_id: string; end_point_id: string }) => {
-      const response = await send('POST', endpoint, owner, {
+      const body = {
         route_revision_id: initial.route_revision_id,
         point_ids: [b, a, c],
         connections,
-      });
-      expect(response.headers.get('content-type')).toMatch(/^application\/problem\+json(?:;|$)/);
-      expect(await json(await response, 422)).toEqual({
-        status: 422,
-        code: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE',
-        type: 'urn:tropio:problem:route_reorder_connection_unavailable',
-        title: expect.any(String),
-        request_id: response.headers.get('x-request-id'),
-        route_connection: { ...pair, reason },
-      });
-      seen.add(`POST ${reorderApi} 422 ROUTE_REORDER_CONNECTION_UNAVAILABLE`);
+      };
+      for (const [pathname, api] of [[endpoint, reorderApi], [`${endpoint}/preview`, reorderPreviewApi]] as const) {
+        const response = await send('POST', pathname, owner, body, api === reorderPreviewApi ? { key: false } : undefined);
+        expect(response.headers.get('content-type')).toMatch(/^application\/problem\+json(?:;|$)/);
+        expect(await json(response, 422)).toEqual({
+          status: 422,
+          code: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE',
+          type: 'urn:tropio:problem:route_reorder_connection_unavailable',
+          title: expect.any(String),
+          request_id: response.headers.get('x-request-id'),
+          route_connection: { ...pair, reason },
+        });
+        seen.add(`POST ${api} 422 ROUTE_REORDER_CONNECTION_UNAVAILABLE`);
+      }
       expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(initial);
     };
     await reorder('unavailable', [connection(b, a), connection(a, c, 'automatic', 'car')], {
@@ -254,6 +277,89 @@ describe('GIS-04 through the BFF', () => {
       route_connection: { start_point_id: a, end_point_id: c, reason: 'coincident_points' },
     });
     expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(initial);
+  });
+
+  it('keeps the active revision until the recalculated lines match the preview', async () => {
+    const path = routePath(await trip(owner));
+    const initial = await json<Route>(await send('PUT', path, owner,
+      draftBody(positions.slice(0, 3), ['foot', 'foot'])), 200);
+    const [a, b, c] = initial.points.map(point => point.point_id) as [string, string, string];
+    const body = {
+      route_revision_id: initial.route_revision_id,
+      point_ids: [b, a, c],
+      connections: [connection(b, a, 'automatic', 'foot'), connection(a, c)],
+    };
+    type Preview = { geometry_fingerprint: string; tracks: Track[] };
+    const first = await json<Preview>(await send('POST', `${path}/reorder/preview`, owner, body, { key: false }), 200);
+    expect(first.geometry_fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    const repeated = await json<Preview>(await send('POST', `${path}/reorder/preview`, owner, {
+      ...body,
+      preview_geometry_fingerprint: '0'.repeat(64),
+    }, { key: false }), 200);
+    expect(repeated.geometry_fingerprint).toBe(first.geometry_fingerprint);
+    expect(repeated.tracks[0]?.track_id).not.toBe(first.tracks[0]?.track_id);
+
+    const calculator = server.app.get(GeoProviders);
+    const calculate = calculator.preview.bind(calculator);
+    const routing = vi.spyOn(calculator, 'preview').mockImplementationOnce(async (input) => {
+      const result = await calculate(input);
+      const line = result.geometry!;
+      return { ...result, geometry: [line[0]!, [84.9425, 56.4803], line.at(-1)!] };
+    });
+    const command = { ...body, preview_geometry_fingerprint: first.geometry_fingerprint };
+    const key = randomUUID();
+    try {
+      await problem(await send('POST', `${path}/reorder`, owner, command, { key }),
+        'POST', reorderApi, 422, 'ROUTE_REORDER_PREVIEW_CHANGED');
+      expect(await json<Route>(await send('GET', path, owner), 200)).toEqual(initial);
+      expect((await geoPool.query('SELECT 1 FROM geo.route_geometry_versions WHERE route_id = $1', [initial.route_id])).rowCount).toBe(1);
+
+      const saved = await json<Route>(await send('POST', `${path}/reorder`, owner, command, { key }), 200);
+      expect(saved.tracks.map(track => track.geometry)).toEqual(first.tracks.map(track => track.geometry));
+      expect(await json<Route>(await send('POST', `${path}/reorder`, owner, command, { key }), 200)).toEqual(saved);
+    }
+    finally {
+      routing.mockRestore();
+    }
+  });
+
+  it('discards a reorder preview when the current revision changes during calculation', async () => {
+    const path = routePath(await trip(owner));
+    const initial = await json<Route>(await send('PUT', path, owner,
+      draftBody(positions.slice(0, 3), ['foot', 'foot'])), 200);
+    const [a, b, c] = initial.points.map(point => point.point_id) as [string, string, string];
+    const calculator = server.app.get(GeoProviders);
+    const preview = calculator.preview.bind(calculator);
+    const started = deferred<void>();
+    const release = deferred<void>();
+    const routing = vi.spyOn(calculator, 'preview').mockImplementationOnce(async (input) => {
+      started.resolve();
+      await release.promise;
+      return preview(input);
+    });
+    const pending = send('POST', `${path}/reorder/preview`, owner, {
+      route_revision_id: initial.route_revision_id,
+      point_ids: [b, a, c],
+      connections: [connection(b, a, 'automatic', 'foot'), connection(a, c)],
+    }, { key: false });
+
+    try {
+      await started.promise;
+      const updated = await json<RouteTextResult>(await send('PATCH', path, owner, {
+        route_revision_id: initial.route_revision_id,
+        target: { kind: 'point', id: a },
+        changes: { name: 'Новое название' },
+      }), 200);
+      release.resolve();
+      const rejected = await problem(await pending, 'POST', reorderPreviewApi, 409, 'ROUTE_REVISION_CONFLICT');
+      expect(rejected.current_route_revision_id).toBe(updated.route_revision_id);
+      expect((await geoPool.query('SELECT 1 FROM geo.route_geometry_versions WHERE route_id = $1', [initial.route_id])).rowCount).toBe(2);
+    }
+    finally {
+      release.resolve();
+      await pending;
+      routing.mockRestore();
+    }
   });
 
   it('cancels a reorder whose client disconnects during road calculation', async () => {
@@ -938,11 +1044,14 @@ describe('GIS-04 through the BFF', () => {
       media_ids: [],
     }), 'POST', '/routes/{routeId}/merge', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     const [first, last] = draft.points;
-    await problem(await send('POST', `${path}/reorder`, visitor, {
+    const reorder = {
       route_revision_id: draft.route_revision_id,
       point_ids: [last!.point_id, first!.point_id],
       connections: [connection(last!.point_id, first!.point_id)],
-    }), 'POST', reorderApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    };
+    await problem(await send('POST', `${path}/reorder`, visitor, reorder), 'POST', reorderApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', `${path}/reorder/preview`, visitor, reorder, { key: false }),
+      'POST', reorderPreviewApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
     expect((await send('GET', poiPath, owner)).status).toBe(200);
     const published = await json<{ poi_revision_id: string }>(await send('PATCH', `${poiPath}/visibility`, owner, {
       poi_revision_id: closed.poi_revision_id,
@@ -1069,10 +1178,10 @@ describe('GIS-04 through the BFF', () => {
           media_ids: [],
         },
       },
-      {
-        method: 'POST',
-        path: reorderApi,
-        endpoint: `${path}/reorder`,
+      ...([['reorder', reorderApi], ['reorder/preview', reorderPreviewApi]] as const).map(([suffix, api]) => ({
+        method: 'POST' as const,
+        path: api,
+        endpoint: `${path}/${suffix}`,
         actor: owner,
         foreignActor: visitor,
         body: {
@@ -1080,7 +1189,7 @@ describe('GIS-04 through the BFF', () => {
           point_ids: route.points.map(point => point.point_id).reverse(),
           connections: [connection(route.points[1]!.point_id, route.points[0]!.point_id)],
         },
-      },
+      })),
       {
         method: 'POST',
         path: '/routing/calculate',
@@ -1175,7 +1284,7 @@ describe('GIS-04 through the BFF', () => {
       }
       if (method !== 'GET') {
         await check(send(method, endpoint, actor, body, { origin: 'https://invalid.example' }), 403, 'CSRF_REJECTED');
-        if (path === '/routing/calculate') {
+        if (path === '/routing/calculate' || path === reorderPreviewApi) {
           await check(send(method, endpoint, actor, {}), 400, 'INVALID_REQUEST');
         }
         else {

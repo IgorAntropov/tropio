@@ -22,6 +22,7 @@ import {
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import type { SchemeScrollPosition } from '@fsd/shared/ui/route-scheme';
+import type { ReorderPanelPatch } from '../model/reorder-panel';
 import type {
   EditorBuildMode,
   EditorMode,
@@ -42,6 +43,7 @@ import EditorObjectForm from './EditorObjectForm.vue';
 import EditorObjectLoading from './EditorObjectLoading.vue';
 import EditorPoiDetails from './EditorPoiDetails.vue';
 import EditorPoiForm from './EditorPoiForm.vue';
+import EditorPointReorder from './EditorPointReorder.vue';
 import EditorRoutePreview from './EditorRoutePreview.vue';
 import EditorTimeline from './EditorTimeline.vue';
 import EditorTrackMerge from './EditorTrackMerge.vue';
@@ -74,6 +76,14 @@ const emit = defineEmits<{
   'open-track-merge': [id: string];
   'close-track-merge': [];
   'submit-track-merge': [change: EditorTrackMergeChange];
+  'open-point-reorder': [];
+  'reorder-move': [id: string, index: number];
+  'reorder-connection': [id: string, patch: ReorderPanelPatch];
+  'reorder-transfer': [id: string, target: string | undefined];
+  'reorder-retry-media': [];
+  'reorder-preview': [];
+  'reorder-save': [];
+  'reorder-cancel': [];
   'undo': [];
   'redo': [];
   'clear-route': [];
@@ -98,6 +108,9 @@ const comparison = ref(false);
 const schemePanel = useTemplateRef<HTMLElement>('schemePanel');
 const schemeArea = useTemplateRef<InstanceType<typeof UiScrollArea>>('schemeArea');
 const timeline = useTemplateRef<InstanceType<typeof EditorTimeline>>('timeline');
+const reorderButton = useTemplateRef<InstanceType<typeof UiButton>>('reorderButton');
+const reorderHeading = useTemplateRef<HTMLElement>('reorderHeading');
+const reorderMapStatus = useTemplateRef<HTMLElement>('reorderMapStatus');
 const dayScrollPositions = new Map<string, { routeId: string; position: SchemeScrollPosition }>();
 const restoringDay = ref<string>();
 const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButton');
@@ -221,6 +234,46 @@ function startTrackMerge(id: string) {
   emit('open-track-merge', id);
 }
 
+watch(() => Boolean(props.pointReorder), async (open) => {
+  view.value = 'scheme';
+  mapToolsOpen.value = false;
+  await nextTick();
+  if (open) {
+    reorderHeading.value?.focus({ preventScroll: true });
+  }
+  else {
+    reorderButton.value?.$el.focus({ preventScroll: true });
+  }
+});
+
+watch(() => props.reorderPreviewReady, async (ready) => {
+  if (ready && props.pointReorder) {
+    view.value = 'map';
+    await nextTick();
+    if (reorderMapStatus.value?.offsetWidth) {
+      reorderMapStatus.value.focus({ preventScroll: true });
+    }
+  }
+});
+
+watch(() => props.pointReorder?.issue, (issue) => {
+  if (issue) {
+    view.value = 'scheme';
+  }
+});
+
+function cancelReorder() {
+  if (!props.pointReorder?.saving) {
+    emit('reorder-cancel');
+  }
+}
+
+async function showReorderScheme() {
+  view.value = 'scheme';
+  await nextTick();
+  reorderHeading.value?.focus({ preventScroll: true });
+}
+
 watch(
   [() => props.trackMerge, () => props.pendingObject],
   async ([merge, pending], [previous, wasPending]) => {
@@ -314,7 +367,10 @@ function escapeMapTool(event: KeyboardEvent) {
   if (event.defaultPrevented || !(event.target instanceof Element) || event.target.closest('dialog')) {
     return;
   }
-  if (mapToolsOpen.value) {
+  if (props.pointReorder) {
+    cancelReorder();
+  }
+  else if (mapToolsOpen.value) {
     void closeMapTools();
   }
   else if (props.mode === 'measure') {
@@ -486,6 +542,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
 <template>
   <main
     class="workspace-frame route-editor"
+    :data-reordering="Boolean(pointReorder) || undefined"
     data-scroll-region="route-editor"
     :data-view="view"
     @keydown.esc="escapeMapTool"
@@ -524,6 +581,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       <div class="editor-status-group">
         <UiSkeleton v-if="loading" class="editor-status-skeleton" />
         <UiStatus v-else-if="preparingEdit" tone="pending">{{ t('preparingEdit') }}</UiStatus>
+        <UiStatus v-else-if="pointReorder?.dirty && !pointReorder.saving" tone="warning">Не сохранено</UiStatus>
         <UiStatus v-else-if="!$slots.unavailable" :tone="viewingLocal ? 'warning' : statusTones[status]">{{ t(viewingLocal ? 'local' : status) }}</UiStatus>
         <button
           v-if="viewingLocal"
@@ -553,7 +611,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         <button
           :aria-label="t('clearRoute')"
           class="tk-button tk-button-text tk-icon-button editor-clear"
-          :disabled="blocked || !canClear || mode === 'measure'"
+          :disabled="blocked || !canClear || mode === 'measure' || Boolean(pointReorder)"
           :title="t('clearRoute')"
           type="button"
           @click="emit('clear-route')"
@@ -572,7 +630,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
         <span v-if="mode === 'split' || mode === 'move' || mode === 'measure'" aria-hidden="true" class="editor-position-reticle" />
-        <div v-if="!loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
+        <div v-if="!pointReorder && !loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
           <section v-if="measurement" :aria-label="t('measure')" class="editor-measurement">
             <p class="editor-measurement-title">{{ t('measure') }}</p>
             <p class="editor-measurement-hint">{{ t('measureHint') }}</p>
@@ -629,7 +687,23 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </div>
         </div>
 
+        <div v-if="pointReorder" class="editor-map-guidance">
+          <div class="editor-map-hint editor-reorder-map">
+            <p ref="reorderMapStatus" aria-live="polite" tabindex="-1">
+              <template v-if="reorderPreviewReady">Предпросмотр. Новые соединения отмечены пунктиром.</template>
+              <template v-else-if="pointReorder.pending">Строим новые соединения…</template>
+              <template v-else>Текущий маршрут. Рассчитай новые соединения в схеме.</template>
+            </p>
+            <div class="editor-reorder-map-actions">
+              <UiButton variant="ghost" @click="showReorderScheme">К схеме</UiButton>
+              <UiButton :disabled="pointReorder.saving" variant="ghost" @click="cancelReorder">Отмена</UiButton>
+              <UiButton :disabled="!pointReorder.canSave" variant="primary" @click="emit('reorder-save')">Сохранить</UiButton>
+            </div>
+          </div>
+        </div>
+
         <UiButton
+          v-show="!pointReorder"
           ref="mobileToolsButton"
           :aria-controls="mapToolsId"
           :aria-expanded="mapToolsOpen"
@@ -640,6 +714,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           @click="mapToolsOpen = !mapToolsOpen"
         ><UiIcon :name="mapToolsOpen ? 'close' : 'tools'" /></UiButton>
         <div
+          v-show="!pointReorder"
           :id="mapToolsId"
           :aria-label="t('tools')"
           class="editor-tools tk-map-controls tk-map-controls-surface"
@@ -707,7 +782,10 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :aria-label="t('scheme')"
         class="editor-scheme"
       >
-        <header class="editor-scheme-heading">
+        <header v-if="pointReorder" class="editor-scheme-heading">
+          <h2 ref="reorderHeading" tabindex="-1">Изменить порядок</h2>
+        </header>
+        <header v-else class="editor-scheme-heading">
           <div>
             <h2>{{ t('route') }}</h2>
             <p v-if="waitingScheme || !$slots.unavailable">
@@ -754,7 +832,27 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             >›</button>
           </nav>
         </header>
+        <div v-if="!pointReorder && canReorderPoints" class="editor-reorder-launcher">
+          <UiButton
+            ref="reorderButton"
+            :disabled="blocked || preparingEdit"
+            variant="ghost"
+            @click="emit('open-point-reorder')"
+          >Изменить порядок</UiButton>
+        </div>
+        <EditorPointReorder
+          v-if="pointReorder"
+          :model="pointReorder"
+          @cancel="cancelReorder"
+          @connection="(id, patch) => emit('reorder-connection', id, patch)"
+          @move="(id, index) => emit('reorder-move', id, index)"
+          @preview="emit('reorder-preview')"
+          @retry-media="emit('reorder-retry-media')"
+          @save="emit('reorder-save')"
+          @transfer="(id, target) => emit('reorder-transfer', id, target)"
+        />
         <UiScrollArea
+          v-show="!pointReorder"
           ref="schemeArea"
           class="editor-scheme-body"
           :data-scroll-local="dayId && dayScrollPositions.has(dayId) ? 'true' : undefined"

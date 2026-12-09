@@ -80,6 +80,8 @@ export type SplitCommand = Input<'splitTrack'>;
 export type SplitResult = Output<'splitTrack'>;
 export type MergeCommand = Input<'mergeTracks'>;
 export type MergeResult = Output<'mergeTracks'>;
+export type ReorderCommand = Input<'reorderRoutePoints'>;
+export type ReorderPreview = Output<'previewRouteReorder'>;
 
 export type Poi = Schemas['Poi'];
 export type PoiCategories = Output<'listPoiCategories'>;
@@ -93,6 +95,7 @@ export class EditorResponseError extends Error {
   readonly currentTripRevisionId: string | undefined;
   readonly currentPoiRevisionId: string | undefined;
   readonly destinationOptions: string[];
+  readonly routeConnection: Schemas['RouteConnectionProblemDetails'] | undefined;
 
   constructor(readonly status: number, problem: unknown, headerRequestId?: string) {
     const code = problemField(problem, 'code') ?? '';
@@ -103,6 +106,15 @@ export class EditorResponseError extends Error {
     this.currentRouteRevisionId = problemField(problem, 'current_route_revision_id');
     this.currentTripRevisionId = problemField(problem, 'current_trip_revision_id');
     this.currentPoiRevisionId = problemField(problem, 'current_poi_revision_id');
+    const connection = responseObject(problem) ? problem.route_connection : undefined;
+    if (responseObject(connection) && isResourceId(connection.start_point_id) && isResourceId(connection.end_point_id)
+      && (connection.reason === 'coincident_points' || connection.reason === 'snap_required' || connection.reason === 'unavailable')) {
+      this.routeConnection = {
+        start_point_id: connection.start_point_id,
+        end_point_id: connection.end_point_id,
+        reason: connection.reason,
+      };
+    }
     const options = code === 'AI_DESTINATION_AMBIGUOUS' && responseObject(problem) ? problem.destination_options : undefined;
     this.destinationOptions = Array.isArray(options)
       ? [...new Set(options.filter((value): value is string => typeof value === 'string').map(value => value.trim()).filter(Boolean))]
@@ -407,6 +419,15 @@ export const editorApi = {
       method: 'POST',
       body,
       acceptsConfirmation: (value): value is MergeResult => isMergeConfirmation(value, routeId, body.route_revision_id),
+    }),
+  previewReorder: (routeId: string, body: ReorderCommand, options: EditorRequest) =>
+    call<ReorderPreview>(`/routes/${encodeURIComponent(routeId)}/reorder/preview`, { ...options, method: 'POST', body }),
+  reorderPoints: (routeId: string, body: ReorderCommand, command: EditorCommand) =>
+    call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/reorder`, {
+      ...command,
+      method: 'POST',
+      body,
+      changesOverview: mappedRoute,
     }),
   restoreRoute: (routeId: string, body: RestoreRouteDraft, command: EditorCommand) =>
     call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/restore`, { ...command, method: 'POST', body }),

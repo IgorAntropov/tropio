@@ -34,6 +34,8 @@ export type {
   Position,
   ReadableRouteDraft,
   ReplaceRouteDraft,
+  ReorderCommand,
+  ReorderPreview,
   RestoreRouteDraft,
   RouteDraft,
   RouteDraftGeometry,

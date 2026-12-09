@@ -1291,6 +1291,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
     if ((!frame && !positions.length) || parent.clientWidth === 0 || parent.clientHeight === 0) {
       return false;
     }
+    if (useRoutePadding) {
+      this.map.resize();
+    }
     const style = useRoutePadding ? getComputedStyle(parent) : undefined;
     const fitTop = Number.parseFloat(style?.getPropertyValue('--route-fit-top') ?? '') || 0;
     const fitBottom = Number.parseFloat(style?.getPropertyValue('--route-fit-bottom') ?? '') || 0;

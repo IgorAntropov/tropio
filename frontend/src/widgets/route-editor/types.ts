@@ -2,6 +2,7 @@ import type {
   RoutePoint,
   Track,
 } from '@fsd/shared/api';
+import type { EditorPointReorderModel } from './model/reorder-panel';
 
 export type EditorPosition = { lon: number; lat: number };
 export type EditorTransportMode = 'car' | 'bicycle' | 'foot';
@@ -164,6 +165,9 @@ export type EditorProps = {
   canMovePoint?: boolean;
   canSplitTrack?: boolean;
   canMergeTrack?: boolean;
+  canReorderPoints?: boolean;
+  pointReorder?: EditorPointReorderModel;
+  reorderPreviewReady?: boolean;
   trackMerge?: EditorTrackMerge;
   canRetryTrackMerge?: boolean;
   canShowDayElevation?: boolean;
