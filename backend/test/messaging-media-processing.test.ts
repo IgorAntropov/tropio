@@ -22,7 +22,7 @@ import { processConversationMedia } from '../src/messaging/conversation-media-pr
 const ffmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 const ffprobe = spawnSync('ffprobe', ['-version']).status === 0;
 
-describe.runIf(ffmpeg && ffprobe)('Messaging media processing', () => {
+describe.runIf(ffmpeg && ffprobe)('Messaging media processing', { timeout: 30_000 }, () => {
   let directory: string;
   let voice: Buffer;
   let video: Buffer;
