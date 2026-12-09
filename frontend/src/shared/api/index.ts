@@ -62,6 +62,7 @@ export type {
   UnpublishCommand,
   UpdateTripDraftRequest,
   Track,
+  TrackDeletionPreview,
   TravelDraft,
   TripCompletion,
   TripDraft,

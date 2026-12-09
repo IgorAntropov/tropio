@@ -34,7 +34,13 @@ export function useRouteDayElevation(
   function show(tracks: ReadableRouteDraft['tracks']) {
     state.value = {
       status: 'ready',
-      tracks: tracks.map(({ distance_m, elevation_profile, status }) => ({ distance_m, elevation_profile, status })),
+      tracks: tracks.map(({ distance_m, elevation_profile, status, start_point_id, end_point_id }) => ({
+        distance_m,
+        elevation_profile,
+        status,
+        start_point_id,
+        end_point_id,
+      })),
     };
   }
 

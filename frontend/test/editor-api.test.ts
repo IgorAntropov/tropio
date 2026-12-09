@@ -126,6 +126,15 @@ it('invalidates cartography for a saved connected route with ready positive-leng
       await editorApi.replaceRoute(uuid, body, command);
       expect(changed).toHaveBeenCalledTimes(track.status === 'ready' && track.distance_m > 0 ? 1 : 0);
     }
+    request.mockResolvedValueOnce(Response.json({
+      availability: 'available',
+      route_id: uuid,
+      route_revision_id: requestId,
+      points: [],
+      tracks: [],
+    }));
+    await editorApi.replaceRoute(uuid, { ...body, route_revision_id: uuid }, command);
+    expect(changed).toHaveBeenCalledTimes(2);
   }
   finally {
     sessionEvents.removeEventListener('overview-changed', changed);

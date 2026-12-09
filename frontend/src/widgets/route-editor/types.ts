@@ -39,7 +39,9 @@ export type EditorTrack = {
 export type EditorElevationProfile = Pick<NonNullable<Track['elevation_profile']>,
   'profile' | 'min_elevation_m' | 'max_elevation_m' | 'ascent_m' | 'descent_m'>;
 
-export type EditorElevationTrack = Pick<Track, 'distance_m' | 'status'> & { elevation_profile?: EditorElevationProfile };
+export type EditorElevationTrack = Pick<Track, 'distance_m' | 'status'>
+  & Partial<Pick<Track, 'start_point_id' | 'end_point_id'>>
+  & { elevation_profile?: EditorElevationProfile };
 
 export type EditorDayElevation
   = | { status: 'loading' }
@@ -165,6 +167,8 @@ export type EditorProps = {
   canMovePoint?: boolean;
   canSplitTrack?: boolean;
   canMergeTrack?: boolean;
+  canRemoveTrack?: boolean;
+  canConnectGap?: boolean;
   canReorderPoints?: boolean;
   pointReorder?: EditorPointReorderModel;
   reorderPreviewReady?: boolean;

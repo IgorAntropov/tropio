@@ -143,6 +143,32 @@ export class GeoController {
     return this.routes.merge(actorId, id(routeId), key, body);
   }
 
+  @Get('routes/:routeId/tracks/:trackId/deletion-preview')
+  async previewRouteTrackDeletion(
+    @Req() request: NodeRequest, @Param('routeId') routeId: string, @Param('trackId') trackId: string, @Query() query: unknown,
+  ) {
+    return this.routes.previewTrackDeletion(await this.access.viewer(request), id(routeId), id(trackId), routeDraftRevisionInput(query));
+  }
+
+  @Post('routes/:routeId/delete-track')
+  @HttpCode(200)
+  async deleteRouteTrack(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
+    const { actorId, key } = await this.access.mutation(request);
+    return this.routes.deleteTrack(actorId, id(routeId), key, body);
+  }
+
+  @Post('routes/:routeId/connect-gap')
+  @HttpCode(200)
+  async connectRouteGap(
+    @Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    return withClientSignal(response, async (signal) => {
+      const { actorId, key } = await this.access.mutation(request);
+      return this.routes.connectGap(actorId, id(routeId), key, body, signal);
+    });
+  }
+
   @Post('routes/:routeId/reorder')
   @HttpCode(200)
   async reorderRoutePoints(

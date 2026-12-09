@@ -71,7 +71,8 @@ function connectionDetails(firstId: string, lastId: string, reason: ConnectionRe
 }
 
 async function fixedRoadCandidate(
-  providers: RouteProviders, first: RoutePoint, last: RoutePoint, transportMode: TrackInput['transport_mode'], signal?: AbortSignal,
+  providers: RouteProviders, first: RoutePoint, last: RoutePoint, transportMode: TrackInput['transport_mode'],
+  failureCode: 'ROUTE_REORDER_CONNECTION_UNAVAILABLE' | 'ROUTE_GAP_CONNECTION_UNAVAILABLE', signal?: AbortSignal,
 ) {
   const details = (reason: ConnectionReason) => connectionDetails(first.point_id, last.point_id, reason);
   try {
@@ -84,13 +85,13 @@ async function fixedRoadCandidate(
     });
     if (preview.status !== 'available' || !preview.geometry || preview.geometry.length < 2
       || !preview.provider || !preview.graph_version) {
-      throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', details('unavailable'));
+      throw new BffProblem(failureCode, details('unavailable'));
     }
 
     const from = position(preview.geometry[0]);
     const to = position(preview.geometry.at(-1));
     if (!matchesPolyline6Endpoint(first.position, from) || !matchesPolyline6Endpoint(last.position, to)) {
-      throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', details('snap_required'));
+      throw new BffProblem(failureCode, details('snap_required'));
     }
     return {
       line: exactEndpoints(preview.geometry, first.position, last.position),
@@ -228,12 +229,14 @@ async function elevationValues(providers: Pick<RouteProviders, 'elevation'>, geo
 export async function buildFixedRouteTrack(
   providers: RouteProviders, first: RoutePoint, last: RoutePoint,
   input: Pick<TrackInput, 'build_mode' | 'transport_mode' | 'name' | 'description'>, signal?: AbortSignal,
+  operation: 'reorder' | 'connect-gap' = 'reorder',
 ): Promise<RouteTrack> {
+  const failureCode = operation === 'connect-gap' ? 'ROUTE_GAP_CONNECTION_UNAVAILABLE' : 'ROUTE_REORDER_CONNECTION_UNAVAILABLE';
   if (samePosition(first.position, last.position)) {
-    throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', connectionDetails(first.point_id, last.point_id, 'coincident_points'));
+    throw new BffProblem(failureCode, connectionDetails(first.point_id, last.point_id, 'coincident_points'));
   }
   const candidate = input.build_mode === 'automatic'
-    ? await fixedRoadCandidate(providers, first, last, input.transport_mode, signal)
+    ? await fixedRoadCandidate(providers, first, last, input.transport_mode, failureCode, signal)
     : undefined;
   signal?.throwIfAborted();
   const line = candidate?.line ?? [coordinate(first.position), coordinate(last.position)];
@@ -264,8 +267,9 @@ export function updatePointText(point: RoutePoint, edit: { name?: string; descri
 export async function buildRouteTracks(providers: RouteProviders, points: RoutePoint[], tracks: TrackInput[], previous: Snapshot) {
   const previousPoints = new Map(previous.points.map(point => [point.point_id, point]));
   const plans = tracks.map((input, index): TrackPlan => {
-    const first = points[index];
-    const last = points[index + 1];
+    const start = input.start_point_index ?? index;
+    const first = points[start];
+    const last = points[start + 1];
     if (!first || !last) {
       throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
     }
@@ -308,7 +312,12 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
       }
     }
   }
+  const connected = new Set(plans.flatMap(({ first, last }) => [first.point_id, last.point_id]));
   for (const point of points) {
+    const prior = previousPoints.get(point.point_id);
+    if (!connected.has(point.point_id) && prior && samePosition(requested(prior), requested(point))) {
+      waypointPositions.set(point.point_id, prior.position);
+    }
     applyWaypointPosition(point, waypointPositions.get(point.point_id));
   }
 
@@ -375,6 +384,9 @@ export async function finalizeDistances(client: PoolClient, tracks: RouteTrack[]
       if (operation === 'reorder') {
         throw new BffProblem('ROUTE_REORDER_CONNECTION_UNAVAILABLE', connectionDetails(track.start_point_id, track.end_point_id, 'coincident_points'));
       }
+      if (operation === 'connect-gap') {
+        throw new BffProblem('ROUTE_GAP_CONNECTION_UNAVAILABLE', connectionDetails(track.start_point_id, track.end_point_id, 'coincident_points'));
+      }
       throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
     }
   }
@@ -433,8 +445,9 @@ function dividedSurfaces(surfaces: Surface[], sourceId: string, leftId: string, 
 export async function splitSnapshot(providers: RouteProviders, snapshot: Snapshot, trackId: string, cut: Cut) {
   const index = snapshot.tracks.findIndex(track => track.track_id === trackId);
   const original = snapshot.tracks[index];
-  const start = snapshot.points[index];
-  const finish = snapshot.points[index + 1];
+  const pointIndex = snapshot.points.findIndex(point => point.point_id === original?.start_point_id);
+  const start = snapshot.points[pointIndex];
+  const finish = snapshot.points[pointIndex + 1];
   if (!original || !start || !finish) {
     throw new BffProblem('NOT_FOUND');
   }
@@ -451,7 +464,7 @@ export async function splitSnapshot(providers: RouteProviders, snapshot: Snapsho
   const rightDuration = duration == null || leftDuration == null ? null : duration - leftDuration;
   const left = exactEndpoints(cut.left.coordinates, start.position, midpoint);
   const right = exactEndpoints(cut.right.coordinates, midpoint, finish.position);
-  snapshot.points.splice(index + 1, 0, point);
+  snapshot.points.splice(pointIndex + 1, 0, point);
   snapshot.tracks.splice(index, 1, {
     ...original,
     track_id: leftId,
@@ -509,7 +522,8 @@ export async function mergeSnapshot(
 ) {
   const index = snapshot.points.findIndex(point => point.point_id === input.point_id);
   const [first, middle, last] = [snapshot.points[index - 1], snapshot.points[index], snapshot.points[index + 1]];
-  const [left, right] = [snapshot.tracks[index - 1], snapshot.tracks[index]];
+  const trackIndex = snapshot.tracks.findIndex(track => track.end_point_id === input.point_id);
+  const [left, right] = [snapshot.tracks[trackIndex], snapshot.tracks[trackIndex + 1]];
   if (!first || !middle || !last || !left || !right || left.status !== 'ready' || right.status !== 'ready'
     || left.start_point_id !== first.point_id || left.end_point_id !== middle.point_id
     || right.start_point_id !== middle.point_id || right.end_point_id !== last.point_id
@@ -549,7 +563,7 @@ export async function mergeSnapshot(
     snapshot: {
       ...snapshot,
       points: [...snapshot.points.slice(0, index), ...snapshot.points.slice(index + 1)],
-      tracks: [...snapshot.tracks.slice(0, index - 1), track, ...snapshot.tracks.slice(index + 1)],
+      tracks: [...snapshot.tracks.slice(0, trackIndex), track, ...snapshot.tracks.slice(trackIndex + 2)],
       surfaces: mergedSurfaces(snapshot.surfaces, left, right, trackId),
     } satisfies Snapshot,
   };

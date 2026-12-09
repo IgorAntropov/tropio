@@ -11,6 +11,7 @@ export function dayElevationProfile(tracks: readonly EditorElevationTrack[]): Ed
   let ascent = 0;
   let descent = 0;
   let complete = true;
+  let previousFinish: string | undefined;
 
   function append(distance_m: number, elevation_m: number | null) {
     const previous = profile.at(-1);
@@ -34,6 +35,11 @@ export function dayElevationProfile(tracks: readonly EditorElevationTrack[]): Ed
   }
 
   for (const track of tracks) {
+    if (previousFinish && track.start_point_id && previousFinish !== track.start_point_id
+      && profile.at(-1)?.elevation_m !== null) {
+      profile.push({ distance_m: distance, elevation_m: null });
+    }
+    previousFinish = track.end_point_id;
     const elevation = track.status === 'ready' ? track.elevation_profile : undefined;
     const finish = distance + track.distance_m;
     const measuredLength = elevation?.profile.at(-1)?.distance_m ?? 0;

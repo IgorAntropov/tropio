@@ -573,6 +573,7 @@ export interface components {
         };
         ReplaceRouteDraft: {
             route_revision_id: components["schemas"]["NullableUuid"];
+            allow_gaps?: true;
             points: components["schemas"]["RoutePointInput"][];
             tracks: components["schemas"]["RouteTrackInput"][];
         };
@@ -602,6 +603,28 @@ export interface components {
         RestoreRouteDraft: {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
+        };
+        RouteTrackDeletionCommand: {
+            route_revision_id: components["schemas"]["Uuid"];
+            track_id: components["schemas"]["Uuid"];
+        };
+        RouteTrackDeletionPreview: {
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            track_id: components["schemas"]["Uuid"];
+            removed_point_ids: components["schemas"]["Uuid"][];
+            remaining_point_ids: components["schemas"]["Uuid"][];
+            gap: {
+                start_point_id: components["schemas"]["Uuid"];
+                end_point_id: components["schemas"]["Uuid"];
+            } | null;
+        };
+        RouteGapConnectionCommand: {
+            route_revision_id: components["schemas"]["Uuid"];
+            start_point_id: components["schemas"]["Uuid"];
+            end_point_id: components["schemas"]["Uuid"];
+            build_mode: components["schemas"]["GeoBuildMode"];
+            transport_mode: components["schemas"]["GeoTransportMode"];
         };
         RouteReorderCommand: {
             route_revision_id: components["schemas"]["Uuid"];
@@ -634,6 +657,7 @@ export interface components {
         };
         RouteTrackInput: {
             track_id?: components["schemas"]["Uuid"];
+            start_point_index?: number;
             build_mode: components["schemas"]["GeoBuildMode"];
             transport_mode: components["schemas"]["GeoTransportMode"];
             rebuild_preserved_geometry?: true;
@@ -2294,7 +2318,7 @@ export interface components {
             content: {
                 "application/problem+json": (components["schemas"]["Problem"] & {
                     status?: 422;
-                    code?: "INVALID_ROUTE_REORDER" | "ROUTE_GEOMETRY_RESTRICTED";
+                    code?: "INVALID_ROUTE_REORDER" | "ROUTE_GEOMETRY_RESTRICTED" | "ROUTE_HAS_GAPS";
                 }) | (components["schemas"]["Problem"] & {
                     status?: 422;
                     code?: "ROUTE_REORDER_CONNECTION_UNAVAILABLE";
@@ -2309,7 +2333,7 @@ export interface components {
             content: {
                 "application/problem+json": ((components["schemas"]["Problem"] & {
                     status?: 422;
-                    code?: "INVALID_ROUTE_REORDER" | "ROUTE_GEOMETRY_RESTRICTED";
+                    code?: "INVALID_ROUTE_REORDER" | "ROUTE_GEOMETRY_RESTRICTED" | "ROUTE_HAS_GAPS";
                 }) | (components["schemas"]["Problem"] & {
                     status?: 422;
                     code?: "ROUTE_REORDER_CONNECTION_UNAVAILABLE";
@@ -2317,6 +2341,21 @@ export interface components {
                 })) | (components["schemas"]["Problem"] & {
                     status?: 422;
                     code?: "ROUTE_REORDER_PREVIEW_CHANGED";
+                });
+            };
+        };
+        GeoGapConnectionRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": (components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "INVALID_ROUTE_GAP" | "ROUTE_GEOMETRY_RESTRICTED";
+                }) | (components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "ROUTE_GAP_CONNECTION_UNAVAILABLE";
+                    route_connection: components["schemas"]["RouteConnectionProblemDetails"];
                 });
             };
         };
@@ -7960,6 +7999,106 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoRouteReadConflict"];
             422: components["responses"]["GeoReorderPreviewRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    previewRouteTrackDeletion: {
+        parameters: {
+            query: {
+                route_revision_id: components["parameters"]["RouteDraftReadRevision"];
+            };
+            header?: never;
+            path: {
+                routeId: components["parameters"]["RouteId"];
+                trackId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteTrackDeletionPreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteReadConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    deleteRouteTrack: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteTrackDeletionCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadableRouteDraft"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    connectRouteGap: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteGapConnectionCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadableRouteDraft"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoGapConnectionRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

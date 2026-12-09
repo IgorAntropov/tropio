@@ -82,6 +82,9 @@ export type MergeCommand = Input<'mergeTracks'>;
 export type MergeResult = Output<'mergeTracks'>;
 export type ReorderCommand = Input<'reorderRoutePoints'>;
 export type ReorderPreview = Output<'previewRouteReorder'>;
+export type TrackDeletionPreview = Output<'previewRouteTrackDeletion'>;
+type TrackDeletionCommand = Input<'deleteRouteTrack'>;
+type ConnectRouteGapCommand = Input<'connectRouteGap'>;
 
 export type Poi = Schemas['Poi'];
 export type PoiCategories = Output<'listPoiCategories'>;
@@ -218,6 +221,12 @@ function isAiTripConfirmation(value: unknown): value is Output<'confirmAiTripPre
 function isMergeConfirmation(value: unknown, routeId: string, previousRevision: string): value is MergeResult {
   return responseObject(value) && value.route_id === routeId && isResourceId(value.track_id)
     && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision.toLowerCase();
+}
+
+function isRouteEditConfirmation(value: unknown, routeId: string, previousRevision: string): value is ReadableRouteDraft {
+  return responseObject(value) && value.route_id === routeId && value.availability === 'available'
+    && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision.toLowerCase()
+    && Array.isArray(value.points) && Array.isArray(value.tracks);
 }
 
 function isPointSchedule(value: unknown) {
@@ -400,7 +409,8 @@ export const editorApi = {
       ...command,
       method: 'PUT',
       body,
-      changesOverview: mappedRoute,
+      changesOverview: route => mappedRoute(route) || (!!body.route_revision_id && !body.points.length
+        && isRouteEditConfirmation(route, routeId, body.route_revision_id) && !route.points.length && !route.tracks.length),
     }),
   updateRouteObjectText: (routeId: string, body: UpdateRouteObjectText, command: EditorCommand) =>
     call<UpdatedRouteObjectText>(`/routes/${encodeURIComponent(routeId)}`, {
@@ -429,8 +439,35 @@ export const editorApi = {
       body,
       changesOverview: mappedRoute,
     }),
+  previewTrackDeletion: (routeId: string, trackId: string, revisionId: string, signal?: AbortSignal) =>
+    call<TrackDeletionPreview>(queryPath(`/routes/${encodeURIComponent(routeId)}/tracks/${encodeURIComponent(trackId)}/deletion-preview`, {
+      route_revision_id: revisionId,
+    }), { signal }),
+  deleteRouteTrack: (routeId: string, body: TrackDeletionCommand, command: EditorCommand) =>
+    call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/delete-track`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: (value): value is ReadableRouteDraft => isRouteEditConfirmation(value, routeId, body.route_revision_id)
+        && value.tracks.every(track => track.track_id !== body.track_id),
+      changesOverview: true,
+    }),
+  connectRouteGap: (routeId: string, body: ConnectRouteGapCommand, command: EditorCommand) =>
+    call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/connect-gap`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: (value): value is ReadableRouteDraft => isRouteEditConfirmation(value, routeId, body.route_revision_id)
+        && value.tracks.some(track => track.start_point_id === body.start_point_id && track.end_point_id === body.end_point_id),
+      changesOverview: true,
+    }),
   restoreRoute: (routeId: string, body: RestoreRouteDraft, command: EditorCommand) =>
-    call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/restore`, { ...command, method: 'POST', body }),
+    call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/restore`, {
+      ...command,
+      method: 'POST',
+      body,
+      changesOverview: true,
+    }),
   listPoiCategories: (signal?: AbortSignal) => call<PoiCategories>('/poi-categories', { signal }),
   listPois: (query: PoiListQuery, signal?: AbortSignal) => call<PoiPage>(queryPath('/pois', query), { signal }),
   getPoi: (poiId: string, signal?: AbortSignal, scope?: NonNullable<operations['getPoi']['parameters']['query']>['scope']) =>

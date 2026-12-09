@@ -9,6 +9,7 @@ import {
   routeMediaApi,
 } from '@fsd/shared/api';
 import type {
+  EditorCommand,
   MergeCommand,
   MergeResult,
   Position,
@@ -35,6 +36,7 @@ import {
   isRoutableTrack,
   movePoint,
   removePoint,
+  routeGaps,
   routeTextChanges,
   samePosition,
   toReplaceCommand,
@@ -103,6 +105,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   const readOnly = computed(() => readonlyRoute.value || reviewingLocal.value);
   const canEdit = computed(() => !readOnly.value && !busy.value && !preview.value && !retryAction.value?.blocksEdit && status.value !== 'conflict');
   const geometryLocked = computed(() => working.value.tracks.some(track => !isRoutableTrack(track)));
+  const hasGaps = computed(() => routeGaps(working.value).length > 0);
   const canUndo = computed(() => canEdit.value && !changed.value && history.value.previous.length > 0);
   const canRedo = computed(() => canEdit.value && !changed.value && history.value.next.length > 0);
   const photoSource = computed(() => {
@@ -124,9 +127,10 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     return Boolean(target && target.id === selection.value?.id && target.type === selection.value.type);
   });
   function availableAlternatives(item: OfferedPreview) {
-    const last = !item.plan.movingPoint && item.index === item.plan.route.tracks.length - 1;
-    const finish = item.plan.route.points[item.index + 1];
-    return item.result.alternatives.filter(option => !option.connection || (last && !finish?.poi_id));
+    const track = item.plan.route.tracks[item.index];
+    const finish = item.plan.route.points.at(-1);
+    const canExtend = !item.plan.movingPoint && finish?.point_id === track?.end_point_id && !finish?.poi_id;
+    return item.result.alternatives.filter(option => !option.connection || canExtend);
   }
 
   function canKeepUnbuilt(item: OfferedPreview) {
@@ -139,11 +143,13 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     if (!item) {
       return null;
     }
+    const track = item.plan.route.tracks[item.index];
+    const startIndex = item.plan.route.points.findIndex(point => point.point_id === track?.start_point_id);
     return {
       ...item.result,
       alternatives: availableAlternatives(item),
       canKeepUnbuilt: item.result.status === 'unavailable' && canKeepUnbuilt(item),
-      label: `Точка ${item.index + 1} → Точка ${item.index + 2}`,
+      label: `Точка ${startIndex + 1} → Точка ${startIndex + 2}`,
     };
   });
   const conflict = computed(() => status.value === 'conflict' || reviewingLocal.value
@@ -404,8 +410,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
 
     const track = plan.route.tracks[index];
-    const start = plan.route.points[index];
-    const finish = plan.route.points[index + 1];
+    const start = plan.route.points.find(point => point.point_id === track?.start_point_id);
+    const finish = plan.route.points.find(point => point.point_id === track?.end_point_id);
     if (!track || !isRoutableTrack(track) || !start || !finish) {
       return;
     }
@@ -504,13 +510,17 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   async function updatePoint(input: { id: string; position: Position; name: string; description: string; schedule?: RoutePoint['schedule'] | null }) {
-    const index = working.value.points.findIndex(point => point.point_id === input.id);
-    const before = working.value.points[index];
+    const before = working.value.points.find(point => point.point_id === input.id);
     if (!before) {
       return;
     }
     const moved = !samePosition(before.position, input.position);
     const next = moved ? movePoint(working.value, input.id, input.position) : working.value;
+    const candidates = moved
+      ? next.tracks.flatMap((track, index) =>
+          track.start_point_id === input.id || track.end_point_id === input.id ? [index] : [],
+        )
+      : [];
     await updateDraft({
       ...next,
       points: next.points.map(point => point.point_id === input.id
@@ -521,7 +531,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
             ...(input.schedule === undefined ? {} : { schedule: input.schedule }),
           }
         : point),
-    }, moved ? [index - 1, index] : [], moved ? { movingPoint: true } : { textTarget: { kind: 'point', id: input.id } });
+    }, candidates, moved ? { movingPoint: true } : { textTarget: { kind: 'point', id: input.id } });
   }
 
   async function move(id: string, coordinate: Position) {
@@ -556,11 +566,12 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   }
 
   async function dropPoint(id: string) {
-    const index = working.value.points.findIndex(point => point.point_id === id);
-    if (index < 0) {
+    const trackId = crypto.randomUUID();
+    const next = removePoint(working.value, id, trackId);
+    if (next === working.value) {
       return;
     }
-    await updateDraft(removePoint(working.value, id, crypto.randomUUID()), index > 0 ? [index - 1] : []);
+    await updateDraft(next, [next.tracks.findIndex(track => track.track_id === trackId)]);
   }
 
   async function clearRoute() {
@@ -642,9 +653,12 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  async function reorderPoints(input: ReorderCommand, rejected: (error: unknown) => void) {
+  async function editRevision(
+    send: (id: string, revision: string, command: EditorCommand) => Promise<ReadableRouteDraft>,
+    rejected?: (error: unknown) => void,
+  ) {
     const revision = saved.value?.route_revision_id;
-    if (!canEdit.value || !revision || revision !== input.route_revision_id || changed.value) {
+    if (!canEdit.value || !revision || changed.value) {
       return;
     }
     const id = routeId();
@@ -652,12 +666,14 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const previous = [...history.value.previous, revision];
     rememberDraft();
     changed.value = true;
-    await execute(signal => requestWithSession(token => editorApi.reorderPoints(id, input, { csrf: token, key, signal }), signal),
+    await execute(signal => requestWithSession(token => send(id, revision, { csrf: token, key, signal }), signal),
       route => applySaved(route, { previous, next: [] }), {
         recover(error) {
           if (cancelRejectedEdit(error)) {
-            issue.value = null;
-            rejected(error);
+            if (rejected) {
+              issue.value = null;
+              rejected(error);
+            }
             return true;
           }
           return false;
@@ -666,10 +682,45 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
           if (!retryAction.value) {
             changed.value = false;
             checkpoint = null;
-            rejected(error);
+            rejected?.(error);
           }
         },
       });
+  }
+
+  async function reorderPoints(input: ReorderCommand, rejected: (error: unknown) => void) {
+    if (hasGaps.value || saved.value?.route_revision_id !== input.route_revision_id) {
+      return;
+    }
+    await editRevision((id, _, command) => editorApi.reorderPoints(id, input, command), rejected);
+  }
+
+  async function deleteTrack(trackId: string, expectedRevision: string) {
+    if (saved.value?.route_revision_id !== expectedRevision) {
+      issue.value = 'Маршрут изменился. Открой подтверждение удаления заново.';
+      return;
+    }
+    if (!canEdit.value || changed.value || !working.value.tracks.some(track => track.track_id === trackId)) {
+      return;
+    }
+    closeEditor();
+    await editRevision((id, revision, command) => editorApi.deleteRouteTrack(id, {
+      route_revision_id: revision,
+      track_id: trackId,
+    }, command));
+  }
+
+  async function connectGap(startId: string, endId: string, mode: BuildMode, transport: TransportMode) {
+    if (!routeGaps(working.value).some(pair => pair.startPointId === startId && pair.endPointId === endId)) {
+      return;
+    }
+    await editRevision((id, revision, command) => editorApi.connectRouteGap(id, {
+      route_revision_id: revision,
+      start_point_id: startId,
+      end_point_id: endId,
+      build_mode: mode,
+      transport_mode: transport,
+    }, command));
   }
 
   function requestMapSplit(trackId: string, position: Position) {
@@ -706,7 +757,15 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       : editorApi.restoreRoute(id, { route_revision_id: current, target_revision_id: target }, { csrf: token, key, signal }), signal),
     route => applySaved(route, direction === 'undo'
       ? { previous: previous.slice(0, -1), next: [...next, current] }
-      : { previous: [...previous, current], next: next.slice(0, -1) }), { recover: cancelRejectedEdit });
+      : { previous: [...previous, current], next: next.slice(0, -1) }), {
+      recover: cancelRejectedEdit,
+      failed() {
+        if (!retryAction.value) {
+          changed.value = false;
+          checkpoint = null;
+        }
+      },
+    });
   }
 
   async function acceptPreview() {
@@ -733,7 +792,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       return;
     }
     preview.value = null;
-    if (option.connection === 'snapped_finish' && item.result.to.snapped && item.index === route.tracks.length - 1) {
+    if (option.connection === 'snapped_finish' && item.result.to.snapped && track.end_point_id === route.points.at(-1)?.point_id) {
       const withRoadEnd = movePoint(route, track.end_point_id, item.result.to.snapped);
       const connected = addPoint(withRoadEnd, item.result.to.requested, crypto.randomUUID(), crypto.randomUUID(),
         option.build_mode, option.transport_mode);
@@ -874,6 +933,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     transportMode,
     canEdit,
     geometryLocked,
+    hasGaps,
     canUndo,
     canRedo,
     photoSource,
@@ -897,6 +957,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     addPhoto,
     move,
     dropPoint,
+    deleteTrack,
+    connectGap,
     clearRoute,
     split,
     mergeTracks,

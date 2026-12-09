@@ -56,6 +56,9 @@ const problems = {
   INVALID_ROUTE_MERGE: [422, 'Invalid route merge'],
   ROUTE_MERGE_POINT_HAS_DATA: [422, 'Route merge point has data'],
   INVALID_ROUTE_REORDER: [422, 'Invalid route reorder'],
+  INVALID_ROUTE_GAP: [422, 'Invalid route gap'],
+  ROUTE_HAS_GAPS: [422, 'Route has gaps'],
+  ROUTE_GAP_CONNECTION_UNAVAILABLE: [422, 'Route gap connection is unavailable'],
   ROUTE_REORDER_CONNECTION_UNAVAILABLE: [422, 'Route reorder connection is unavailable'],
   ROUTE_REORDER_PREVIEW_CHANGED: [422, 'Route reorder preview geometry changed'],
   ROUTE_GEOMETRY_RESTRICTED: [422, 'Route geometry is restricted'],
@@ -147,7 +150,8 @@ export class BffProblemFilter implements ExceptionFilter {
       ...(code === 'POI_REVISION_CONFLICT' && details?.currentPoiRevisionId
         ? { current_poi_revision_id: details.currentPoiRevisionId }
         : {}),
-      ...((code === 'ROUTE_REORDER_CONNECTION_UNAVAILABLE' || code === 'DEPENDENCY_UNAVAILABLE') && details?.routeConnection
+      ...((code === 'ROUTE_REORDER_CONNECTION_UNAVAILABLE' || code === 'ROUTE_GAP_CONNECTION_UNAVAILABLE' || code === 'DEPENDENCY_UNAVAILABLE')
+        && details?.routeConnection
         ? { route_connection: details.routeConnection }
         : {}),
       ...(code === 'AI_DESTINATION_AMBIGUOUS' && details?.destinationOptions

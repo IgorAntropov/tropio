@@ -57,6 +57,19 @@ describe('route write inputs', () => {
     })).toThrow('INVALID_REQUEST');
   });
 
+  it('accepts explicit sparse connections in order and rejects unordered or implicit gaps', () => {
+    const points = [84, 84.01, 84.02, 84.03].map(lon => ({ position: { lon, lat: 56 } }));
+    const track = { build_mode: 'straight', transport_mode: 'foot' };
+    const body = { route_revision_id: id, points, allow_gaps: true };
+    const tracks = [{ ...track, start_point_index: 0 }, { ...track, start_point_index: 2 }];
+    expect(routeEdit({ ...body, tracks })).toMatchObject({ tracks });
+    expect(routeEdit({ ...body, tracks: [] }).tracks).toEqual([]);
+    expect(() => routeEdit({ ...body, tracks: [...tracks].reverse() })).toThrow('INVALID_ROUTE_TOPOLOGY');
+    expect(() => routeEdit({ ...body, tracks: [track] })).toThrow('INVALID_ROUTE_TOPOLOGY');
+    expect(() => routeEdit({ ...body, tracks: [{ ...track, start_point_index: 3 }] })).toThrow('INVALID_ROUTE_TOPOLOGY');
+    expect(() => routeEdit({ ...body, allow_gaps: undefined, tracks: [] })).toThrow('INVALID_ROUTE_TOPOLOGY');
+  });
+
   it('accepts bounded split coordinates and canonical route identities', () => {
     expect(routeSplit({ route_id: id.toUpperCase(), route_revision_id: id, split_position: { lat: 56.433, lon: 84.778 } }))
       .toEqual({ route_id: id, route_revision_id: id, split_position: { lat: 56.433, lon: 84.778 } });

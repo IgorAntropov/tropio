@@ -12,6 +12,9 @@ const editorProblems: Record<string, string> = {
   TRIP_REVISION_CONFLICT: 'Путешествие изменилось. Открой актуальную программу и повтори действие.',
   IDEMPOTENCY_KEY_REUSED: 'Ключ сохранения уже использован. Проверь актуальную версию.',
   INVALID_ROUTE_TOPOLOGY: 'Проверь порядок и координаты точек. У соседних треков должна быть общая точка.',
+  INVALID_ROUTE_GAP: 'Маршрут изменился. Открой актуальную схему и выбери разрыв заново.',
+  ROUTE_HAS_GAPS: 'Соедини разрывы, чтобы изменить порядок точек.',
+  ROUTE_GAP_CONNECTION_UNAVAILABLE: 'Не удалось соединить точки. Выбери другой транспорт или способ построения.',
   ROUTE_BUILD_UNAVAILABLE: 'Не удалось соединить точки по выбранной сети. Выбери другую точку, транспорт или способ построения.',
   SNAP_CONFIRMATION_REQUIRED: 'Дорожная привязка изменилась. Рассчитай и подтверди её снова.',
   INVALID_SPLIT_POSITION: 'Выбери точку на треке. После деления длина каждой части должна быть не меньше метра.',
@@ -31,6 +34,14 @@ export function editorProblemCode(error: unknown) {
 
 export function describeEditorError(error: unknown) {
   const code = editorProblemCode(error);
+  if (code === 'ROUTE_GAP_CONNECTION_UNAVAILABLE' && error instanceof EditorResponseError) {
+    if (error.routeConnection?.reason === 'coincident_points') {
+      return 'Точки слишком близко друг к другу. Перед соединением измени положение одной из них.';
+    }
+    if (error.routeConnection?.reason === 'snap_required') {
+      return 'Дорожное соединение смещает опору. Выбери другой транспорт, прямой участок или перенеси точку.';
+    }
+  }
   if (code) {
     return editorProblems[code] ?? 'Не удалось выполнить действие. Попробуй ещё раз.';
   }

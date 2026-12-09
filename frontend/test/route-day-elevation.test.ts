@@ -61,6 +61,31 @@ it('retains the distance of a missing track and hides the complete ascent and de
   });
 });
 
+it('breaks a profile between disconnected tracks without adding distance', () => {
+  const first = {
+    ...track(100, [{ distance_m: 0, elevation_m: 76 }, { distance_m: 100, elevation_m: 86 }], 10),
+    start_point_id: 'a',
+    end_point_id: 'b',
+  };
+  const second = {
+    ...track(150, [{ distance_m: 0, elevation_m: 86 }, { distance_m: 150, elevation_m: 82 }], 0, 4),
+    start_point_id: 'c',
+    end_point_id: 'd',
+  };
+
+  expect(dayElevationProfile([first, second])).toMatchObject({
+    profile: [
+      { distance_m: 0, elevation_m: 76 },
+      { distance_m: 100, elevation_m: 86 },
+      { distance_m: 100, elevation_m: null },
+      { distance_m: 100, elevation_m: 86 },
+      { distance_m: 250, elevation_m: 82 },
+    ],
+    ascent_m: 10,
+    descent_m: 4,
+  });
+});
+
 it('does not smooth over missing samples or join different heights at a shared distance', () => {
   const first = track(100, [{ distance_m: 0, elevation_m: 76 }, { distance_m: 100, elevation_m: 86 }], 10);
   const second = track(60, [

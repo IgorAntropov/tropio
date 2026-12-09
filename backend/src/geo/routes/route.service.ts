@@ -24,6 +24,7 @@ import {
   draftViewportRows,
 } from './draft-viewport-store.js';
 import {
+  buildFixedRouteTrack,
   buildRouteTracks,
   cutTrack,
   finalizeDistances,
@@ -33,13 +34,20 @@ import {
   updatePointText,
 } from './route-geometry.js';
 import {
+  deleteTrackFromSnapshot,
+  insertGapConnection,
+  missingConnection,
+} from './route-gaps.js';
+import {
   routeEdit,
+  routeGapConnection,
   routeMerge,
   routeObjectMedia,
   routeObjectText,
   routeReorder,
   routeRestore,
   routeSplit,
+  routeTrackDeletion,
   routeUuid,
 } from './route-input.js';
 import type {
@@ -585,6 +593,59 @@ export class RouteService {
     return { route_id: routeId, route_revision_id: result.revision.revision_id, ...result.details };
   }
 
+  private async preparedDeletion(client: PoolClient, actorId: string, tripId: string, routeId: string, head: Revision | null, trackId: string) {
+    if (!head) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const source = await readSnapshot(client, routeId, head.version);
+    await this.assertReadable(client, actorId, tripId, source.dependencies);
+    return deleteTrackFromSnapshot(source, trackId, await readRouteMedia(client, routeId, head.version));
+  }
+
+  previewTrackDeletion(actorId: string, routeId: string, trackId: string, revisionId: string) {
+    return this.readDraftProjection(actorId, routeId, async (client, tripId, head) => {
+      latestRevision(head, revisionId);
+      const { snapshot, removedPointIds, gap } = await this.preparedDeletion(client, actorId, tripId, routeId, head, trackId);
+      return {
+        route_id: routeId,
+        route_revision_id: revisionId,
+        track_id: trackId,
+        removed_point_ids: removedPointIds,
+        remaining_point_ids: snapshot.points.map(point => point.point_id),
+        gap,
+      };
+    });
+  }
+
+  async deleteTrack(actorId: string, routeId: string, key: string, body: unknown) {
+    const input = routeTrackDeletion(body);
+    const command = await this.initialize(actorId, routeId, key, 'delete-track', input);
+    const result = await this.execute(command, async (client, head) => {
+      const { snapshot } = await this.preparedDeletion(client, actorId, command.tripId, routeId, head, input.track_id);
+      return async () => ({ snapshot });
+    });
+    return this.renderOperation(command, result);
+  }
+
+  async connectGap(actorId: string, routeId: string, key: string, body: unknown, signal: AbortSignal) {
+    const input = routeGapConnection(body);
+    const command = await this.initialize(actorId, routeId, key, 'connect-gap', input);
+    const result = await this.execute(command, async (client, head) => {
+      if (!head) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const source = await readSnapshot(client, routeId, head.version);
+      await this.assertReadable(client, actorId, command.tripId, source.dependencies);
+      const { first, last, insertion } = missingConnection(source, input.start_point_id, input.end_point_id);
+      return async () => {
+        const settings = { build_mode: input.build_mode, transport_mode: input.transport_mode };
+        const track = await this.providers.withStableGraph(providers => buildFixedRouteTrack(providers, first, last, settings, signal, 'connect-gap'));
+        return { snapshot: insertGapConnection(source, insertion, track) };
+      };
+    }, signal);
+    return this.renderOperation(command, result);
+  }
+
   private async prepareReorder(
     client: PoolClient, actorId: string, tripId: string, routeId: string, head: Revision | null,
     input: RouteReorderInput, signal: AbortSignal,
@@ -594,6 +655,9 @@ export class RouteService {
     }
     const source = await readSnapshot(client, routeId, head.version);
     await this.assertReadable(client, actorId, tripId, source.dependencies);
+    if (source.tracks.length !== Math.max(0, source.points.length - 1)) {
+      throw new BffProblem('ROUTE_HAS_GAPS');
+    }
     assertEditableGeometry(source, 'INVALID_ROUTE_REORDER');
     const media = await readRouteMedia(client, routeId, head.version);
     return () => this.providers.withStableGraph(providers => reorderSnapshot(providers, source, input, media, signal));

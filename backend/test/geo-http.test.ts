@@ -57,6 +57,9 @@ type RouteTextResult = {
 
 const reorderApi = '/routes/{routeId}/reorder';
 const reorderPreviewApi = `${reorderApi}/preview`;
+const trackDeletionPreviewApi = '/routes/{routeId}/tracks/{trackId}/deletion-preview';
+const trackDeletionApi = '/routes/{routeId}/delete-track';
+const gapConnectionApi = '/routes/{routeId}/connect-gap';
 
 function connection(start_point_id: string, end_point_id: string, build_mode = 'straight', transport_mode = 'foot') {
   return {
@@ -76,6 +79,178 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it('previews and deletes a track, keeps its shared points and old publication, and reconnects only its gap', async () => {
+    const geo = server.app.get(GeoPublicationService);
+    const draft = await trip(owner);
+    const path = routePath(draft);
+    const day = draft.days[0]!;
+    const place = await createPoi(owner, 'global');
+    await approve(place);
+    await send('PUT', `/trips/${draft.trip_id}/pois/${place.poi_id}`, owner).then(result => expect(result.status).toBe(204));
+    const pointPositions = [{ lon: 84.935, lat: 56.48 }, ...positions.slice(1), { lon: 84.965, lat: 56.48 }];
+    const input = draftBody(pointPositions, ['foot', 'foot', 'foot', 'foot']);
+    const original = await json<Route>(await send('PUT', path, owner, {
+      ...input,
+      points: input.points.map((point, index) => index === 1 ? { ...point, poi_id: place.poi_id, name: 'Площадка' } : point),
+    }), 200);
+    const [a, b, c, d, e] = original.points.map(point => point.point_id) as [string, string, string, string, string];
+    const [ab, bc, cd, de] = original.tracks as [Track, Track, Track, Track];
+    const photo = await tripCover('png');
+    const media = await json<{ route_revision_id: string; media_id: string }>(await send('POST', `${path}/media`, owner, {
+      ...photo,
+      route_revision_id: original.route_revision_id,
+      track_id: bc.track_id,
+    }), 201);
+    const manifest = {
+      operationId: randomUUID(),
+      tripId: draft.trip_id,
+      poiIds: [place.poi_id],
+      routes: [{ day_id: day.day_id, route_id: day.route_id, route_revision_id: media.route_revision_id }],
+    };
+    await geo.prepare(manifest);
+    const pinned = await geo.read(manifest);
+    expect(pinned?.days[0]?.legs).toHaveLength(4);
+    const previewPath = `${path}/tracks/${bc.track_id}/deletion-preview`;
+    const previewQuery = `${previewPath}?route_revision_id=${media.route_revision_id}`;
+    const deletion = { route_revision_id: media.route_revision_id, track_id: bc.track_id };
+    expect(await json(await send('GET', previewQuery, owner), 200)).toEqual({
+      route_id: original.route_id,
+      ...deletion,
+      removed_point_ids: [],
+      remaining_point_ids: [a, b, c, d, e],
+      gap: { start_point_id: b, end_point_id: c },
+    });
+    expect((await json<Route>(await send('GET', path, owner), 200)).route_revision_id).toBe(media.route_revision_id);
+    const key = randomUUID();
+    const deleted = await json<Route>(await send('POST', `${path}/delete-track`, owner, deletion, { key }), 200);
+    expect(deleted).toEqual({ ...original, route_revision_id: deleted.route_revision_id, tracks: [ab, cd, de] });
+    expect(await json(await send('POST', `${path}/delete-track`, owner, deletion, { key }), 200)).toEqual(deleted);
+    await problem(await send('GET', previewQuery, owner), 'GET', trackDeletionPreviewApi, 409, 'ROUTE_REVISION_CONFLICT');
+    await problem(await send('POST', `${path}/delete-track`, owner, deletion), 'POST', trackDeletionApi, 409, 'ROUTE_REVISION_CONFLICT');
+    await problem(await send('POST', `${path}/delete-track`, owner, { ...deletion, track_id: cd.track_id }, { key }),
+      'POST', trackDeletionApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+    expect(await geo.read(manifest)).toEqual(pinned);
+    expect(await geo.readRouteTrack(manifest, original.route_id, media.route_revision_id, bc.track_id))
+      .toMatchObject({ geometry: bc.geometry });
+    const incomplete = { ...manifest, operationId: randomUUID(), routes: [{ ...manifest.routes[0]!, route_revision_id: deleted.route_revision_id }] };
+    await expect(geo.prepare(incomplete)).rejects.toMatchObject({ code: 'ROUTE_NOT_READY' });
+    expect(await json(await send('GET', `${path}/route-view`, owner), 200)).toEqual({ mode: 'complete', draft: deleted });
+    const reorder = { route_revision_id: deleted.route_revision_id, point_ids: [a, b, c, d, e], connections: [] };
+    await problem(await send('POST', `${path}/reorder`, owner, reorder), 'POST', reorderApi, 422, 'ROUTE_HAS_GAPS');
+    await problem(await send('POST', `${path}/reorder/preview`, owner, reorder), 'POST', reorderPreviewApi, 422, 'ROUTE_HAS_GAPS');
+    const mediaPath = (revision: string) => `${path}/media?route_revision_id=${revision}`;
+    expect(await json(await send('GET', mediaPath(deleted.route_revision_id), owner), 200)).toEqual({ items: [] });
+    const restored = await json<Route>(await send('POST', `${path}/restore`, owner, {
+      route_revision_id: deleted.route_revision_id,
+      target_revision_id: media.route_revision_id,
+    }), 200);
+    expect(restored).toEqual({ ...original, route_revision_id: restored.route_revision_id });
+    expect(await json(await send('GET', mediaPath(restored.route_revision_id), owner), 200)).toMatchObject({ items: [{ id: media.media_id }] });
+    const redone = await json<Route>(await send('POST', `${path}/restore`, owner, {
+      route_revision_id: restored.route_revision_id,
+      target_revision_id: deleted.route_revision_id,
+    }), 200);
+    const update = await json<Route>(await send('PUT', path, owner, {
+      route_revision_id: redone.route_revision_id,
+      allow_gaps: true,
+      points: redone.points.map(({ point_id, position, poi_id }) => ({ point_id, position, poi_id })),
+      tracks: redone.tracks.map(({ track_id, build_mode, transport_mode }, index) => ({
+        track_id,
+        build_mode,
+        transport_mode,
+        start_point_index: [0, 2, 3][index],
+      })),
+    }), 200);
+    expect(update.tracks).toEqual([ab, cd, de]);
+    const connector = { route_revision_id: update.route_revision_id, ...connection(b, c) };
+    await problem(await send('POST', `${path}/connect-gap`, owner, { ...connector, end_point_id: d }),
+      'POST', gapConnectionApi, 422, 'INVALID_ROUTE_GAP');
+    await problem(await send('POST', `${path}/connect-gap`, owner, { ...connector, route_revision_id: deleted.route_revision_id }),
+      'POST', gapConnectionApi, 409, 'ROUTE_REVISION_CONFLICT');
+    const connectionKey = randomUUID();
+    const connected = await json<Route>(await send('POST', `${path}/connect-gap`, owner, connector, { key: connectionKey }), 200);
+    expect(connected.points).toEqual(original.points);
+    expect(connected.tracks).toEqual([ab, expect.objectContaining(connection(b, c)), cd, de]);
+    expect(await json(await send('POST', `${path}/connect-gap`, owner, connector, { key: connectionKey }), 200)).toEqual(connected);
+    await problem(await send('POST', `${path}/connect-gap`, owner, { ...connector, transport_mode: 'car' }, { key: connectionKey }),
+      'POST', gapConnectionApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+    const cleared = await json<Route>(await send('PUT', path, owner, {
+      route_revision_id: connected.route_revision_id,
+      points: [],
+      tracks: [],
+    }), 200);
+    expect(cleared).toMatchObject({ points: [], tracks: [] });
+    expect(await json(await send('GET', `/pois?scope=trip&trip_id=${draft.trip_id}`, owner), 200))
+      .toMatchObject({ items: [expect.objectContaining({ poi_id: place.poi_id })] });
+    expect(await geo.read(manifest)).toEqual(pinned);
+  });
+
+  it('removes an empty end, preserves an end with a photo, and leaves the start after deleting an empty only track', async () => {
+    const path = routePath(await trip(owner));
+    const original = await json<Route>(await send('PUT', path, owner, draftBody([...positions], ['foot', 'foot', 'foot'])), 200);
+    const [a, b, c, d] = original.points.map(point => point.point_id) as [string, string, string, string];
+    const [ab, bc, cd] = original.tracks as [Track, Track, Track];
+    const media = await json<{ route_revision_id: string; media_id: string }>(await send('POST', `${path}/media`, owner, {
+      ...await tripCover('png'),
+      route_revision_id: original.route_revision_id,
+      point_id: d,
+    }), 201);
+    const preview = (trackId: string, revision: string) => send('GET', `${path}/tracks/${trackId}/deletion-preview?route_revision_id=${revision}`, owner);
+    const remove = (trackId: string, revision: string) => send('POST', `${path}/delete-track`, owner, { track_id: trackId, route_revision_id: revision });
+    expect(await json(await preview(ab.track_id, media.route_revision_id), 200)).toMatchObject({
+      removed_point_ids: [a],
+      remaining_point_ids: [b, c, d],
+      gap: null,
+    });
+    const trimmed = await json<Route>(await remove(ab.track_id, media.route_revision_id), 200);
+    expect(trimmed.points).toEqual(original.points.slice(1));
+    expect(trimmed.tracks).toEqual([bc, cd]);
+    expect(await json(await preview(cd.track_id, trimmed.route_revision_id), 200)).toMatchObject({
+      removed_point_ids: [],
+      remaining_point_ids: [b, c, d],
+      gap: { start_point_id: c, end_point_id: d },
+    });
+    const protectedEnd = await json<Route>(await remove(cd.track_id, trimmed.route_revision_id), 200);
+    expect(protectedEnd.tracks).toEqual([bc]);
+    expect(await json(await send('GET', `${path}/media?route_revision_id=${protectedEnd.route_revision_id}`, owner), 200))
+      .toMatchObject({ items: [{ id: media.media_id, object_id: d }] });
+    const soloPath = routePath(await trip(owner));
+    const solo = await json<Route>(await send('PUT', soloPath, owner, draftBody(positions.slice(0, 2), ['foot'])), 200);
+    const emptied = await json<Route>(await send('POST', `${soloPath}/delete-track`, owner, {
+      route_revision_id: solo.route_revision_id,
+      track_id: solo.tracks[0]!.track_id,
+    }), 200);
+    expect(emptied.points).toEqual(solo.points.slice(0, 1));
+    expect(emptied.tracks).toEqual([]);
+  });
+
+  it('reports the unavailable fixed gap and protects restricted route and media in all new operations', async () => {
+    const path = routePath(await trip(owner));
+    const place = await createPoi(owner, 'private');
+    const original = await json<Route>(await send('PUT', path, owner, {
+      route_revision_id: null,
+      points: [{ position: positions[0], poi_id: place.poi_id }, { position: { lon: 85, lat: 56.48 }, name: 'Финиш' }],
+      tracks: [{ build_mode: 'straight', transport_mode: 'foot' }],
+    }), 200);
+    const trackId = original.tracks[0]!.track_id;
+    const deleted = await json<Route>(await send('POST', `${path}/delete-track`, owner, {
+      route_revision_id: original.route_revision_id,
+      track_id: trackId,
+    }), 200);
+    expect(deleted).toMatchObject({ points: original.points, tracks: [] });
+    const [start, end] = deleted.points.map(point => point.point_id) as [string, string];
+    const gap = { route_revision_id: deleted.route_revision_id, ...connection(start, end, 'automatic', 'car') };
+    const failure = await problem(await send('POST', `${path}/connect-gap`, owner, gap), 'POST', gapConnectionApi, 422, 'ROUTE_GAP_CONNECTION_UNAVAILABLE');
+    expect(failure.route_connection).toEqual({ start_point_id: start, end_point_id: end, reason: 'snap_required' });
+    expect(await json(await send('GET', path, owner), 200)).toEqual(deleted);
+    expect((await send('DELETE', `/pois/${place.poi_id}`, owner, { poi_revision_id: place.poi_revision_id })).status).toBe(204);
+    await problem(await send('GET', `${path}/tracks/${trackId}/deletion-preview?route_revision_id=${deleted.route_revision_id}`, owner),
+      'GET', trackDeletionPreviewApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', `${path}/delete-track`, owner, { route_revision_id: deleted.route_revision_id, track_id: trackId }),
+      'POST', trackDeletionApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', `${path}/connect-gap`, owner, gap), 'POST', gapConnectionApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+  });
+
   it('reorders points in one revision, preserves unchanged tracks and restores the original media', async () => {
     const path = routePath(await trip(owner));
     const endpoint = `${path}/reorder`;
@@ -1177,6 +1352,30 @@ describe('GIS-04 through the BFF', () => {
           transport_mode: 'foot',
           media_ids: [],
         },
+      },
+      {
+        method: 'GET',
+        path: trackDeletionPreviewApi,
+        endpoint: `${path}/tracks/${route.tracks[0]!.track_id}/deletion-preview?route_revision_id=${routeRevision}`,
+        badEndpoint: `${path}/tracks/${route.tracks[0]!.track_id}/deletion-preview?route_revision_id=bad`,
+        actor: owner,
+        foreignActor: visitor,
+      },
+      {
+        method: 'POST',
+        path: trackDeletionApi,
+        endpoint: `${path}/delete-track`,
+        actor: owner,
+        foreignActor: visitor,
+        body: { route_revision_id: routeRevision, track_id: route.tracks[0]!.track_id },
+      },
+      {
+        method: 'POST',
+        path: gapConnectionApi,
+        endpoint: `${path}/connect-gap`,
+        actor: owner,
+        foreignActor: visitor,
+        body: { route_revision_id: routeRevision, ...connection(route.points[0]!.point_id, route.points[1]!.point_id) },
       },
       ...([['reorder', reorderApi], ['reorder/preview', reorderPreviewApi]] as const).map(([suffix, api]) => ({
         method: 'POST' as const,

@@ -13,7 +13,6 @@ import type {
   ReorderCommand,
   ReorderPreview,
   RouteMediaItem,
-  RoutePoint,
 } from '@fsd/shared/api';
 import {
   describeEditorError,
@@ -33,6 +32,7 @@ import {
   planRouteReorder,
   routePair,
 } from './route-reorder-plan';
+import { routeStartLabel } from './route-start-label';
 
 type Source = { route: ReadableRouteDraft; firstDay: boolean; defaults: { transportMode: EditorTransportMode; buildMode: EditorBuildMode } };
 type Options = {
@@ -42,17 +42,6 @@ type Options = {
   saving: () => boolean;
   canEdit: () => boolean;
 };
-
-const dateFormat = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeZone: 'UTC' });
-
-function gathering(point: RoutePoint, label: string) {
-  const schedule = point.schedule;
-  if (!schedule) {
-    return `${label} · без точного времени`;
-  }
-  const date = schedule.local_date ? `${dateFormat.format(new Date(schedule.local_date))}, ` : '';
-  return `${label} · ${date}${schedule.local_time.slice(0, 5)}`;
-}
 
 export function useRoutePointReorder(options: Options) {
   const source = shallowRef<Source>();
@@ -146,8 +135,8 @@ export function useRoutePointReorder(options: Options) {
       sources: sources.value,
       gathering: before && after && before !== after
         ? {
-            before: gathering(before, label(before.point_id)),
-            after: gathering(after, label(after.point_id)),
+            before: routeStartLabel(before, label(before.point_id)),
+            after: routeStartLabel(after, label(after.point_id)),
           }
         : undefined,
       mediaPending: mediaPending.value,

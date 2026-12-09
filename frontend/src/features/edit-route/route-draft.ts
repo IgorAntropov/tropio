@@ -43,6 +43,10 @@ export type WorkingTrack = {
 };
 export type WorkingRoute = { points: WorkingPoint[]; tracks: WorkingTrack[] };
 export type TrackPatch = Pick<WorkingTrack, 'build_mode' | 'transport_mode' | 'name' | 'description'>;
+type RouteConnections = {
+  points: readonly Pick<WorkingPoint, 'point_id'>[];
+  tracks: readonly Pick<WorkingTrack, 'start_point_id' | 'end_point_id'>[];
+};
 
 export const emptyRoute: WorkingRoute = { points: [], tracks: [] };
 const textFields = ['name', 'description'] as const;
@@ -65,6 +69,20 @@ export function isRoutableTrack(track: Pick<WorkingTrack, 'build_mode' | 'transp
   transport_mode: TransportMode;
 } {
   return track.build_mode !== 'verified' && track.transport_mode !== 'ferry';
+}
+
+export function routeGaps({ points, tracks }: RouteConnections) {
+  const endByStart = new Map(tracks.map(track => [track.start_point_id, track.end_point_id]));
+  return points.slice(1).flatMap(({ point_id: endPointId }, index) => {
+    const startPointId = points[index]!.point_id;
+    return endByStart.get(startPointId) === endPointId ? [] : [{ startPointId, endPointId }];
+  });
+}
+
+function trackLine(points: WorkingPoint[], { start_point_id, end_point_id }: WorkingTrack) {
+  const start = points.find(point => point.point_id === start_point_id)!;
+  const end = points.find(point => point.point_id === end_point_id)!;
+  return line(start.position, end.position);
 }
 
 function line(start: Position, finish: Position): Coordinates {
@@ -106,11 +124,11 @@ export function movePoint(route: WorkingRoute, pointId: string, position: Positi
         poi_id: undefined,
       }
     : item);
-  const tracks = route.tracks.map((track, order) => order === index - 1 || order === index
+  const tracks = route.tracks.map(track => track.start_point_id === pointId || track.end_point_id === pointId
     ? {
         ...track,
         ...pendingTrackMetrics,
-        coordinates: line(points[order]!.position, points[order + 1]!.position),
+        coordinates: trackLine(points, track),
       }
     : track);
   return { points, tracks };
@@ -122,22 +140,25 @@ export function removePoint(route: WorkingRoute, pointId: string, trackId: strin
     return route;
   }
   const points = route.points.filter(point => point.point_id !== pointId);
-  if (index === 0) {
-    return { points, tracks: route.tracks.slice(1) };
-  }
-  if (index === route.points.length - 1) {
-    return { points, tracks: route.tracks.slice(0, -1) };
-  }
-  const previous = route.tracks[index - 1]!;
-  if (!isRoutableTrack(previous)) {
+  const previous = route.tracks.find(track => track.end_point_id === pointId);
+  const next = route.tracks.find(track => track.start_point_id === pointId);
+  if (previous && next && !isRoutableTrack(previous)) {
     return route;
   }
-  const joint = provisionalTrack(trackId, points[index - 1]!, points[index]!, previous.build_mode, previous.transport_mode);
-  return { points, tracks: [...route.tracks.slice(0, index - 1), joint, ...route.tracks.slice(index + 1)] };
+  const joint = previous && next && isRoutableTrack(previous)
+    ? provisionalTrack(trackId, points[index - 1]!, points[index]!, previous.build_mode, previous.transport_mode)
+    : undefined;
+  const tracks = route.tracks.flatMap((track) => {
+    if (track === previous) {
+      return joint ? [joint] : [];
+    }
+    return track === next ? [] : [track];
+  });
+  return { points, tracks };
 }
 
 export function updateTrack(route: WorkingRoute, trackId: string, patch: TrackPatch, rebuildPreserved = false): WorkingRoute {
-  const tracks = route.tracks.map((track, index) => {
+  const tracks = route.tracks.map((track) => {
     if (track.track_id !== trackId) {
       return track;
     }
@@ -151,7 +172,7 @@ export function updateTrack(route: WorkingRoute, trackId: string, patch: TrackPa
         ? {
             ...pendingTrackMetrics,
             ...(rebuild ? { rebuild_preserved_geometry: true as const } : {}),
-            coordinates: line(route.points[index]!.position, route.points[index + 1]!.position),
+            coordinates: trackLine(route.points, track),
           }
         : {}),
     };
@@ -239,8 +260,12 @@ export function draftType(route: WorkingRoute): WorkingTrack['transport_mode'] |
 export function toReplaceCommand(route: WorkingRoute, saved: ReadableRouteDraft | null): ReplaceRouteDraft {
   const pointIds = new Set(saved?.points.map(point => point.point_id));
   const trackIds = new Set(saved?.tracks.map(track => track.track_id));
+  const pointIndices = routeGaps(route).length
+    ? new Map(route.points.map((point, index) => [point.point_id, index]))
+    : undefined;
   return {
     route_revision_id: saved?.route_revision_id ?? null,
+    ...(pointIndices ? { allow_gaps: true } : {}),
     points: route.points.map(point => ({
       ...(pointIds.has(point.point_id) ? { point_id: point.point_id } : {}),
       position: point.position,
@@ -255,6 +280,7 @@ export function toReplaceCommand(route: WorkingRoute, saved: ReadableRouteDraft 
       }
       return {
         ...(trackIds.has(track.track_id) ? { track_id: track.track_id } : {}),
+        ...(pointIndices ? { start_point_index: pointIndices.get(track.start_point_id) } : {}),
         build_mode: track.build_mode,
         transport_mode: track.transport_mode,
         ...(track.name === undefined ? {} : { name: track.name }),

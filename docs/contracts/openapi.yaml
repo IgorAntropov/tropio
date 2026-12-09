@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.41.0
+  version: 0.42.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4065,7 +4065,7 @@ paths:
       operationId: replaceRouteDraft
       tags: [Geo]
       summary: Сохранить точки и треки новой ревизией
-      description: Порядок задают массивы. У непустого маршрута треков на один меньше, чем точек. Два пустых массива сохраняют пустую ревизию маршрута. Сервер строит геометрию и проверяет актуальное положение связанных POI.
+      description: Порядок задают массивы. По умолчанию треки соединяют все соседние пары точек. Для сохранения черновика с разрывами передай allow_gaps и индексы стартовых точек указанных треков. Два пустых массива сохраняют пустую ревизию маршрута. Сервер строит геометрию и проверяет актуальное положение связанных POI.
       security:
         - session: []
           csrf: []
@@ -4176,6 +4176,120 @@ paths:
           $ref: '#/components/responses/GeoRouteConflict'
         '422':
           $ref: '#/components/responses/GeoGeometryRestricted'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/tracks/{trackId}/deletion-preview:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+      - $ref: '#/components/parameters/RouteDraftReadRevision'
+      - name: trackId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: previewRouteTrackDeletion
+      tags: [Geo]
+      summary: Показать последствия удаления трека для текущей ревизии
+      description: Geo проверяет актуальные права, принадлежность трека и ожидаемую ревизию. Ответ содержит точный состав точек с учётом расписания, фотографий и связей с POI.
+      responses:
+        '200':
+          description: Последствия удаления без записи новой ревизии.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteTrackDeletionPreview'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteReadConflict'
+        '422':
+          $ref: '#/components/responses/GeoGeometryRestricted'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/delete-track:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    post:
+      operationId: deleteRouteTrack
+      tags: [Geo]
+      summary: Удалить отдельный трек текущего дня
+      description: Geo сохраняет оставшиеся линии и опоры с данными, создаёт одну ревизию и оставляет самостоятельные POI путешествия. Повтор с исходным ключом и телом возвращает сохранённый результат.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteTrackDeletionCommand'
+      responses:
+        '200':
+          description: Сохранённая ревизия черновика.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadableRouteDraft'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteConflict'
+        '422':
+          $ref: '#/components/responses/GeoGeometryRestricted'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/connect-gap:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    post:
+      operationId: connectRouteGap
+      tags: [Geo]
+      summary: Соединить соседние точки в месте разрыва
+      description: Geo строит только недостающий участок с точными координатами существующих опор. Остальные треки сохраняют прежнюю геометрию. Повтор с исходным ключом и телом возвращает сохранённый результат.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteGapConnectionCommand'
+      responses:
+        '200':
+          description: Сохранённая ревизия черновика.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadableRouteDraft'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteConflict'
+        '422':
+          $ref: '#/components/responses/GeoGapConnectionRejected'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
   /routes/{routeId}/reorder:
@@ -6352,7 +6466,7 @@ components:
                   - type: object
                     properties:
                       status: {const: 422}
-                      code: {enum: [INVALID_ROUTE_REORDER, ROUTE_GEOMETRY_RESTRICTED]}
+                      code: {enum: [INVALID_ROUTE_REORDER, ROUTE_GEOMETRY_RESTRICTED, ROUTE_HAS_GAPS]}
               - allOf:
                   - $ref: '#/components/schemas/Problem'
                   - type: object
@@ -6374,6 +6488,26 @@ components:
                     properties:
                       status: {const: 422}
                       code: {const: ROUTE_REORDER_PREVIEW_CHANGED}
+    GeoGapConnectionRejected:
+      description: Пара точек, доступ или выбранные параметры не позволяют соединить разрыв.
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      status: {const: 422}
+                      code: {enum: [INVALID_ROUTE_GAP, ROUTE_GEOMETRY_RESTRICTED]}
+              - allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    required: [route_connection]
+                    properties:
+                      status: {const: 422}
+                      code: {const: ROUTE_GAP_CONNECTION_UNAVAILABLE}
+                      route_connection: {$ref: '#/components/schemas/RouteConnectionProblemDetails'}
     GeoGeometryRestricted:
       description: Геометрия или её зависимости недоступны.
       content:
@@ -8070,6 +8204,9 @@ components:
       required: [route_revision_id, points, tracks]
       properties:
         route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
+        allow_gaps:
+          const: true
+          description: Разрешает пропустить связи между соседними точками. У каждого переданного трека задан индекс старта в возрастающем порядке без повторов.
         points: {type: array, items: {$ref: '#/components/schemas/RoutePointInput'}}
         tracks: {type: array, items: {$ref: '#/components/schemas/RouteTrackInput'}}
     RouteObjectTextTarget:
@@ -8126,6 +8263,46 @@ components:
       properties:
         route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
         target_revision_id: {$ref: '#/components/schemas/Uuid'}
+    RouteTrackDeletionCommand:
+      type: object
+      additionalProperties: false
+      required: [route_revision_id, track_id]
+      properties:
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        track_id: {$ref: '#/components/schemas/Uuid'}
+    RouteTrackDeletionPreview:
+      type: object
+      additionalProperties: false
+      required: [route_id, route_revision_id, track_id, removed_point_ids, remaining_point_ids, gap]
+      properties:
+        route_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        track_id: {$ref: '#/components/schemas/Uuid'}
+        removed_point_ids:
+          type: array
+          items: {$ref: '#/components/schemas/Uuid'}
+        remaining_point_ids:
+          type: array
+          items: {$ref: '#/components/schemas/Uuid'}
+        gap:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [start_point_id, end_point_id]
+              properties:
+                start_point_id: {$ref: '#/components/schemas/Uuid'}
+                end_point_id: {$ref: '#/components/schemas/Uuid'}
+            - type: 'null'
+    RouteGapConnectionCommand:
+      type: object
+      additionalProperties: false
+      required: [route_revision_id, start_point_id, end_point_id, build_mode, transport_mode]
+      properties:
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        start_point_id: {$ref: '#/components/schemas/Uuid'}
+        end_point_id: {$ref: '#/components/schemas/Uuid'}
+        build_mode: {$ref: '#/components/schemas/GeoBuildMode'}
+        transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
     RouteReorderCommand:
       type: object
       additionalProperties: false
@@ -8199,6 +8376,10 @@ components:
       required: [build_mode, transport_mode]
       properties:
         track_id: {$ref: '#/components/schemas/Uuid'}
+        start_point_index:
+          type: integer
+          minimum: 0
+          description: Индекс старта, нумерация с нуля. Конец следует сразу за стартом. Поле обязательно при allow_gaps.
         build_mode: {$ref: '#/components/schemas/GeoBuildMode'}
         transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
         rebuild_preserved_geometry:
@@ -9007,6 +9188,7 @@ components:
         - $ref: '#/components/schemas/RestrictedRouteDraft'
     ReadableRouteDraft:
       type: object
+      description: Точки упорядочены, треки ссылаются на соседние опоры по UUID. Отсутствие трека между соседними точками означает разрыв черновика.
       additionalProperties: false
       required: [availability, route_id, route_revision_id, points, tracks, trip_type]
       properties:

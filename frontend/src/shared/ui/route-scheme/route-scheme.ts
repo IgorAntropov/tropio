@@ -16,6 +16,12 @@ export type SchemeTrack = {
   detail?: string;
   warning?: boolean;
 };
+export type SchemeGap = {
+  kind: 'gap';
+  startPointId: string;
+  endPointId: string;
+  label: string;
+};
 
 const distanceKilometers = new Intl.NumberFormat('ru', {
   style: 'unit',

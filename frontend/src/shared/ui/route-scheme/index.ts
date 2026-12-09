@@ -6,6 +6,7 @@ export {
   transportIcons,
 } from './route-scheme';
 export type {
+  SchemeGap,
   SchemePoint,
   SchemeScrollPosition,
   SchemeSelection,

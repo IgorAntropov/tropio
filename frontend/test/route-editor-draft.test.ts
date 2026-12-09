@@ -10,6 +10,7 @@ import {
   fromServer,
   movePoint,
   removePoint,
+  routeGaps,
   routeTextChanges,
   toReplaceCommand,
   updateTrack,
@@ -61,6 +62,33 @@ function savedRoute(geometryPreserved?: boolean) {
 }
 
 describe('route editor working draft', () => {
+  it('uses the track endpoint ids after a gap and saves the real pair positions', () => {
+    const ab = savedRoute().tracks[0]!;
+    const points = [
+      { point_id: 'a', position: A },
+      { point_id: 'b', position: B },
+      { point_id: 'c', position: C },
+      { point_id: 'd', position: { lon: 84.98, lat: 56.51 } },
+    ];
+    const cd = {
+      ...ab,
+      track_id: 'cd',
+      start_point_id: 'c',
+      end_point_id: 'd',
+    };
+    const route = { points, tracks: [ab, cd] };
+    const moved = movePoint(route, 'c', { lon: 85, lat: 56 });
+    expect(moved.tracks[0]).toBe(ab);
+    expect(moved.tracks[1]?.coordinates).toEqual([[85, 56], [84.98, 56.51]]);
+    expect(routeGaps(moved)).toEqual([{ startPointId: 'b', endPointId: 'c' }]);
+    expect(toReplaceCommand(moved, null).tracks.map(track => track.start_point_index)).toEqual([0, 2]);
+    const changed = updateTrack(route, 'cd', { build_mode: 'automatic', transport_mode: 'car', name: '' });
+    expect(changed.tracks[1]?.coordinates).toEqual([[C.lon, C.lat], [84.98, 56.51]]);
+    const removed = removePoint(route, 'b', 'ac');
+    expect(removed.tracks).toEqual([cd]);
+    expect(routeGaps(removed)).toEqual([{ startPointId: 'a', endPointId: 'c' }]);
+  });
+
   it('keeps ferry geometry in the model and excludes it from public replacement commands', () => {
     const regular = savedRoute();
     const draft: WorkingRoute = {

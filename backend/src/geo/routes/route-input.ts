@@ -29,6 +29,7 @@ export interface PointInput {
 
 export interface TrackInput {
   track_id?: string;
+  start_point_index?: number;
   build_mode: BuildMode;
   transport_mode: TransportMode;
   rebuild_preserved_geometry?: true;
@@ -158,9 +159,11 @@ function point(value: unknown): PointInput {
 }
 
 function track(value: unknown): TrackInput {
-  const body = object(value, ['track_id', 'build_mode', 'transport_mode', 'name', 'description', 'confirm_snap', 'rebuild_preserved_geometry']);
+  const body = object(value, ['track_id', 'build_mode', 'transport_mode', 'name', 'description', 'confirm_snap', 'rebuild_preserved_geometry', 'start_point_index']);
+  const start = body.start_point_index;
   if ((body.build_mode !== 'automatic' && body.build_mode !== 'straight')
     || (body.transport_mode !== 'car' && body.transport_mode !== 'bicycle' && body.transport_mode !== 'foot')
+    || (start !== undefined && (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0))
     || (body.rebuild_preserved_geometry !== undefined && body.rebuild_preserved_geometry !== true)) {
     throw new BffProblem('INVALID_REQUEST');
   }
@@ -170,6 +173,7 @@ function track(value: unknown): TrackInput {
   }
   return {
     track_id: optionalId(body.track_id),
+    ...(start === undefined ? {} : { start_point_index: start }),
     build_mode: body.build_mode,
     transport_mode: body.transport_mode,
     name: optionalText(body.name, 120),
@@ -197,20 +201,42 @@ function nullableRevision(value: unknown): string | null {
 }
 
 export function routeEdit(input: unknown) {
-  const body = object(input, ['route_revision_id', 'points', 'tracks']);
-  if (!Array.isArray(body.points) || !Array.isArray(body.tracks)) {
+  const body = object(input, ['route_revision_id', 'points', 'tracks', 'allow_gaps']);
+  if (!Array.isArray(body.points) || !Array.isArray(body.tracks)
+    || (body.allow_gaps !== undefined && body.allow_gaps !== true)) {
     throw new BffProblem('INVALID_REQUEST');
   }
 
   const points = body.points.map(point);
   const tracks = body.tracks.map(track);
-  if (tracks.length !== Math.max(0, points.length - 1)
+  const validConnections = body.allow_gaps
+    ? tracks.every(({ start_point_index: start }, index) => start !== undefined && start + 1 < points.length
+      && (index === 0 || start > (tracks[index - 1]!.start_point_index ?? Infinity)))
+    : tracks.length === Math.max(0, points.length - 1) && tracks.every(({ start_point_index: start }) => start === undefined);
+  if (!validConnections
     || !uniqueIds(points.map(({ point_id }) => point_id))
     || !uniqueIds(tracks.map(({ track_id }) => track_id))) {
     throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
   }
 
   return { route_revision_id: nullableRevision(body.route_revision_id), points, tracks };
+}
+
+export function routeTrackDeletion(input: unknown) {
+  const body = object(input, ['route_revision_id', 'track_id']);
+  return { route_revision_id: routeUuid(body.route_revision_id), track_id: routeUuid(body.track_id) };
+}
+
+export function routeGapConnection(input: unknown) {
+  const body = object(input, ['route_revision_id', 'start_point_id', 'end_point_id', 'build_mode', 'transport_mode']);
+  const { build_mode, transport_mode } = track({ build_mode: body.build_mode, transport_mode: body.transport_mode });
+  return {
+    route_revision_id: routeUuid(body.route_revision_id),
+    start_point_id: routeUuid(body.start_point_id),
+    end_point_id: routeUuid(body.end_point_id),
+    build_mode,
+    transport_mode,
+  };
 }
 
 export function routeObjectText(input: unknown) {

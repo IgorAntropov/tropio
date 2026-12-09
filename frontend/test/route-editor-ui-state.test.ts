@@ -54,6 +54,96 @@ function editor() {
   return useRouteEditor(() => routeId, () => 'csrf');
 }
 
+it('applies deletion and connection as revisions and undoes both changes', async () => {
+  const before = route(oldRevision);
+  const gap = {
+    ...before,
+    route_revision_id: newRevision,
+    tracks: [],
+    trip_type: null,
+  };
+  const connected = route(newerRevision);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(gap))
+    .mockResolvedValueOnce(Response.json(connected))
+    .mockResolvedValueOnce(Response.json({ ...gap, route_revision_id: '28bed010-972b-4533-9b1d-9e249d93d39b' }))
+    .mockResolvedValueOnce(Response.json({ ...before, route_revision_id: '2076bce0-05cb-4953-9154-fb1420c61722' }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+  model.select({ type: 'track', id: trackId });
+  await model.deleteTrack(trackId, newRevision);
+  expect(fetch).not.toHaveBeenCalled();
+  await model.deleteTrack(trackId, oldRevision);
+  expect(model.editing.value).toBe(false);
+  expect(model.selection.value).toBeNull();
+  expect(model.hasGaps.value).toBe(true);
+  await model.connectGap(startId, endId, 'straight', 'foot');
+  expect(model.hasGaps.value).toBe(false);
+  await model.undo();
+  expect(model.hasGaps.value).toBe(true);
+  await model.undo();
+  expect(model.hasGaps.value).toBe(false);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `/api/v1/routes/${routeId}/delete-track`,
+    `/api/v1/routes/${routeId}/connect-gap`,
+    `/api/v1/routes/${routeId}/restore`,
+    `/api/v1/routes/${routeId}/restore`,
+  ]);
+  const restoreBodies = fetch.mock.calls.slice(2).map(([, request]) => JSON.parse(request.body));
+  expect(restoreBodies.map(body => body.target_revision_id)).toEqual([newRevision, oldRevision]);
+});
+
+it('ends a track deletion retry on terminal failure without replacing the draft', async () => {
+  const fetch = vi.fn()
+    .mockRejectedValueOnce(new TypeError('Network unavailable'))
+    .mockResolvedValueOnce(Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision));
+  await model.deleteTrack(trackId, oldRevision);
+  expect(model.changed.value).toBe(true);
+  await model.retry();
+  await model.retry();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls[0]?.[1].headers.get('idempotency-key')).toBe(fetch.mock.calls[1]?.[1].headers.get('idempotency-key'));
+  expect(fetch.mock.calls[0]?.[1].body).toBe(fetch.mock.calls[1]?.[1].body);
+  expect(model.changed.value).toBe(false);
+  expect(model.confirmedRoute.value?.route_revision_id).toBe(oldRevision);
+});
+
+it('recalculates the actual linked section when moving a point after a gap', async () => {
+  const finishId = '2076bce0-05cb-4953-9154-fb1420c61722';
+  const reference = route(oldRevision);
+  const before = {
+    ...reference,
+    points: [...reference.points, { point_id: finishId, position: next }],
+    tracks: [{
+      ...reference.tracks[0]!,
+      start_point_id: endId,
+      end_point_id: finishId,
+      build_mode: 'automatic' as const,
+    }],
+  };
+  const moved = { lon: 84.965, lat: 56.495 };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(routingPreview(moved, moved, next, next)))
+    .mockResolvedValueOnce(Response.json({ ...before, route_revision_id: newRevision }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+  await model.move(endId, moved);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/v1/routing/calculate',
+    `/api/v1/routes/${routeId}`,
+  ]);
+  expect(JSON.parse(fetch.mock.calls[0]?.[1].body)).toMatchObject({ from: moved, to: next });
+  expect(JSON.parse(fetch.mock.calls[1]?.[1].body)).toMatchObject({
+    allow_gaps: true,
+    tracks: [{ start_point_index: 1, track_id: trackId }],
+  });
+});
+
 it('ends a reorder retry after a terminal denial without replacing the route', async () => {
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
@@ -83,6 +173,30 @@ it('ends a reorder retry after a terminal denial without replacing the route', a
     `/api/v1/routes/${routeId}/reorder`,
   ]);
   expect(model.confirmedRoute.value?.route_revision_id).toBe(oldRevision);
+});
+
+it('ends an undo retry after a terminal denial while preserving the previous revision in history', async () => {
+  const deleted = { ...route(newRevision), tracks: [] };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(deleted))
+    .mockResolvedValueOnce(Response.json({ code: 'DEPENDENCY_UNAVAILABLE' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision));
+
+  await model.deleteTrack(trackId, oldRevision);
+  await model.undo();
+  expect(model.changed.value).toBe(true);
+  await model.retry();
+  expect(model.changed.value).toBe(false);
+  expect(model.canUndo.value).toBe(true);
+  await model.retry();
+  expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual([
+    `/api/v1/routes/${routeId}/restore`,
+    `/api/v1/routes/${routeId}/restore`,
+  ]);
+  expect(model.confirmedRoute.value?.route_revision_id).toBe(newRevision);
 });
 
 function pointConfirmation(revision: string, name: string, id = routeId) {

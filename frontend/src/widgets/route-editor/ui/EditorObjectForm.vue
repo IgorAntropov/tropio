@@ -39,6 +39,7 @@ const props = defineProps<{
   subtitle?: string;
   disabled?: boolean;
   canRemove?: boolean;
+  canRemoveTrack?: boolean;
   canEdit?: boolean;
   meetingPoint?: boolean;
   dayDate?: string | null;
@@ -55,6 +56,7 @@ const emit = defineEmits<{
   point: [change: EditorPointChange];
   track: [change: EditorTrackChange];
   remove: [id: string];
+  requestTrackRemoval: [id: string];
   upload: [ImageUpload];
   retryPhoto: [];
 }>();
@@ -424,6 +426,13 @@ function submit(rebuildPreservedGeometry = false) {
           type="button"
           @click="requestRemoval"
         >{{ t('remove') }}</button>
+        <UiButton
+          v-else-if="object.type === 'track' && canEdit && canRemoveTrack"
+          class="editor-object-remove"
+          :disabled="disabled"
+          variant="ghost"
+          @click="emit('requestTrackRemoval', object.track.track_id)"
+        >{{ t('removeTrack') }}</UiButton>
         <div class="editor-object-save-actions">
           <button class="tk-button" type="button" @click="dismiss">{{ t(canEdit ? 'cancel' : 'close') }}</button>
           <button
@@ -539,6 +548,11 @@ function submit(rebuildPreservedGeometry = false) {
 
 .editor-object-remove {
   margin-inline-end: auto;
+}
+
+.editor-object-remove[data-variant="ghost"] {
+  inline-size: auto;
+  color: var(--tk-danger);
 }
 
 .editor-object-save-actions {

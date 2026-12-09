@@ -13,6 +13,7 @@ import {
 } from './route-scheme';
 import { useRouteSchemeWindow } from './route-scheme-window';
 import type {
+  SchemeGap,
   SchemePoint,
   SchemeScrollPosition,
   SchemeSelection,
@@ -22,7 +23,7 @@ import type {
 const props = defineProps<{
   label: string;
   points: readonly SchemePoint[];
-  tracks: readonly SchemeTrack[];
+  tracks: readonly (SchemeTrack | SchemeGap)[];
   selection?: SchemeSelection | null;
   interactive?: boolean;
   autoRevealSelection?: boolean;
@@ -32,10 +33,13 @@ const emit = defineEmits<{
   select: [selection: SchemeSelection, invoker: EventTarget | null];
   edit: [selection: SchemeSelection, invoker: EventTarget | null];
 }>();
-defineSlots<{ 'row-action'?(props: { target: SchemeSelection; label: string; warning?: boolean }): unknown }>();
+defineSlots<{
+  'row-action'?(props: { target: SchemeSelection; label: string; warning?: boolean }): unknown;
+  'gap-action'?(props: { gap: SchemeGap }): unknown;
+}>();
 const list = useTemplateRef<HTMLOListElement>('list');
 const focused = ref<string>();
-type Row = {
+type ObjectRow = {
   target: SchemeSelection;
   label: string;
   number?: number;
@@ -45,6 +49,7 @@ type Row = {
   distance?: number;
   warning?: boolean;
 };
+type Row = ObjectRow | SchemeGap;
 const rows = computed(() => {
   const entries: Row[] = [];
   props.points.forEach((point, index) => {
@@ -55,7 +60,10 @@ const rows = computed(() => {
       position: point.position,
     });
     const track = props.tracks[index];
-    if (track) {
+    if (track && 'kind' in track) {
+      entries.push(track);
+    }
+    else if (track) {
       entries.push({
         target: { type: 'track', id: track.id },
         label: track.label,
@@ -68,9 +76,11 @@ const rows = computed(() => {
   });
   return entries;
 });
-const keys = computed(() => rows.value.map(({ target }) => target.type + ':' + target.id));
+const keys = computed(() => rows.value.map(row => 'kind' in row
+  ? `gap:${row.startPointId}:${row.endPointId}`
+  : `${row.target.type}:${row.target.id}`));
 const { active: windowed, offsets, prepareScrollAnchor, range, reveal, total } = useRouteSchemeWindow(list, keys);
-const selectedIndex = computed(() => rows.value.findIndex(({ target }) => selected(target)));
+const selectedIndex = computed(() => rows.value.findIndex(row => 'target' in row && selected(row.target)));
 const mountedRows = computed(() => {
   const { from, to } = range.value;
   const indices = Array.from({ length: to - from }, (_, index) => from + index);
@@ -174,7 +184,9 @@ async function navigate(event: KeyboardEvent) {
   }
   event.preventDefault();
   const item = await reveal(target);
-  item?.querySelector<HTMLButtonElement>('.route-scheme-row')?.focus({ preventScroll: true });
+  const control = item?.querySelector<HTMLElement>('button.route-scheme-row, .route-scheme-gap button')
+    ?? item?.querySelector<HTMLElement>('.route-scheme-gap');
+  control?.focus({ preventScroll: true });
 }
 
 watch([list, () => props.selection], () => {
@@ -210,48 +222,58 @@ defineExpose({ captureScroll, restoreScroll, scrollToSelection });
       :aria-posinset="windowed ? index + 1 : undefined"
       :aria-setsize="windowed ? rows.length : undefined"
       :class="{ 'route-scheme-first': index === 0, 'route-scheme-last': index === rows.length - 1 }"
-      :data-kind="row.target.type"
+      :data-kind="'kind' in row ? row.kind : row.target.type"
+      :data-next-gap="keys[index + 1]?.startsWith('gap:') || undefined"
       :data-row-key="key"
-      :data-selected="selected(row.target)"
+      :data-selected="'target' in row && selected(row.target)"
       :style="windowed ? { '--route-scheme-row-top': offsets[index] + 'px' } : undefined"
     >
-      <component
-        :is="interactive ? 'button' : 'div'"
-        :aria-pressed="interactive ? selected(row.target) : undefined"
-        class="route-scheme-row"
-        :type="interactive ? 'button' : undefined"
-        @click="activate(row.target, $event)"
-        @dblclick="interactive && editLabel && emit('edit', row.target, $event.currentTarget)"
-      >
-        <span aria-hidden="true" class="route-scheme-icon" :class="{ 'route-scheme-number': row.number }">
-          <UiIcon v-if="row.icon" :name="row.icon" />
-          <template v-else>{{ row.number }}</template>
-        </span>
-        <span class="route-scheme-entry">
+      <div v-if="'kind' in row" class="route-scheme-row route-scheme-gap" tabindex="-1">
+        <span aria-hidden="true" class="route-scheme-icon route-scheme-gap-icon" />
+        <div class="route-scheme-gap-content">
           <strong>{{ row.label }}</strong>
-          <span v-if="row.position">{{ coordinateLabel(row.position) }}</span>
-          <span v-else-if="row.detail || row.distance !== undefined" :class="{ 'route-scheme-warning': row.warning }">
-            <b v-if="row.distance !== undefined">{{ distanceLabel(row.distance) }}{{ row.detail ? ' · ' : '' }}</b>{{ row.detail }}
-          </span>
-        </span>
-      </component>
-      <div v-if="interactive && (editLabel || $slots['row-action'])" class="route-scheme-actions">
-        <slot
-          :label="row.label"
-          name="row-action"
-          :target="row.target"
-          :warning="row.warning"
-        />
-        <button
-          v-if="editLabel"
-          :aria-label="editLabel(row.label)"
-          class="tk-button tk-button-text tk-icon-button route-scheme-edit"
-          type="button"
-          @click="emit('edit', row.target, $event.currentTarget)"
-        >
-          <UiIcon name="edit" />
-        </button>
+          <slot v-if="interactive" :gap="row" name="gap-action" />
+        </div>
       </div>
+      <template v-else>
+        <component
+          :is="interactive ? 'button' : 'div'"
+          :aria-pressed="interactive ? selected(row.target) : undefined"
+          class="route-scheme-row"
+          :type="interactive ? 'button' : undefined"
+          @click="activate(row.target, $event)"
+          @dblclick="interactive && editLabel && emit('edit', row.target, $event.currentTarget)"
+        >
+          <span aria-hidden="true" class="route-scheme-icon" :class="{ 'route-scheme-number': row.number }">
+            <UiIcon v-if="row.icon" :name="row.icon" />
+            <template v-else>{{ row.number }}</template>
+          </span>
+          <span class="route-scheme-entry">
+            <strong>{{ row.label }}</strong>
+            <span v-if="row.position">{{ coordinateLabel(row.position) }}</span>
+            <span v-else-if="row.detail || row.distance !== undefined" :class="{ 'route-scheme-warning': row.warning }">
+              <b v-if="row.distance !== undefined">{{ distanceLabel(row.distance) }}{{ row.detail ? ' · ' : '' }}</b>{{ row.detail }}
+            </span>
+          </span>
+        </component>
+        <div v-if="interactive && (editLabel || $slots['row-action'])" class="route-scheme-actions">
+          <slot
+            :label="row.label"
+            name="row-action"
+            :target="row.target"
+            :warning="row.warning"
+          />
+          <button
+            v-if="editLabel"
+            :aria-label="editLabel(row.label)"
+            class="tk-button tk-button-text tk-icon-button route-scheme-edit"
+            type="button"
+            @click="emit('edit', row.target, $event.currentTarget)"
+          >
+            <UiIcon name="edit" />
+          </button>
+        </div>
+      </template>
     </li>
   </ol>
 </template>
@@ -282,7 +304,7 @@ defineExpose({ captureScroll, restoreScroll, scrollToSelection });
   inset-inline: var(--route-scheme-padding-inline, 9px);
 }
 
-.route-scheme > li[data-kind]:not(.route-scheme-last)::before {
+.route-scheme > li[data-kind]:not(.route-scheme-last, [data-kind="gap"], [data-next-gap])::before {
   position: absolute;
   inset: 40px auto -8px 26px;
   border-left: 2px dotted color-mix(in srgb, var(--tk-muted) 66%, transparent);
@@ -386,6 +408,23 @@ button.route-scheme-row:hover {
   font-size: .75rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.route-scheme-gap {
+  color: var(--tk-warning);
+}
+
+.route-scheme-gap-icon {
+  border: 2px dashed color-mix(in srgb, var(--tk-warning) 55%, var(--tk-line));
+}
+
+.route-scheme-gap-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tk-space-1) var(--tk-space-2);
+  font-size: var(--tk-text-sm);
 }
 
 .route-scheme > .route-scheme-first .route-scheme-number,

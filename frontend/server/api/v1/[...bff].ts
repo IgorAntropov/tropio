@@ -80,6 +80,7 @@ const editorRoutes = new Set([
 const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const routeMergeCommandPath = /^POST routes\/[^/]+\/merge$/;
 const routeReorderCommandPath = /^POST routes\/[^/]+\/reorder(?:\/preview)?$/;
+const routeGapConnectionPath = /^POST routes\/[^/]+\/connect-gap$/;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [
@@ -181,6 +182,9 @@ const editorPaths = [
   routeTextCommandPath,
   routeMergeCommandPath,
   routeReorderCommandPath,
+  routeGapConnectionPath,
+  /^POST routes\/[^/]+\/delete-track$/,
+  /^GET routes\/[^/]+\/tracks\/[^/]+\/deletion-preview$/,
   /^POST routes\/[^/]+\/restore$/,
   /^POST tracks\/[^/]+\/split$/,
   /^GET pois\/[^/]+(?:\/media\/[^/]+)?$/,
@@ -468,8 +472,8 @@ export default defineEventHandler(async (event) => {
 
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   const binaryTransfer = binaryRead || binaryUpload;
-  const reorder = routeReorderCommandPath.test(methodPath);
-  const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || methodPath === aiPreviewPlacesPost || reorder
+  const routeCalculation = routeReorderCommandPath.test(methodPath) || routeGapConnectionPath.test(methodPath);
+  const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || methodPath === aiPreviewPlacesPost || routeCalculation
     ? new AbortController()
     : undefined;
   const abortUpstream = () => clientAbort?.abort();
@@ -484,7 +488,7 @@ export default defineEventHandler(async (event) => {
     if ((!identity || oauthRedirect || adminUsers) && rawQuery) {
       url.search = rawQuery;
     }
-    const routeTimeout = [aiPreviewPost, aiRoadTripPost, aiAvoidBordersPost].includes(methodPath) ? 155_000 : aiRouting ? 90_000 : methodPath === aiConfirmationPost || reorder ? 45_000 : undefined;
+    const routeTimeout = [aiPreviewPost, aiRoadTripPost, aiAvoidBordersPost].includes(methodPath) ? 155_000 : aiRouting ? 90_000 : methodPath === aiConfirmationPost || routeCalculation ? 45_000 : undefined;
     const deadline = AbortSignal.timeout(routeTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,

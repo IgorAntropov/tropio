@@ -17,7 +17,7 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Actor = { id: string; cookie: string; csrf: string };
 type Server = { app: NestNodeApplication; origin: string };
 type Position = { lon: number; lat: number };
-type Point = { point_id: string; position: Position };
+type Point = { point_id: string; position: Position; poi_id?: string };
 type Track = {
   track_id: string;
   start_point_id: string;
@@ -294,7 +294,8 @@ async function problem(response: Response, method: Method, path: string, status:
   expect(schema && codes(schema), `${method} ${path} ${status}`).toContain(code);
   expect(response.headers.get('content-type')).toMatch(/^application\/problem\+json(?:;|$)/);
   const actual = await json<{ status: number; code: string; type: string; title: string; request_id: string;
-    current_route_revision_id?: string; current_poi_revision_id?: string; current_trip_revision_id?: string; }>(response, status);
+    current_route_revision_id?: string; current_poi_revision_id?: string; current_trip_revision_id?: string;
+    route_connection?: { start_point_id: string; end_point_id: string; reason: string }; }>(response, status);
   expect(actual).toMatchObject({
     status,
     code,
@@ -307,6 +308,7 @@ async function problem(response: Response, method: Method, path: string, status:
     ...(actual.current_route_revision_id ? ['current_route_revision_id'] : []),
     ...(actual.current_trip_revision_id ? ['current_trip_revision_id'] : []),
     ...(actual.current_poi_revision_id ? ['current_poi_revision_id'] : []),
+    ...(code === 'ROUTE_GAP_CONNECTION_UNAVAILABLE' ? ['route_connection'] : []),
   ].sort());
   seen.add(`${method} ${path} ${status} ${code}`);
   return actual;

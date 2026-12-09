@@ -72,6 +72,8 @@ const emit = defineEmits<{
   'update-track': [change: EditorTrackChange];
   'move-point': [id: string];
   'remove-point': [id: string];
+  'remove-track': [id: string];
+  'connect-gap': [startPointId: string, endPointId: string];
   'split-track': [id: string];
   'open-track-merge': [id: string];
   'close-track-merge': [];
@@ -871,6 +873,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           <EditorTimeline
             v-else-if="!$slots.unavailable && draft.points.length"
             ref="timeline"
+            :can-connect-gap="canConnectGap && !blocked && !preparingEdit && mode !== 'measure'"
             :can-merge="canMergeTrack && !blocked && !preparingEdit && mode !== 'measure'"
             :can-move="canMovePoint && !blocked && !preparingEdit"
             :can-split="canSplitTrack && !blocked && !preparingEdit && mode !== 'measure'"
@@ -880,6 +883,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
             :restoring-scroll="Boolean(restoringDay) && restoringDay === dayId"
             :selection="selection"
             :view="view"
+            @connect-gap="(startPointId, endPointId) => emit('connect-gap', startPointId, endPointId)"
             @merge="startTrackMerge"
             @move="startPointMove"
             @select="selectFromTimeline"
@@ -961,6 +965,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       :can-add-photo="canAddPhoto"
       :can-edit="!readOnly"
       :can-remove="!geometryLocked && draft.points.length > 1"
+      :can-remove-track="canRemoveTrack"
       :can-retry-photo="canRetryPhoto"
       :day-date="dayDate"
       :disabled="blocked"
@@ -974,6 +979,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       @close="closeObjectForm"
       @point="emit('update-point', $event)"
       @remove="emit('remove-point', $event)"
+      @request-track-removal="emit('remove-track', $event)"
       @retry-photo="emit('retry-photo')"
       @track="emit('update-track', $event)"
       @upload="emit('add-photo', $event)"

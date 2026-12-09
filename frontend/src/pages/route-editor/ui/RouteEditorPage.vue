@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -10,10 +11,12 @@ import {
 } from 'vue';
 import { RouteEditor } from '@fsd/widgets/route-editor';
 import type {
+  EditorBuildMode,
   EditorDraft,
   EditorMode,
   EditorTrackMerge,
   EditorTrackMergeChange,
+  EditorTransportMode,
 } from '@fsd/widgets/route-editor';
 import {
   geodesicTrack,
@@ -41,11 +44,13 @@ import type {
   Position,
   ReadableRouteDraft,
   Track,
+  TrackDeletionPreview,
   TravelDraft,
 } from '@fsd/shared/api';
 import {
   describeEditorError,
   editorProblemCode,
+  routeGaps,
   samePosition,
   useRouteEditor,
 } from '@fsd/features/edit-route';
@@ -54,6 +59,7 @@ import { useCreatedTripDay } from '@fsd/features/trip-draft-dialog';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
+  UiButton,
   UiDialog,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
@@ -61,7 +67,10 @@ import '@fsd/shared/ui/kit/kit.css';
 import { useRouteDraftViewport } from '../model/use-route-draft-viewport';
 import { useRouteDayElevation } from '../model/use-route-day-elevation';
 import { routePair } from '../model/route-reorder-plan';
+import { routeStartLabel } from '../model/route-start-label';
 import { useRoutePointReorder } from '../model/use-route-point-reorder';
+import RouteChangeDialogs from './RouteChangeDialogs.vue';
+import type { TrackDeletionDialog } from './RouteChangeDialogs.vue';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
@@ -95,11 +104,19 @@ const pendingObject = ref<EditSelection['type']>();
 const trackMerge = shallowRef<EditorTrackMerge>();
 const createdDay = useCreatedTripDay();
 const confirmingClear = ref(false);
+const trackDeletion = shallowRef<{ route: ReadableRouteDraft; trackId: string; label: string; loading: boolean; issue?: string; preview?: TrackDeletionPreview }>();
+const gapConnection = shallowRef<{ startId: string; endId: string; label: string }>();
+const connectionSubmitted = ref(false);
+const gapBuildMode = ref<EditorBuildMode>('automatic');
+const gapTransportMode = ref<EditorTransportMode>('car');
 const center: Position = { lon: 84.9565, lat: 56.4805 };
 let poiCommand: { token: string; key: string } | null = null;
 let focusRequest = 0;
 let poiRequest: AbortController | null = null;
 let poiListRequest = 0;
+let deletionRequest: AbortController | undefined;
+let deletionInvoker: HTMLElement | undefined;
+let gapInvoker: HTMLElement | undefined;
 
 async function renewCsrf(signal: AbortSignal) {
   const profile = await identityApi.me(signal);
@@ -125,6 +142,14 @@ const reordering = computed(() => Boolean(reorder.source.value));
 watch([() => editor.confirmedRoute.value?.route_revision_id, status], ([revision, state]) => {
   if (reorder.source.value && (reorder.source.value.route.route_revision_id !== revision || state === 'conflict')) {
     reorder.close();
+  }
+});
+watch([() => editor.confirmedRoute.value?.route_revision_id, status], ([revision, state], [previousRevision]) => {
+  if (trackDeletion.value && (trackDeletion.value.route.route_revision_id !== revision || state === 'conflict')) {
+    closeTrackDeletion();
+  }
+  if (gapConnection.value && (revision !== previousRevision || state === 'conflict')) {
+    closeGap();
   }
 });
 const viewport = useRouteDraftViewport({
@@ -192,7 +217,11 @@ const canSplitTrack = computed(() => routeAvailable.value && canEdit.value && !g
   && Boolean(overview.value?.route_revision_id ?? editor.confirmedRoute.value?.route_revision_id));
 const canMergeTrack = computed(() => canSplitTrack.value && (mode.value === 'view' || mode.value === 'draw')
   && !editing.value && !activePoi.value && !pendingPoi.value && !confirmingClear.value);
-const canReorderPoints = computed(() => canMergeTrack.value && shownDraft.value.points.length >= 2 && !trackMerge.value);
+const canReorderPoints = computed(() => canMergeTrack.value && !editor.hasGaps.value && shownDraft.value.points.length >= 2 && !trackMerge.value);
+const canRemoveTrack = computed(() => workingReady.value && canEdit.value && !changed.value && !reordering.value);
+const canConnectGap = computed(() => canRemoveTrack.value && !editing.value && !trackMerge.value && !pendingPoi.value);
+const canRetryGap = computed(() => connectionSubmitted.value && !canEdit.value && !busy.value
+  && (status.value === 'offline' || status.value === 'error'));
 const canRetryTrackMerge = computed(() => Boolean(trackMerge.value && !canEdit.value && !busy.value
   && (status.value === 'offline' || status.value === 'error')));
 watch([() => editor.confirmedRoute.value?.route_revision_id, status], ([revision, state]) => {
@@ -225,6 +254,36 @@ watch(scheme, (next) => {
 const mapRouteKey = computed(() => routeAvailable.value ? day.value?.route_id ?? undefined : undefined);
 
 const activeDay = computed(() => loaded.value?.days.find(item => item.day_id === props.dayId));
+const deletionDialog = computed<TrackDeletionDialog | undefined>(() => {
+  const context = trackDeletion.value;
+  if (!context) {
+    return;
+  }
+  const result = context.preview;
+  if (!result) {
+    return { label: context.label, loading: context.loading, issue: context.issue };
+  }
+  const originalStart = context.route.points[0];
+  const nextStartId = result.remaining_point_ids[0];
+  const nextStart = context.route.points.find(point => point.point_id === nextStartId);
+  const pointLabel = (id: string) => routePointLabel(context.route.points, id);
+  const date = activeDay.value?.local_date;
+  const meeting = activeDay.value?.position === 1 && originalStart && originalStart.point_id !== nextStartId
+    ? {
+        before: routeStartLabel(originalStart, pointLabel(originalStart.point_id), date),
+        after: routeStartLabel(nextStart, nextStartId ? pointLabel(nextStartId) : '', date),
+      }
+    : undefined;
+  return {
+    label: context.label,
+    loading: false,
+    impact: {
+      points: result.removed_point_ids.map(pointLabel),
+      gap: result.gap ? `${pointLabel(result.gap.start_point_id)} → ${pointLabel(result.gap.end_point_id)}` : undefined,
+      meeting,
+    },
+  };
+});
 const unboundDay = computed(() => Boolean(day.value && !day.value.route_id));
 const systemError = computed(() => readStatus.value && (!activeDay.value || !canRetryRead(readStatus.value))
   ? readStatus.value
@@ -313,6 +372,9 @@ const help = computed(() => {
   }
   if (mode.value === 'poi') {
     return 'Выбери место для точки интереса';
+  }
+  if (editor.hasGaps.value && !reordering.value) {
+    return 'В маршруте есть разрывы. Их можно соединить в схеме.';
   }
   if (mode.value === 'draw') {
     return draft.value.points.length ? 'Добавь следующую точку на карте' : 'Выбери начальную точку';
@@ -432,6 +494,8 @@ function resetDay() {
   request = new AbortController();
   viewport.clear();
   reorder.close();
+  closeTrackDeletion(false);
+  closeGap(false);
   editor.resetRoute();
   closePoi();
   ready.value = false;
@@ -646,6 +710,133 @@ function requestClear() {
   }
 }
 
+function routePointLabel(points: ReadableRouteDraft['points'], id: string) {
+  const index = points.findIndex(point => point.point_id === id);
+  return index < 0 ? 'Маршрутная точка' : points[index]?.name || `Точка ${index + 1}`;
+}
+
+function restoreActionFocus(invoker: HTMLElement | undefined) {
+  if (invoker) {
+    void nextTick(() => {
+      if (invoker.isConnected) {
+        invoker.focus({ preventScroll: true });
+      }
+    });
+  }
+}
+
+function closeTrackDeletion(restoreFocus = true) {
+  deletionRequest?.abort();
+  trackDeletion.value = undefined;
+  if (restoreFocus) {
+    restoreActionFocus(deletionInvoker);
+  }
+  deletionInvoker = undefined;
+}
+
+function requestTrackDeletion(id: string) {
+  const current = editor.confirmedRoute.value;
+  const track = current?.tracks.find(track => track.track_id === id);
+  if (!canRemoveTrack.value || !current?.route_revision_id || !track) {
+    return;
+  }
+  closeTrackDeletion(false);
+  deletionInvoker = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  const from = routePointLabel(current.points, track.start_point_id);
+  const to = routePointLabel(current.points, track.end_point_id);
+  trackDeletion.value = {
+    route: current,
+    trackId: id,
+    label: track.name ? `${track.name} · ${from} → ${to}` : `${from} → ${to}`,
+    loading: true,
+  };
+  return loadTrackDeletion();
+}
+
+async function loadTrackDeletion() {
+  const context = trackDeletion.value;
+  const revision = context?.route.route_revision_id;
+  if (!context || !revision) {
+    return;
+  }
+  deletionRequest?.abort();
+  const { signal } = deletionRequest = new AbortController();
+  trackDeletion.value = {
+    ...context,
+    loading: true,
+    issue: undefined,
+    preview: undefined,
+  };
+  try {
+    const preview = await editorApi.previewTrackDeletion(context.route.route_id, context.trackId, revision, signal);
+    if (!signal.aborted) {
+      trackDeletion.value = {
+        ...context,
+        loading: false,
+        issue: undefined,
+        preview,
+      };
+    }
+  }
+  catch (error) {
+    if (signal.aborted) {
+      return;
+    }
+    const code = editorProblemCode(error);
+    if (code === 'ROUTE_REVISION_CONFLICT' || code === 'ROUTE_GEOMETRY_RESTRICTED' || code === 'NOT_FOUND') {
+      closeTrackDeletion(false);
+      reloadChangedRoute();
+      return;
+    }
+    trackDeletion.value = {
+      ...context,
+      loading: false,
+      issue: describeEditorError(error),
+      preview: undefined,
+    };
+  }
+}
+
+function deleteTrack() {
+  const preview = trackDeletion.value?.preview;
+  if (!preview || !canRemoveTrack.value) {
+    return;
+  }
+  closeTrackDeletion(false);
+  markerFocus.value = null;
+  return editor.deleteTrack(preview.track_id, preview.route_revision_id);
+}
+
+function closeGap(restoreFocus = true) {
+  gapConnection.value = undefined;
+  connectionSubmitted.value = false;
+  if (restoreFocus) {
+    restoreActionFocus(gapInvoker);
+  }
+  gapInvoker = undefined;
+}
+
+function openGap(startId: string, endId: string) {
+  const current = editor.confirmedRoute.value;
+  if (!canConnectGap.value || !current || !routeGaps(draft.value).some(gap => gap.startPointId === startId && gap.endPointId === endId)) {
+    return;
+  }
+  gapConnection.value = { startId, endId, label: `${routePointLabel(current.points, startId)} → ${routePointLabel(current.points, endId)}` };
+  gapInvoker = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  connectionSubmitted.value = false;
+  gapBuildMode.value = buildMode.value;
+  gapTransportMode.value = transportMode.value;
+}
+
+function connectGap() {
+  const context = gapConnection.value;
+  if (!context || !canConnectGap.value) {
+    return;
+  }
+  connectionSubmitted.value = true;
+  return editor.connectGap(context.startId, context.endId, gapBuildMode.value, gapTransportMode.value);
+}
+
 async function clearRoute() {
   confirmingClear.value = false;
   markerFocus.value = null;
@@ -712,8 +903,8 @@ function openTrackMerge(pointId: string) {
     const first = data.points[pointIndex - 1];
     const point = data.points[pointIndex];
     const last = data.points[pointIndex + 1];
-    const previous = data.tracks[pointIndex - 1];
-    const next = data.tracks[pointIndex];
+    const previous = data.tracks.find(track => track.end_point_id === pointId);
+    const next = data.tracks.find(track => track.start_point_id === pointId);
     if (!first || !point || !last || !previous || !next || previous.end_point_id !== pointId || next.start_point_id !== pointId) {
       return;
     }
@@ -936,6 +1127,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', guardUnsaved);
   request.abort();
+  closeTrackDeletion(false);
+  closeGap(false);
   reorder.close();
   closePoi();
   editor.dispose();
@@ -952,11 +1145,13 @@ onBeforeUnmount(() => {
     :busy="busy || poiBusy || preparing"
     :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
+    :can-connect-gap="canConnectGap"
     :can-fit-route="canFitRoute"
     :can-measure="canMeasure"
     :can-merge-track="canMergeTrack"
     :can-move-point="canMoveMapPoint"
     :can-redo="canRedo"
+    :can-remove-track="canRemoveTrack"
     :can-reorder-points="canReorderPoints"
     :can-retry-photo="canRetryPhoto"
     :can-retry-track-merge="canRetryTrackMerge"
@@ -1011,6 +1206,7 @@ onBeforeUnmount(() => {
     @close-editor="editor.closeEditor"
     @close-poi="closePoi"
     @close-track-merge="trackMerge = undefined"
+    @connect-gap="openGap"
     @create-poi="createPoi"
     @fit-route="fitRoute"
     @keep-local="editor.keepLocal"
@@ -1022,6 +1218,7 @@ onBeforeUnmount(() => {
     @open-track-merge="openTrackMerge"
     @redo="editWorking(editor.redo)"
     @remove-point="editWorking(() => editor.dropPoint($event))"
+    @remove-track="requestTrackDeletion"
     @reorder-cancel="reorder.close"
     @reorder-connection="reorder.connection"
     @reorder-move="reorder.move"
@@ -1106,21 +1303,30 @@ onBeforeUnmount(() => {
     </SystemErrorState>
   </main>
 
+  <RouteChangeDialogs
+    v-model:build-mode="gapBuildMode"
+    v-model:transport-mode="gapTransportMode"
+    :busy="busy"
+    :connection="gapConnection && { label: gapConnection.label, issue: connectionSubmitted ? issue ?? undefined : undefined, canRetry: canRetryGap }"
+    :deletion="deletionDialog"
+    @cancel-connection="closeGap"
+    @cancel-deletion="closeTrackDeletion"
+    @confirm-connection="connectGap"
+    @confirm-deletion="deleteTrack"
+    @retry-connection="editor.retry"
+    @retry-deletion="loadTrackDeletion"
+  />
+
   <UiDialog
     v-if="ready"
     v-model="confirmingClear"
     layout="confirmation"
     :title="t('routeEditor.clearTitle')"
   >
-    <p class="route-clear-message">{{ t('routeEditor.clearMessage') }}</p>
+    <p class="route-clear-message">{{ t('routeEditor.clearMessage', { day: dayLabel }) }}</p>
     <div class="route-clear-actions">
-      <button
-        autofocus
-        class="tk-button"
-        type="button"
-        @click="confirmingClear = false"
-      >{{ t('identity.cancel') }}</button>
-      <button class="tk-button route-clear-confirm" type="button" @click="clearRoute">{{ t('routeEditor.clearAction') }}</button>
+      <UiButton autofocus @click="confirmingClear = false">{{ t('identity.cancel') }}</UiButton>
+      <UiButton variant="danger" @click="clearRoute">{{ t('routeEditor.clearAction') }}</UiButton>
     </div>
   </UiDialog>
 </template>
@@ -1136,15 +1342,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: var(--tk-space-2);
   margin-block-start: var(--tk-space-4);
-}
-
-.route-clear-confirm {
-  border-color: var(--tk-danger);
-  color: var(--tk-danger);
-}
-
-.route-clear-confirm:hover {
-  background: color-mix(in srgb, var(--tk-danger) 9%, var(--tk-surface));
 }
 
 .route-load-error {
