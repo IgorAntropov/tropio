@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { UiAvatar } from '@fsd/shared/ui/kit';
 
+defineProps<{ src?: string }>();
+
 const { app: { baseURL } } = useRuntimeConfig();
 const avatarUrl = baseURL.replace(/\/+$/u, '') + '/ai-planner/trulya.svg';
 </script>
@@ -10,7 +12,7 @@ const avatarUrl = baseURL.replace(/\/+$/u, '') + '/ai-planner/trulya.svg';
     aria-hidden="true"
     class="trulya-avatar"
     name="Труля"
-    :src="avatarUrl"
+    :src="src ?? avatarUrl"
   />
 </template>
 

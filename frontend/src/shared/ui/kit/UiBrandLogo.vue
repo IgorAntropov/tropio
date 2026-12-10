@@ -3,8 +3,10 @@ const props = withDefaults(defineProps<{
   alt: string;
   compact?: boolean;
   height?: number;
+  src?: string;
 }>(), {
   height: 52,
+  src: '',
 });
 
 const { baseURL } = useRuntimeConfig().app;
@@ -16,7 +18,7 @@ const width = computed(() => props.compact ? props.height : Math.round(props.hei
     :alt="alt"
     class="tk-brand-logo"
     :height="height"
-    :src="`${baseURL}${compact ? 'trulala-icon.svg' : 'trulala-logo.svg'}`"
+    :src="src || `${baseURL}${compact ? 'trulala-icon.svg' : 'trulala-logo.svg'}`"
     :width="width"
   >
 </template>

@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import {
@@ -1503,15 +1504,15 @@ function expectReliefLanding(html: string, canonical: string, appOrigin: string,
   const walkLink = html.match(/<a\b[^>]*href="([^"]*\?story=tomsk#days)"[^>]*>/)?.[1];
   expect(walkLink).toBeDefined();
   expect(new URL(walkLink!, canonical).href).toBe(new URL('?story=tomsk#days', canonical).href);
-  expect(html).toContain('src="/relief/terrain.webp"');
-  expect(html).toContain('srcset="/relief/terrain-mobile.webp"');
+  expect(html).toContain('src="/landing/relief/terrain.webp"');
+  expect(html).toContain('srcset="/landing/relief/terrain-mobile.webp"');
   const links = html.match(/<link\b[^>]*>/g) ?? [];
   expect(links.some(link => link.includes('rel="canonical"') && link.includes(`href="${canonical}"`))).toBe(true);
   expect(html).toContain(`property="og:url" content="${canonical}"`);
-  expect(html).toContain(`property="og:image" content="${new URL('/relief/terrain.webp', canonical).href}"`);
+  expect(html).toContain(`property="og:image" content="${new URL('/landing/relief/terrain.webp', canonical).href}"`);
   expect(html).toContain(`name="robots" content="${robots}"`);
   for (const [image, media] of [['terrain', '(min-width: 701px)'], ['terrain-mobile', '(max-width: 700px)']]) {
-    const preload = links.find(link => link.includes('rel="preload"') && link.includes(`href="/relief/${image}.webp"`));
+    const preload = links.find(link => link.includes('rel="preload"') && link.includes(`href="/landing/relief/${image}.webp"`));
     expect(preload).toContain('as="image"');
     expect(preload).toContain(`media="${media}"`);
   }
@@ -2322,6 +2323,34 @@ it('serves the landing root and its site metadata independently of the applicati
   const html = await home.text();
   expectReliefLanding(html, `${deploymentOrigins.NUXT_PUBLIC_LANDING_URL}/`, deploymentOrigins.NUXT_PUBLIC_APP_URL, 'index,follow');
   expect(html).not.toContain('rel="manifest"');
+
+  const caddy = await readFile(new URL('../../infra/deploy/Caddyfile', import.meta.url), 'utf8');
+  const allowedPaths = caddy.match(/^[ \t]*@landing[ \t]+path[ \t]+(.+)$/m)?.[1]?.trim().split(/\s+/) ?? [];
+  const imageTags = html.match(/<(?:img|source)\b[^>]*>/g) ?? [];
+  const imagePaths = imageTags.flatMap(tag => [...tag.matchAll(/\s(?:src|srcset)="([^"]+)"/g)]
+    .flatMap(match => match[1]!.split(',').map(reference => reference.trim().split(/\s+/)[0])));
+  const isPublicImage = (path: string) => allowedPaths.some(pattern => pattern.endsWith('/*') ? path.startsWith(pattern.slice(0, -1)) : pattern === path);
+  for (const path of imagePaths) {
+    if (path?.startsWith('/') && !path.startsWith('//')) {
+      expect(isPublicImage(path), path).toBe(true);
+    }
+  }
+  for (const name of [
+    'terrain.webp',
+    'terrain-mobile.webp',
+    'trulala-logo.svg',
+    'trulya.svg',
+    'equipment-kit.webp',
+    'on_the_road_1-384.webp',
+    'on_the_road_1-640.webp',
+  ]) {
+    const path = `/landing/relief/${name}`;
+    expect(imagePaths).toContain(path);
+    const image = await fetch(path, { redirect: 'manual' });
+    expect(image.status, path).toBe(200);
+    expect(image.headers.get('content-type')?.split(';')[0], path).toBe(name.endsWith('.svg') ? 'image/svg+xml' : 'image/webp');
+    expect((await image.arrayBuffer()).byteLength, path).toBeGreaterThan(0);
+  }
 
   const resourceHints = html.matchAll(/<link\b(?=[^>]*\brel="(?:prefetch|modulepreload)")(?=[^>]*\bhref="([^"]+)")[^>]*>/g);
   const entryScripts = html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g);

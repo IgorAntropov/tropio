@@ -86,17 +86,17 @@ async function enterDemo() {
         :data-entered="entered || undefined"
       >
         <picture aria-hidden="true" class="relief-art">
-          <source media="(max-width: 700px)" :srcset="baseURL + 'relief/terrain-mobile.webp'">
+          <source media="(max-width: 700px)" :srcset="baseURL + 'landing/relief/terrain-mobile.webp'">
           <img
             alt=""
             fetchpriority="high"
             height="1024"
-            :src="baseURL + 'relief/terrain.webp'"
+            :src="baseURL + 'landing/relief/terrain.webp'"
             width="1536"
           >
         </picture>
         <header class="relief-header relief-width">
-          <a class="relief-brand" href="#top"><UiBrandLogo :alt="t('productName')" :height="41" /></a>
+          <a class="relief-brand" href="#top"><UiBrandLogo :alt="t('productName')" :height="41" :src="baseURL + 'landing/relief/trulala-logo.svg'" /></a>
           <nav :aria-label="t('relief.navigation')" class="relief-nav">
             <a class="tk-text-link" :href="routeUrl('/catalog')">{{ t('relief.catalog') }}</a>
             <a class="tk-button relief-signin" :href="routeUrl('/login')">{{ t('identity.login.submit') }} <UiIcon class="relief-arrow-up" name="arrowLeft" /></a>

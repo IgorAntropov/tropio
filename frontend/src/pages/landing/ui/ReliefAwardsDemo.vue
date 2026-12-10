@@ -101,7 +101,7 @@ async function restart() {
 
     <article aria-labelledby="relief-album-award" class="relief-album-award" :data-earned="completed || undefined">
       <div class="relief-album-picture">
-        <AchievementArtwork code="on_the_road_1" sizes="(max-width: 730px) 255px, 322px" />
+        <AchievementArtwork assets-directory="landing/relief" code="on_the_road_1" sizes="(max-width: 730px) 255px, 322px" />
       </div>
       <div class="relief-album-award-info">
         <div class="relief-album-award-heading">

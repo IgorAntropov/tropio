@@ -28,6 +28,8 @@ type Phase = 'looking' | 'arranging';
 const emit = defineEmits<{ choose: [plan: DemoPlan] }>();
 
 const { t, locale } = useI18n();
+const { app: { baseURL } } = useRuntimeConfig();
+const trulyaAvatarUrl = baseURL + 'landing/relief/trulya.svg';
 const messages = ref<Reply[]>([]);
 const interactive = ref(false);
 const prompt = ref('');
@@ -196,7 +198,7 @@ defineExpose({ start });
 <template>
   <div class="trulya-demo">
     <div class="trulya-intro">
-      <TrulyaAvatar />
+      <TrulyaAvatar :src="trulyaAvatarUrl" />
       <div>
         <h2 id="trulya-title">{{ t('relief.demoHeading') }}</h2>
         <p>{{ t('relief.demoCaption') }}</p>
@@ -222,12 +224,13 @@ defineExpose({ start });
           role="log"
           tabindex="0"
         >
-          <PlannerMessage :author="t('relief.demoHeading')">{{ t('relief.openLine') }}</PlannerMessage>
+          <PlannerMessage :author="t('relief.demoHeading')" :avatar-url="trulyaAvatarUrl">{{ t('relief.openLine') }}</PlannerMessage>
           <PlannerMessage
             v-for="(message, index) in messages"
             :key="message.id"
             :action="message.retry && index === messages.length - 1 && !phase ? { label: t('relief.retry'), icon: 'retry' } : undefined"
             :author="t(message.author === 'user' ? 'relief.self' : 'relief.demoHeading')"
+            :avatar-url="message.author === 'user' ? undefined : trulyaAvatarUrl"
             :own="message.author === 'user'"
             @action="retry"
           >{{ message.text }}</PlannerMessage>
@@ -235,6 +238,7 @@ defineExpose({ start });
             v-if="phase"
             :action="{ label: t('relief.cancel'), icon: 'close' }"
             :author="t('relief.demoHeading')"
+            :avatar-url="trulyaAvatarUrl"
             @action="cancel"
           >{{ t(`relief.${phase}`) }}</PlannerMessage>
         </UiScrollArea>
