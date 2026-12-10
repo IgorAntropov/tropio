@@ -130,10 +130,16 @@ export default defineNuxtConfig({
       }
 
       const { localLoginPath, prefillLocalLogin } = await import('./server/utils/local-login-prefill.ts');
+      const { serveLocalTerrain } = await import('./server/utils/local-terrain.ts');
+      const { terrainPilotPath } = await import('./shared/utils/terrain-pilot-files.ts');
       config.devHandlers ??= [];
       config.devHandlers.push({
         route: localLoginPath,
         handler: event => prefillLocalLogin(event.node.req, event.node.res),
+      });
+      config.devHandlers.push({
+        route: `${(config.baseURL ?? '/').replace(/\/+$/, '')}${terrainPilotPath.slice(0, -1)}`,
+        handler: event => serveLocalTerrain(event.node.req, event.node.res),
       });
     },
   },

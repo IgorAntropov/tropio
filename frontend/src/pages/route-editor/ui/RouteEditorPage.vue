@@ -87,6 +87,7 @@ import RouteFileImportPanel from './RouteFileImportPanel.vue';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
+const showTerrainPilot = import.meta.dev;
 const route = useRoute();
 const { t } = useI18n();
 const loaded = shallowRef<TravelDraft | null>(null);
@@ -1809,6 +1810,7 @@ onBeforeUnmount(() => {
           :selected-track="poiReplacement.onMap.value ? undefined : viewport.selectedTrack.value"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
+          :terrain-pilot="showTerrainPilot"
           :track-double-click="!reordering && !poiReplacement.onMap.value && workingReady && (canSplitTrack || pendingSplitTrackIds.size > 0)"
           :tracks="mapTracks"
           @coordinate="pickCoordinate"

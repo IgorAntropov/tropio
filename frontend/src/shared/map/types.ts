@@ -91,6 +91,7 @@ export interface MapRendererAdapter {
   resolveTrack(position: MapPosition, tracks: readonly MapTrack[]): string | undefined;
   fitRoute(): boolean;
   resetNorth(event: MouseEvent): void;
+  toggleTerrain(): void;
   zoomBy(step: -1 | 1, event: MouseEvent): void;
   center(position: MapPosition): void;
   resize(): void;

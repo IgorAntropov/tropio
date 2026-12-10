@@ -40,6 +40,10 @@ import {
   visibleRoutePoints,
 } from './route-overview';
 import { TripFlightCamera } from './trip-flight';
+import {
+  TerrainPilot,
+  type TerrainPilotState,
+} from './terrain-pilot';
 import { TrackClickSequence } from './track-click-sequence';
 import {
   geodesicTrack,
@@ -87,6 +91,7 @@ type MapEvents = {
   tools?(host: HTMLElement): void;
   zoomAvailability?(canZoomIn: boolean, canZoomOut: boolean): void;
   bearingChanged?(bearing: number): void;
+  terrainChanged?(state: TerrainPilotState): void;
 };
 
 type MarkerRecord = { marker: Marker; button: HTMLButtonElement; label?: HTMLElement; feature: MapPoint; selection: MapSelection };
@@ -260,6 +265,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private clusters?: PointClusters;
   private readonly flight: TripFlightCamera;
   private readonly pointGesture: PointDragGesture<DragTarget>;
+  private readonly terrain?: TerrainPilot;
   private draggedPoint?: DragPreview;
   private dragFrame?: number;
   private styleUrl?: string;
@@ -285,11 +291,12 @@ export class MapLibreRenderer implements MapRendererAdapter {
       maxZoom: 20,
       pitchWithRotate: false,
       dragRotate: Boolean(events.bearingChanged),
-      ...(events.bearingChanged ? { maxPitch: 0, touchPitch: false } : {}),
+      ...(events.bearingChanged || events.terrainChanged ? { maxPitch: 0, touchPitch: false } : {}),
       renderWorldCopies: false,
       attributionControl: false,
       transformRequest: (url) => {
-        const resource = this.localBasemap || this.styleUrl || this.fallbackActive ? localResource(url) : openFreeMapResource(url);
+        const resource = this.terrain?.resource(url)
+          ?? (this.localBasemap || this.styleUrl || this.fallbackActive ? localResource(url) : openFreeMapResource(url));
         return { url: resource ?? 'about:blank', credentials: 'same-origin' };
       },
       locale: {
@@ -309,6 +316,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
       end: this.dropDraggedPoint,
       cancel: this.clearPointDrag,
     });
+    const { terrainChanged } = events;
+    if (terrainChanged) {
+      this.terrain = new TerrainPilot(this.map, options.baseURL, (state) => {
+        terrainChanged(state);
+        this.syncMarkers();
+        this.updateCursor();
+      });
+    }
     if (options.clusterLabels) {
       this.clusters = new PointClusters(this.map, options.clusterLabels, () => this.syncMarkers());
     }
@@ -414,7 +429,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
         return false;
       }
       const routeLayers = current.layers.filter(layer => layer.id.startsWith(layerPrefix));
-      const nextLayers = [...layers, ...routeLayers];
+      const nextLayers = [...(this.terrain?.basemapLayers(layers) ?? layers), ...routeLayers];
       this.map.setStyle({ ...current, layers: nextLayers });
 
       const appliedLayers = this.map.getStyle().layers;
@@ -438,6 +453,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   private applyStyle(): void {
+    this.terrain?.disable();
     this.trackClicks.cancel();
     this.cancelPointDrag();
     this.cancelBootstrapTimeout();
@@ -607,6 +623,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
       this.cancelPointDrag();
     }
     this.scene = scene;
+    if (scene.mode !== 'view' || scene.routeKey !== previous.routeKey) {
+      this.terrain?.disable();
+    }
     if (scene.mode !== previous.mode) {
       const viewing = scene.mode === 'view';
       const interaction = viewing ? 'enable' : 'disable';
@@ -997,7 +1016,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   private canDragPoint(point: MapPoint): boolean {
     const { interactiveMarkers, mode, selection } = this.scene;
-    return point.movable === true && interactiveMarkers !== false
+    return !this.terrain?.enabled && point.movable === true && interactiveMarkers !== false
       && (mode === 'view' || mode === 'build' || (mode === 'move' && selection?.kind === 'point' && selection.id === point.id));
   }
 
@@ -1446,6 +1465,12 @@ export class MapLibreRenderer implements MapRendererAdapter {
     }
   }
 
+  toggleTerrain(): void {
+    if (this.scene.mode === 'view') {
+      this.terrain?.toggle(selectedLayer);
+    }
+  }
+
   focus(target: MapFocus): boolean {
     if (target.kind === 'place') {
       this.map.resize();
@@ -1515,6 +1540,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   destroy(): void {
+    this.terrain?.destroy();
     this.basemapRequest?.abort();
     this.pointGesture.destroy();
     this.trackClicks.cancel();

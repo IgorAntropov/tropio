@@ -9,12 +9,14 @@ import {
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
 import {
+  UiButton,
   UiSelect,
   UiStatus,
 } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
 import RouteMapState from './RouteMapState.vue';
 import type { OpenFreeMapBasemap } from './open-free-map';
+import type { TerrainPilotState } from './terrain-pilot';
 import type {
   MapBounds,
   MapCoordinate,
@@ -53,6 +55,7 @@ const props = withDefaults(defineProps<{
   kitZoom?: boolean;
   compass?: boolean;
   basemapChooser?: boolean;
+  terrainPilot?: boolean;
   loadingView?: 'label' | 'mosaic' | 'surface';
   unavailableText?: string;
   routeKey?: string;
@@ -103,6 +106,10 @@ const basemap = ref<OpenFreeMapBasemap>('liberty');
 const basemapAvailable = ref(false);
 const basemapPending = ref(false);
 const basemapFailed = ref(false);
+const terrainState = ref<TerrainPilotState>('outside');
+const terrainEnabled = computed(() => terrainState.value === 'active' || terrainState.value === 'loading');
+const showBasemap = computed(() => props.basemapChooser && basemapAvailable.value && props.mode === 'view');
+const showTerrain = computed(() => props.terrainPilot && !loading.value && !unavailable.value && props.mode === 'view');
 const basemapOptions = [
   { value: 'liberty', label: 'Liberty', icon: 'layers' },
   { value: 'positron', label: 'Positron', icon: 'layers' },
@@ -300,6 +307,11 @@ onMounted(async () => {
             bearing.value = value;
           }
         : undefined,
+      terrainChanged: props.terrainPilot
+        ? (state) => {
+            terrainState.value = state;
+          }
+        : undefined,
     }, {
       baseURL,
       center: props.center,
@@ -355,16 +367,31 @@ onBeforeUnmount(() => {
       class="route-map__canvas"
       :inert="flightPhase === 'flying' || (tripMarkers && loading)"
     />
-    <div v-if="basemapChooser && basemapAvailable && mode === 'view'" class="route-map__basemap">
-      <UiSelect
-        :label="t('mapControls.basemap')"
-        label-hidden
-        :model-value="[basemap]"
-        :options="basemapOptions"
-        :pending="basemapPending"
-        @update:model-value="chooseBasemap"
-      />
-      <UiStatus v-if="basemapFailed" tone="danger">{{ t('mapControls.basemapUnavailable') }}</UiStatus>
+    <div v-if="showBasemap || showTerrain" class="route-map__options">
+      <div class="route-map__option-buttons">
+        <UiButton
+          v-if="showTerrain"
+          :aria-busy="terrainState === 'loading' || undefined"
+          :aria-label="t('mapControls.terrain')"
+          :aria-pressed="terrainEnabled"
+          :disabled="terrainState === 'outside'"
+          :title="t(terrainState === 'outside' ? 'mapControls.terrainOutside' : 'mapControls.terrain')"
+          :variant="terrainEnabled ? 'primary' : 'secondary'"
+          @click="renderer?.toggleTerrain()"
+        >3D</UiButton>
+        <UiSelect
+          v-if="showBasemap"
+          class="route-map__basemap"
+          :label="t('mapControls.basemap')"
+          label-hidden
+          :model-value="[basemap]"
+          :options="basemapOptions"
+          :pending="basemapPending"
+          @update:model-value="chooseBasemap"
+        />
+      </div>
+      <UiStatus v-if="showBasemap && basemapFailed" tone="danger">{{ t('mapControls.basemapUnavailable') }}</UiStatus>
+      <UiStatus v-if="showTerrain && terrainState === 'failed'" tone="danger">{{ t('mapControls.terrainUnavailable') }}</UiStatus>
     </div>
     <div v-if="(kitZoom || compass) && !unavailable" class="route-map__controls" :inert="flightPhase === 'flying'">
       <div v-if="compass" class="route-map__orientation tk-map-controls tk-map-controls-surface">
@@ -427,13 +454,27 @@ onBeforeUnmount(() => {
   inset: 0;
 }
 
-.route-map__basemap {
+.route-map__options {
   position: absolute;
   z-index: 4;
   inset-block-start: calc(var(--tk-space-4) + var(--tk-target) + var(--tk-space-2));
   inset-inline-end: var(--tk-space-4);
   display: grid;
   gap: var(--tk-space-1);
+}
+
+.route-map__option-buttons {
+  display: flex;
+  justify-content: flex-end;
+  align-items: start;
+  gap: var(--tk-space-2);
+}
+
+.route-map__option-buttons > .tk-ui-button {
+  inline-size: auto;
+}
+
+.route-map__basemap {
   inline-size: 9.5rem;
 }
 
