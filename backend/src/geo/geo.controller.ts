@@ -22,7 +22,10 @@ import type {
 import { BffProblem } from '../http/bff-problem.js';
 import { uuid } from '../identity/identity-input.js';
 import { GeoAccess } from './geo-access.js';
+import { PlaceSearchService } from './place-search/place-search.service.js';
 import {
+  placeSearchInput,
+  placeSearchSelectionScope,
   poiAttachReview,
   poiCreateInput,
   poiEditInput,
@@ -72,6 +75,7 @@ export class GeoController {
     @Inject(PoiService) private readonly pois: PoiService,
     @Inject(PoiReplacementService) private readonly replacements: PoiReplacementService,
     @Inject(GeoProviders) private readonly providers: GeoProviders,
+    @Inject(PlaceSearchService) private readonly places: PlaceSearchService,
   ) {}
 
   @Get('routes/:routeId')
@@ -249,6 +253,29 @@ export class GeoController {
     const input = poiSearchInput(query);
     const actor = input.scope === 'global' && !input.trip_id ? null : await this.access.viewer(request);
     return this.pois.search(actor, input);
+  }
+
+  @Get('trips/:tripId/place-search')
+  async searchPlaces(
+    @Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse,
+    @Param('tripId') tripId: string, @Query() query: unknown,
+  ) {
+    const actorId = await this.access.viewer(request);
+    return withClientSignal(response, signal => this.places.search(actorId, id(tripId), placeSearchInput(query), signal));
+  }
+
+  @Get('trips/:tripId/place-search/pois/:poiId')
+  async selectPlaceSearchPoi(
+    @Req() request: NodeRequest, @Res({ passthrough: true }) response: NodeResponse,
+    @Param('tripId') tripId: string, @Param('poiId') poiId: string, @Query() query: unknown,
+  ) {
+    const actorId = await this.access.viewer(request);
+    return withClientSignal(response, async (signal) => {
+      signal.throwIfAborted();
+      const selected = await this.pois.selectForPlaceSearch(actorId, id(tripId), id(poiId), placeSearchSelectionScope(query));
+      signal.throwIfAborted();
+      return selected;
+    });
   }
 
   @Post('pois/duplicate-check')

@@ -2111,6 +2111,42 @@ export interface components {
                 route_revision_id: components["schemas"]["Uuid"];
             }[];
         };
+        TripPlaceSearch: {
+            items: (components["schemas"]["TripPlaceSearchPoiHit"] | components["schemas"]["TripPlaceSearchExternalHit"])[];
+            external_status: "ready" | "partial" | "unavailable";
+        };
+        TripPlaceSearchPoiHit: {
+            kind: "poi";
+            name: string;
+            place_type: "other";
+            category_label: string;
+            position: components["schemas"]["LonLat"];
+            address?: string;
+            region?: string;
+            poi_id: components["schemas"]["Uuid"];
+            in_trip: boolean;
+        };
+        TripPlaceSearchExternalHit: {
+            kind: "external";
+            name: string;
+            place_type: "address" | "street" | "settlement" | "natural" | "business" | "transport" | "other";
+            category_label: string;
+            position: components["schemas"]["LonLat"];
+            address?: string;
+            region?: string;
+            source: "osm";
+            osm_ref: {
+                object_type: "node" | "way" | "relation";
+                object_id: string;
+            };
+            result_key: string;
+            house_number?: string;
+        };
+        TripPlaceSearchPoi: {
+            poi_id: components["schemas"]["Uuid"];
+            position: components["schemas"]["LonLat"];
+            in_trip: boolean;
+        };
         PoiSearchHit: {
             poi: components["schemas"]["Poi"];
             category_label: string;
@@ -2487,6 +2523,20 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 422;
                     code?: "POI_SCOPE_RESTRICTED";
+                };
+            };
+        };
+        GeoPlaceSearchRateLimited: {
+            headers: {
+                "Retry-After"?: number;
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 429;
+                    code?: "RATE_LIMITED";
                 };
             };
         };
@@ -8317,6 +8367,67 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["PoiSearchHit"][];
                     };
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    searchTripPlaces: {
+        parameters: {
+            query: {
+                q: string;
+                near?: string;
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripPlaceSearch"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            429: components["responses"]["GeoPlaceSearchRateLimited"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    readTripPlaceSearchPoi: {
+        parameters: {
+            query: {
+                scope: "all" | "global" | "mine" | "trip";
+            };
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripPlaceSearchPoi"];
                 };
             };
             400: components["responses"]["GeoInvalidRequest"];

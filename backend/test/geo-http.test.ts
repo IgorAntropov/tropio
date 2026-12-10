@@ -12,9 +12,11 @@ import { GeoPublicationService } from '../src/geo/publication/geo-publication.se
 import { AiRouteImports } from '../src/geo/routes/ai-route-imports.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
 import {
+  actor,
   approve,
   browserOrigin,
   categoryId,
+  configurePlaceSearchFixture,
   createPoi,
   declaredErrors,
   draftBody,
@@ -90,6 +92,51 @@ const gapConnectionApi = '/routes/{routeId}/connect-gap';
 const poiReplacementApi = '/trips/{tripId}/poi-replacements';
 const poiReplacementPreviewApi = `${poiReplacementApi}/preview`;
 const poiReplacementUndoApi = `${poiReplacementApi}/{operationId}/undo`;
+const placeSearchApi = '/trips/{tripId}/place-search';
+const placeSearchPoiApi = `${placeSearchApi}/pois/{poiId}`;
+const photonRequests: Request[] = [];
+let photonReply: (url: URL) => Response | Promise<Response> = () => photonFeatures();
+const livePlaceSearchUrl = process.env.TROPIO_PLACE_SEARCH_LIVE_PHOTON_URL;
+
+configurePlaceSearchFixture(async (input, init) => {
+  const request = new Request(input, init);
+  photonRequests.push(request);
+  return photonReply(new URL(request.url));
+});
+
+type PlaceSearchResult = {
+  items: ({ kind: 'poi'; poi_id: string; in_trip: boolean } | { kind: 'external'; result_key: string })[];
+  external_status: 'ready' | 'partial' | 'unavailable';
+};
+
+function photonFeatures(...features: object[]) {
+  return Response.json({ type: 'FeatureCollection', features });
+}
+
+function externalPlace(name: string, osm_id: number, position: Position = positions[0]) {
+  return {
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [position.lon, position.lat] },
+    properties: {
+      type: 'house',
+      osm_id,
+      osm_type: 'N',
+      osm_key: 'amenity',
+      osm_value: 'restaurant',
+      name,
+      city: 'Нальчик',
+    },
+  };
+}
+
+function placeSearch(tripId: string, q: string, near?: string) {
+  const query = new URLSearchParams({ q, ...(near ? { near } : {}) });
+  return `/trips/${tripId}/place-search?${query}`;
+}
+
+function selectPlacePoi(tripId: string, poiId: string, scope = 'all') {
+  return `/trips/${tripId}/place-search/pois/${poiId}?scope=${scope}`;
+}
 
 function connection(start_point_id: string, end_point_id: string, build_mode = 'straight', transport_mode = 'foot') {
   return {
@@ -109,6 +156,238 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it('merges current POI scopes with Photon without exposing closed cards, tokens or writing Geo', async () => {
+    const name = `Место для поиска ${randomUUID()}`;
+    const editableTrip = await trip(owner);
+    const otherOwnerTrip = await trip(owner);
+    async function add(viewer: typeof owner, visibility: 'global' | 'private' | 'trip', position: Position, scope_trip_id?: string) {
+      return json<Poi>(await send('POST', '/pois', viewer, {
+        category_id: categoryId,
+        name,
+        position,
+        visibility,
+        ...(scope_trip_id ? { scope_trip_id } : {}),
+      }), 201);
+    }
+    const global = await add(owner, 'global', positions[0]);
+    await approve(global);
+    const own = await add(owner, 'private', positions[1]);
+    const hidden = await add(visitor, 'private', positions[2]);
+    const otherScope = await add(owner, 'trip', positions[3], otherOwnerTrip.trip_id);
+    await expect(send('PUT', `/trips/${editableTrip.trip_id}/pois/${global.poi_id}`, owner)).resolves.toMatchObject({ status: 204 });
+    const counts = () => geoPool.query(`
+      SELECT (SELECT count(*) FROM geo.pois) AS pois, (SELECT count(*) FROM geo.poi_revisions) AS revisions,
+             (SELECT count(*) FROM geo.trip_pois) AS attachments,
+             (SELECT count(*) FROM geo.route_geometry_versions) AS routes
+    `).then(result => result.rows[0]);
+    const before = await counts();
+    const mock = externalPlace(name, 10_961_033_212);
+    photonRequests.length = 0;
+    photonReply = () => photonFeatures(mock);
+    try {
+      const response = await send('GET', placeSearch(editableTrip.trip_id, name, '43.61,43.48'), owner);
+      const result = await json<PlaceSearchResult>(response, 200);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(response.headers.get('vary')).toMatch(/\bcookie\b/i);
+      expect(result.external_status).toBe('ready');
+      expect(result.items).toHaveLength(3);
+      expect(result.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'poi', poi_id: global.poi_id, in_trip: true }),
+        expect.objectContaining({ kind: 'poi', poi_id: own.poi_id, in_trip: false }),
+        expect.objectContaining({
+          kind: 'external',
+          source: 'osm',
+          result_key: expect.any(String),
+          position: positions[0],
+          osm_ref: { object_type: 'node', object_id: '10961033212' },
+        }),
+      ]));
+      expect(JSON.stringify(result)).not.toContain(hidden.poi_id);
+      expect(JSON.stringify(result)).not.toContain(otherScope.poi_id);
+      expect(JSON.stringify(result)).not.toContain(own.poi_revision_id);
+      expect(photonRequests).toHaveLength(2);
+      for (const request of photonRequests) {
+        expect(request.headers.has('cookie')).toBe(false);
+        expect(request.headers.has('authorization')).toBe(false);
+        expect(request.url).not.toContain(editableTrip.trip_id);
+        expect(request.url).not.toContain(owner.id);
+      }
+      expect(photonRequests.map(request => new URL(request.url).searchParams.has('lat')).sort()).toEqual([false, true]);
+      expect(await counts()).toEqual(before);
+    }
+    finally {
+      photonReply = () => photonFeatures();
+    }
+  });
+
+  it('requires an editor session and validates search input before contacting Photon', async () => {
+    photonRequests.length = 0;
+    const url = placeSearch(ownerTrip.trip_id, 'Эльбрус');
+    expect((await send('GET', url)).status).toBe(401);
+    expect((await send('GET', url, visitor)).status).toBe(404);
+    for (const suffix of ['', '?q=+а+', '?q=Эльбрус&near=181,43', '?q=Эльбрус&near=1,2,3', '?q=Эльбрус&q=Казань']) {
+      expect((await send('GET', `/trips/${ownerTrip.trip_id}/place-search${suffix}`, owner)).status).toBe(400);
+    }
+    expect(photonRequests).toHaveLength(0);
+  });
+
+  it('keeps readable POI when Photon is partially or fully unavailable and treats success with no hits as ready', async () => {
+    const editableTrip = await trip(owner);
+    const own = await createPoi(owner, 'private');
+    const current = placeSearch(editableTrip.trip_id, own.name, '43.61,43.48');
+    const request = (path = current) => send('GET', path, owner).then(response => json<PlaceSearchResult>(response, 200));
+    try {
+      photonReply = url => url.searchParams.has('lat')
+        ? new Response(null, { status: 503 })
+        : photonFeatures(externalPlace('Ресторан Эльбрус', 81));
+      const partial = await request();
+      expect(partial.external_status).toBe('partial');
+      expect(partial.items.map(item => item.kind)).toEqual(['poi', 'external']);
+
+      photonReply = () => Response.json({ features: {} });
+      expect(await request()).toMatchObject({
+        external_status: 'unavailable',
+        items: [{ kind: 'poi', poi_id: own.poi_id }],
+      });
+      const missing = placeSearch(editableTrip.trip_id, randomUUID());
+      expect(await request(missing)).toEqual({ items: [], external_status: 'unavailable' });
+      photonReply = () => photonFeatures();
+      expect(await request(missing)).toEqual({ items: [], external_status: 'ready' });
+    }
+    finally {
+      photonReply = () => photonFeatures();
+    }
+  });
+
+  it('checks current context, scope and marker membership when resolving a POI result', async () => {
+    const first = await trip(owner);
+    const second = await trip(owner);
+    const place = await createPoi(owner, 'global');
+    const approved = await approve(place);
+    const target = await createPoi(owner, 'private');
+    const resolve = (tripId: string, scope = 'all') => send('GET', selectPlacePoi(tripId, place.poi_id, scope), owner);
+    expect(await json(await resolve(first.trip_id, 'global'), 200)).toEqual({ poi_id: place.poi_id, position: positions[0], in_trip: false });
+    expect((await resolve(first.trip_id, 'trip')).status).toBe(404);
+    await expect(send('PUT', `/trips/${first.trip_id}/pois/${place.poi_id}`, owner)).resolves.toMatchObject({ status: 204 });
+    expect(await json(await resolve(first.trip_id, 'trip'), 200)).toEqual({ poi_id: place.poi_id, position: positions[0], in_trip: true });
+
+    const pair = { source_poi_id: place.poi_id, target_poi_id: target.poi_id };
+    const replace = `/trips/${first.trip_id}/poi-replacements`;
+    const preview = await json<PoiReplacementPreview>(await send('POST', `${replace}/preview`, owner, pair), 200);
+    await json(await send('POST', replace, owner, { ...pair, preview_token: preview.preview_token }), 200);
+    expect(await json(await resolve(first.trip_id), 200)).toEqual({ poi_id: place.poi_id, position: positions[0], in_trip: false });
+    expect((await resolve(first.trip_id, 'trip')).status).toBe(404);
+
+    await json(await send('PATCH', `/pois/${place.poi_id}/visibility`, owner, {
+      poi_revision_id: approved.poi_revision_id,
+      visibility: 'trip',
+      scope_trip_id: second.trip_id,
+    }), 200);
+    expect((await send('GET', `/pois/${place.poi_id}`, owner)).status).toBe(200);
+    expect((await resolve(first.trip_id, 'mine')).status).toBe(404);
+    expect(await json(await resolve(second.trip_id, 'trip'), 200)).toEqual({ poi_id: place.poi_id, position: positions[0], in_trip: true });
+    expect((await resolve(second.trip_id, 'global')).status).toBe(404);
+  });
+
+  it('rechecks the right to edit after waiting on Photon', async () => {
+    const editableTrip = await trip(owner);
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    photonReply = async () => {
+      entered.resolve();
+      await release.promise;
+      return photonFeatures(externalPlace('Ресторан Эльбрус', 82));
+    };
+    const pending = send('GET', placeSearch(editableTrip.trip_id, 'Эльбрус'), owner);
+    try {
+      await Promise.race([
+        entered.promise,
+        pending.then(() => {
+          throw new Error('Search completed before calling Photon');
+        }),
+      ]);
+      await json(await send('POST', `/trips/${editableTrip.trip_id}/archive`, owner, {
+        trip_revision_id: editableTrip.trip_revision_id,
+      }), 200);
+      release.resolve();
+      await problem(await pending, 'GET', placeSearchApi, 404, 'NOT_FOUND');
+    }
+    finally {
+      release.resolve();
+      photonReply = () => photonFeatures();
+    }
+  });
+
+  it('reads current POI visibility after waiting on Photon', async () => {
+    const editableTrip = await trip(owner);
+    const place = await createPoi(visitor, 'global');
+    const approved = await approve(place);
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    photonReply = async () => {
+      entered.resolve();
+      await release.promise;
+      return photonFeatures(externalPlace(place.name, 83));
+    };
+    const pending = send('GET', placeSearch(editableTrip.trip_id, place.name), owner);
+    try {
+      await Promise.race([
+        entered.promise,
+        pending.then(() => {
+          throw new Error('Search completed before calling Photon');
+        }),
+      ]);
+      await json(await send('PATCH', `/pois/${place.poi_id}/visibility`, visitor, {
+        poi_revision_id: approved.poi_revision_id,
+        visibility: 'private',
+      }), 200);
+      release.resolve();
+      const result = await json<PlaceSearchResult>(await pending, 200);
+      expect(result.external_status).toBe('ready');
+      expect(result.items.map(item => item.kind)).toEqual(['external']);
+      expect(JSON.stringify(result)).not.toContain(place.poi_id);
+    }
+    finally {
+      release.resolve();
+      photonReply = () => photonFeatures();
+    }
+  });
+
+  it('limits an editor search burst and sends a retry delay', async () => {
+    const editor = await actor();
+    const editableTrip = await trip(editor);
+    photonRequests.length = 0;
+    const results = await Promise.all(Array.from(
+      { length: 28 }, () => send('GET', placeSearch(editableTrip.trip_id, 'Эльбрус'), editor),
+    ));
+    expect(results.some(response => response.status === 200)).toBe(true);
+    const limited = results.filter(response => response.status === 429);
+    expect(limited.length).toBeGreaterThan(0);
+    expect(photonRequests).toHaveLength(results.length - limited.length);
+    for (const response of limited) {
+      expect(response.headers.get('retry-after')).toMatch(/^[1-5]$/);
+      await problem(response, 'GET', placeSearchApi, 429, 'RATE_LIMITED');
+    }
+    await Promise.all(results.filter(response => response.status !== 429).map(response => json(response, 200)));
+  });
+
+  it.skipIf(!livePlaceSearchUrl)('merges both Elbrus summits with the restaurant from the local Photon index', async () => {
+    const databaseUrl = process.env.TROPIO_GEO_TEST_DATABASE_URL!;
+    const identityUrl = process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!;
+    const travelUrl = process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!;
+    const photonUrl = new URL(livePlaceSearchUrl!);
+    expect(photonUrl.hostname).toBe('127.0.0.1');
+    const live = await start(databaseUrl, identityUrl, travelUrl, 'mock', {}, undefined, photonUrl.href);
+    const response = await send('GET', placeSearch(ownerTrip.trip_id, 'Эльбрус', '43.61,43.48'), owner, undefined, { server: live });
+    const result = await json<PlaceSearchResult>(response, 200);
+    expect(result.external_status).toBe('ready');
+    expect(result.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'external', osm_ref: { object_type: 'node', object_id: '281936304' } }),
+      expect.objectContaining({ kind: 'external', osm_ref: { object_type: 'node', object_id: '281936405' } }),
+      expect.objectContaining({ kind: 'external', osm_ref: { object_type: 'relation', object_id: '9635612' } }),
+    ]));
+  });
+
   it('replaces an implicit POI marker only in the selected trip and can bring it back', async () => {
     const draft = await trip(owner);
     const source = await createPoi(owner, 'trip', draft.trip_id);
@@ -1800,6 +2079,22 @@ describe('GIS-04 through the BFF', () => {
         badEndpoint: '/pois/search?scope=trip&q=Tom',
       },
       {
+        method: 'GET',
+        path: placeSearchApi,
+        endpoint: placeSearch(ownerTrip.trip_id, 'Эльбрус'),
+        actor: owner,
+        foreignActor: visitor,
+        badEndpoint: placeSearch(ownerTrip.trip_id, 'Эльбрус', '181,43'),
+      },
+      {
+        method: 'GET',
+        path: placeSearchPoiApi,
+        endpoint: selectPlacePoi(ownerTrip.trip_id, place.poi_id),
+        actor: owner,
+        foreignActor: visitor,
+        badEndpoint: selectPlacePoi(ownerTrip.trip_id, place.poi_id, 'bad'),
+      },
+      {
         method: 'POST',
         path: '/pois/duplicate-check',
         endpoint: '/pois/duplicate-check',
@@ -1872,7 +2167,7 @@ describe('GIS-04 through the BFF', () => {
       if (badEndpoint) {
         await check(send(method, badEndpoint, actor), 400, 'INVALID_REQUEST');
       }
-      if (actor && (method !== 'GET' || path.startsWith('/routes/{routeId}') || path === '/pois' || path === '/pois/search')) {
+      if (actor && (method !== 'GET' || path.startsWith('/routes/{routeId}') || path.startsWith(placeSearchApi) || path === '/pois' || path === '/pois/search')) {
         await check(send(method, endpoint, undefined, body), 401, 'SESSION_REQUIRED');
       }
       if (method !== 'GET') {

@@ -7,6 +7,7 @@ import {
 } from 'vitest';
 import type { GeoAccess } from '../src/geo/geo-access.js';
 import { GeoController } from '../src/geo/geo.controller.js';
+import type { PlaceSearchService } from '../src/geo/place-search/place-search.service.js';
 import {
   canReadPoi,
   fitsTripScope,
@@ -96,6 +97,7 @@ describe('Current POI policy', () => {
       } as unknown as PoiService,
       {} as PoiReplacementService,
       {} as GeoProviders,
+      {} as PlaceSearchService,
     );
     const request = {} as NodeRequest;
     const mediaId = 'c0c3789d-6d51-49be-8048-b9d561d93cde';

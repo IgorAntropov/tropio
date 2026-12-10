@@ -84,6 +84,7 @@ const routeMergeCommandPath = /^POST routes\/[^/]+\/merge$/;
 const routeReorderCommandPath = /^POST routes\/[^/]+\/reorder(?:\/preview)?$/;
 const routeGapConnectionPath = /^POST routes\/[^/]+\/connect-gap$/;
 const poiReplacementPath = /^POST trips\/[^/]+\/poi-replacements(?:\/preview|\/[^/]+\/undo)?$/u;
+const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [
@@ -188,6 +189,7 @@ const editorPaths = [
   routeReorderCommandPath,
   routeGapConnectionPath,
   poiReplacementPath,
+  placeSearchPath,
   /^POST routes\/[^/]+\/delete-track$/,
   /^GET routes\/[^/]+\/tracks\/[^/]+\/deletion-preview$/,
   /^POST routes\/[^/]+\/restore$/,
@@ -352,6 +354,7 @@ export default defineEventHandler(async (event) => {
   const oauthRedirect = methodPath.match(oauthRedirectPath);
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
+  const placeSearchRead = placeSearchPath.test(methodPath);
   const ai = path === 'ai' || path.startsWith('ai/');
   const aiRouting = [aiPreviewPost, aiRoadTripPost, aiAvoidBordersPost, aiRecalculatePost].includes(methodPath);
   const participation = methodPath === 'GET catalog/participation';
@@ -371,10 +374,11 @@ export default defineEventHandler(async (event) => {
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
   const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  if (account || draftRouteRead || adminUsers || moderation || partnerVerification) {
+  const privateResponse = account || draftRouteRead || adminUsers || moderation || partnerVerification || placeSearchRead;
+  if (privateResponse) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
-  if (participation || account || draftRouteRead || adminUsers || moderation || partnerVerification) {
+  if (participation || privateResponse) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
   if (ai || checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || partnerVerification) {
@@ -405,7 +409,10 @@ export default defineEventHandler(async (event) => {
   const recordingTypes = ['audio/mp4', 'video/mp4'];
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
-  const allowedHeaders = publicRead || participation || ((invitation || notifications || conversations) && method === 'GET') ? [] : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
+  const allowedHeaders = publicRead || participation || placeSearchRead
+    || ((invitation || notifications || conversations) && method === 'GET')
+    ? []
+    : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {
@@ -478,7 +485,7 @@ export default defineEventHandler(async (event) => {
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   const binaryTransfer = binaryRead || binaryUpload;
   const routeCalculation = routeReorderCommandPath.test(methodPath) || routeGapConnectionPath.test(methodPath) || poiReplacementPath.test(methodPath);
-  const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || methodPath === aiPreviewPlacesPost || routeCalculation
+  const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || methodPath === aiPreviewPlacesPost || routeCalculation || placeSearchRead
     ? new AbortController()
     : undefined;
   const abortUpstream = () => clientAbort?.abort();

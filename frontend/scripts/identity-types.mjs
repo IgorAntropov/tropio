@@ -195,6 +195,8 @@ const editorOperations = [
   'listPoiCategories',
   'listPois',
   'searchPois',
+  'searchTripPlaces',
+  'readTripPlaceSearchPoi',
   'checkPoiDuplicates',
   'getPoi',
   'createPoi',

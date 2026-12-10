@@ -24,6 +24,7 @@ import {
   nearbyPoiRows,
   poiView,
   searchPoiRows,
+  searchPoiSelectionRow,
   storePosition,
   visibilityView,
 } from './poi-data.js';
@@ -31,8 +32,10 @@ import type {
   NearbyPoiRow,
   PoiRow,
   SearchPoiRow,
+  SearchPoiRowsInput,
 } from './poi-data.js';
 import type {
+  PlaceSearchScope,
   PoiAttachReview,
   PoiCreateInput,
   PoiEditInput,
@@ -40,7 +43,6 @@ import type {
   PoiModerationInput,
   PoiRemoveInput,
   PoiScope,
-  PoiSearchInput,
   PoiVisibilityInput,
 } from './poi-input.js';
 import { imageType } from '../../http/image-format.js';
@@ -188,7 +190,7 @@ export class PoiService {
     });
   }
 
-  async search(actorId: string | null, input: PoiSearchInput) {
+  async search(actorId: string | null, input: SearchPoiRowsInput) {
     if ((input.scope !== 'global' || input.trip_id) && !actorId) {
       throw new BffProblem('SESSION_REQUIRED');
     }
@@ -310,6 +312,17 @@ export class PoiService {
     return this.database.transaction(async (client) => {
       const row = await this.requireReadable(client, actorId, poiId);
       return poiView(row, row.author_user_id === actorId);
+    });
+  }
+
+  async selectForPlaceSearch(actorId: string, tripId: string, poiId: string, scope: PlaceSearchScope) {
+    await this.access.requireTrip(actorId, tripId);
+    return this.database.transaction(async (client) => {
+      const row = await searchPoiSelectionRow(client, actorId, tripId, poiId, scope);
+      if (!row || !await this.poiAccess.canRead(row, actorId)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return { poi_id: row.poi_id, position: row.position, in_trip: row.in_trip };
     });
   }
 

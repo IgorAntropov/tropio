@@ -74,6 +74,11 @@ let ownerTrip: Trip;
 let visitorTrip: Trip;
 let categoryId: string;
 let notificationOptions: NotificationOptions | undefined;
+let placeSearchFetcher: typeof fetch | undefined;
+
+export function configurePlaceSearchFixture(fetcher: typeof fetch) {
+  placeSearchFetcher = fetcher;
+}
 
 let paidDeparturePublication = false;
 let checkoutFixture = false;
@@ -156,7 +161,7 @@ function encodeShape(points: Position[]): string {
 }
 
 async function start(databaseUrl: string, identityUrl: string, travelUrl: string, routing: 'mock' | 'down' | 'pilot' = 'mock',
-  travelOptions: Omit<TravelOptions, 'databaseUrl'> = {}, checkoutOptions?: { enabled: boolean; worker: boolean }) {
+  travelOptions: Omit<TravelOptions, 'databaseUrl'> = {}, checkoutOptions?: { enabled: boolean; worker: boolean }, livePlaceSearchUrl?: string) {
   const workers = routing !== 'down' && !travelUrl.includes('127.0.0.1:1/');
   const app = await createApplication({ logger: false }, {
     databaseUrl: identityUrl,
@@ -179,7 +184,15 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
           valhallaUrl: 'http://127.0.0.1:1',
           graphVersion: 'http-test-osm',
           coverage: [[84.8, 56.4, 85.2, 56.6]],
-          fetcher: async (_input, options) => {
+          placeSearchPhotonUrl: livePlaceSearchUrl ?? (placeSearchFetcher ? 'http://photon.example.test/api/' : undefined),
+          fetcher: async (input, options) => {
+            const target = new URL(input instanceof Request ? input.url : input);
+            if (livePlaceSearchUrl && target.origin === new URL(livePlaceSearchUrl).origin) {
+              return fetch(input, options);
+            }
+            if (placeSearchFetcher && target.hostname === 'photon.example.test') {
+              return placeSearchFetcher(input, options);
+            }
             if (routing === 'down') {
               return new Response('unavailable', { status: 503 });
             }

@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.44.0
+  version: 0.45.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5174,6 +5174,81 @@ paths:
           $ref: '#/components/responses/GeoPoiConflict'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /trips/{tripId}/place-search:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    get:
+      operationId: searchTripPlaces
+      tags: [Geo]
+      summary: Найти адреса, места и доступные POI для редактируемой поездки
+      description: Geo проверяет право редактирования поездки. При временной недоступности Photon ответ сохраняет доступные карточки POI и сообщает состояние внешнего поиска.
+      security:
+        - session: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Адрес или название. Ограничение длины применяется после обрезки пробелов.
+          schema: {type: string, minLength: 2, maxLength: 120}
+        - name: near
+          in: query
+          description: Долгота и широта центра карты WGS 84 через запятую. Учитываются как приоритет при сортировке.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Подсказки в порядке выдачи.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripPlaceSearch'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '429':
+          $ref: '#/components/responses/GeoPlaceSearchRateLimited'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /trips/{tripId}/place-search/pois/{poiId}:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/PoiId'
+    get:
+      operationId: readTripPlaceSearchPoi
+      tags: [Geo]
+      summary: Уточнить положение POI и её присутствие в слое поездки
+      description: Geo проверяет право редактирования текущей поездки, область карточки, выбранный слой поиска и право чтения самой POI.
+      security:
+        - session: []
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          description: Область поиска, в которой была выбрана POI.
+          schema: {type: string, enum: [all, global, mine, trip]}
+      responses:
+        '200':
+          description: Актуальное положение POI и её присутствие в слое.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripPlaceSearchPoi'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /trips/{tripId}/poi-replacements/preview:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -6813,6 +6888,23 @@ components:
                 properties:
                   status: {const: 422}
                   code: {const: POI_SCOPE_RESTRICTED}
+    GeoPlaceSearchRateLimited:
+      description: Превышена частота поиска мест.
+      headers:
+        Retry-After:
+          description: Время до повторной попытки в секундах.
+          schema: {type: integer, minimum: 1}
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 429}
+                  code: {const: RATE_LIMITED}
     GeoUnavailable:
       description: Обязательная зависимость Geo недоступна.
       content:
@@ -11252,6 +11344,73 @@ components:
             properties:
               route_id: {$ref: '#/components/schemas/Uuid'}
               route_revision_id: {$ref: '#/components/schemas/Uuid'}
+    TripPlaceSearch:
+      type: object
+      additionalProperties: false
+      required: [items, external_status]
+      properties:
+        items:
+          type: array
+          maxItems: 10
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/TripPlaceSearchPoiHit'
+              - $ref: '#/components/schemas/TripPlaceSearchExternalHit'
+            discriminator:
+              propertyName: kind
+              mapping:
+                poi: '#/components/schemas/TripPlaceSearchPoiHit'
+                external: '#/components/schemas/TripPlaceSearchExternalHit'
+        external_status:
+          description: Состояние внешней выдачи. Пустая выдача при успешном запросе имеет статус ready.
+          type: string
+          enum: [ready, partial, unavailable]
+    TripPlaceSearchPoiHit:
+      type: object
+      additionalProperties: false
+      required: [kind, name, place_type, category_label, position, poi_id, in_trip]
+      properties:
+        kind: {type: string, const: poi}
+        name: {type: string}
+        place_type: {type: string, const: other}
+        category_label: {type: string}
+        position: {$ref: '#/components/schemas/LonLat'}
+        address: {type: string}
+        region: {type: string}
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        in_trip: {type: boolean}
+    TripPlaceSearchExternalHit:
+      type: object
+      additionalProperties: false
+      required: [kind, name, place_type, category_label, position, source, osm_ref, result_key]
+      properties:
+        kind: {type: string, const: external}
+        name: {type: string}
+        place_type: {type: string, enum: [address, street, settlement, natural, business, transport, other]}
+        category_label: {type: string}
+        position: {$ref: '#/components/schemas/LonLat'}
+        address: {type: string}
+        region: {type: string}
+        source: {type: string, const: osm}
+        osm_ref:
+          type: object
+          additionalProperties: false
+          required: [object_type, object_id]
+          properties:
+            object_type: {type: string, enum: [node, way, relation]}
+            object_id: {type: string, pattern: '^[1-9][0-9]*$'}
+        result_key:
+          type: string
+          description: Непрозрачный ключ строки. Разные полные номера одного объекта OSM имеют разные ключи.
+        house_number: {type: string}
+    TripPlaceSearchPoi:
+      type: object
+      additionalProperties: false
+      required: [poi_id, position, in_trip]
+      properties:
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        position: {$ref: '#/components/schemas/LonLat'}
+        in_trip: {type: boolean}
     PoiSearchHit:
       type: object
       additionalProperties: false

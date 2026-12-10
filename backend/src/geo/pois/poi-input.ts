@@ -36,6 +36,8 @@ export interface PoiListInput {
   limit: number;
 }
 export type PoiSearchInput = Omit<PoiListInput, 'q' | 'cursor'> & { q: string; near?: PoiPosition };
+export type PlaceSearchScope = PoiSearchInput['scope'] | 'all';
+export type PlaceSearchInput = Pick<PoiSearchInput, 'q' | 'near'>;
 
 function object(value: unknown, allowed: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -186,6 +188,22 @@ function nearPosition(value: unknown): PoiPosition {
     throw new BffProblem('INVALID_REQUEST');
   }
   return { lon: coordinate(Number(parts[0]), 180), lat: coordinate(Number(parts[1]), 90) };
+}
+
+export function placeSearchInput(value: unknown): PlaceSearchInput {
+  const input = object(value, ['q', 'near']);
+  return {
+    q: text(input.q, 2, 120),
+    ...(Object.hasOwn(input, 'near') ? { near: nearPosition(input.near) } : {}),
+  };
+}
+
+export function placeSearchSelectionScope(value: unknown): PlaceSearchScope {
+  const { scope } = object(value, ['scope']);
+  if (scope === 'all' || scope === 'global' || scope === 'mine' || scope === 'trip') {
+    return scope;
+  }
+  throw new BffProblem('INVALID_REQUEST');
 }
 
 export function poiSearchInput(value: unknown): PoiSearchInput {

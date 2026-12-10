@@ -4,10 +4,13 @@ import {
   it,
 } from 'vitest';
 import {
+  placeSearchInput,
+  placeSearchSelectionScope,
   poiCreateInput,
   poiEditInput,
   poiListInput,
   poiRemoveInput,
+  poiSearchInput,
   poiVisibilityInput,
 } from '../src/geo/pois/poi-input.js';
 
@@ -52,5 +55,23 @@ describe('POI request validation', () => {
     expect(() => poiListInput({ scope: 'mine', trip_id: id })).toThrow('INVALID_REQUEST');
     expect(() => poiListInput({ scope: 'global', bbox: '85,56,84,57' })).toThrow('INVALID_REQUEST');
     expect(() => poiListInput({ scope: 'global', bbox: '84,,85,57' })).toThrow('INVALID_REQUEST');
+  });
+
+  it('accepts a trimmed location query and an optional soft map center', () => {
+    expect(placeSearchInput({ q: '  Казань, Кремлёвская 18  ', near: '49.12,55.79' }))
+      .toEqual({ q: 'Казань, Кремлёвская 18', near: { lon: 49.12, lat: 55.79 } });
+    expect(placeSearchInput({ q: '🏔️' })).toEqual({ q: '🏔️' });
+    expect(() => placeSearchInput({ q: 'Эльбрус', near: '43.61,91' })).toThrow('INVALID_REQUEST');
+    expect(() => placeSearchInput({ q: 'Эльбрус', bbox: '43,43,44,44' })).toThrow('INVALID_REQUEST');
+    expect(() => placeSearchInput({ q: ['Томск', 'Казань'] })).toThrow('INVALID_REQUEST');
+    expect(() => placeSearchInput({ q: 'а'.repeat(121) })).toThrow('INVALID_REQUEST');
+  });
+
+  it('only accepts the mixed scope on the contextual selection route', () => {
+    expect(placeSearchSelectionScope({ scope: 'all' })).toBe('all');
+    expect(placeSearchSelectionScope({ scope: 'trip' })).toBe('trip');
+    expect(() => placeSearchSelectionScope({})).toThrow('INVALID_REQUEST');
+    expect(() => placeSearchSelectionScope({ scope: 'all', trip_id: id })).toThrow('INVALID_REQUEST');
+    expect(() => poiSearchInput({ scope: 'all', q: 'Казань', trip_id: id })).toThrow('INVALID_REQUEST');
   });
 });

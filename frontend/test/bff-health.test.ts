@@ -29,6 +29,9 @@ let interruptedPlayback = false;
 let waitForAiPreviewAbort = false;
 let aiPreviewStarted = false;
 let aiPreviewInterrupted = false;
+let waitForPlaceSearchAbort = false;
+let placeSearchStarted = false;
+let placeSearchInterrupted = false;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
@@ -63,6 +66,8 @@ const draftRouteReads = [
   `/api/v1/routes/${routeId}/scheme?route_revision_id=${revision}`,
   `/api/v1/routes/${routeId}/geometry?route_revision_id=${revision}&bbox=84.9%2C56.4%2C85%2C56.5&zoom=16&cursor=YQ`,
 ];
+const placeSearchPath = `/api/v1/trips/${routeId}/place-search?q=%D0%93%D0%BE%D1%80%D0%B0+%D0%AD%D0%BB%D1%8C%D0%B1%D1%80%D1%83%D1%81&near=42.4%2C43.3`;
+const placeSelectionPath = `/api/v1/trips/${routeId}/place-search/pois/${dayId}?scope=mine`;
 const picture = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const ownerProof = 'v'.repeat(43);
 
@@ -379,6 +384,31 @@ const upstream = createServer(async (request, response) => {
         route_revision_id: revision,
       }));
     }
+    return;
+  }
+  if ((request.url === placeSearchPath || request.url === placeSelectionPath) && request.method === 'GET') {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    if (request.headers.cookie !== 'tropio_session=active') {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end('{"code":"SESSION_REQUIRED"}');
+      return;
+    }
+    if (waitForPlaceSearchAbort) {
+      const timer = setTimeout(() => response.end('{}'), 4000);
+      response.once('close', () => {
+        placeSearchInterrupted = !response.writableFinished;
+        clearTimeout(timer);
+      });
+      placeSearchStarted = true;
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end(request.url === placeSearchPath
+      ? '{"items":[],"external_status":"ready"}'
+      : JSON.stringify({ poi_id: dayId, position: { lon: 42.4, lat: 43.3 }, in_trip: false }));
+    return;
+  }
+  if (request.url === `/api/v1/trips/${routeId}/place-search?q=limited` && request.method === 'GET') {
+    response.writeHead(429, { 'content-type': 'application/problem+json', 'retry-after': '5' }).end('{"code":"RATE_LIMITED"}');
     return;
   }
   if (request.url?.split('?')[0] === '/api/v1/catalog/trips' || request.url === `/api/v1/catalog/trips/${routeId}`) {
@@ -1293,6 +1323,61 @@ it.each(draftRouteReads)('proxies private route reads with the session cookie an
   expect(forwarded.cookie).toBe('tropio_session=active');
   expect(forwarded['x-request-id']).toBe(requestId);
   expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
+});
+
+it.each([placeSearchPath, placeSelectionPath])('proxies private place search reads at %s', async (path) => {
+  const guest = await fetch(path);
+  expect(guest.status).toBe(401);
+  expect(await guest.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
+  const response = await fetch(path, { headers: {
+    'cookie': 'tropio_session=active; irrelevant=ignored',
+    'origin': 'https://other.example',
+    'x-csrf-token': 'ignored',
+    'idempotency-key': requestId,
+    'x-request-id': requestId,
+  } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(forwardedRouteView).toBe(path);
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect(forwarded['x-request-id']).toBe(requestId);
+  expect(forwarded.origin).toBeUndefined();
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+  expect(forwarded['idempotency-key']).toBeUndefined();
+  expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
+});
+
+it('preserves the place search rate limit response', async () => {
+  const response = await fetch(`/api/v1/trips/${routeId}/place-search?q=limited`, {
+    headers: { cookie: 'tropio_session=active' },
+  });
+  expect(response.status).toBe(429);
+  expect(response.headers.get('retry-after')).toBe('5');
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(await response.json()).toMatchObject({ code: 'RATE_LIMITED' });
+});
+
+it.each([placeSearchPath, placeSelectionPath])('interrupts the upstream place search read %s when the client leaves', async (path) => {
+  waitForPlaceSearchAbort = true;
+  placeSearchStarted = false;
+  placeSearchInterrupted = false;
+  const controller = new AbortController();
+  const pending = fetch(path, {
+    headers: { cookie: 'tropio_session=active' },
+    signal: controller.signal,
+  }).catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() => expect(placeSearchStarted).toBe(true), { timeout: 2000 });
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(placeSearchInterrupted).toBe(true), { timeout: 2000 });
+  }
+  finally {
+    waitForPlaceSearchAbort = false;
+    controller.abort();
+  }
 });
 
 it('maps an editor dependency disconnect to a correlated 503 Problem', async () => {

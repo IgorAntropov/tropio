@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import type {
+  PlaceSearchScope,
   PoiListInput,
   PoiPosition,
   PoiScope,
@@ -80,19 +81,25 @@ interface PoiMatchingRow extends PoiRow {
 
 export type NearbyPoiRow = PoiMatchingRow & { distance_m: number };
 export type SearchPoiRow = PoiMatchingRow & { distance_m: number | null };
+export type SearchPoiRowsInput = Omit<PoiSearchInput, 'scope'> & { scope: PlaceSearchScope };
+
+function searchScopeSql(scope: '$3' | '$5') {
+  return `r.deleted_at IS NULL
+       AND ($2::uuid IS NULL OR r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
+       AND ((${scope} IN ('global', 'all') AND ${discoverable})
+         OR (${scope} IN ('mine', 'all') AND p.author_user_id = $1::uuid)
+         OR (${scope} IN ('trip', 'all') AND (${inTrip}) AND (${discoverable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))`;
+}
 
 export async function searchPoiRows(
-  client: PoolClient, actorId: string | null, input: PoiSearchInput,
+  client: PoolClient, actorId: string | null, input: SearchPoiRowsInput,
   normalizedName: string, offset: number, batch: number,
 ) {
   const { rows } = await client.query<SearchPoiRow>(
     `SELECT ${matchingColumns}, ${poiDistance} AS distance_m
      ${matchingSource}
      CROSS JOIN LATERAL (SELECT ${searchName} AS value) AS normalized
-     WHERE r.deleted_at IS NULL
-       AND ($2::uuid IS NULL OR r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
-       AND (($5 = 'global' AND ${discoverable}) OR ($5 = 'mine' AND p.author_user_id = $1::uuid)
-         OR ($5 = 'trip' AND (${inTrip}) AND (${discoverable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))
+     WHERE ${searchScopeSql('$5')}
        AND strpos(normalized.value, $6) > 0
        AND ($7::float8 IS NULL OR (
          ($7 <= $9 AND pos.geom OPERATOR(public.&&) public.ST_MakeEnvelope($7, $8, $9, $10, 4326))
@@ -106,6 +113,16 @@ export async function searchPoiRows(
       normalizedName, ...(input.bbox ?? [null, null, null, null]), offset, batch],
   );
   return rows;
+}
+
+export async function searchPoiSelectionRow(
+  client: PoolClient, actorId: string, tripId: string, poiId: string, scope: PlaceSearchScope,
+) {
+  const { rows: [row] } = await client.query<PoiMatchingRow>(
+    `SELECT ${matchingColumns} ${matchingSource} WHERE ${searchScopeSql('$3')} AND p.id = $4`,
+    [actorId, tripId, scope, poiId],
+  );
+  return row;
 }
 
 export async function nearbyPoiRows(client: PoolClient, actorId: string, tripId: string | undefined, point: PoiPosition, categoryId: string) {

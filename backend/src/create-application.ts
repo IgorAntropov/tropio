@@ -17,6 +17,7 @@ import type { TravelOptions } from './travel/travel.config.js';
 const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
+const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
 
 function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'ai-dialog' | 'ai-road-trip' | 'ai-preview-version' | 'route-text' | 'chat-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
@@ -81,7 +82,8 @@ export async function createApplication(
   const adapter = new NodeAdapter();
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
-    if (friendInvitationPath.test(request.path) || conversationPath.test(request.path) || checkoutPath.test(request.path)) {
+    if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
+      || checkoutPath.test(request.path) || placeSearchPath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }

@@ -23,7 +23,7 @@ export type {
   PreviewRequest,
 } from './valhalla.js';
 
-export type GeoProvidersOptions = ValhallaOptions & { demManifestPath?: string };
+export type GeoProvidersOptions = ValhallaOptions & { demManifestPath?: string; placeSearchPhotonUrl?: string };
 
 export class GeoProviders {
   private readonly valhalla: Valhalla;
