@@ -43,6 +43,7 @@ import EditorDayElevation from './EditorDayElevation.vue';
 import EditorIssue from './EditorIssue.vue';
 import EditorObjectForm from './EditorObjectForm.vue';
 import EditorObjectLoading from './EditorObjectLoading.vue';
+import EditorPlaceSearch from './EditorPlaceSearch.vue';
 import EditorPoiDetails from './EditorPoiDetails.vue';
 import EditorPoiForm from './EditorPoiForm.vue';
 import EditorPoiReplacement from './EditorPoiReplacement.vue';
@@ -108,6 +109,7 @@ const emit = defineEmits<{
   'close-poi-search': [];
   'change-poi-search': [criteria: EditorPoiSearchCriteria];
   'retry-poi-search': [];
+  'submit-poi-search': [];
   'locate-poi': [match: EditorPoiMatch];
   'attach-poi': [match: EditorPoiMatch];
   'accept-poi-duplicate': [match: EditorPoiMatch];
@@ -143,7 +145,8 @@ const dayScrollPositions = new Map<string, { routeId: string; position: SchemeSc
 const restoringDay = ref<string>();
 const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButton');
 const mobileToolsButton = useTemplateRef<InstanceType<typeof UiButton>>('mobileToolsButton');
-const poiSearchButton = useTemplateRef<HTMLElement>('poiSearchButton');
+const placeSearchControls = useTemplateRef<InstanceType<typeof EditorPlaceSearch>>('placeSearchControls');
+const placeSearch = computed(() => props.poiReplacementSourceId ? null : props.poiSearch);
 const poiMapReturn = useTemplateRef<InstanceType<typeof UiButton>>('poiMapReturn');
 const replacementMapReturn = useTemplateRef<InstanceType<typeof UiButton>>('replacementMapReturn');
 const mapToolsId = useId();
@@ -390,15 +393,31 @@ function openPoiSearch() {
   emit('open-poi-search');
 }
 
-async function closePoiSearch() {
-  if (props.poiReplacementSourceId) {
-    await closePoiReplacement();
+function locateFoundPlace(match: EditorPoiMatch) {
+  view.value = 'map';
+  emit('locate-poi', match);
+}
+
+async function closePlaceSearch(restoreFocus = true) {
+  emit('close-poi-search');
+  if (restoreFocus) {
+    await nextTick();
+    placeSearchControls.value?.focusLauncher();
+  }
+}
+
+function dismissPlaceSearch(event: MouseEvent) {
+  if (!placeSearch.value || !(event.target instanceof Element) || event.target.closest('.editor-place-search')) {
     return;
   }
-  emit('close-poi-search');
-  await nextTick();
-  const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
-  (launcher?.offsetWidth ? launcher : poiSearchButton.value)?.focus({ preventScroll: true });
+  const mapClick = Boolean(event.target.closest('.editor-map-surface'));
+  if (mapClick) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  if (!placeSearch.value.pendingId) {
+    void closePlaceSearch(mapClick);
+  }
 }
 
 async function closePoiReplacement() {
@@ -411,8 +430,13 @@ async function closePoiReplacement() {
   await nextTick();
   if (!props.activePoi && !props.editing) {
     const launcher = mobileToolsButton.value?.$el as HTMLButtonElement | undefined;
-    const fallback = launcher?.offsetWidth ? launcher : poiSearchButton.value;
-    (invoker?.element?.offsetWidth ? invoker.element : fallback)?.focus({ preventScroll: true });
+    const target = invoker?.element?.offsetWidth ? invoker.element : launcher?.offsetWidth ? launcher : undefined;
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+    else {
+      placeSearchControls.value?.focusLauncher();
+    }
   }
 }
 
@@ -449,10 +473,16 @@ function toggleMeasurement() {
 }
 
 function escapeMapTool(event: KeyboardEvent) {
-  if (event.defaultPrevented || !(event.target instanceof Element) || event.target.closest('dialog')) {
+  if (event.defaultPrevented || event.isComposing || !(event.target instanceof Element) || event.target.closest('dialog')) {
     return;
   }
-  if (props.poiDuplicateOnMap) {
+  if (placeSearch.value) {
+    event.preventDefault();
+    if (!placeSearch.value.pendingId) {
+      void closePlaceSearch();
+    }
+  }
+  else if (props.poiDuplicateOnMap) {
     emit('return-to-poi-duplicates');
   }
   else if (props.poiReplacementOnMap) {
@@ -596,6 +626,9 @@ watch(() => props.mode, (mode) => {
 watch(view, (value) => {
   if (value === 'scheme') {
     mapToolsOpen.value = false;
+    if (placeSearch.value && !placeSearch.value.pendingId) {
+      void closePlaceSearch(false);
+    }
     if (hiddenScheme && hiddenScheme.dayId === props.dayId && hiddenScheme.selection === props.selection
       && !restoringDay.value && dayScrollPositions.has(hiddenScheme.dayId)) {
       restoringDay.value = hiddenScheme.dayId;
@@ -640,6 +673,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     :data-reordering="Boolean(pointReorder) || undefined"
     data-scroll-region="route-editor"
     :data-view="view"
+    @click.capture="dismissPlaceSearch"
     @keydown.esc="escapeMapTool"
   >
     <span class="tk-sr-only" role="status">{{ loading ? t('loading') : loadingScheme && schemeVisible && !preparingEdit ? t('loadingScheme') : '' }}</span>
@@ -749,6 +783,18 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
         :data-mode="mode"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
+        <EditorPlaceSearch
+          v-if="!poiReplacementSourceId && (canSearchPoi || placeSearch)"
+          ref="placeSearchControls"
+          :model="placeSearch"
+          @attach="emit('attach-poi', $event)"
+          @change="emit('change-poi-search', $event)"
+          @close="closePlaceSearch()"
+          @locate="locateFoundPlace"
+          @open="openPoiSearch"
+          @retry="emit('retry-poi-search')"
+          @submit="emit('submit-poi-search')"
+        />
         <span v-if="mode === 'split' || mode === 'move' || mode === 'measure'" aria-hidden="true" class="editor-position-reticle" />
         <div v-if="!poiDuplicateOnMap && !poiReplacementOnMap && !pointReorder && !loading && (help || measurement || (isBuild && !readOnly))" class="editor-map-guidance">
           <section v-if="measurement" :aria-label="t('measure')" class="editor-measurement">
@@ -893,18 +939,6 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           >
             <UiIcon :name="tool.icon" />
             <span aria-hidden="true" class="editor-tool-label">{{ t(tool.shortLabel) }}</span>
-          </button>
-          <button
-            v-if="canSearchPoi"
-            ref="poiSearchButton"
-            aria-label="Поиск POI"
-            class="tk-button tk-icon-button editor-tool editor-tool-mode"
-            title="Поиск POI"
-            type="button"
-            @click="openPoiSearch"
-          >
-            <UiIcon name="search" />
-            <span aria-hidden="true" class="editor-tool-label">Поиск POI</span>
           </button>
           <UiButton
             ref="measureButton"
@@ -1117,15 +1151,14 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       @save="emit('create-poi', $event)"
     />
     <EditorPoiSearch
-      v-else-if="poiSearch"
+      v-else-if="poiSearch && poiReplacementSourceId"
       :model="poiSearch"
       :replacement-source-id="poiReplacementSourceId"
-      @attach="emit('attach-poi', $event)"
       @change="emit('change-poi-search', $event)"
-      @close="closePoiSearch"
-      @locate="emit('locate-poi', $event)"
+      @close="closePoiReplacement"
       @retry="emit('retry-poi-search')"
       @select="emit('select-poi-replacement', $event)"
+      @submit="emit('submit-poi-search')"
     />
     <EditorPoiReplacement
       v-else-if="poiReplacement"

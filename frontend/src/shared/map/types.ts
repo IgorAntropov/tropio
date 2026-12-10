@@ -13,6 +13,7 @@ export type MapPoint = {
 };
 
 export type MapPoi = MapPoint;
+export type MapPlace = { position: MapPosition; label: string };
 
 export type MapTripFlight = {
   id: string;
@@ -41,7 +42,11 @@ export type MapTrack = {
 export type MapTrackHighlight = { id: string } & ({ coordinates: MapCoordinate[] } | { fragments: MapCoordinate[][] });
 
 export type MapSelection = { kind: 'point' | 'track' | 'poi'; id: string };
-export type MapFocus = MapSelection & { request?: number; position?: MapPosition; bounds?: MapBounds };
+export type MapFocus = (MapSelection | { kind: 'place'; id: string; position: MapPosition }) & {
+  request?: number;
+  position?: MapPosition;
+  bounds?: MapBounds;
+};
 export type MapMode = 'view' | 'build' | 'split' | 'move' | 'poi' | 'measure';
 
 export type MapHint = {
@@ -56,6 +61,7 @@ export type MapScene = {
   points: readonly MapPoint[];
   tracks: readonly MapTrack[];
   pois: readonly MapPoi[];
+  place?: MapPlace | null;
   selection?: MapSelection | null;
   mode: MapMode;
   hint?: MapHint | null;

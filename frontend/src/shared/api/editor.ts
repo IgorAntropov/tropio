@@ -92,6 +92,8 @@ export type PoiPage = Output<'listPois'>;
 export type CreatePoiRequest = Input<'createPoi'>;
 export type PoiSearchQuery = operations['searchPois']['parameters']['query'];
 export type PoiSearchHit = Schemas['PoiSearchHit'];
+export type TripPlaceSearchHit = Schemas['TripPlaceSearch']['items'][number];
+export type TripPlaceSearchStatus = Schemas['TripPlaceSearch']['external_status'];
 export type PoiDuplicateHit = Schemas['PoiDuplicateHit'];
 export type PoiDuplicateCheck = Output<'checkPoiDuplicates'>;
 export type PoiReplacementPair = Input<'previewTripPoiReplacement'>;
@@ -479,6 +481,10 @@ export const editorApi = {
   listPois: (query: PoiListQuery, signal?: AbortSignal) => call<PoiPage>(queryPath('/pois', query), { signal }),
   searchPois: (query: PoiSearchQuery, signal?: AbortSignal) =>
     call<Output<'searchPois'>>(queryPath('/pois/search', query), { signal }),
+  searchTripPlaces: (tripId: string, query: operations['searchTripPlaces']['parameters']['query'], signal?: AbortSignal) =>
+    call<Output<'searchTripPlaces'>>(queryPath(`/trips/${encodeURIComponent(tripId)}/place-search`, query), { signal }),
+  readTripPlaceSearchPoi: (tripId: string, poiId: string, scope: operations['readTripPlaceSearchPoi']['parameters']['query']['scope'], signal?: AbortSignal) =>
+    call<Output<'readTripPlaceSearchPoi'>>(queryPath(`/trips/${encodeURIComponent(tripId)}/place-search/pois/${encodeURIComponent(poiId)}`, { scope }), { signal }),
   checkPoiDuplicates: (body: Input<'checkPoiDuplicates'>, options: EditorRequest) =>
     call<PoiDuplicateCheck>('/pois/duplicate-check', { ...options, method: 'POST', body }),
   attachPoi: (tripId: string, poiId: string, command: EditorCommand, review?: Input<'attachExistingPoi'>) =>

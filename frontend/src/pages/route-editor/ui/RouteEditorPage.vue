@@ -29,6 +29,8 @@ import {
 import type {
   MapCoordinate,
   MapFocus,
+  MapPlace,
+  MapPoi,
   MapSelection,
   MapTrack,
   MapViewport,
@@ -97,7 +99,8 @@ const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
 const activePoi = shallowRef<Poi | null>(null);
-const locatedPoi = shallowRef<Poi | null>(null);
+const locatedPoi = shallowRef<MapPoi | null>(null);
+const locatedPlace = shallowRef<MapPlace | null>(null);
 const duplicateOnMap = shallowRef<EditorPoiMatch | null>(null);
 const pendingPoi = shallowRef<{ position: Position; categories: PoiCategories['items'] } | null>(null);
 const poiIssue = ref('');
@@ -434,8 +437,8 @@ const mapPois = computed(() => {
   }
   const marks = new Map(pois.value.map(poi => [poi.poi_id, { id: poi.poi_id, position: poi.position, label: poi.name }]));
   if (locatedPoi.value) {
-    const { poi_id, position, name } = locatedPoi.value;
-    marks.set(poi_id, { id: poi_id, position, label: name });
+    const { id, position, label } = locatedPoi.value;
+    marks.set(id, { id, position, label: label ?? '' });
   }
   if (duplicateOnMap.value) {
     const { id, position, name } = duplicateOnMap.value;
@@ -479,6 +482,7 @@ function hidePoiData() {
   poiListRequest++;
   pois.value = [];
   locatedPoi.value = null;
+  locatedPlace.value = null;
   duplicateOnMap.value = null;
   poiSearch.close();
   poiReplacement.close();
@@ -513,6 +517,9 @@ async function loadPois(signal: AbortSignal) {
     const result = await editorApi.listPois({ scope: 'trip', trip_id: props.tripId, limit: 100 }, signal);
     if (!signal.aborted && id === poiListRequest) {
       pois.value = result.items;
+      if (result.items.some(poi => poi.poi_id === locatedPoi.value?.id)) {
+        locatedPoi.value = null;
+      }
     }
   }
   catch (error) {
@@ -600,6 +607,7 @@ function resetDay() {
   poiReplacement.close();
   poiCreation.reset();
   locatedPoi.value = null;
+  locatedPlace.value = null;
   duplicateOnMap.value = null;
   poiAttachment = undefined;
   poiIssue.value = '';
@@ -939,6 +947,7 @@ async function clearRoute() {
   confirmingClear.value = false;
   markerFocus.value = null;
   locatedPoi.value = null;
+  locatedPlace.value = null;
   await editRoute(editor.clearRoute);
 }
 
@@ -1126,6 +1135,7 @@ async function pickMapItem(item: MapSelection, position: Position) {
   if (!routeAvailable.value || preparing.value) {
     return;
   }
+  locatedPlace.value = null;
   closePoi();
   if (item.kind !== 'poi') {
     if (overview.value) {
@@ -1151,7 +1161,7 @@ async function pickMapItem(item: MapSelection, position: Position) {
       return;
     }
     if (editorProblemCode(error) === 'NOT_FOUND') {
-      pois.value = pois.value.filter(poi => poi.poi_id !== item.id);
+      discardPoiMarker(item.id);
     }
     poiIssue.value = describeEditorError(error);
   }
@@ -1162,14 +1172,30 @@ function focusPoi(poi: Poi, inTrip: boolean, showDetails = true) {
     const contains = pois.value.some(item => item.poi_id === poi.poi_id);
     pois.value = contains ? pois.value.map(item => item.poi_id === poi.poi_id ? poi : item) : [...pois.value, poi];
   }
-  locatedPoi.value = inTrip ? null : poi;
+  locatedPoi.value = inTrip ? null : { id: poi.poi_id, position: poi.position, label: poi.name };
   activePoi.value = showDetails ? poi : null;
+  focusPoiMarker(poi.poi_id, poi.position);
+}
+
+function focusPoiMarker(id: string, position: Position) {
+  locatedPlace.value = null;
   markerFocus.value = {
     kind: 'poi',
-    id: poi.poi_id,
-    position: poi.position,
+    id,
+    position,
     request: ++focusRequest,
   };
+}
+
+function discardPoiMarker(id: string) {
+  poiListRequest++;
+  pois.value = pois.value.filter(poi => poi.poi_id !== id);
+  if (locatedPoi.value?.id === id) {
+    locatedPoi.value = null;
+  }
+  if (markerFocus.value?.kind === 'poi' && markerFocus.value.id === id) {
+    markerFocus.value = null;
+  }
 }
 
 function openPoiSearch() {
@@ -1216,7 +1242,7 @@ function openPoiReplacement(sourceId: string) {
 }
 
 function choosePoiReplacement(match: EditorPoiMatch) {
-  if (match.id !== poiReplacement.sourceId.value && poiSearch.hit(match.id)) {
+  if (match.id !== poiReplacement.sourceId.value && poiSearch.findMatch(match.id)) {
     poiSearch.close();
     void poiReplacement.selectTarget(match.id);
   }
@@ -1313,8 +1339,7 @@ function changePoiSearch(input: Pick<EditorPoiSearchModel, 'query' | 'scope' | '
 }
 
 async function openFoundPoi(match: EditorPoiMatch, attach: boolean) {
-  const hit = poiSearch.hit(match.id);
-  if (!hit || poiBusy.value || !canSearchPoi.value) {
+  if (!poiSearch.findMatch(match.id) || poiBusy.value || !canSearchPoi.value || (match.source && attach)) {
     return;
   }
   const { signal } = request;
@@ -1322,26 +1347,32 @@ async function openFoundPoi(match: EditorPoiMatch, attach: boolean) {
   poiBusy.value = true;
   poiIssue.value = '';
   try {
-    if (attach && !hit.in_trip) {
-      if (poiAttachment?.poiId !== match.id) {
-        poiAttachment = { poiId: match.id, key: crypto.randomUUID() };
-      }
-      const { key } = poiAttachment;
-      await editor.requestWithSession(csrf => editorApi.attachPoi(props.tripId, match.id, { csrf, key, signal }), signal);
-      signal.throwIfAborted();
-    }
-    const poi = await editorApi.getPoi(match.id, signal);
+    const found = await poiSearch.resolveMatch(match.id, signal);
     signal.throwIfAborted();
-    poiAttachment = undefined;
-    poiSearch.close();
-    editor.setMode('view');
-    focusPoi(poi, attach || hit.in_trip, attach);
+    if (!found) {
+      return;
+    }
+    if (attach) {
+      await attachFoundPoi(found, signal);
+    }
+    else {
+      poiSearch.close();
+      editor.setMode('view');
+      await nextTick();
+      signal.throwIfAborted();
+      focusFoundPlace(found);
+      map.value?.focusCanvas();
+    }
+    if (!found.source) {
+      void loadPois(signal);
+    }
   }
   catch (error) {
     if (!signal.aborted) {
       const code = editorProblemCode(error);
       if (code === 'NOT_FOUND' || code === 'POI_SCOPE_RESTRICTED') {
         poiSearch.discardHit(match.id, 'Выбранное место больше недоступно.');
+        discardPoiMarker(match.id);
       }
       else {
         poiSearch.attachPending(undefined, describeEditorError(error));
@@ -1353,6 +1384,43 @@ async function openFoundPoi(match: EditorPoiMatch, attach: boolean) {
       poiBusy.value = false;
     }
   }
+}
+
+async function attachFoundPoi(found: EditorPoiMatch, signal: AbortSignal) {
+  if (!found.inTrip) {
+    if (poiAttachment?.poiId !== found.id) {
+      poiAttachment = { poiId: found.id, key: crypto.randomUUID() };
+    }
+    const { key } = poiAttachment;
+    await editor.requestWithSession(csrf => editorApi.attachPoi(props.tripId, found.id, { csrf, key, signal }), signal);
+    signal.throwIfAborted();
+  }
+  const poi = await editorApi.getPoi(found.id, signal);
+  signal.throwIfAborted();
+  poiAttachment = undefined;
+  poiSearch.close();
+  editor.setMode('view');
+  focusPoi(poi, true);
+}
+
+function focusFoundPlace({ id, name, position, source, inTrip }: EditorPoiMatch) {
+  const marker = { position, label: name };
+  if (source) {
+    locatedPoi.value = null;
+    locatedPlace.value = marker;
+    markerFocus.value = {
+      kind: 'place',
+      id,
+      position,
+      request: ++focusRequest,
+    };
+    return;
+  }
+  pois.value = inTrip
+    ? pois.value.map(poi => poi.poi_id === id ? { ...poi, position } : poi)
+    : pois.value.filter(poi => poi.poi_id !== id);
+  locatedPoi.value = inTrip && pois.value.some(poi => poi.poi_id === id) ? null : { id, ...marker };
+  focusPoiMarker(id, position);
 }
 
 function focusPoiDuplicate(match: EditorPoiMatch) {
@@ -1539,6 +1607,7 @@ onBeforeUnmount(() => {
     @select-poi-replacement-day="poiReplacement.selectDay"
     @show-poi-replacement-map="showPoiReplacementMap"
     @split-track="splitFromScheme"
+    @submit-poi-search="poiSearch.submit"
     @submit-track-merge="submitTrackMerge"
     @transport-change="transportMode = $event"
     @undo="editWorking(editor.undo)"
@@ -1560,6 +1629,7 @@ onBeforeUnmount(() => {
           loading-view="surface"
           :measurement="measurement ?? undefined"
           :mode="mapMode"
+          :place="systemError || signIn || poiReplacement.onMap.value ? null : locatedPlace"
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"
           :report-viewport="Boolean(overview) && !poiReplacement.onMap.value"

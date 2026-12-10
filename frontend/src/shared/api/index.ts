@@ -38,6 +38,8 @@ export type {
   PoiPage,
   PoiSearchHit,
   PoiSearchQuery,
+  TripPlaceSearchHit,
+  TripPlaceSearchStatus,
   Position,
   ReadableRouteDraft,
   ReplaceRouteDraft,

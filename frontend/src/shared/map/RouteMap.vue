@@ -17,6 +17,7 @@ import type {
   MapFocus,
   MapHint,
   MapMode,
+  MapPlace,
   MapPoi,
   MapPoint,
   MapPosition,
@@ -33,6 +34,7 @@ const props = withDefaults(defineProps<{
   points?: readonly MapPoint[];
   tracks?: readonly MapTrack[];
   pois?: readonly MapPoi[];
+  place?: MapPlace | null;
   selection?: MapSelection | null;
   focus?: MapFocus | null;
   hint?: MapHint | null;
@@ -58,6 +60,7 @@ const props = withDefaults(defineProps<{
   points: () => [],
   tracks: () => [],
   pois: () => [],
+  place: null,
   selection: null,
   focus: null,
   hint: null,
@@ -163,6 +166,7 @@ function syncScene(): void {
     points: props.points,
     tracks: props.tracks,
     pois: props.pois,
+    place: props.place,
     mode: props.mode,
     selection: props.selection,
     hint: props.hint,
@@ -212,7 +216,7 @@ function syncScene(): void {
 }
 
 watch(() => [
-  props.points, props.tracks, props.pois, props.mode, props.selection, props.hint, props.measurement, props.focus,
+  props.points, props.tracks, props.pois, props.place, props.mode, props.selection, props.hint, props.measurement, props.focus,
   props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers, props.bounds, props.selectedTrack, props.layeredPoints, props.keepCamera,
   props.trackDoubleClick,
 ], syncScene, { flush: 'post' });
@@ -522,6 +526,34 @@ onBeforeUnmount(() => {
 .route-map :deep(.maplibregl-canvas:focus-visible) {
   outline: 2px solid #075b62;
   outline-offset: -2px;
+}
+
+.route-map :deep(.route-map-marker--place) {
+  z-index: 1;
+  box-sizing: border-box;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 3px solid var(--tk-surface, #fff);
+  border-radius: 50%;
+  background: var(--tk-accent, #075b62);
+  box-shadow: 0 0 0 2px var(--tk-accent, #075b62);
+}
+
+.route-map :deep(.route-map-place-label) {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: 50%;
+  max-inline-size: min(14rem, 55vw);
+  padding: var(--tk-space-1) var(--tk-space-2);
+  border: 1px solid var(--tk-line);
+  border-radius: var(--tk-radius);
+  color: var(--tk-ink);
+  background: var(--tk-surface);
+  transform: translate(-50%, -5px);
+  font-size: var(--tk-text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .route-map :deep(.route-map-marker--trip) {

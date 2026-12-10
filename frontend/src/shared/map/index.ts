@@ -16,6 +16,7 @@ export type {
   MapFocus,
   MapHint,
   MapMode,
+  MapPlace,
   MapPoi,
   MapPoint,
   MapPosition,

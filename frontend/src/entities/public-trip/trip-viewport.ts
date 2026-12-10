@@ -38,7 +38,7 @@ import {
 } from './trip-viewport-packets';
 
 type Day = PublicTripRouteOverview['days'][number];
-type Target = MapFocus & { day: number };
+type Target = Extract<MapFocus, MapSelection> & { day: number };
 type Geometry = { day: number; packet: PublicTripRouteGeometry };
 type Scheme = { day: number; packet: PublicTripRouteScheme };
 

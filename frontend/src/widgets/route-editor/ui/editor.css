@@ -178,6 +178,10 @@ body:has(.route-editor) {
   pointer-events: none;
 }
 
+.editor-map[data-mode="draw"]:has(> .editor-place-search) > .editor-map-guidance {
+  max-inline-size: calc(100% - var(--tk-target) - 48px);
+}
+
 .editor-map-hint > p, .editor-map-hint > .tk-status {
   margin: 0;
   padding: 8px 12px;

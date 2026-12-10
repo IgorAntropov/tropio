@@ -127,7 +127,7 @@ export type EditorPoiInput = {
   categories: readonly { category_id: string; label: string }[];
 };
 export type EditorPoiChange = { name: string; description: string; category_id: string };
-export type EditorPoiScope = 'global' | 'mine' | 'trip';
+export type EditorPoiScope = 'all' | 'global' | 'mine' | 'trip';
 export type EditorPoiMatch = {
   id: string;
   name: string;
@@ -136,6 +136,7 @@ export type EditorPoiMatch = {
   inTrip: boolean;
   position: EditorPosition;
   locationLabel?: string;
+  source?: 'osm';
 };
 export type EditorPoiSearchCriteria = {
   query: string;
@@ -144,6 +145,7 @@ export type EditorPoiSearchCriteria = {
 };
 export type EditorPoiSearchModel = EditorPoiSearchCriteria & {
   status: 'idle' | 'loading' | 'ready' | 'error';
+  externalStatus?: 'ready' | 'partial' | 'unavailable';
   issue?: string;
   items: readonly EditorPoiMatch[];
   pendingId?: string;

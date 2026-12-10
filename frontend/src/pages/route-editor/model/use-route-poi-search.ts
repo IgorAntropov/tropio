@@ -7,6 +7,7 @@ import { editorApi } from '@fsd/shared/api';
 import type {
   PoiSearchHit,
   PoiSearchQuery,
+  TripPlaceSearchHit,
 } from '@fsd/shared/api';
 import {
   normalizeMapBounds,
@@ -31,6 +32,22 @@ export function editorPoiMatch({ poi, category_label, distance_m, in_trip }: Poi
   };
 }
 
+function editorPlaceMatch(item: TripPlaceSearchHit): EditorPoiMatch {
+  return {
+    id: item.kind === 'external' ? item.result_key : item.poi_id,
+    name: item.name,
+    position: item.position,
+    categoryLabel: item.category_label,
+    inTrip: item.kind === 'poi' && item.in_trip,
+    locationLabel: item.address || item.region,
+    ...(item.kind === 'external' && { source: item.source }),
+  };
+}
+
+function editorPoiMatches(items: PoiSearchHit[]) {
+  return [...new Map(items.map(item => [item.poi.poi_id, item])).values()].map(editorPoiMatch);
+}
+
 function geographicQuery(bounds: MapBounds, wholeMap: boolean): Pick<PoiSearchQuery, 'bbox' | 'near'> {
   const [west, south, east, north] = unwrapMapBounds(bounds);
   const center = (west + east) / 2;
@@ -40,7 +57,6 @@ function geographicQuery(bounds: MapBounds, wholeMap: boolean): Pick<PoiSearchQu
 
 export function useRoutePoiSearch(tripId: () => string) {
   const model = shallowRef<EditorPoiSearchModel | null>(null);
-  let hits = new Map<string, PoiSearchHit>();
   let bounds: MapBounds | undefined;
   let request: AbortController | undefined;
   let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -49,12 +65,13 @@ export function useRoutePoiSearch(tripId: () => string) {
   function cancelSearch() {
     clearTimeout(debounce);
     request?.abort();
+    debounce = undefined;
+    request = undefined;
   }
 
   function close() {
     cancelSearch();
     model.value = null;
-    hits.clear();
     suggest = undefined;
   }
 
@@ -64,7 +81,7 @@ export function useRoutePoiSearch(tripId: () => string) {
     suggest = suggestions;
     model.value = {
       query: '',
-      scope: 'global',
+      scope: suggestions ? 'global' : 'all',
       wholeMap: false,
       status: suggestions ? 'loading' : 'idle',
       items: [],
@@ -80,8 +97,7 @@ export function useRoutePoiSearch(tripId: () => string) {
     try {
       const items = await suggest(signal);
       if (!signal.aborted && model.value) {
-        hits = new Map(items.map(item => [item.poi.poi_id, item]));
-        model.value = { ...model.value, status: 'ready', items: [...hits.values()].map(editorPoiMatch) };
+        model.value = { ...model.value, status: 'ready', items: editorPoiMatches(items) };
       }
     }
     catch (error) {
@@ -102,15 +118,29 @@ export function useRoutePoiSearch(tripId: () => string) {
     }
     const { signal } = request = new AbortController();
     try {
+      const q = input.query.trim();
+      const trip = tripId();
+      if (input.scope === 'all') {
+        const { near } = geographicQuery(bounds, true);
+        const { items, external_status } = await editorApi.searchTripPlaces(trip, { q, near }, signal);
+        if (!signal.aborted) {
+          model.value = {
+            ...input,
+            status: 'ready',
+            items: items.map(editorPlaceMatch),
+            externalStatus: external_status,
+          };
+        }
+        return;
+      }
       const { items } = await editorApi.searchPois({
-        q: input.query.trim(),
+        q,
         scope: input.scope,
-        trip_id: tripId(),
+        trip_id: trip,
         ...geographicQuery(bounds, input.wholeMap),
       }, signal);
       if (!signal.aborted) {
-        hits = new Map(items.map(item => [item.poi.poi_id, item]));
-        model.value = { ...input, status: 'ready', items: [...hits.values()].map(editorPoiMatch) };
+        model.value = { ...input, status: 'ready', items: editorPoiMatches(items) };
       }
     }
     catch (error) {
@@ -130,7 +160,6 @@ export function useRoutePoiSearch(tripId: () => string) {
       return;
     }
     cancelSearch();
-    hits.clear();
     const query = input.query.trim();
     if ([...query].length < 2) {
       model.value = { ...input, status: 'idle', items: [] };
@@ -138,13 +167,34 @@ export function useRoutePoiSearch(tripId: () => string) {
     }
     model.value = { ...input, status: 'loading', items: [] };
     debounce = setTimeout(() => {
+      debounce = undefined;
       void search(input);
     }, 220);
   }
 
+  function submit() {
+    const current = model.value;
+    if (!current || current.pendingId || [...current.query.trim()].length < 2) {
+      return;
+    }
+    if (current.status === 'loading' && !debounce) {
+      return;
+    }
+    const { query, scope, wholeMap } = current;
+    cancelSearch();
+    model.value = {
+      query,
+      scope,
+      wholeMap,
+      status: 'loading',
+      items: [],
+    };
+    void search({ query, scope, wholeMap });
+  }
+
   function retry() {
     const current = model.value;
-    if (current?.status === 'error') {
+    if (current && !current.pendingId && (current.status === 'error' || current.externalStatus === 'partial' || current.externalStatus === 'unavailable')) {
       if (current.suggested && suggest) {
         model.value = { ...current, status: 'loading', issue: undefined };
         void loadSuggestions(suggest);
@@ -161,7 +211,6 @@ export function useRoutePoiSearch(tripId: () => string) {
   }
 
   function discardHit(id: string, issue: string) {
-    hits.delete(id);
     if (model.value) {
       model.value = {
         ...model.value,
@@ -172,15 +221,31 @@ export function useRoutePoiSearch(tripId: () => string) {
     }
   }
 
+  function findMatch(id: string) {
+    return model.value?.items.find(item => item.id === id);
+  }
+
+  async function resolveMatch(id: string, signal: AbortSignal) {
+    const current = model.value;
+    const match = findMatch(id);
+    if (!current || !match || match.source === 'osm') {
+      return match;
+    }
+    const result = await editorApi.readTripPlaceSearchPoi(tripId(), id, current.scope, signal);
+    return { ...match, position: result.position, inTrip: result.in_trip };
+  }
+
   onScopeDispose(close);
   return {
     model,
     open,
     close,
     change,
+    submit,
     retry,
     attachPending,
     discardHit,
-    hit: (id: string) => hits.get(id),
+    findMatch,
+    resolveMatch,
   };
 }

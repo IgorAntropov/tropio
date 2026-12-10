@@ -235,6 +235,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private readonly basemap: StyleSpecification;
   private readonly attribution = new AttributionControl({ compact: false });
   private readonly markers = new globalThis.Map<string, MarkerRecord>();
+  private placeMarker?: Marker;
   private layerPoints = new globalThis.Map<string, MapPoint>();
   private visiblePointIds = new Set<string>();
   private pointGeneration = 0;
@@ -589,6 +590,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
       this.updateHighlight();
     }
     this.syncMarkers();
+    if (scene.place !== previous.place) {
+      this.syncPlaceMarker();
+    }
     this.updateCursor();
   }
 
@@ -1273,6 +1277,26 @@ export class MapLibreRenderer implements MapRendererAdapter {
     }
   }
 
+  private syncPlaceMarker(): void {
+    this.placeMarker?.remove();
+    this.placeMarker = undefined;
+    const place = this.scene.place;
+    if (!place) {
+      return;
+    }
+    const element = document.createElement('span');
+    element.className = 'route-map-marker--place';
+    element.setAttribute('role', 'img');
+    element.setAttribute('aria-label', place.label);
+    element.addEventListener('click', event => event.stopPropagation());
+    const label = document.createElement('span');
+    label.className = 'route-map-place-label';
+    label.setAttribute('aria-hidden', 'true');
+    label.textContent = place.label;
+    element.append(label);
+    this.placeMarker = new Marker({ element }).setLngLat(coords(place.position)).addTo(this.map);
+  }
+
   private positionLabels = (): void => {
     if (!this.scene.tripMarkers) {
       return;
@@ -1346,6 +1370,21 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   focus(target: MapFocus): boolean {
+    if (target.kind === 'place') {
+      this.map.resize();
+      this.map.easeTo({
+        center: nearestWorld(coords(target.position), this.map.getCenter().lng),
+        padding: {
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+        },
+        zoom: Math.max(this.map.getZoom(), 14),
+        duration: duration(),
+      });
+      return true;
+    }
     if (target.kind === 'track') {
       if (target.bounds) {
         return this.fit([], false, target.bounds);
@@ -1408,6 +1447,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
       marker.remove();
     }
     this.markers.clear();
+    this.placeMarker?.remove();
     this.layerPoints.clear();
     this.pendingRouteLayers.clear();
     this.clusters?.destroy();

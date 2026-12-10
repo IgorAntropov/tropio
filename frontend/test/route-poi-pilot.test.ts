@@ -177,6 +177,82 @@ it('cancels the older search and uses the opening map bounds until the search ar
   scope.stop();
 });
 
+it('searches all places around the opening viewport and rechecks POI coordinates on selection', async () => {
+  vi.useFakeTimers();
+  const place = {
+    kind: 'external',
+    source: 'osm',
+    result_key: 'external-827',
+    name: 'Эльбрус',
+    category_label: 'Вершина',
+    region: 'Кабардино-Балкария',
+    position: { lon: 42.439, lat: 43.349 },
+  };
+  const currentPosition = { lon: 83.8, lat: 56.4 };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({
+      external_status: 'partial',
+      items: [
+        {
+          kind: 'poi',
+          poi_id: hit.poi.poi_id,
+          name: hit.poi.name,
+          category_label: hit.category_label,
+          position,
+          in_trip: true,
+        },
+        place,
+      ],
+    }))
+    .mockResolvedValueOnce(Response.json({ poi_id: hit.poi.poi_id, position: currentPosition, in_trip: false }));
+  vi.stubGlobal('fetch', fetch);
+  const scope = effectScope();
+  const model = scope.run(() => useRoutePoiSearch(() => tripId))!;
+  model.open([170, 56, -170, 57]);
+  expect(model.model.value?.scope).toBe('all');
+  model.change({ query: ' Эльбрус ', scope: 'all', wholeMap: false });
+  model.submit();
+  await vi.advanceTimersByTimeAsync(0);
+
+  const search = new URL(String(fetch.mock.calls[0]?.[0]), 'http://localhost');
+  expect(search.pathname).toBe(`/api/v1/trips/${tripId}/place-search`);
+  expect(search.searchParams.get('q')).toBe('Эльбрус');
+  expect(Math.abs(Number(search.searchParams.get('near')?.split(',')[0]))).toBe(180);
+  expect(search.searchParams.get('near')?.split(',')[1]).toBe('56.5');
+  expect(model.model.value).toMatchObject({ externalStatus: 'partial', items: [{ id: hit.poi.poi_id }, { id: place.result_key, source: 'osm', locationLabel: place.region }] });
+  const { signal } = new AbortController();
+  expect(await model.resolveMatch(place.result_key, signal)).toMatchObject({ position: place.position });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await model.resolveMatch(hit.poi.poi_id, signal)).toMatchObject({ position: currentPosition, inTrip: false });
+  expect(fetch.mock.calls[1]?.[0]).toBe(`/api/v1/trips/${tripId}/place-search/pois/${hit.poi.poi_id}?scope=all`);
+  scope.stop();
+});
+
+it('retries an unavailable external source and discards results after the dialog closes', async () => {
+  vi.useFakeTimers();
+  let finish!: (response: Response) => void;
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ items: [], external_status: 'unavailable' }))
+    .mockImplementationOnce(() => new Promise(resolve => finish = resolve));
+  vi.stubGlobal('fetch', fetch);
+  const scope = effectScope();
+  const model = scope.run(() => useRoutePoiSearch(() => tripId))!;
+  model.open([84, 56, 85, 57]);
+  model.change({ query: 'Смотровая', scope: 'all', wholeMap: false });
+  await vi.advanceTimersByTimeAsync(230);
+  expect(model.model.value).toMatchObject({ status: 'ready', externalStatus: 'unavailable', items: [] });
+
+  model.retry();
+  await vi.advanceTimersByTimeAsync(230);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  model.close();
+  expect(fetch.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  finish(Response.json({ items: [], external_status: 'ready' }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(model.model.value).toBeNull();
+  scope.stop();
+});
+
 it('refreshes a stale replacement preview and uses the same apply and undo keys after lost responses', async () => {
   const alternate = '4c4a7546-81d0-41f0-81d5-d67faaaf495a';
   const operation = {
