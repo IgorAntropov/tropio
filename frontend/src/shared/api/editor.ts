@@ -61,6 +61,10 @@ export type RouteDraftScheme = Schemas['RouteDraftScheme'];
 export type RouteDraftGeometry = Schemas['RouteDraftGeometry'];
 export type ReadableRouteDraft = Schemas['ReadableRouteDraft'];
 export type ReplaceRouteDraft = Input<'replaceRouteDraft'>;
+export type RouteFileInput = Input<'previewRouteFile'>;
+export type RouteFilePreview = Output<'previewRouteFile'>;
+export type RouteFileImport = Input<'importRouteFile'>;
+export type RouteFileFormat = RouteFileImport['format'];
 export type UpdateRouteObjectText = Input<'updateRouteObjectText'>;
 export type UpdatedRouteObjectText = Output<'updateRouteObjectText'>;
 export type RestoreRouteDraft = Input<'restoreRouteDraft'>;
@@ -232,9 +236,9 @@ function isMergeConfirmation(value: unknown, routeId: string, previousRevision: 
     && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision.toLowerCase();
 }
 
-function isRouteEditConfirmation(value: unknown, routeId: string, previousRevision: string): value is ReadableRouteDraft {
+function isRouteEditConfirmation(value: unknown, routeId: string, previousRevision: string | null): value is ReadableRouteDraft {
   return responseObject(value) && value.route_id === routeId && value.availability === 'available'
-    && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision.toLowerCase()
+    && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision?.toLowerCase()
     && Array.isArray(value.points) && Array.isArray(value.tracks);
 }
 
@@ -421,6 +425,22 @@ export const editorApi = {
       changesOverview: route => mappedRoute(route) || (!!body.route_revision_id && !body.points.length
         && isRouteEditConfirmation(route, routeId, body.route_revision_id) && !route.points.length && !route.tracks.length),
     }),
+  previewRouteFile: (body: RouteFileInput, options: EditorRequest) =>
+    call<RouteFilePreview>('/route-files/preview', { ...options, method: 'POST', body }),
+  importRouteFile: (routeId: string, body: RouteFileImport, command: EditorCommand) =>
+    call<Output<'importRouteFile'>>(`/routes/${encodeURIComponent(routeId)}/file-import`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: (value): value is ReadableRouteDraft => isRouteEditConfirmation(value, routeId, body.route_revision_id)
+        && value.tracks.length > 0,
+      changesOverview: mappedRoute,
+    }),
+  exportRouteFile: (routeId: string, revision: string, format: RouteFileFormat, signal?: AbortSignal) =>
+    call<Output<'exportRouteFile'>>(queryPath(`/routes/${encodeURIComponent(routeId)}/file-export`, {
+      format,
+      route_revision_id: revision,
+    }), { signal }),
   updateRouteObjectText: (routeId: string, body: UpdateRouteObjectText, command: EditorCommand) =>
     call<UpdatedRouteObjectText>(`/routes/${encodeURIComponent(routeId)}`, {
       ...command,

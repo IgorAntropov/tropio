@@ -24,6 +24,13 @@ import {
   draftViewportRows,
 } from './draft-viewport-store.js';
 import {
+  routeFileExport,
+  routeFileImport,
+  routeFilePreview,
+  routeFileSnapshot,
+  serializeRouteFile,
+} from './route-files.js';
+import {
   buildFixedRouteTrack,
   buildRouteTracks,
   cutTrack,
@@ -304,6 +311,18 @@ export class RouteService {
     return this.readPinnedDraft(actorId, routeId, revisionId, (client, version) => draftRouteScheme(client, routeId, version));
   }
 
+  async exportFile(actorId: string, routeId: string, query: unknown) {
+    const { format, revision } = routeFileExport(query);
+    const { contents } = await this.readPinnedDraft(actorId, routeId, revision, async (client, version) => {
+      const { tracks } = await readSnapshot(client, routeId, version);
+      if (!tracks.length || tracks.some(track => track.status !== 'ready')) {
+        throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
+      }
+      return { contents: serializeRouteFile(format, tracks) };
+    });
+    return { contents };
+  }
+
   async readDraftMedia(actorId: string, routeId: string, revisionId: string) {
     const { links } = await this.readPinnedDraft(actorId, routeId, revisionId, async (client, version) => ({
       links: await readRouteMedia(client, routeId, version),
@@ -484,6 +503,19 @@ export class RouteService {
         };
       };
     });
+    return this.renderOperation(command, result);
+  }
+
+  async importFile(actorId: string, routeId: string, key: string, body: unknown, signal: AbortSignal) {
+    const input = routeFileImport(body);
+    const command = await this.initialize(actorId, routeId, key, 'replace', { operation: 'file-import', ...input });
+    const result = await this.execute(command, async (client, head) => {
+      const previous = await readSnapshot(client, routeId, head?.version ?? null);
+      if (previous.points.length || previous.tracks.length) {
+        throw new BffProblem('ROUTE_IMPORT_NOT_EMPTY');
+      }
+      return async () => ({ snapshot: routeFileSnapshot(routeFilePreview({ format: input.format, contents: input.contents }), input.transport_mode) });
+    }, signal);
     return this.renderOperation(command, result);
   }
 

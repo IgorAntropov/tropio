@@ -41,6 +41,7 @@ import {
 } from './pois/poi-replacement.service.js';
 import { PoiService } from './pois/poi.service.js';
 import { GeoProviders } from './providers/index.js';
+import { routeFilePreview } from './routes/route-files.js';
 import {
   routeDraftGeometryInput,
   routeDraftRevisionInput,
@@ -104,6 +105,30 @@ export class GeoController {
   async replaceRoute(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown) {
     const { actorId, key } = await this.access.mutation(request);
     return this.routes.replace(actorId, id(routeId), key, body);
+  }
+
+  @Post('route-files/preview')
+  @HttpCode(200)
+  async previewRouteFile(@Req() request: NodeRequest, @Body() body: unknown) {
+    await this.access.confirmMutation(request, true);
+    return routeFilePreview(body);
+  }
+
+  @Post('routes/:routeId/file-import')
+  @HttpCode(200)
+  async importRouteFile(
+    @Req() request: NodeRequest,
+    @Res({ passthrough: true }) response: NodeResponse,
+    @Param('routeId') routeId: string,
+    @Body() body: unknown,
+  ) {
+    const { actorId, key } = await this.access.mutation(request);
+    return withClientSignal(response, signal => this.routes.importFile(actorId, id(routeId), key, body, signal));
+  }
+
+  @Get('routes/:routeId/file-export')
+  async exportRouteFile(@Req() request: NodeRequest, @Param('routeId') routeId: string, @Query() query: unknown) {
+    return this.routes.exportFile(await this.access.viewer(request), id(routeId), query);
   }
 
   @Patch('routes/:routeId')

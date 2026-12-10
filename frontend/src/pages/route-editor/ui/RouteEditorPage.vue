@@ -49,6 +49,7 @@ import type {
   PoiReplacementResult,
   Position,
   ReadableRouteDraft,
+  RouteFileFormat,
   Track,
   TrackDeletionPreview,
   TravelDraft,
@@ -72,6 +73,8 @@ import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import '@fsd/shared/ui/kit/kit.css';
 import { useRouteDraftViewport } from '../model/use-route-draft-viewport';
 import { useRouteDayElevation } from '../model/use-route-day-elevation';
+import { useRouteFileExchange } from '../model/use-route-file-exchange';
+import type { RouteFileImportContext } from '../model/use-route-file-exchange';
 import { routePair } from '../model/route-reorder-plan';
 import { routeStartLabel } from '../model/route-start-label';
 import { useRoutePointReorder } from '../model/use-route-point-reorder';
@@ -80,6 +83,7 @@ import { useRoutePoiReplacement } from '../model/use-route-poi-replacement';
 import { useRoutePoiSearch } from '../model/use-route-poi-search';
 import RouteChangeDialogs from './RouteChangeDialogs.vue';
 import type { TrackDeletionDialog } from './RouteChangeDialogs.vue';
+import RouteFileImportPanel from './RouteFileImportPanel.vue';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
@@ -95,6 +99,8 @@ const signIn = ref(false);
 let request = new AbortController();
 const key = ref('');
 const map = useTemplateRef<InstanceType<typeof RouteMap>>('routeMap');
+const routeFileInput = useTemplateRef<HTMLInputElement>('routeFileInput');
+const routeFileLauncher = useTemplateRef<InstanceType<typeof UiButton>>('routeFileLauncher');
 const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
@@ -221,6 +227,20 @@ const viewport = useRouteDraftViewport({
 const { overview, preparing, scheme } = viewport;
 const geometryLocked = computed(() => editor.geometryLocked.value
   || scheme.value?.tracks.some(track => track.build_mode === 'verified') === true);
+const routeFiles = useRouteFileExchange({
+  signal: () => request.signal,
+  importContext: importRouteFileContext,
+  request: editor.requestWithSession,
+  bind: bindRouteForImport,
+  finish(route) {
+    viewport.clear();
+    ready.value = true;
+    editor.acceptImportedRoute(route);
+    void loadPois(request.signal);
+    markerFocus.value = null;
+  },
+});
+const routeFilePreview = computed(() => Boolean(routeFiles.state.value));
 watch(preparing, (pending) => {
   if (!pending) {
     pendingObject.value = undefined;
@@ -242,10 +262,10 @@ const dayElevation = useRouteDayElevation(elevationRoute, {
   },
 });
 const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
-const canMeasure = computed(() => routeAvailable.value && map.value?.ready === true && !readOnly.value
+const canMeasure = computed(() => !routeFilePreview.value && routeAvailable.value && map.value?.ready === true && !readOnly.value
   && !busy.value && !preparing.value && !editing.value && !preview.value && !poiBusy.value && !pendingPoi.value
   && !activePoi.value && !confirmingClear.value);
-const canSearchPoi = computed(() => routeAvailable.value && map.value?.ready === true && Boolean(csrf.value) && !readOnly.value && !loading.value
+const canSearchPoi = computed(() => !routeFilePreview.value && routeAvailable.value && map.value?.ready === true && Boolean(csrf.value) && !readOnly.value && !loading.value
   && !preparing.value && !busy.value && !poiBusy.value && !editing.value && !reordering.value && !pendingPoi.value
   && !activePoi.value && !measurement.value && !preview.value && !trackMerge.value && !gapConnection.value
   && !confirmingClear.value && !trackDeletion.value && (mode.value === 'view' || mode.value === 'draw'));
@@ -307,6 +327,15 @@ watch(scheme, (next) => {
   }
 }, { flush: 'sync' });
 const mapRouteKey = computed(() => routeAvailable.value ? day.value?.route_id ?? undefined : undefined);
+const sceneRouteKey = computed(() => {
+  if (routeFiles.previewTracks.value.length) {
+    return `${props.dayId}:file-preview`;
+  }
+  if (poiReplacement.onMap.value) {
+    return `${mapRouteKey.value}:poi-replacement`;
+  }
+  return reorder.preview.value ? `${mapRouteKey.value}:reorder` : mapRouteKey.value;
+});
 
 const activeDay = computed(() => loaded.value?.days.find(item => item.day_id === props.dayId));
 const deletionDialog = computed<TrackDeletionDialog | undefined>(() => {
@@ -340,6 +369,13 @@ const deletionDialog = computed<TrackDeletionDialog | undefined>(() => {
   };
 });
 const unboundDay = computed(() => Boolean(day.value && !day.value.route_id));
+const canImportRouteFile = computed(() => Boolean(importRouteFileContext()));
+const routeFileExportTarget = computed(() => {
+  const saved = elevationRoute.value;
+  return saved?.route_revision_id && (!('tracks' in saved) || saved.tracks.length)
+    ? { routeId: saved.route_id, revision: saved.route_revision_id }
+    : null;
+});
 const systemError = computed(() => readStatus.value && (!activeDay.value || !canRetryRead(readStatus.value))
   ? readStatus.value
   : undefined);
@@ -354,7 +390,7 @@ const otherDays = computed(() => (loaded.value?.days ?? []).map(item => ({
 })));
 const editorMode = computed<EditorMode>(() => measurement.value ? 'measure' : mode.value);
 const mapMode = computed(() => {
-  if (duplicateOnMap.value || poiReplacement.onMap.value) {
+  if (routeFilePreview.value || duplicateOnMap.value || poiReplacement.onMap.value) {
     return 'view';
   }
   return editorMode.value === 'draw' ? 'build' : editorMode.value;
@@ -379,6 +415,9 @@ const mapPoints = computed(() => poiReplacement.onMap.value
           movable: canMoveMapPoint.value && !point.poi_id,
         })));
 const mapTracks = computed<MapTrack[]>(() => {
+  if (routeFilePreview.value) {
+    return routeFiles.previewTracks.value;
+  }
   if (poiReplacement.onMap.value) {
     return (poiReplacement.selectedDay.value?.tracks ?? []).flatMap(track => [
       { id: `${track.track_id}:before`, coordinates: geodesicTrack(track.before.coordinates), interactive: false },
@@ -425,7 +464,7 @@ const mapTracks = computed<MapTrack[]>(() => {
       };
     });
 });
-const canFitRoute = computed(() => routeAvailable.value && map.value?.ready === true
+const canFitRoute = computed(() => (routeAvailable.value || routeFilePreview.value) && map.value?.ready === true
   && (mapPoints.value.length > 0 || mapTracks.value.some(track => track.coordinates.length > 0)));
 const mapPois = computed(() => {
   const replacementPreview = poiReplacement.preview.value;
@@ -592,6 +631,7 @@ function resetDay() {
   selectionToRestore.value = undefined;
   request.abort();
   request = new AbortController();
+  routeFiles.reset();
   viewport.clear();
   reorder.close();
   closeTrackDeletion(false);
@@ -712,8 +752,86 @@ async function startRoute() {
   }
 }
 
+function importRouteFileContext(): RouteFileImportContext | null {
+  const active = day.value;
+  const trip = loaded.value;
+  const current = editor.confirmedRoute.value;
+  if (!active || active.day_id !== props.dayId || !trip || !csrf.value || loading.value || readOnly.value
+    || changed.value || busy.value || editing.value || preparing.value || poiBusy.value
+    || reordering.value || poiSearch.model.value || pendingPoi.value || activePoi.value
+    || poiReplacement.sourceId.value || measurement.value || preview.value || confirmingClear.value
+    || (active.route_id && (!ready.value || current?.route_id !== active.route_id || current.points.length || current.tracks.length))) {
+    return null;
+  }
+  return {
+    dayId: active.day_id,
+    tripRevision: trip.trip_revision_id,
+    routeId: active.route_id,
+    revision: current?.route_revision_id ?? null,
+  };
+}
+
+async function bindRouteForImport(context: RouteFileImportContext, key: string, signal: AbortSignal) {
+  const next = await editor.requestWithSession(csrf => editorApi.ensureDayRoute(context.dayId, { trip_revision_id: context.tripRevision }, {
+    csrf,
+    key,
+    signal,
+  }), signal);
+  signal.throwIfAborted();
+  const bound = next.days.find(item => item.day_id === context.dayId);
+  if (!bound?.route_id) {
+    throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
+  }
+  const routeId = bound.route_id;
+  const view = await editorApi.getRouteView(routeId, signal);
+  signal.throwIfAborted();
+  if (view.mode !== 'complete' || view.draft.availability !== 'available' || view.draft.route_id !== routeId
+    || view.draft.points.length || view.draft.tracks.length) {
+    throw new EditorResponseError(409, { code: 'ROUTE_IMPORT_NOT_EMPTY' });
+  }
+  loaded.value = next;
+  day.value = bound;
+  editor.resetDraft(view.draft);
+  ready.value = true;
+  return { routeId, revision: view.draft.route_revision_id };
+}
+
+function chooseRouteFile() {
+  routeFileInput.value?.click();
+}
+
+function selectedRouteFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (file) {
+    editor.setMode('view');
+    markerFocus.value = null;
+    void routeFiles.select(file);
+  }
+}
+
+async function closeRouteFile() {
+  const refresh = routeFiles.state.value?.locked;
+  routeFiles.close();
+  if (refresh) {
+    reload();
+  }
+  else {
+    await nextTick();
+    routeFileLauncher.value?.$el.focus();
+  }
+}
+
+function exportRouteFile(format: RouteFileFormat) {
+  const target = routeFileExportTarget.value;
+  if (target && day.value) {
+    return routeFiles.save(format, target, day.value.position);
+  }
+}
+
 function editRoute(action: (data?: ReadableRouteDraft) => void | Promise<void>, object?: EditSelection['type']) {
-  if (!routeAvailable.value || preparing.value || !canEdit.value || poiBusy.value || reordering.value) {
+  if (routeFilePreview.value || !routeAvailable.value || preparing.value || !canEdit.value || poiBusy.value || reordering.value) {
     return;
   }
   if (overview.value) {
@@ -1063,7 +1181,7 @@ async function pickPoi(position: Position) {
 }
 
 async function pickCoordinate(position: Position) {
-  if (duplicateOnMap.value) {
+  if (routeFilePreview.value || duplicateOnMap.value) {
     return;
   }
   const path = measurement.value;
@@ -1129,7 +1247,7 @@ function fitRoute() {
 }
 
 async function pickMapItem(item: MapSelection, position: Position) {
-  if (reordering.value || duplicateOnMap.value || poiReplacement.onMap.value) {
+  if (routeFilePreview.value || reordering.value || duplicateOnMap.value || poiReplacement.onMap.value) {
     return;
   }
   if (!routeAvailable.value || preparing.value) {
@@ -1448,7 +1566,8 @@ function stopPoi() {
 }
 
 function guardUnsaved(event: BeforeUnloadEvent) {
-  if (!changed.value && !busy.value && !reorder.dirty.value && !poiReplacement.busy.value) {
+  if (!changed.value && !busy.value && !reorder.dirty.value && !poiReplacement.busy.value
+    && routeFiles.state.value?.status !== 'saving') {
     return;
   }
   event.preventDefault();
@@ -1456,7 +1575,7 @@ function guardUnsaved(event: BeforeUnloadEvent) {
 }
 
 function confirmRouteChange() {
-  return (!changed.value && !busy.value && !reorder.dirty.value && !poiReplacement.busy.value)
+  return (!changed.value && !busy.value && !reorder.dirty.value && !poiReplacement.busy.value && routeFiles.state.value?.status !== 'saving')
     || window.confirm('Маршрут содержит несохранённые изменения. Выйти из редактора?');
 }
 
@@ -1487,7 +1606,7 @@ onBeforeUnmount(() => {
     :back-label="fromMap ? t('workspace.backToMap') : undefined"
     :back-to="backTo"
     :build-mode="buildMode"
-    :busy="busy || poiBusy || preparing || poiReplacement.busy.value"
+    :busy="busy || poiBusy || preparing || poiReplacement.busy.value || routeFilePreview"
     :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
     :can-connect-gap="canConnectGap"
@@ -1538,6 +1657,7 @@ onBeforeUnmount(() => {
     :preview="preview"
     :read-only="!routeAvailable || readOnly"
     :reorder-preview-ready="Boolean(reorder.preview.value)"
+    :route-file-preview="routeFilePreview"
     :scheme-route-id="mapRouteKey"
     :selection="shownSelection"
     :sign-in-required="signInRequired"
@@ -1616,6 +1736,56 @@ onBeforeUnmount(() => {
     @update-track="editWorking(() => editor.changeTrack($event))"
     @use-server="editor.useServer"
   >
+    <template #route-files>
+      <input
+        ref="routeFileInput"
+        accept=".gpx,.geojson,.json"
+        aria-label="Файл маршрута"
+        hidden
+        type="file"
+        @change="selectedRouteFile"
+      >
+      <RouteFileImportPanel
+        v-if="routeFiles.state.value"
+        :conflict="routeFiles.state.value.conflict"
+        :file-name="routeFiles.state.value.fileName"
+        :gaps="routeFiles.gaps.value"
+        :ignored="routeFiles.state.value.preview?.ignored"
+        :issue="routeFiles.state.value.issue"
+        :loading="routeFiles.state.value.status === 'loading'"
+        :locked="routeFiles.state.value.locked"
+        :saving="routeFiles.state.value.status === 'saving'"
+        :segments="routeFiles.state.value.preview?.segments.length"
+        :transport="routeFiles.state.value.transport"
+        @choose="chooseRouteFile"
+        @close="closeRouteFile"
+        @confirm="routeFiles.confirm"
+        @transport="routeFiles.changeTransport"
+      />
+      <section v-else-if="!unboundDay && (canImportRouteFile || routeFileExportTarget)" aria-label="Файлы маршрута" class="route-file-actions">
+        <p v-if="routeFiles.exportIssue.value" class="route-file-export-issue" role="alert">{{ routeFiles.exportIssue.value }}</p>
+        <UiButton
+          v-if="canImportRouteFile"
+          ref="routeFileLauncher"
+          variant="ghost"
+          @click="chooseRouteFile"
+        >Импорт маршрута</UiButton>
+        <template v-if="routeFileExportTarget">
+          <UiButton
+            :disabled="Boolean(routeFiles.exporting.value)"
+            :loading="routeFiles.exporting.value === 'gpx'"
+            variant="ghost"
+            @click="exportRouteFile('gpx')"
+          >Скачать GPX</UiButton>
+          <UiButton
+            :disabled="Boolean(routeFiles.exporting.value)"
+            :loading="routeFiles.exporting.value === 'geojson'"
+            variant="ghost"
+            @click="exportRouteFile('geojson')"
+          >Скачать GeoJSON</UiButton>
+        </template>
+      </section>
+    </template>
     <template #map>
       <ClientOnly>
         <RouteMap
@@ -1633,7 +1803,7 @@ onBeforeUnmount(() => {
           :points="mapPoints"
           :pois="systemError || signIn ? [] : mapPois"
           :report-viewport="Boolean(overview) && !poiReplacement.onMap.value"
-          :route-key="poiReplacement.onMap.value ? `${mapRouteKey}:poi-replacement` : reorder.preview.value ? `${mapRouteKey}:reorder` : mapRouteKey"
+          :route-key="sceneRouteKey"
           :selected-track="poiReplacement.onMap.value ? undefined : viewport.selectedTrack.value"
           :selection="mapSelection"
           :style-url="config.public.routeMapStyle || undefined"
@@ -1647,7 +1817,7 @@ onBeforeUnmount(() => {
         />
       </ClientOnly>
     </template>
-    <template v-if="!loading && !ready && !systemError" #unavailable>
+    <template v-if="!loading && !ready && !systemError && !routeFilePreview" #unavailable>
       <p v-if="loadIssue" role="alert">{{ loadIssue }}</p>
       <NuxtLink v-if="signIn" class="tk-button tk-button-primary" :to="{ path: '/login', query: { returnTo: route.fullPath } }">{{ t('identity.login.submit') }}</NuxtLink>
       <UiEmptyState
@@ -1659,6 +1829,7 @@ onBeforeUnmount(() => {
         <button class="tk-button tk-button-primary" type="button" @click="startRoute">
           {{ t('routeEditor.startRoute', { day: dayLabel }) }}
         </button>
+        <UiButton v-if="canImportRouteFile" ref="routeFileLauncher" @click="chooseRouteFile">Импорт маршрута</UiButton>
       </UiEmptyState>
       <button
         v-else-if="loadIssue"
@@ -1721,6 +1892,24 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: var(--tk-space-2);
   margin-block-start: var(--tk-space-4);
+}
+
+.route-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--tk-space-1);
+}
+
+.route-file-actions > .tk-ui-button {
+  inline-size: auto;
+}
+
+.route-file-export-issue {
+  margin: 0;
+  color: var(--tk-warning);
+  overflow-wrap: anywhere;
 }
 
 .route-load-error {

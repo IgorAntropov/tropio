@@ -270,6 +270,10 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     finishPositionEdit();
   }
 
+  function acceptImportedRoute(route: ReadableRouteDraft) {
+    applySaved(route, { previous: [...history.value.previous, saved.value?.route_revision_id ?? null], next: [] });
+  }
+
   async function requestWithSession<T>(send: (token: string) => Promise<T>, signal = routeRequest.signal): Promise<T> {
     signal.throwIfAborted();
     try {
@@ -963,6 +967,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     split,
     mergeTracks,
     reorderPoints,
+    acceptImportedRoute,
     requestMapSplit,
     requestWithSession,
     undo: () => reverse('undo'),

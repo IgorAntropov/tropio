@@ -18,8 +18,10 @@ const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
+const routeFilePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-(?:import|export))\/?$/u;
+const routeFileWritePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-import)$/u;
 
-function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organization-template' | 'large' | 'ai-dialog' | 'ai-road-trip' | 'ai-preview-version' | 'route-text' | 'chat-text' | 'default' | undefined {
+function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'route-file' | 'organization-template' | 'large' | 'ai-dialog' | 'ai-road-trip' | 'ai-preview-version' | 'route-text' | 'chat-text' | 'default' | undefined {
   const path = request.url?.split('?')[0]?.replace(/\/$/, '') ?? '';
   const contentType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -33,6 +35,9 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'organ
   }
   if (method === 'POST' && path === '/api/v1/feed/media') {
     return 'feed-image';
+  }
+  if (method === 'POST' && routeFileWritePath.test(path)) {
+    return 'route-file';
   }
   if ((method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/media$/.test(path)) || (method === 'POST' && path === '/api/v1/trips')
     || (method === 'PATCH' && (path === '/api/v1/me' || /^\/api\/v1\/trips\/[^/]+$/.test(path)))) {
@@ -83,7 +88,7 @@ export async function createApplication(
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
-      || checkoutPath.test(request.path) || placeSearchPath.test(request.path)) {
+      || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || routeFilePath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }
@@ -107,7 +112,7 @@ export async function createApplication(
   app.useBodyParser('json', {
     limit: '3mb',
     inflate: false,
-    type: request => jsonBodyKind(request) === 'image',
+    type: request => ['image', 'route-file'].includes(jsonBodyKind(request) ?? ''),
   });
   app.useBodyParser('json', {
     limit: '1mb',

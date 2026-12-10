@@ -1081,6 +1081,28 @@ export interface components {
             tracks: components["schemas"]["RouteDraftGeometryFragment"][];
             next_cursor: string | null;
         };
+        RouteFileFormat: "gpx" | "geojson";
+        RouteFileContents: string;
+        RouteFileInput: {
+            format: components["schemas"]["RouteFileFormat"];
+            contents: components["schemas"]["RouteFileContents"];
+        };
+        RouteFilePreview: {
+            segments: {
+                name?: string;
+                geometry: components["schemas"]["LineString"];
+            }[];
+            ignored: ("elevation" | "time" | "other_features")[];
+        };
+        ImportRouteFile: {
+            format: components["schemas"]["RouteFileFormat"];
+            contents: components["schemas"]["RouteFileContents"];
+            route_revision_id: components["schemas"]["NullableUuid"];
+            transport_mode: components["schemas"]["GeoTransportMode"];
+        };
+        ExportedRouteFile: {
+            contents: string;
+        };
         RouteDraft: components["schemas"]["ReadableRouteDraft"] | components["schemas"]["RestrictedRouteDraft"];
         ReadableRouteDraft: {
             availability: "available";
@@ -2337,6 +2359,39 @@ export interface components {
                     status?: 409;
                     code?: "ROUTE_REVISION_CONFLICT";
                 });
+            };
+        };
+        GeoRouteFileImportConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "ROUTE_IMPORT_NOT_EMPTY" | "ROUTE_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        GeoRouteFileInvalidTopology: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "INVALID_ROUTE_TOPOLOGY";
+                };
+            };
+        };
+        GeoRouteFileRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "INVALID_ROUTE_TOPOLOGY" | "ROUTE_GEOMETRY_RESTRICTED";
+                };
             };
         };
         GeoRouteReadConflict: {
@@ -7617,6 +7672,101 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoRouteConflict"];
             422: components["responses"]["GeoRouteRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    previewRouteFile: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteFileInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteFilePreview"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            422: components["responses"]["GeoRouteFileInvalidTopology"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    importRouteFile: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRouteFile"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadableRouteDraft"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteFileImportConflict"];
+            422: components["responses"]["GeoRouteFileRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    exportRouteFile: {
+        parameters: {
+            query: {
+                format: components["schemas"]["RouteFileFormat"];
+                route_revision_id: components["schemas"]["Uuid"];
+            };
+            header?: never;
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportedRouteFile"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteReadConflict"];
+            422: components["responses"]["GeoRouteFileRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

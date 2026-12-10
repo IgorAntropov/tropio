@@ -68,6 +68,9 @@ const draftRouteReads = [
 ];
 const placeSearchPath = `/api/v1/trips/${routeId}/place-search?q=%D0%93%D0%BE%D1%80%D0%B0+%D0%AD%D0%BB%D1%8C%D0%B1%D1%80%D1%83%D1%81&near=42.4%2C43.3`;
 const placeSelectionPath = `/api/v1/trips/${routeId}/place-search/pois/${dayId}?scope=mine`;
+const routeFilePreviewPath = '/api/v1/route-files/preview';
+const routeFileImportPath = `/api/v1/routes/${routeId}/file-import`;
+const routeFileExportPath = `/api/v1/routes/${routeId}/file-export?format=gpx&route_revision_id=${revision}`;
 const picture = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const ownerProof = 'v'.repeat(43);
 
@@ -409,6 +412,20 @@ const upstream = createServer(async (request, response) => {
   }
   if (request.url === `/api/v1/trips/${routeId}/place-search?q=limited` && request.method === 'GET') {
     response.writeHead(429, { 'content-type': 'application/problem+json', 'retry-after': '5' }).end('{"code":"RATE_LIMITED"}');
+    return;
+  }
+  if ((request.method === 'POST' && (request.url === routeFilePreviewPath || request.url === routeFileImportPath))
+    || (request.method === 'GET' && request.url === routeFileExportPath)) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    if (request.headers.cookie !== 'tropio_session=active') {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end('{"code":"SESSION_REQUIRED"}');
+      return;
+    }
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    response.writeHead(200, { 'content-type': 'application/json' }).end(request.method === 'GET'
+      ? JSON.stringify({ contents: '<gpx version="1.1"/>' })
+      : '{"accepted":true}');
     return;
   }
   if (request.url?.split('?')[0] === '/api/v1/catalog/trips' || request.url === `/api/v1/catalog/trips/${routeId}`) {
@@ -1357,6 +1374,38 @@ it('preserves the place search rate limit response', async () => {
   expect(response.headers.get('cache-control')).toBe('private, no-store');
   expect(response.headers.get('vary')).toBe('Cookie');
   expect(await response.json()).toMatchObject({ code: 'RATE_LIMITED' });
+});
+
+it.each([routeFilePreviewPath, routeFileImportPath])('proxies private route file commands at %s', async (path) => {
+  const body = JSON.stringify({ format: 'gpx', contents: `<?xml version="1.0"?><gpx>${' '.repeat(16_384)}</gpx>` });
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'cookie': 'tropio_session=active; unrelated=ignored',
+      'origin': 'https://tropio.test',
+      'x-csrf-token': 'verify',
+      'idempotency-key': requestId,
+    },
+    body,
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(forwardedRouteView).toBe(path);
+  expect(forwardedBody).toBe(body);
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect(forwarded['x-csrf-token']).toBe('verify');
+  expect(forwarded['idempotency-key']).toBe(requestId);
+});
+
+it('proxies a private route file export with its revision and format', async () => {
+  const response = await fetch(routeFileExportPath, { headers: { cookie: 'tropio_session=active' } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(forwardedRouteView).toBe(routeFileExportPath);
+  expect(await response.json()).toEqual({ contents: '<gpx version="1.1"/>' });
 });
 
 it.each([placeSearchPath, placeSelectionPath])('interrupts the upstream place search read %s when the client leaves', async (path) => {

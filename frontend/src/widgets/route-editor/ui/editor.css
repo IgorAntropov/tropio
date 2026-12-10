@@ -121,6 +121,11 @@ body:has(.route-editor) {
   min-block-size: 410px;
 }
 
+.route-editor[data-file-route-preview] .editor-workspace {
+  min-block-size: 15rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .editor-unavailable {
   position: absolute;
   z-index: 2;
@@ -840,6 +845,11 @@ body:has(.route-editor) {
 
   .editor-map-surface {
     --editor-tools-height: var(--tk-target);
+  }
+
+  .route-editor[data-file-route-preview] .editor-map-surface {
+    --route-fit-top: 0px;
+    --route-fit-bottom: 72px;
   }
 
   .editor-map-guidance {

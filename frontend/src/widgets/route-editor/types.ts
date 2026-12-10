@@ -232,6 +232,7 @@ export type EditorProps = {
   canRetryTrackMerge?: boolean;
   canShowDayElevation?: boolean;
   dayElevation?: EditorDayElevation | null;
+  routeFilePreview?: boolean;
   hasLocalVersion?: boolean;
   viewingLocal?: boolean;
   preview?: EditorPreview | null;

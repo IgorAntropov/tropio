@@ -94,6 +94,34 @@ const poiReplacementPreviewApi = `${poiReplacementApi}/preview`;
 const poiReplacementUndoApi = `${poiReplacementApi}/{operationId}/undo`;
 const placeSearchApi = '/trips/{tripId}/place-search';
 const placeSearchPoiApi = `${placeSearchApi}/pois/{poiId}`;
+const routeFilePreviewApi = '/route-files/preview';
+const routeFileImportApi = '/routes/{routeId}/file-import';
+const routeFileExportApi = '/routes/{routeId}/file-export';
+const importedLines = [
+  { name: 'Изгиб & берег', geometry: { type: 'LineString', coordinates: [[84.94, 56.48], [84.943, 56.482], [84.946, 56.48]] } },
+  { name: 'Финиш', geometry: { type: 'LineString', coordinates: [[84.95, 56.485], [84.953, 56.488], [84.956, 56.485]] } },
+] as const;
+const gpxRouteFile = `<gpx version="1.1" creator="Tropio fixture" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="56.49" lon="84.96"/>
+  <trk><name>Изгиб &amp; берег</name><trkseg>
+    <trkpt lat="56.48" lon="84.94"><ele>128</ele><time>2026-07-07T04:05:06Z</time></trkpt>
+    <trkpt lat="56.482" lon="84.943"/><trkpt lat="56.48" lon="84.946"/>
+  </trkseg></trk>
+  <trk><name>Финиш</name><trkseg><trkpt lat="56.485" lon="84.95"/>
+    <trkpt lat="56.488" lon="84.953"/><trkpt lat="56.485" lon="84.956"/>
+  </trkseg></trk>
+</gpx>`;
+const geoJsonRouteFile = JSON.stringify({
+  type: 'FeatureCollection',
+  features: importedLines.map(({ name, geometry }) => ({ type: 'Feature', properties: { name }, geometry })),
+});
+
+type RouteFilePreview = { segments: typeof importedLines; ignored: string[] };
+
+function exportRouteFile(path: string, format: string, revision: string) {
+  return `${path}/file-export?${new URLSearchParams({ format, route_revision_id: revision })}`;
+}
+
 const photonRequests: Request[] = [];
 let photonReply: (url: URL) => Response | Promise<Response> = () => photonFeatures();
 const livePlaceSearchUrl = process.env.TROPIO_PLACE_SEARCH_LIVE_PHOTON_URL;
@@ -156,6 +184,123 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it.each([
+    { format: 'gpx', contents: gpxRouteFile, expectedIgnored: ['elevation', 'time', 'other_features'] },
+    { format: 'geojson', contents: geoJsonRouteFile, expectedIgnored: [] },
+  ])('round-trips $format bends, track names and an unconnected gap', async ({ format, contents, expectedIgnored }) => {
+    const path = routePath(await trip(owner));
+    const empty = await json<Route>(await send('GET', path, owner), 200);
+    const file = { format, contents };
+    const preview = await json<RouteFilePreview>(await send('POST', routeFilePreviewApi, owner, file, { key: false }), 200);
+    expect(preview.segments).toEqual(importedLines);
+    expect([...preview.ignored].sort()).toEqual([...expectedIgnored].sort());
+    await expect(json<Route>(await send('GET', path, owner), 200)).resolves.toEqual(empty);
+
+    const body = { ...file, route_revision_id: empty.route_revision_id, transport_mode: 'bicycle' };
+    const key = randomUUID();
+    const draft = await json<Route>(await send('POST', `${path}/file-import`, owner, body, { key }), 200);
+    expect(draft.route_revision_id).not.toBe(empty.route_revision_id);
+    expect(draft.points).toHaveLength(4);
+    expect(draft.tracks).toHaveLength(2);
+    expect(draft.tracks[0]).toMatchObject({
+      ...importedLines[0],
+      start_point_id: draft.points[0]!.point_id,
+      end_point_id: draft.points[1]!.point_id,
+      status: 'ready',
+      transport_mode: 'bicycle',
+    });
+    expect(draft.tracks[1]).toMatchObject({
+      ...importedLines[1],
+      start_point_id: draft.points[2]!.point_id,
+      end_point_id: draft.points[3]!.point_id,
+      status: 'ready',
+      transport_mode: 'bicycle',
+    });
+    expect(draft.tracks.every(track => track.distance_m > 0 && !track.elevation_profile)).toBe(true);
+    await expect(json<Route>(await send('POST', `${path}/file-import`, owner, body, { key }), 200)).resolves.toEqual(draft);
+
+    for (const exportFormat of ['gpx', 'geojson']) {
+      const { contents: exported } = await json<{ contents: string }>(
+        await send('GET', exportRouteFile(path, exportFormat, draft.route_revision_id), owner), 200,
+      );
+      const checked = await json<RouteFilePreview>(await send('POST', routeFilePreviewApi, owner, {
+        format: exportFormat,
+        contents: exported,
+      }, { key: false }), 200);
+      expect(checked).toEqual({ segments: importedLines, ignored: [] });
+    }
+  });
+
+  it('protects route file writes and pinned reads against stale revisions, repeated commands and foreign sessions', async () => {
+    const path = routePath(await trip(owner));
+    const imported = `${path}/file-import`;
+    const file = { format: 'geojson', contents: geoJsonRouteFile };
+    const key = randomUUID();
+    const body = { ...file, route_revision_id: null, transport_mode: 'foot' };
+    const [first, second] = await Promise.all([
+      send('POST', imported, owner, body, { key }),
+      send('POST', imported, owner, body),
+    ]);
+    const [success, conflict] = first.ok ? [first, second] : [second, first];
+    const route = await json<Route>(success, 200);
+    expect(await problem(conflict, 'POST', routeFileImportApi, 409, 'ROUTE_REVISION_CONFLICT')).toMatchObject({
+      current_route_revision_id: route.route_revision_id,
+    });
+    const revision = route.route_revision_id;
+
+    const currentBody = { ...body, route_revision_id: revision };
+    await problem(await send('POST', imported, owner, currentBody), 'POST', routeFileImportApi, 409, 'ROUTE_IMPORT_NOT_EMPTY');
+    const exportPath = exportRouteFile(path, 'gpx', revision);
+    await problem(await send('GET', exportRouteFile(path, 'gpx', randomUUID()), owner), 'GET', routeFileExportApi, 409, 'ROUTE_REVISION_CONFLICT');
+    for (const [method, api, endpoint, input] of [
+      ['POST', routeFileImportApi, imported, currentBody],
+      ['GET', routeFileExportApi, exportPath, undefined],
+    ] as const) {
+      await problem(await send(method, endpoint, visitor, input), method, api, 404, 'NOT_FOUND');
+      await problem(await send(method, endpoint, undefined, input), method, api, 401, 'SESSION_REQUIRED');
+      await problem(await send(method, endpoint, owner, input, { server: unavailable }), method, api, 503, 'DEPENDENCY_UNAVAILABLE');
+    }
+    await problem(await send('GET', exportRouteFile(path, 'bad', revision), owner), 'GET', routeFileExportApi, 400, 'INVALID_REQUEST');
+    await problem(await send('POST', imported, owner, currentBody, { key: false }), 'POST', routeFileImportApi, 400, 'INVALID_REQUEST');
+    await problem(await send('POST', imported, owner, currentBody, { csrf: 'invalid' }), 'POST', routeFileImportApi, 403, 'CSRF_REJECTED');
+    const otherKey = randomUUID();
+    const other = routePath(await trip(owner));
+    await json<Route>(await send('POST', `${other}/file-import`, owner, body, { key: otherKey }), 200);
+    await problem(await send('POST', `${other}/file-import`, owner, { ...body, transport_mode: 'car' }, { key: otherKey }),
+      'POST', routeFileImportApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+    await expect(json<Route>(await send('GET', path, owner), 200)).resolves.toEqual(route);
+  });
+
+  it('validates route file contents before persisting any geometry', async () => {
+    const file = { format: 'geojson', contents: geoJsonRouteFile };
+    await problem(await send('POST', routeFilePreviewApi, undefined, file, { key: false }),
+      'POST', routeFilePreviewApi, 401, 'SESSION_REQUIRED');
+    await problem(await send('POST', routeFilePreviewApi, owner, file, { key: false, csrf: 'invalid' }),
+      'POST', routeFilePreviewApi, 403, 'CSRF_REJECTED');
+    await problem(await send('POST', routeFilePreviewApi, owner, { ...file, contents: 'x'.repeat(512 * 1024 + 1) }, { key: false }),
+      'POST', routeFilePreviewApi, 400, 'INVALID_REQUEST');
+    const brokenLine = { ...file, contents: JSON.stringify({ type: 'LineString', coordinates: [[84.94, 56.48]] }) };
+    await problem(await send('POST', routeFilePreviewApi, owner, brokenLine, { key: false }),
+      'POST', routeFilePreviewApi, 422, 'INVALID_ROUTE_TOPOLOGY');
+    const path = routePath(await trip(owner));
+    const empty = await json<Route>(await send('GET', path, owner), 200);
+    await problem(await send('POST', `${path}/file-import`, owner, {
+      ...brokenLine,
+      route_revision_id: empty.route_revision_id,
+      transport_mode: 'foot',
+    }), 'POST', routeFileImportApi, 422, 'INVALID_ROUTE_TOPOLOGY');
+    await expect(json<Route>(await send('GET', path, owner), 200)).resolves.toEqual(empty);
+
+    const emptied = await json<Route>(await send('PUT', path, owner, draftBody([], [])), 200);
+    await problem(await send('GET', exportRouteFile(path, 'gpx', emptied.route_revision_id), owner),
+      'GET', routeFileExportApi, 422, 'INVALID_ROUTE_TOPOLOGY');
+
+    const disconnectedIdentity = await start(process.env.TROPIO_GEO_TEST_DATABASE_URL!, 'postgresql://127.0.0.1:1/unavailable',
+      process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!, 'down');
+    await problem(await send('POST', routeFilePreviewApi, owner, file, { key: false, server: disconnectedIdentity }),
+      'POST', routeFilePreviewApi, 503, 'DEPENDENCY_UNAVAILABLE');
+  });
+
   it('merges current POI scopes with Photon without exposing closed cards, tokens or writing Geo', async () => {
     const name = `Место для поиска ${randomUUID()}`;
     const editableTrip = await trip(owner);
@@ -1848,6 +1993,14 @@ describe('GIS-04 through the BFF', () => {
       'GET', '/routes/{routeId}/scheme', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('GET', `${path}/geometry?${pinned}&bbox=84,56,85,57&zoom=16`, visitor),
       'GET', '/routes/{routeId}/geometry', 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('GET', exportRouteFile(path, 'geojson', draft.route_revision_id), visitor),
+      'GET', routeFileExportApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', `${path}/file-import`, visitor, {
+      format: 'geojson',
+      contents: geoJsonRouteFile,
+      route_revision_id: draft.route_revision_id,
+      transport_mode: 'foot',
+    }, { key }), 'POST', routeFileImportApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('PUT', path, visitor, route, { key }),
       'PUT', '/routes/{routeId}', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('POST', `/tracks/${draft.tracks[0]!.track_id}/split`, visitor, {

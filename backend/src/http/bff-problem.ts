@@ -43,6 +43,7 @@ const problems = {
   FRIEND_REQUEST_ALREADY_HANDLED: [409, 'Friend request already handled'],
   PUSH_SUBSCRIPTION_CONFLICT: [409, 'Push subscription conflict'],
   ROUTE_REVISION_CONFLICT: [409, 'Route revision conflict'],
+  ROUTE_IMPORT_NOT_EMPTY: [409, 'Route import requires an empty draft'],
   AI_PREVIEW_STALE: [409, 'AI preview is stale'],
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
   POI_DUPLICATE_CONFIRMATION_REQUIRED: [409, 'POI duplicate confirmation required'],

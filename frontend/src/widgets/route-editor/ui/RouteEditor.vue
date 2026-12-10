@@ -664,11 +664,18 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     comparison.value = false;
   }
 });
+watch(() => props.routeFilePreview, (shown) => {
+  if (shown) {
+    view.value = 'map';
+    mapToolsOpen.value = false;
+  }
+});
 </script>
 
 <template>
   <main
     class="workspace-frame route-editor"
+    :data-file-route-preview="routeFilePreview || undefined"
     :data-poi-replacement-map="poiReplacementOnMap || undefined"
     :data-reordering="Boolean(pointReorder) || undefined"
     data-scroll-region="route-editor"
@@ -704,7 +711,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
           </h1>
         </div>
       </div>
-      <div v-if="!poiReplacementOnMap" class="editor-mobile-switch">
+      <div v-if="!poiReplacementOnMap" class="editor-mobile-switch" :inert="routeFilePreview">
         <UiSegmented v-model="view" :label="t('mapScheme')" :options="viewOptions" />
       </div>
       <div v-if="!poiReplacementOnMap" class="editor-status-group">
@@ -749,6 +756,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
     </header>
 
     <EditorIssue v-if="issue && !pendingPoi && !editing" :issue="issue" :sign-in-required="signInRequired" />
+    <slot name="route-files" />
 
     <section
       v-if="poiReplacementResult && !poiReplacement && !poiReplacementSourceId"
@@ -981,7 +989,7 @@ watch(() => props.readOnly && !props.viewingLocal, (restricted) => {
       </section>
 
       <aside
-        v-show="!poiReplacementOnMap"
+        v-show="!poiReplacementOnMap && !routeFilePreview"
         ref="schemePanel"
         :aria-busy="waitingScheme"
         :aria-label="t('scheme')"

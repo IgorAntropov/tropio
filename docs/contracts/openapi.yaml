@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.45.0
+  version: 0.46.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4137,6 +4137,121 @@ paths:
           $ref: '#/components/responses/GeoGeometryRestricted'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /route-files/preview:
+    post:
+      operationId: previewRouteFile
+      tags: [Geo]
+      summary: Разобрать GPX или GeoJSON для предпросмотра
+      description: Разбирает один файл UTF-8 размером до 512 КиБ. Первые лимиты маршрута — до 10 000 координат и 256 частей. Предпросмотр возвращает линии в порядке файла и список опущенных данных. Операция не меняет ни один маршрут.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteFileInput'
+      responses:
+        '200':
+          description: Линии для предпросмотра.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteFilePreview'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '422':
+          $ref: '#/components/responses/GeoRouteFileInvalidTopology'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/file-import:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    post:
+      operationId: importRouteFile
+      tags: [Geo]
+      summary: Импортировать файл в пустой маршрут дня
+      description: Geo проверяет право редактирования, ожидаемую ревизию и пустоту маршрута. Команда сохраняет точные двумерные линии и их разрывы одной ревизией. Повтор с тем же ключом и запросом возвращает сохранённый результат после проверки доступа.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportRouteFile'
+      responses:
+        '200':
+          description: Сохранённая ревизия маршрута.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadableRouteDraft'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteFileImportConflict'
+        '422':
+          $ref: '#/components/responses/GeoRouteFileRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/file-export:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    get:
+      operationId: exportRouteFile
+      tags: [Geo]
+      summary: Получить GPX или GeoJSON сохранённой ревизии дня
+      description: Возвращает полный файл актуальной указанной ревизии. Геометрия с ограниченным доступом и треки, требующие перестроения, отклоняют экспорт.
+      security:
+        - session: []
+      parameters:
+        - in: query
+          name: format
+          required: true
+          schema:
+            $ref: '#/components/schemas/RouteFileFormat'
+        - in: query
+          name: route_revision_id
+          required: true
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Содержимое файла выбранного формата для скачивания.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportedRouteFile'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoRouteReadConflict'
+        '422':
+          $ref: '#/components/responses/GeoRouteFileRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /routes/{routeId}/restore:
     parameters:
       - $ref: '#/components/parameters/RouteId'
@@ -6635,6 +6750,39 @@ components:
                     properties:
                       status: {const: 409}
                       code: {const: ROUTE_REVISION_CONFLICT}
+    GeoRouteFileImportConflict:
+      description: Маршрут уже заполнен, ревизия изменилась или ключ повтора занят.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [ROUTE_IMPORT_NOT_EMPTY, ROUTE_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+    GeoRouteFileInvalidTopology:
+      description: В файле нет пригодной геометрии маршрута или состав превышает лимит.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 422}
+                  code: {const: INVALID_ROUTE_TOPOLOGY}
+    GeoRouteFileRejected:
+      description: Геометрия не образует готовую линию или недоступна.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 422}
+                  code: {enum: [INVALID_ROUTE_TOPOLOGY, ROUTE_GEOMETRY_RESTRICTED]}
     GeoRouteReadConflict:
       description: Активная ревизия черновика изменилась.
       content:
@@ -9535,6 +9683,56 @@ components:
             points: {type: array, items: {$ref: '#/components/schemas/PublicRoutePoint'}}
             tracks: {type: array, items: {$ref: '#/components/schemas/RouteDraftGeometryFragment'}}
             next_cursor: {type: [string, 'null'], pattern: '^[A-Za-z0-9_-]+$', maxLength: 512}
+    RouteFileFormat:
+      type: string
+      enum: [gpx, geojson]
+    RouteFileContents:
+      type: string
+      minLength: 1
+      maxLength: 524288
+      description: Исходный текст файла UTF-8. Сервер дополнительно проверяет лимит 512 КиБ в байтах.
+    RouteFileInput:
+      type: object
+      additionalProperties: false
+      required: [format, contents]
+      properties:
+        format: {$ref: '#/components/schemas/RouteFileFormat'}
+        contents: {$ref: '#/components/schemas/RouteFileContents'}
+    RouteFilePreview:
+      type: object
+      additionalProperties: false
+      required: [segments, ignored]
+      properties:
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 256
+          items:
+            type: object
+            additionalProperties: false
+            required: [geometry]
+            properties:
+              name: {type: string, maxLength: 120}
+              geometry: {$ref: '#/components/schemas/LineString'}
+        ignored:
+          type: array
+          uniqueItems: true
+          items: {type: string, enum: [elevation, time, other_features]}
+    ImportRouteFile:
+      type: object
+      additionalProperties: false
+      required: [format, contents, route_revision_id, transport_mode]
+      properties:
+        format: {$ref: '#/components/schemas/RouteFileFormat'}
+        contents: {$ref: '#/components/schemas/RouteFileContents'}
+        route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
+        transport_mode: {$ref: '#/components/schemas/GeoTransportMode'}
+    ExportedRouteFile:
+      type: object
+      additionalProperties: false
+      required: [contents]
+      properties:
+        contents: {type: string, minLength: 1}
     RouteDraft:
       oneOf:
         - $ref: '#/components/schemas/ReadableRouteDraft'
