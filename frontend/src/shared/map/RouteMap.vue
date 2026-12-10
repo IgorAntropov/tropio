@@ -46,6 +46,7 @@ const props = withDefaults(defineProps<{
   clusterPoints?: boolean;
   tripMarkers?: boolean;
   kitZoom?: boolean;
+  compass?: boolean;
   loadingView?: 'label' | 'mosaic' | 'surface';
   unavailableText?: string;
   routeKey?: string;
@@ -91,6 +92,7 @@ const loading = ref(true);
 const unavailable = ref(false);
 const canZoomIn = ref(false);
 const canZoomOut = ref(false);
+const bearing = ref(0);
 const toolsHost = shallowRef<HTMLElement>();
 const flightPhase = ref<MapFlightPhase>();
 const { app: { baseURL } } = useRuntimeConfig();
@@ -253,6 +255,11 @@ onMounted(async () => {
         emit('ready');
       },
       zoomAvailability: props.kitZoom ? updateZoomAvailability : undefined,
+      bearingChanged: props.compass
+        ? (value) => {
+            bearing.value = value;
+          }
+        : undefined,
     }, {
       baseURL,
       center: props.center,
@@ -308,30 +315,41 @@ onBeforeUnmount(() => {
       class="route-map__canvas"
       :inert="flightPhase === 'flying' || (tripMarkers && loading)"
     />
-    <div
-      v-if="kitZoom && !unavailable"
-      :aria-label="t('mapControls.zoom')"
-      class="route-map__zoom tk-map-controls"
-      :inert="flightPhase === 'flying'"
-      role="group"
-    >
-      <span aria-hidden="true" class="route-map__zoom-surface tk-map-controls-surface" />
-      <button
-        :aria-label="t('mapControls.zoomIn')"
-        class="tk-button tk-icon-button"
-        :disabled="loading || !canZoomIn"
-        :title="t('mapControls.zoomIn')"
-        type="button"
-        @click="renderer?.zoomBy(1, $event)"
-      ><span class="route-map__zoom-glyph"><UiIcon name="plus" /></span></button>
-      <button
-        :aria-label="t('mapControls.zoomOut')"
-        class="tk-button tk-icon-button"
-        :disabled="loading || !canZoomOut"
-        :title="t('mapControls.zoomOut')"
-        type="button"
-        @click="renderer?.zoomBy(-1, $event)"
-      ><span class="route-map__zoom-glyph"><UiIcon name="minus" /></span></button>
+    <div v-if="(kitZoom || compass) && !unavailable" class="route-map__controls" :inert="flightPhase === 'flying'">
+      <div v-if="compass" class="route-map__orientation tk-map-controls tk-map-controls-surface">
+        <button
+          :aria-label="t('mapControls.resetNorth')"
+          class="route-map__compass tk-button tk-icon-button"
+          :disabled="loading"
+          :title="t('mapControls.resetNorth')"
+          type="button"
+          @click="renderer?.resetNorth($event)"
+        ><UiIcon name="northArrow" :style="{ rotate: `${45 - bearing}deg` }" /></button>
+      </div>
+      <div
+        v-if="kitZoom"
+        :aria-label="t('mapControls.zoom')"
+        class="route-map__zoom tk-map-controls"
+        role="group"
+      >
+        <span aria-hidden="true" class="route-map__zoom-surface tk-map-controls-surface" />
+        <button
+          :aria-label="t('mapControls.zoomIn')"
+          class="tk-button tk-icon-button"
+          :disabled="loading || !canZoomIn"
+          :title="t('mapControls.zoomIn')"
+          type="button"
+          @click="renderer?.zoomBy(1, $event)"
+        ><span class="route-map__zoom-glyph"><UiIcon name="plus" /></span></button>
+        <button
+          :aria-label="t('mapControls.zoomOut')"
+          class="tk-button tk-icon-button"
+          :disabled="loading || !canZoomOut"
+          :title="t('mapControls.zoomOut')"
+          type="button"
+          @click="renderer?.zoomBy(-1, $event)"
+        ><span class="route-map__zoom-glyph"><UiIcon name="minus" /></span></button>
+      </div>
     </div>
     <RouteMapState
       :error="unavailable ? unavailableText : undefined"
@@ -358,12 +376,28 @@ onBeforeUnmount(() => {
   inset: 0;
 }
 
-.route-map__zoom {
-  --tk-map-control-icon-size: 1.1875rem;
+.route-map__controls {
   position: absolute;
   z-index: 3;
   inset-inline-end: 7px;
   inset-block-end: var(--route-control-bottom, 10px);
+  display: grid;
+  justify-items: center;
+  gap: var(--tk-space-1);
+}
+
+.route-map__orientation {
+  --tk-map-control-icon-size: 1.25rem;
+  padding: 0;
+}
+
+.route-map__compass {
+  block-size: var(--tk-target);
+}
+
+.route-map__zoom {
+  --tk-map-control-icon-size: 1.1875rem;
+  position: relative;
   flex-direction: column;
   gap: 0;
   padding: 0;

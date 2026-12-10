@@ -83,6 +83,7 @@ type MapEvents = {
   viewportChanged?(viewport: MapViewport): void;
   tools?(host: HTMLElement): void;
   zoomAvailability?(canZoomIn: boolean, canZoomOut: boolean): void;
+  bearingChanged?(bearing: number): void;
 };
 
 type MarkerRecord = { marker: Marker; button: HTMLButtonElement; label?: HTMLElement; feature: MapPoint; selection: MapSelection };
@@ -279,7 +280,8 @@ export class MapLibreRenderer implements MapRendererAdapter {
       zoom: tomskZoom,
       maxZoom: 20,
       pitchWithRotate: false,
-      dragRotate: false,
+      dragRotate: Boolean(events.bearingChanged),
+      ...(events.bearingChanged ? { maxPitch: 0, touchPitch: false } : {}),
       renderWorldCopies: false,
       attributionControl: false,
       transformRequest: (url) => {
@@ -318,7 +320,15 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.map.on('resize', this.positionLabels);
     this.map.on('zoomend', () => this.updatePointVisibility());
     this.map.on('pitchend', () => this.updatePointVisibility());
-    this.map.touchZoomRotate.disableRotation();
+    const { bearingChanged } = events;
+    if (bearingChanged) {
+      const updateBearing = () => bearingChanged(this.map.getBearing());
+      this.map.on('rotate', updateBearing);
+      updateBearing();
+    }
+    else {
+      this.map.touchZoomRotate.disableRotation();
+    }
     const { zoomAvailability } = events;
     if (zoomAvailability) {
       const updateZoom = () => {
@@ -544,11 +554,14 @@ export class MapLibreRenderer implements MapRendererAdapter {
     }
     this.scene = scene;
     if (scene.mode !== previous.mode) {
-      if (scene.mode === 'view') {
-        this.map.doubleClickZoom.enable();
-      }
-      else {
-        this.map.doubleClickZoom.disable();
+      const viewing = scene.mode === 'view';
+      const interaction = viewing ? 'enable' : 'disable';
+      this.map.doubleClickZoom[interaction]();
+      if (this.events.bearingChanged) {
+        const rotation = viewing ? 'enableRotation' : 'disableRotation';
+        this.map.dragRotate[interaction]();
+        this.map.touchZoomRotate[rotation]();
+        this.map.keyboard[rotation]();
       }
       if (scene.mode === 'measure') {
         this.handleLeave();
@@ -940,6 +953,9 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   private pickDragTarget = (event: PointerEvent): DragTarget | undefined => {
+    if (this.events.bearingChanged && this.scene.mode === 'view' && event.pointerType === 'mouse' && event.ctrlKey) {
+      return;
+    }
     const target = event.target;
     if (!(target instanceof Element)) {
       return;
@@ -1340,6 +1356,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
     const verticalScale = Math.min(1, (parent.clientHeight - 1) / Math.max(1, top + bottom));
     this.map.fitBounds(bounds, {
       ...(fitTop || fitBottom ? { pitch: 0 } : {}),
+      ...(this.events.bearingChanged ? { bearing: this.map.getBearing() } : {}),
       padding: {
         top: Math.floor(top * verticalScale),
         bottom: Math.floor(bottom * verticalScale),
@@ -1367,6 +1384,12 @@ export class MapLibreRenderer implements MapRendererAdapter {
 
   zoomBy(step: -1 | 1, event: MouseEvent): void {
     this.map.zoomTo(this.map.getZoom() + step, {}, { originalEvent: event });
+  }
+
+  resetNorth(event: MouseEvent): void {
+    if (this.map.getBearing()) {
+      this.map.resetNorth({ duration: duration() }, { originalEvent: event });
+    }
   }
 
   focus(target: MapFocus): boolean {

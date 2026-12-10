@@ -1792,6 +1792,7 @@ onBeforeUnmount(() => {
           ref="routeMap"
           :bounds="poiReplacement.onMap.value ? undefined : overview?.bounds"
           :center="center"
+          compass
           :focus="markerFocus"
           :hint="mapHint"
           kit-zoom
