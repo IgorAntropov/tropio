@@ -70,3 +70,5 @@ export const weekendSchedule = {
     stop('21:30', 'arrival', 'home'),
   ],
 };
+
+export const weekendFirstVisit = weekendSchedule.saturday.find(event => event.time === '11:00')!;

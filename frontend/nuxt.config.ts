@@ -72,7 +72,7 @@ export default defineNuxtConfig({
   ],
   i18n: {
     defaultLocale,
-    locales: [{ code: defaultLocale, language: defaultLocale, file: 'ru.json' }],
+    locales: [{ code: defaultLocale, language: defaultLocale, files: ['ru.json', 'relief.ru.json'] }],
     strategy: 'no_prefix',
     detectBrowserLanguage: false,
   },

@@ -1,0 +1,258 @@
+.role-demo {
+  --roles-pad: clamp(16px, 2.7vw, 36px);
+  --roles-gap: clamp(12px, 1.8vw, 24px);
+  --roles-radius: 16px;
+  min-inline-size: 0;
+  color: var(--tk-ink);
+}
+
+.roles-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, auto);
+  align-items: end;
+  gap: 20px var(--roles-gap);
+  margin-block-end: clamp(20px, 3vw, 38px);
+}
+
+.roles-heading h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: clamp(36px, 5.3vw, 76px);
+  font-weight: 650;
+  letter-spacing: -.066em;
+  line-height: 1.02;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
+.roles-heading p {
+  max-width: 47ch;
+  margin: 12px 0 0;
+  color: var(--tk-muted);
+  font-size: clamp(15px, 1.2vw, 18px);
+  text-wrap: pretty;
+}
+
+.roles-switch { justify-self: end; max-width: 100%; -webkit-tap-highlight-color: transparent; }
+
+.role-demo :deep(.tk-segment > span) { min-height: var(--tk-target); }
+
+.role-demo :deep(.tk-segment:has(> input:focus-visible)) {
+  border-radius: 999px;
+  outline: 2px solid var(--tk-focus);
+  outline-offset: 2px;
+}
+
+.roles-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+  gap: var(--roles-gap);
+  align-items: stretch;
+}
+
+.roles-trip, .roles-pane {
+  min-width: 0;
+  border: 1px solid var(--tk-line);
+  border-radius: var(--roles-radius);
+}
+
+.roles-trip {
+  background: color-mix(in srgb, var(--tk-canvas) 72%, var(--tk-surface));
+}
+
+.roles-trip-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: var(--roles-pad);
+  border-block-end: 1px solid var(--tk-line);
+}
+
+.roles-route-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 46px;
+  block-size: 46px;
+  border-radius: 50%;
+  background: var(--tk-raised);
+  color: var(--tk-brand-orange);
+  font-size: 23px;
+}
+
+.roles-trip-head h3, .roles-copy h3 {
+  margin: 0;
+  min-inline-size: 0;
+  font-size: clamp(22px, 2.5vw, 36px);
+  font-weight: 650;
+  letter-spacing: -.048em;
+  line-height: 1.08;
+  overflow-wrap: break-word;
+}
+
+.roles-trip-head p, .roles-copy p {
+  margin: 0;
+  color: var(--tk-muted);
+  font-size: var(--tk-text-base);
+}
+
+.roles-trip-head p:first-child { margin-bottom: 5px; font-size: var(--tk-text-sm); }
+.roles-trip-head p:last-child { margin-block-start: 9px; }
+
+.roles-trip-program {
+  padding: var(--roles-pad);
+}
+
+.roles-trip-program h4, .roles-section h4 {
+  margin: 0;
+  font-size: var(--tk-text-md);
+  font-weight: 650;
+}
+
+.roles-timeline {
+  position: relative;
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+
+.roles-timeline::before {
+  position: absolute;
+  inset-block: 22px;
+  inset-inline-start: 6px;
+  border-inline-start: 1px solid var(--tk-line);
+  content: "";
+}
+
+.roles-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 13px 49px minmax(0, 1fr);
+  gap: 11px;
+  align-items: center;
+  min-block-size: 44px;
+  padding-block: 6px;
+  font-size: var(--tk-text-base);
+}
+
+.roles-timeline li::before {
+  content: "";
+  place-self: center;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--tk-brand-orange);
+}
+
+.roles-timeline time { color: var(--tk-muted); font-variant-numeric: tabular-nums; }
+
+.roles-pane {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 360px;
+  padding: var(--roles-pad);
+  background: var(--tk-surface);
+}
+
+.roles-copy p { margin-block-start: 8px; }
+
+.roles-section {
+  display: grid;
+  justify-items: start;
+  gap: 11px;
+  margin-block-start: 21px;
+  padding-block-start: 18px;
+  border-block-start: 1px solid var(--tk-line);
+}
+
+.roles-section p {
+  margin: 0;
+  color: var(--tk-muted);
+  font-size: var(--tk-text-base);
+}
+
+.roles-section-heading, .roles-program-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+  width: 100%;
+}
+
+.roles-section-heading > span { color: var(--tk-muted); font-size: var(--tk-text-sm); }
+
+.roles-pane :deep(.tk-ui-button), .roles-edit :deep(.tk-ui-button) { width: fit-content; max-width: 100%; }
+
+.roles-person {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.roles-person :deep(.tk-avatar) { inline-size: 40px; block-size: 40px; }
+.roles-person strong, .roles-drafts strong { display: block; font-size: var(--tk-text-base); }
+.roles-person :deep(.tk-status) { margin-top: 3px; }
+
+.roles-drafts {
+  display: grid;
+  width: 100%;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.roles-drafts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 9px;
+}
+
+.roles-drafts li + li { border-block-start: 1px solid var(--tk-line); }
+
+.roles-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--tk-space-2) var(--tk-space-4);
+  margin-block-start: 12px;
+}
+
+.roles-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tk-target);
+  color: var(--tk-accent);
+}
+
+.roles-edit { display: grid; justify-items: start; gap: 16px; }
+.roles-edit :deep(.tk-select) { width: 100%; }
+
+@media (max-width: 1050px) {
+  .roles-heading { grid-template-columns: minmax(0, 1fr); }
+  .roles-switch { justify-self: start; }
+}
+
+@media (max-width: 730px) {
+  .roles-workspace { grid-template-columns: minmax(0, 1fr); }
+  .roles-pane { grid-row: 1; min-height: 0; }
+  .roles-heading { gap: 14px; }
+  .roles-trip-head { gap: 12px; }
+}
+
+@media (max-width: 425px) {
+  .roles-switch { width: 100%; }
+  .roles-switch :deep(.tk-segment) { flex: 1 1 auto; }
+  .roles-switch :deep(.tk-segment > span) { padding-inline: 6px; font-size: var(--tk-text-sm); }
+  .roles-person { grid-template-columns: 40px minmax(0, 1fr); }
+  .roles-person :deep(.tk-ui-button) { grid-column: 2; justify-self: start; }
+}
+
+@media (max-width: 360px) {
+  .roles-switch :deep(.tk-segment > span) { padding-inline: 4px; font-size: .75rem; }
+}

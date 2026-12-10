@@ -49,8 +49,9 @@ export function useLandingDayNavigation() {
     if (day > 0 || query.day === '1') {
       nextQuery.day = String(day + 1);
     }
-    else {
+    else if (query.day !== undefined) {
       delete nextQuery.day;
+      nextQuery.story = 'tomsk';
     }
     return { path, query: nextQuery, hash };
   }
