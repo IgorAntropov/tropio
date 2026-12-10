@@ -1358,16 +1358,58 @@ it('serves the catalog with guest navigation when identity verification fails', 
   }
 });
 
-it('serves the public landing in SSR and advertises its clean address', async () => {
+function expectReliefLanding(html: string, canonical: string, appOrigin: string, robots: string) {
+  expect(html).toMatch(/<h1\b[^>]*>Твой путь(?:\s|<br\b[^>]*>)+начинается здесь<\/h1>/);
+  for (const section of ['demo', 'roles', 'chat', 'tasks', 'achievements']) {
+    expect(html).toContain(`id="${section}"`);
+  }
+  for (const path of ['/catalog', '/login', '/trips']) {
+    expect(html).toContain(`href="${appOrigin}${path}"`);
+  }
+  const walkLink = html.match(/<a\b[^>]*href="([^"]*\?story=tomsk#days)"[^>]*>/)?.[1];
+  expect(walkLink).toBeDefined();
+  expect(new URL(walkLink!, canonical).href).toBe(new URL('?story=tomsk#days', canonical).href);
+  expect(html).toContain('src="/relief/terrain.webp"');
+  expect(html).toContain('srcset="/relief/terrain-mobile.webp"');
+  const links = html.match(/<link\b[^>]*>/g) ?? [];
+  expect(links.some(link => link.includes('rel="canonical"') && link.includes(`href="${canonical}"`))).toBe(true);
+  expect(html).toContain(`property="og:url" content="${canonical}"`);
+  expect(html).toContain(`property="og:image" content="${new URL('/relief/terrain.webp', canonical).href}"`);
+  expect(html).toContain(`name="robots" content="${robots}"`);
+  for (const [image, media] of [['terrain', '(min-width: 701px)'], ['terrain-mobile', '(max-width: 700px)']]) {
+    const preload = links.find(link => link.includes('rel="preload"') && link.includes(`href="/relief/${image}.webp"`));
+    expect(preload).toContain('as="image"');
+    expect(preload).toContain(`media="${media}"`);
+  }
+}
+
+it('serves the relief landing in SSR and advertises its clean address', async () => {
   const sitemap = await fetch('/sitemap.xml');
   expect(sitemap.status).toBe(200);
-  const locations = [...(await sitemap.text()).matchAll(/<loc>(https?:\/\/[^<]+\/welcome)<\/loc>/g)];
+  const locations = [...(await sitemap.text()).matchAll(/<loc>(https?:\/\/[^<]+\/welcome[^<]*)<\/loc>/g)];
   expect(locations).toHaveLength(1);
-  const canonical = locations[0]![1];
+  const canonical = locations[0]![1]!;
+  expect(new URL(canonical).pathname).toBe('/welcome');
+  expect(new URL(canonical).search).toBe('');
+
+  for (const [path, robots] of [
+    ['/welcome', 'index,follow'],
+    ['/welcome?utm_source=shared', 'noindex,follow'],
+  ] as const) {
+    const response = await fetch(path, { redirect: 'manual' });
+    expect(response.status).toBe(200);
+    expectReliefLanding(await response.text(), canonical, '', robots);
+  }
+});
+
+it('keeps the existing Tomsk walk SSR at its story and day links', async () => {
+  const sitemap = await fetch('/sitemap.xml');
+  const canonical = (await sitemap.text()).match(/<loc>(https?:\/\/[^<]+\/welcome)<\/loc>/)?.[1];
+  expect(canonical).toBeDefined();
 
   for (const [path, robots, day, place, meeting] of [
-    ['/welcome', 'index,follow', 'Университетский квартал', 'Университетская роща', 'Новособорная площадь'],
-    ['/welcome?utm_source=shared', 'noindex,follow', 'Университетский квартал', 'Университетская роща', 'Новособорная площадь'],
+    ['/welcome?story=tomsk', 'noindex,follow', 'Университетский квартал', 'Университетская роща', 'Новособорная площадь'],
+    ['/welcome?story=tomsk&utm_source=shared', 'noindex,follow', 'Университетский квартал', 'Университетская роща', 'Новособорная площадь'],
     ['/welcome?day=2', 'noindex,follow', 'Набережная Томи', 'Памятник Чехову', 'Театральный сквер'],
     ['/welcome?day=3', 'noindex,follow', 'Белое озеро', 'Южный берег озера', 'Памятник Рукавишникову'],
   ] as const) {
@@ -1381,7 +1423,7 @@ it('serves the public landing in SSR and advertises its clean address', async ()
     expect(html).toMatch(/<path\b[^>]*data-route="active"/);
     expect(html).toContain('id="places"');
     expect(html.match(/<button\b[^>]*id="place-marker"[^>]*>[\s\S]*?<\/button>/)?.[0]).toContain(place);
-    expect(html.match(/<a\b[^>]*id="place-day"[^>]*>/)?.[0]).toContain(`href="${path}#days"`);
+    expect(html.match(/<a\b[^>]*id="place-day"[^>]*>/)?.[0]?.replaceAll('&amp;', '&')).toContain(`href="${path}#days"`);
     expect(html.match(/<[^>]*\bid="together-day-label"[^>]*>(.*?)<\//)?.[1]).toContain(day);
     const walkSummary = html.match(/<p\b[^>]*id="group-walk-summary"[^>]*>(.*?)<\/p>/)?.[1];
     expect(walkSummary).toContain(place);
@@ -2144,11 +2186,7 @@ it('serves the landing root and its site metadata independently of the applicati
   const home = await fetch('/', { redirect: 'manual' });
   expect(home.status).toBe(200);
   const html = await home.text();
-  expect(html).toMatch(/<h1\b[^>]*>Твой путь\s+начинается\s+здесь<\/h1>/);
-  expect(html).toMatch(/<link\b(?=[^>]*rel="canonical")(?=[^>]*href="https:\/\/tru-la-la\.ru\/")[^>]*>/);
-  expect(html).toContain('href="https://app.tru-la-la.ru/login"');
-  expect(html).toContain('href="https://app.tru-la-la.ru/catalog"');
-  expect(html).toContain('href="https://app.tru-la-la.ru/trips"');
+  expectReliefLanding(html, `${deploymentOrigins.NUXT_PUBLIC_LANDING_URL}/`, deploymentOrigins.NUXT_PUBLIC_APP_URL, 'index,follow');
   expect(html).not.toContain('rel="manifest"');
 
   const resourceHints = html.matchAll(/<link\b(?=[^>]*\brel="(?:prefetch|modulepreload)")(?=[^>]*\bhref="([^"]+)")[^>]*>/g);

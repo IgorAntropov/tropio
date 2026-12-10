@@ -1,41 +1,45 @@
 <script setup lang="ts">
-import {
-  compactLandingViewport,
-  isLandingPhone,
-  LandingMobilePage,
-  LandingPage,
-} from '@fsd/pages/landing';
+import { ReliefLanding } from '@fsd/pages/landing';
+import LandingWalkEntry from './LandingWalkEntry.vue';
 
 const { t } = useI18n();
 const { app, public: { siteMode, siteUrl } } = useRuntimeConfig();
 const route = useRoute();
 const canonicalPath = siteMode === 'landing' ? app.baseURL : app.baseURL + 'welcome';
 const canonical = new URL(canonicalPath, siteUrl).href;
+const walk = computed(() => route.query.story === 'tomsk' || route.query.day !== undefined);
 const landscape = app.baseURL + 'landing/mountains.webp';
+const relief = app.baseURL + 'relief/terrain.webp';
+const reliefMobile = app.baseURL + 'relief/terrain-mobile.webp';
 const title = computed(() => t('landing.title'));
 const description = computed(() => t('landing.seoDescription'));
 const siteName = computed(() => t('productName'));
-const serverMobile = useState('landing-phone', () => {
-  const headers = useRequestHeaders(['user-agent', 'sec-ch-ua-mobile']);
-  return isLandingPhone(headers['user-agent'], headers['sec-ch-ua-mobile']);
-});
-const viewport = import.meta.client ? window.matchMedia(compactLandingViewport) : undefined;
-const mobile = ref(useNuxtApp().isHydrating ? serverMobile.value : (viewport?.matches ?? serverMobile.value));
-
-if (import.meta.server) {
-  const vary = useResponseHeader('Vary');
-  vary.value = [vary.value, 'User-Agent', 'Sec-CH-UA-Mobile'].filter(Boolean).join(', ');
-}
-
-function updateViewport() {
-  mobile.value = viewport?.matches ?? serverMobile.value;
-}
+const walkAnchors = new Set([
+  '#trail',
+  '#plan',
+  '#transition',
+  '#days',
+  '#places',
+  '#place-transition',
+  '#together',
+  '#together-transition',
+  '#preparation',
+  '#inventory',
+  '#offline',
+  '#offline-routes',
+  '#feed',
+  '#assistant',
+  '#finale',
+  '#finale-transition',
+]);
 
 onMounted(() => {
-  updateViewport();
-  viewport?.addEventListener('change', updateViewport);
+  const url = new URL(window.location.href);
+  if (!walk.value && walkAnchors.has(url.hash)) {
+    url.searchParams.set('story', 'tomsk');
+    window.location.replace(url.href);
+  }
 });
-onBeforeUnmount(() => viewport?.removeEventListener('change', updateViewport));
 
 useSeoMeta({
   title,
@@ -45,19 +49,27 @@ useSeoMeta({
   ogSiteName: siteName,
   ogType: 'website',
   ogUrl: canonical,
-  ogImage: new URL(landscape, siteUrl).href,
+  ogImage: () => new URL(walk.value ? landscape : relief, siteUrl).href,
   robots: () => Object.keys(route.query).length ? 'noindex,follow' : 'index,follow',
 });
+
+function coverPreload(href: string, media?: string) {
+  return {
+    rel: 'preload',
+    as: 'image',
+    type: 'image/webp',
+    href,
+    media,
+    fetchpriority: 'high',
+  } as const;
+}
+
 useHead(() => ({
   link: [
     { rel: 'canonical', href: canonical },
-    {
-      rel: 'preload',
-      as: 'image',
-      type: 'image/webp',
-      href: landscape,
-      fetchpriority: 'high',
-    },
+    ...(walk.value
+      ? [coverPreload(landscape)]
+      : [coverPreload(relief, '(min-width: 701px)'), coverPreload(reliefMobile, '(max-width: 700px)')]),
   ],
   script: siteMode === 'landing'
     ? [{
@@ -76,6 +88,6 @@ useHead(() => ({
 </script>
 
 <template>
-  <LandingMobilePage v-if="mobile" />
-  <LandingPage v-else />
+  <LandingWalkEntry v-if="walk" />
+  <ReliefLanding v-else />
 </template>

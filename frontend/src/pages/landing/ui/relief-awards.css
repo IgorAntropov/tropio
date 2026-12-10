@@ -1,0 +1,173 @@
+.relief-album {
+  --album-inset: clamp(16px, 2.4vw, 32px);
+  --album-paper: color-mix(in srgb, var(--tk-ink) 91%, var(--tk-brand-orange));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .9fr);
+  align-items: start;
+  gap: clamp(22px, 5vw, 76px);
+}
+
+.relief-album-intro h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: clamp(36px, 5.3vw, 76px);
+  font-weight: 650;
+  letter-spacing: -.066em;
+  line-height: 1.02;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
+.relief-album-intro p {
+  max-width: 42ch;
+  margin: 12px 0 0;
+  color: var(--tk-muted);
+  font-size: clamp(15px, 1.2vw, 18px);
+  text-wrap: pretty;
+}
+
+.relief-album-profile, .relief-album-award {
+  min-width: 0;
+  border: 1px solid var(--tk-line);
+  border-radius: 16px;
+  background: var(--tk-surface);
+}
+
+.relief-album-profile { margin-block-start: clamp(20px, 3vw, 36px); }
+
+.relief-album-person {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--tk-space-3);
+  padding: var(--album-inset);
+}
+
+.relief-album-person :deep(.tk-avatar) { inline-size: 44px; block-size: 44px; }
+.relief-album-person h3 { margin: 0; font-size: var(--tk-text-lg); font-weight: 650; line-height: 1.2; }
+.relief-album-person p { margin: 4px 0 0; color: var(--tk-muted); font-size: var(--tk-text-sm); }
+
+.relief-album-stats {
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+  align-items: stretch;
+  margin: 0;
+  border-block: 1px solid var(--tk-line);
+  background: color-mix(in srgb, var(--tk-canvas) 52%, var(--tk-surface));
+}
+
+.relief-album-stats > div { min-width: 0; padding: 14px var(--album-inset); }
+.relief-album-stats > div + div { border-inline-start: 1px solid var(--tk-line); }
+.relief-album-stats dt { color: var(--tk-muted); font-size: var(--tk-text-sm); }
+
+.relief-album-stats dd {
+  margin: 2px 0 0;
+  font-size: clamp(18px, 2vw, 27px);
+  font-weight: 650;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.relief-album-finish {
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-3);
+  padding: var(--album-inset);
+}
+
+.relief-album-finish h4 { margin: 0; font-size: var(--tk-text-md); }
+.relief-album-finish p { margin: 0; max-width: 40ch; color: var(--tk-muted); font-size: var(--tk-text-base); }
+.relief-album-finish :deep(.tk-status) { width: fit-content; }
+.relief-album-finish :deep(.tk-ui-button),
+.relief-album-award-info :deep(.tk-ui-button),
+.relief-album-dialog-actions :deep(.tk-ui-button) { width: fit-content; max-width: 100%; }
+
+.relief-album-picture {
+  display: grid;
+  place-items: center;
+  min-height: clamp(195px, 29vw, 340px);
+  border-radius: 15px 15px 0 0;
+  background: var(--album-paper);
+  isolation: isolate;
+}
+
+.relief-album-picture :deep(.achievement-artwork) {
+  inline-size: min(84%, 322px);
+  mix-blend-mode: multiply;
+  opacity: .63;
+  filter: saturate(.35);
+}
+
+.relief-album-award[data-earned] .relief-album-picture :deep(.achievement-artwork) { opacity: 1; filter: none; }
+
+.relief-album-award-info {
+  display: grid;
+  gap: var(--tk-space-3);
+  padding: var(--album-inset);
+}
+
+.relief-album-award-heading, .relief-album-award-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px var(--tk-space-3);
+}
+
+.relief-album-award-heading h3 {
+  margin: 0;
+  font-size: clamp(28px, 3.2vw, 42px);
+  font-weight: 650;
+  letter-spacing: -.052em;
+  line-height: 1.08;
+}
+
+.relief-album-award-progress p, .relief-album-award-progress span { margin: 0; color: var(--tk-muted); font-size: var(--tk-text-sm); }
+.relief-album-award-progress span { font-variant-numeric: tabular-nums; }
+
+.relief-album-track {
+  display: block;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 5px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--tk-raised);
+  accent-color: var(--tk-accent);
+}
+
+.relief-album-track::-webkit-progress-bar { border-radius: 99px; background: var(--tk-raised); }
+.relief-album-track::-webkit-progress-value { border-radius: 99px; background: var(--tk-accent); }
+.relief-album-track::-moz-progress-bar { border-radius: 99px; background: var(--tk-accent); }
+.relief-album-award-info :deep(.tk-ui-button) { justify-self: start; }
+
+.relief-album-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tk-target);
+  margin-block-start: 12px;
+  color: var(--tk-accent);
+}
+
+.relief-album-dialog p { margin: 0; color: var(--tk-muted); }
+.relief-album-dialog .relief-album-dialog-progress { display: grid; gap: var(--tk-space-2); }
+.relief-album-dialog h4 { margin: 0; font-size: var(--tk-text-md); }
+.relief-album-dialog .relief-album-dialog-progress + .relief-album-dialog-progress { margin-block-start: var(--tk-space-4); }
+
+.relief-album-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--tk-space-2);
+  margin-block-start: var(--tk-space-4);
+}
+
+@media (max-width: 730px) {
+  .relief-album { grid-template-columns: minmax(0, 1fr); }
+  .relief-album-picture :deep(.achievement-artwork) { inline-size: min(70%, 255px); }
+}
+
+@media (max-width: 360px) {
+  .relief-album-stats { grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); }
+}
