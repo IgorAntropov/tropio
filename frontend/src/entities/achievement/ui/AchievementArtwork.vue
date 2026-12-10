@@ -1,7 +1,7 @@
 <script setup lang="ts">
-const props = defineProps<{ code: string; eager?: boolean; sizes?: string }>();
+const props = defineProps<{ code: string; eager?: boolean; sizes?: string; assetsDirectory?: string }>();
 const { baseURL } = useRuntimeConfig().app;
-const source = computed(() => `${baseURL}achievement-art/${encodeURIComponent(props.code)}`);
+const source = computed(() => `${baseURL}${props.assetsDirectory ?? 'achievement-art'}/${encodeURIComponent(props.code)}`);
 </script>
 
 <template>

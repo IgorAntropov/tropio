@@ -9,8 +9,8 @@ const canonicalPath = siteMode === 'landing' ? app.baseURL : app.baseURL + 'welc
 const canonical = new URL(canonicalPath, siteUrl).href;
 const walk = computed(() => route.query.story === 'tomsk' || route.query.day !== undefined);
 const landscape = app.baseURL + 'landing/mountains.webp';
-const relief = app.baseURL + 'relief/terrain.webp';
-const reliefMobile = app.baseURL + 'relief/terrain-mobile.webp';
+const relief = app.baseURL + 'landing/relief/terrain.webp';
+const reliefMobile = app.baseURL + 'landing/relief/terrain-mobile.webp';
 const title = computed(() => t('landing.title'));
 const description = computed(() => t('landing.seoDescription'));
 const siteName = computed(() => t('productName'));

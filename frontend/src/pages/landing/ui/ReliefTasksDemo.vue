@@ -87,7 +87,7 @@ onMounted(() => {
             decoding="async"
             height="320"
             loading="lazy"
-            :src="baseURL + 'equipment-kit.webp'"
+            :src="baseURL + 'landing/relief/equipment-kit.webp'"
             width="480"
           >
         </header>

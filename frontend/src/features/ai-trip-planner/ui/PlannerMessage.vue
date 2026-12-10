@@ -18,7 +18,7 @@ const emit = defineEmits<{ action: [] }>();
 
 <template>
   <div class="planner-message-row" :data-own="own || undefined">
-    <TrulyaAvatar v-if="!own" />
+    <TrulyaAvatar v-if="!own" :src="avatarUrl" />
     <UiAvatar
       v-else
       aria-hidden="true"

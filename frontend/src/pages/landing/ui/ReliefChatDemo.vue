@@ -140,7 +140,7 @@ function sendOnEnter(event: KeyboardEvent) {
           decoding="async"
           height="1024"
           loading="lazy"
-          :src="baseURL + 'relief/terrain.webp'"
+          :src="baseURL + 'landing/relief/terrain.webp'"
           width="1536"
         >
         <figcaption><UiIcon name="route" /> {{ t('reliefRoles.route') }}</figcaption>
