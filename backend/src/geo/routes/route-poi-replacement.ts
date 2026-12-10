@@ -11,6 +11,7 @@ import type {
 import {
   buildFixedRouteTrack,
   samePosition,
+  trackAttributesForLine,
 } from './route-geometry.js';
 import type {
   Dependency,
@@ -121,6 +122,7 @@ async function rebuildTrack(
       ...rebuilt,
       track_id: track.track_id,
       geometry_preserved: undefined,
+      ...trackAttributesForLine(track, rebuilt.geometry.coordinates, rebuilt.transport_mode),
     };
   }
   catch (error) {

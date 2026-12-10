@@ -21,6 +21,7 @@ import {
 } from '../viewport-projection.js';
 import type { BuildMode } from './route-input.js';
 import { lineGeoJsonSql } from './route-store.js';
+import { trackAttributesPayload } from './route-track-attributes.js';
 import { vehicleFerryPayload } from './vehicle-ferry.js';
 import type {
   RouteTransportMode,
@@ -88,6 +89,8 @@ type DraftSchemeTrack = Omit<DraftTrack, 'geometry'> & {
   geometry_preserved: boolean;
   status: 'ready' | 'needs_rebuild';
   bounds: RouteBounds;
+  difficulty: string | null;
+  surface_override: string | null;
 };
 
 export async function draftRouteScheme(client: PoolClient, routeId: string, version: string) {
@@ -99,6 +102,7 @@ export async function draftRouteScheme(client: PoolClient, routeId: string, vers
   );
   const { rows: tracks } = await client.query<DraftSchemeTrack>(
     `SELECT t.track_id, t.name, t.start_point_id, t.end_point_id, t.build_mode, t.transport_mode, t.status, t.distance_m, t.geometry_preserved, t.ferry,
+       t.difficulty, t.surface_override,
        ${unwrappedExtent('t.geom')} AS bounds
      FROM geo.tracks t ${longitudeExtentJoin('t.geom')}
      WHERE ${tracksAtRevision} ORDER BY t.position`,
@@ -106,8 +110,9 @@ export async function draftRouteScheme(client: PoolClient, routeId: string, vers
   );
   return {
     points: points.map(({ name, ...point }) => ({ ...point, ...(name ? { name } : {}) })),
-    tracks: tracks.map(({ name, bounds, geometry_preserved, ferry, ...track }) => ({
+    tracks: tracks.map(({ name, bounds, geometry_preserved, ferry, difficulty, surface_override, ...track }) => ({
       ...track,
+      ...trackAttributesPayload(difficulty, surface_override),
       ...(name ? { name } : {}),
       ...(geometry_preserved ? { geometry_preserved: true } : {}),
       ...(ferry ? { ferry: vehicleFerryPayload(ferry) } : {}),

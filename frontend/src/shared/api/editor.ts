@@ -261,9 +261,18 @@ function isTextConfirmation(value: unknown, routeId: string, request: UpdateRout
   }
   const fields = Object.keys(request.changes);
   return Object.keys(changes).length === fields.length
-    && fields.every(field => Object.hasOwn(changes, field) && (field === 'schedule'
-      ? target.kind === 'point' && (changes.schedule === null || isPointSchedule(changes.schedule))
-      : changes[field] === null || typeof changes[field] === 'string'));
+    && fields.every((field) => {
+      if (!Object.hasOwn(changes, field)) {
+        return false;
+      }
+      if (field === 'schedule') {
+        return target.kind === 'point' && (changes.schedule === null || isPointSchedule(changes.schedule));
+      }
+      if (field === 'difficulty' || field === 'surface_override') {
+        return target.kind === 'track' && changes[field] === request.changes[field];
+      }
+      return changes[field] === null || typeof changes[field] === 'string';
+    });
 }
 
 export const aiTripApi = {

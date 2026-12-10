@@ -179,7 +179,7 @@ const poiCreation = useRoutePoiCreation({
 const {
   draft, mode, selection, editing, status, issue, busy, changed, readOnly, buildMode, transportMode,
   canEdit, canUndo, canRedo, localVersion, reviewingLocal, signInRequired, preview, conflict,
-  photoSource, canAddPhoto, canRetryPhoto, pendingSplitTrackIds, savedTrackKeys,
+  photoSource, canAddPhoto, canEditTrackAttributes, canDiscardTrackAttributes, canRetryPhoto, pendingSplitTrackIds, savedTrackKeys,
 } = editor;
 const reorder = useRoutePointReorder({
   request: editor.requestWithSession,
@@ -1611,6 +1611,8 @@ onBeforeUnmount(() => {
     :can-add-photo="canAddPhoto"
     :can-clear="Boolean(canClear)"
     :can-connect-gap="canConnectGap"
+    :can-discard-track-attributes="canDiscardTrackAttributes"
+    :can-edit-track-attributes="canEditTrackAttributes"
     :can-fit-route="canFitRoute"
     :can-measure="canMeasure"
     :can-merge-track="canMergeTrack"
@@ -1692,6 +1694,7 @@ onBeforeUnmount(() => {
     @connect-gap="openGap"
     @create-distinct-poi="poiCreation.createDistinct"
     @create-poi="poiCreation.submit"
+    @discard-track-attributes="editor.discardTrackAttributes"
     @dismiss-poi-replacement-result="poiReplacement.dismissResult"
     @edit-poi-fields="poiCreation.backToFields"
     @fit-route="fitRoute"

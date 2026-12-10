@@ -91,6 +91,7 @@ import type {
   SaveOperation,
   Snapshot,
 } from './route-store.js';
+import { trackAttributesPayload } from './route-track-attributes.js';
 import { vehicleFerryPayload } from './vehicle-ferry.js';
 
 interface Command {
@@ -176,6 +177,7 @@ function trackPayload(track: RouteTrack) {
     max_elevation_m: track.max_elevation_m,
     ...(track.name ? { name: track.name } : {}),
     ...(track.description ? { description: track.description } : {}),
+    ...trackAttributesPayload(track.difficulty, track.surface_override),
     ...(track.estimated_duration_s == null ? {} : { estimated_duration_s: track.estimated_duration_s }),
     ...(track.routing_provider ? { routing_provider: track.routing_provider } : {}),
     ...(track.route_source_version ? { route_source_version: track.route_source_version } : {}),

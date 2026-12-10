@@ -1,0 +1,42 @@
+{
+  "version": 49,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "e1ba379c-019a-48a5-9d8b-9c2a15f90dab",
+      "slug": "tomsk-track-attributes",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Прогулка по парку и берегу Томи",
+      "summary": "Два пеших трека с оценкой сложности и ручной отметкой покрытия.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "days": [
+        {
+          "description": "От входа в парк до смотровой площадки, затем прогулка вдоль берега.",
+          "stops": [
+            { "name": "Вход в парк", "lon": 84.9541, "lat": 56.4487 },
+            {
+              "name": "Смотровая площадка", "lon": 84.9483, "lat": 56.449,
+              "incomingTrack": { "name": "Дорожка через парк" },
+              "incomingTrackAttributes": { "difficulty": "easy", "surface_override": "asphalt" }
+            },
+            {
+              "name": "Поворот тропы", "lon": 84.9472, "lat": 56.4513,
+              "incomingTrack": { "name": "Тропа над Томью" },
+              "incomingTrackAttributes": { "difficulty": "medium", "surface_override": "dirt" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

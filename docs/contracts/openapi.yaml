@@ -4103,7 +4103,7 @@ paths:
       operationId: updateRouteObjectText
       tags: [Geo]
       summary: Сохранить сведения об одной точке или треке
-      description: Обновляет текст одной цели и точное расписание точки в ожидаемой ревизии черновика. Новая ревизия наследует остальные данные маршрута. Повтор с тем же ключом и телом возвращает результат исходной команды после проверки доступа.
+      description: Обновляет текст, точное расписание точки или ручные атрибуты трека в ожидаемой ревизии черновика. Новая ревизия наследует остальные данные маршрута. Повтор с тем же ключом и телом возвращает результат исходной команды после проверки доступа.
       security:
         - session: []
           csrf: []
@@ -8712,7 +8712,7 @@ components:
         id: {$ref: '#/components/schemas/Uuid'}
     UpdateRouteObjectText:
       type: object
-      description: Максимальный размер JSON составляет 64 КиБ. Пропущенное поле сохраняет своё значение. Пустая строка после удаления пробелов по краям очищает поле.
+      description: Максимальный размер JSON составляет 64 КиБ. Пропущенное поле сохраняет своё значение. Пустая строка после удаления пробелов по краям очищает текстовое поле. Null очищает расписание и ручные атрибуты трека.
       additionalProperties: false
       required: [route_revision_id, target, changes]
       properties:
@@ -8730,6 +8730,12 @@ components:
               anyOf:
                 - $ref: '#/components/schemas/RoutePointSchedule'
                 - type: 'null'
+            difficulty:
+              description: Только для трека. Null очищает оценку.
+              $ref: '#/components/schemas/RouteTrackDifficulty'
+            surface_override:
+              description: Только для трека. Null очищает ручное покрытие.
+              $ref: '#/components/schemas/RouteTrackSurfaceOverride'
     UpdatedRouteObjectText:
       type: object
       additionalProperties: false
@@ -8750,6 +8756,8 @@ components:
               anyOf:
                 - $ref: '#/components/schemas/RoutePointSchedule'
                 - type: 'null'
+            difficulty: {$ref: '#/components/schemas/RouteTrackDifficulty'}
+            surface_override: {$ref: '#/components/schemas/RouteTrackSurfaceOverride'}
     RestoreRouteDraft:
       type: object
       additionalProperties: false
@@ -9661,6 +9669,8 @@ components:
                   distance_m: {type: number, minimum: 0}
                   bounds: {$ref: '#/components/schemas/PublicRouteBounds'}
                   geometry_preserved: {type: boolean, description: Трек хранит исходную линию объединённых участков.}
+                  difficulty: {$ref: '#/components/schemas/RouteTrackDifficulty'}
+                  surface_override: {$ref: '#/components/schemas/RouteTrackSurfaceOverride'}
     RouteDraftGeometryFragment:
       type: object
       additionalProperties: false
@@ -9820,6 +9830,16 @@ components:
         elevation_profile: {$ref: '#/components/schemas/TrackElevation'}
         name: {type: string}
         description: {type: string}
+        difficulty: {$ref: '#/components/schemas/RouteTrackDifficulty'}
+        surface_override: {$ref: '#/components/schemas/RouteTrackSurfaceOverride'}
+    RouteTrackDifficulty:
+      description: Оценка автора для выбранного транспорта.
+      type: [string, 'null']
+      enum: [easy, medium, hard, null]
+    RouteTrackSurfaceOverride:
+      description: Покрытие всего трека, указанное автором.
+      type: [string, 'null']
+      enum: [asphalt, gravel, dirt, forest, sand, rock, water, mixed, null]
     TrackElevation:
       type: object
       additionalProperties: false

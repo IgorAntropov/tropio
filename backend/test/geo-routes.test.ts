@@ -12,6 +12,7 @@ import type {
 import {
   buildRouteTracks,
   mergeSnapshot,
+  splitSnapshot,
 } from '../src/geo/routes/route-geometry.js';
 import {
   routeEdit,
@@ -105,6 +106,17 @@ describe('route write inputs', () => {
       { description: '🧭'.repeat(4001) },
       { geometry: {}, name: 'Название' },
     ]) {
+      expect(() => routeObjectText({ ...body, changes })).toThrow('INVALID_REQUEST');
+    }
+  });
+
+  it('accepts and clears manual attributes only on the target track', () => {
+    const body = { route_revision_id: id, target: { kind: 'track', id } };
+    for (const changes of [{ difficulty: 'easy', surface_override: 'forest' }, { difficulty: null, surface_override: null }]) {
+      expect(routeObjectText({ ...body, changes })).toEqual({ ...body, changes });
+      expect(() => routeObjectText({ ...body, target: { kind: 'point', id }, changes })).toThrow('INVALID_REQUEST');
+    }
+    for (const changes of [{ difficulty: 'EASY' }, { difficulty: [] }, { surface_override: 'unknown' }]) {
       expect(() => routeObjectText({ ...body, changes })).toThrow('INVALID_REQUEST');
     }
   });
@@ -258,6 +270,57 @@ describe('adjacent track merge', () => {
     });
     expect(routing).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['forest', 'forest', 'forest'],
+    ['mixed', 'mixed', undefined],
+    ['forest', 'asphalt', undefined],
+  ])('inherits only matching homogeneous coverage when merging %s and %s', async (left, right, inherited) => {
+    const before = snapshot();
+    Object.assign(before.tracks[0]!, { difficulty: 'hard', surface_override: left });
+    Object.assign(before.tracks[1]!, { difficulty: 'hard', surface_override: right });
+    const { snapshot: next } = await mergeSnapshot({ elevation }, before, command);
+    expect(next.tracks[0]?.difficulty ?? null).toBeNull();
+    expect(next.tracks[0]?.surface_override ?? null).toBe(inherited ?? null);
+  });
+
+  it.each([
+    ['forest', 'forest'],
+    ['mixed', undefined],
+  ])('splits a track with %s coverage without inheriting difficulty', async (surface, inherited) => {
+    const before = snapshot();
+    const track = before.tracks[0]!;
+    Object.assign(track, { difficulty: 'hard', surface_override: surface });
+    const [start, middle, finish] = track.geometry.coordinates;
+    await splitSnapshot({ elevation, preview: async request => preview(request, true) }, before, track.track_id, {
+      fraction: 0.5,
+      left: { type: 'LineString', coordinates: [start!, middle!] },
+      right: { type: 'LineString', coordinates: [middle!, finish!] },
+    });
+    expect(before.tracks.slice(0, 2).map(track => [track.difficulty ?? null, track.surface_override ?? null]))
+      .toEqual([[null, inherited ?? null], [null, inherited ?? null]]);
+  });
+
+  it('resets manual attributes only on tracks whose line or transport changed', async () => {
+    const previous = snapshot();
+    const tracks: TrackInput[] = [
+      { track_id: 'left', build_mode: 'automatic', transport_mode: 'car' },
+      { track_id: 'right', build_mode: 'straight', transport_mode: 'bicycle' },
+    ];
+    for (const track of previous.tracks) {
+      Object.assign(track, { difficulty: 'hard', surface_override: 'forest' });
+    }
+    const inputPoints = previous.points.map(point => ({ ...point, position: point.requested_position ?? point.position }));
+    const saved = await buildRouteTracks({ elevation, preview: async request => preview(request, true) }, inputPoints, tracks, previous);
+    expect(saved.tracks[0]).toMatchObject({ difficulty: 'hard', surface_override: 'forest' });
+    expect(saved.tracks[1]?.difficulty ?? null).toBeNull();
+    expect(saved.tracks[1]?.surface_override).toBe('forest');
+    inputPoints[2] = { ...inputPoints[2]!, position: { lon: 84.95, lat: 56.51 } };
+    const changed = await buildRouteTracks({ elevation, preview: async request => preview(request, true) }, inputPoints, tracks, previous);
+    expect(changed.tracks[0]).toMatchObject({ difficulty: 'hard', surface_override: 'forest' });
+    expect(changed.tracks[1]?.difficulty ?? null).toBeNull();
+    expect(changed.tracks[1]?.surface_override ?? null).toBeNull();
+  });
 });
 
 describe('route waypoint movement', () => {
@@ -384,6 +447,9 @@ describe('route waypoint movement', () => {
     };
     const previous = await buildRouteTracks({ preview: async request => preview(request, true), elevation },
       points, inputs, empty);
+    for (const track of previous.tracks) {
+      Object.assign(track, { difficulty: 'hard', surface_override: 'forest' });
+    }
     const moved = [points[0]!, { point_id: 'waypoint', position: { lon: 84.03, lat: 56.02 } }, points[2]!];
     const persisted = inputs.map((input, index) => ({ ...input, track_id: previous.tracks[index]?.track_id }));
     const result = await buildRouteTracks({ preview: async request => preview(request, false), elevation },
@@ -393,6 +459,8 @@ describe('route waypoint movement', () => {
       { status: 'needs_rebuild', end_point_id: 'waypoint', geometry: { coordinates: [[84, 56], [84.03, 56.02]] } },
       { status: 'ready', start_point_id: 'waypoint', geometry: { coordinates: [[84.03, 56.02], [84.04, 56.02]] } },
     ]);
+    expect(result.tracks.map(track => [track.difficulty ?? null, track.surface_override ?? null]))
+      .toEqual([[null, null], [null, null]]);
     expect(previous.tracks[0]?.geometry.coordinates.at(-1)).toEqual([84.02, 56.01]);
   });
 });

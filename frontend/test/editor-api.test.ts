@@ -80,6 +80,25 @@ it('sends an idempotent merge command and requires confirmation of a new revisio
   expect(new Headers(request.mock.calls[1]?.[1]?.headers).get('idempotency-key')).toBe(uuid);
 });
 
+it('confirms the exact saved difficulty and manual surface', async () => {
+  const body = {
+    route_revision_id: uuid,
+    target: { kind: 'track', id: '0a8f9ce0-caa4-4420-9214-48ef42b38122' },
+    changes: { difficulty: 'easy', surface_override: null },
+  } as const;
+  const confirmation = { route_id: uuid, ...body, route_revision_id: requestId };
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ ...confirmation, changes: { ...body.changes, difficulty: 'medium' } }))
+    .mockResolvedValueOnce(Response.json({ ...confirmation, changes: { ...body.changes, surface_override: 'gravel' } }))
+    .mockResolvedValueOnce(Response.json(confirmation));
+  vi.stubGlobal('fetch', request);
+  const save = () => editorApi.updateRouteObjectText(uuid, body, { csrf: 'csrf', key: uuid });
+
+  await expect(save()).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+  await expect(save()).rejects.toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+  await expect(save()).resolves.toEqual(confirmation);
+});
+
 it('invalidates the overview only for confirmed changes to its trip counts', async () => {
   const changed = vi.fn();
   sessionEvents.addEventListener('overview-changed', changed);

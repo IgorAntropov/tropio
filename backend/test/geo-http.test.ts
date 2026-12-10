@@ -54,7 +54,12 @@ type RouteTextResult = {
   route_id: string;
   route_revision_id: string;
   target: { kind: 'point' | 'track'; id: string };
-  changes: { name?: string | null; description?: string | null };
+  changes: {
+    name?: string | null;
+    description?: string | null;
+    difficulty?: string | null;
+    surface_override?: string | null;
+  };
 };
 
 type PoiSearchResult = { items: { poi: Poi; category_label: string; distance_m?: number; in_trip: boolean }[] };
@@ -1745,6 +1750,53 @@ describe('GIS-04 through the BFF', () => {
     });
     await problem(tooLarge, 'PATCH', '/routes/{routeId}', 400, 'INVALID_REQUEST');
   }, 30_000);
+
+  it('saves track attributes without routing and restores them by revision', async () => {
+    const path = routePath(await trip(owner));
+    const api = '/routes/{routeId}';
+    const original = await json<Route>(await send('PUT', path, owner, draftBody(positions.slice(0, 3), ['bicycle', 'foot'])), 200);
+    const target = { kind: 'track', id: original.tracks[0]!.track_id };
+    const attributes = { difficulty: 'medium', surface_override: 'gravel' };
+    const body = { route_revision_id: original.route_revision_id, target, changes: attributes };
+
+    await problem(await send('PATCH', path, visitor, body), 'PATCH', api, 404, 'NOT_FOUND');
+    await problem(await send('PATCH', path, owner, {
+      ...body,
+      target: { kind: 'point', id: original.points[0]!.point_id },
+    }), 'PATCH', api, 400, 'INVALID_REQUEST');
+
+    const key = randomUUID();
+    const routingDown = await start(process.env.TROPIO_GEO_TEST_DATABASE_URL!, process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
+      process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!, 'down');
+    const updated = await json<RouteTextResult>(await send('PATCH', path, owner, body, { key, server: routingDown }), 200);
+    expect(updated.changes).toEqual(attributes);
+    expect(await json(await send('PATCH', path, owner, body, { key }), 200)).toEqual(updated);
+    await problem(await send('PATCH', path, owner, body), 'PATCH', api, 409, 'ROUTE_REVISION_CONFLICT');
+    const stored = await json<Route>(await send('GET', path, owner), 200);
+    expect(stored).toEqual({
+      ...original,
+      route_revision_id: updated.route_revision_id,
+      tracks: [{ ...original.tracks[0], ...attributes }, original.tracks[1]],
+    });
+    const scheme = await json<{ tracks: unknown[] }>(await send('GET', `${path}/scheme?route_revision_id=${updated.route_revision_id}`, owner), 200);
+    expect(scheme.tracks[0]).toMatchObject({ track_id: target.id, ...attributes });
+    expect(scheme.tracks[1]).not.toHaveProperty('surface_override');
+
+    const cleared = await json<RouteTextResult>(await send('PATCH', path, owner, {
+      ...body,
+      route_revision_id: updated.route_revision_id,
+      changes: { difficulty: null },
+    }), 200);
+    expect(cleared.changes).toEqual({ difficulty: null });
+    const afterClear = await json<Route>(await send('GET', path, owner), 200);
+    expect(afterClear.tracks[0]).not.toHaveProperty('difficulty');
+    expect(afterClear.tracks[0]).toHaveProperty('surface_override', 'gravel');
+    const restored = await json<Route>(await send('POST', `${path}/restore`, owner, {
+      route_revision_id: cleared.route_revision_id,
+      target_revision_id: updated.route_revision_id,
+    }), 200);
+    expect(restored.tracks).toEqual(stored.tracks);
+  });
 
   it('records one compact result per key and preserves the latest revision after replay', async () => {
     const path = routePath(await trip(owner));

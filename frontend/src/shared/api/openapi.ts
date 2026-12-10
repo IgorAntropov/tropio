@@ -588,6 +588,8 @@ export interface components {
                 name?: string;
                 description?: string;
                 schedule?: components["schemas"]["RoutePointSchedule"] | null;
+                difficulty?: components["schemas"]["RouteTrackDifficulty"];
+                surface_override?: components["schemas"]["RouteTrackSurfaceOverride"];
             };
         };
         UpdatedRouteObjectText: {
@@ -598,6 +600,8 @@ export interface components {
                 name?: string | null;
                 description?: string | null;
                 schedule?: components["schemas"]["RoutePointSchedule"] | null;
+                difficulty?: components["schemas"]["RouteTrackDifficulty"];
+                surface_override?: components["schemas"]["RouteTrackSurfaceOverride"];
             };
         };
         RestoreRouteDraft: {
@@ -1065,6 +1069,8 @@ export interface components {
                 distance_m: number;
                 bounds: components["schemas"]["PublicRouteBounds"];
                 geometry_preserved?: boolean;
+                difficulty?: components["schemas"]["RouteTrackDifficulty"];
+                surface_override?: components["schemas"]["RouteTrackSurfaceOverride"];
             }[];
         };
         RouteDraftGeometryFragment: {
@@ -1155,7 +1161,11 @@ export interface components {
             elevation_profile?: components["schemas"]["TrackElevation"];
             name?: string;
             description?: string;
+            difficulty?: components["schemas"]["RouteTrackDifficulty"];
+            surface_override?: components["schemas"]["RouteTrackSurfaceOverride"];
         };
+        RouteTrackDifficulty: "easy" | "medium" | "hard" | null;
+        RouteTrackSurfaceOverride: "asphalt" | "gravel" | "dirt" | "forest" | "sand" | "rock" | "water" | "mixed" | null;
         TrackElevation: {
             ascent_m: number | null;
             descent_m: number | null;

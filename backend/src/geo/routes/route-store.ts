@@ -110,10 +110,11 @@ export interface Receipt {
 const scheduleColumns = 'schedule_start_date, schedule_end_date, schedule_start_time, schedule_end_time, schedule_timezone';
 const pointGeometryColumns = 'point_id, position, geom, requested_geom, snapped_geom, point_type, poi_id';
 const pointColumns = `${pointGeometryColumns}, ${scheduleColumns}`;
-const trackColumns = `track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
-        status, difficulty, distance_m, estimated_duration_s, ascent_m, descent_m,
-        min_elevation_m, max_elevation_m, surface_override, routing_provider, route_source_version,
+const trackGeometryColumns = `track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
+        status, distance_m, estimated_duration_s, ascent_m, descent_m,
+        min_elevation_m, max_elevation_m, routing_provider, route_source_version,
         elevation_profile, ferry, ${scheduleColumns}`;
+const trackColumns = `${trackGeometryColumns}, difficulty, surface_override`;
 
 export function exactPointSchedule(point: Schedule): RoutePointSchedule | undefined {
   const time = pointScheduleTime(point.schedule_start_time);
@@ -359,11 +360,16 @@ async function copyRouteObjectRevision(
   );
   await client.query(
     `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)
-     SELECT route_id, $3, ${trackColumns},
+     SELECT route_id, $3, ${trackGeometryColumns},
+       CASE WHEN track_id = $4 AND $9::boolean THEN $10::text ELSE difficulty END,
+       CASE WHEN track_id = $4 AND $11::boolean THEN $12::text ELSE surface_override END,
        CASE WHEN track_id = $4 AND $5::boolean THEN $6::text ELSE name END,
        CASE WHEN track_id = $4 AND $7::boolean THEN $8::text ELSE description END
      FROM geo.tracks WHERE route_id = $1 AND route_version = $2`,
-    [...revisions, target.kind === 'track' ? target.id : null, ...fields],
+    [
+      ...revisions, target.kind === 'track' ? target.id : null, ...fields,
+      changes.difficulty !== undefined, changes.difficulty ?? null, changes.surface_override !== undefined, changes.surface_override ?? null,
+    ],
   );
   await client.query(
     `INSERT INTO geo.route_poi_dependencies (route_id, route_version, poi_id, position_revision_id)

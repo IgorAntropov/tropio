@@ -55,7 +55,13 @@ type Status = 'idle' | 'saving' | 'saved' | 'offline' | 'conflict' | 'error';
 type PreviewPlan = { route: WorkingRoute; remaining: number[]; movingPoint?: boolean };
 type OfferedPreview = { result: RouteTrackPreview; plan: PreviewPlan; index: number };
 type TextTarget = UpdateRouteObjectText['target'];
-type RetryAction = { run: () => Promise<void>; blocksEdit: boolean; textTarget?: TextTarget; photoTarget?: EditSelection };
+type RetryAction = {
+  run: () => Promise<void>;
+  blocksEdit: boolean;
+  textTarget?: TextTarget;
+  photoTarget?: EditSelection;
+  canDiscardTrackAttributes?: boolean;
+};
 type History = { previous: (string | null)[]; next: (string | null)[] };
 type AppendingTracks = {
   indices: ReadonlyMap<string, number>;
@@ -64,6 +70,7 @@ type AppendingTracks = {
 type EditCommandOptions = {
   textTarget?: TextTarget;
   photoTarget?: EditSelection;
+  trackAttributes?: boolean;
   recover?: (error: unknown) => boolean;
   failed?: (error: unknown) => void;
 };
@@ -122,10 +129,16 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   });
   const canAddPhoto = computed(() => Boolean(photoSource.value && canEdit.value && !changed.value));
+  const canEditTrackAttributes = computed(() => {
+    const selected = selection.value;
+    return selected?.type === 'track' && Boolean(photoSource.value)
+      && canSaveCompact({ kind: 'track', id: selected.id });
+  });
   const canRetryPhoto = computed(() => {
     const target = retryAction.value?.photoTarget;
     return Boolean(target && target.id === selection.value?.id && target.type === selection.value.type);
   });
+  const canDiscardTrackAttributes = computed(() => !busy.value && retryAction.value?.canDiscardTrackAttributes === true);
   function availableAlternatives(item: OfferedPreview) {
     const track = item.plan.route.tracks[item.index];
     const finish = item.plan.route.points.at(-1);
@@ -214,7 +227,9 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
-  function runFailure(error: unknown, retry?: RetryAction['run'], textTarget?: TextTarget, photoTarget?: EditSelection) {
+  function runFailure(error: unknown, retry?: RetryAction['run'],
+    { textTarget, photoTarget, trackAttributes, unconfirmedTrackAttributes }: Pick<EditCommandOptions, 'textTarget' | 'photoTarget' | 'trackAttributes'>
+      & { unconfirmedTrackAttributes?: boolean } = {}) {
     const code = editorProblemCode(error);
     signInRequired.value = code === 'SESSION_REQUIRED';
     issue.value = photoTarget && code === 'INVALID_REQUEST'
@@ -239,12 +254,15 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const blocksEdit = status.value === 'offline' || signInRequired.value || code === 'CSRF_REJECTED'
       || (error instanceof EditorResponseError && error.status >= 500);
     const retryText = !!textTarget && changed.value && status.value === 'error';
+    const pendingAttributes = !!trackAttributes && retryText;
     retryAction.value = retry && (blocksEdit || retryText)
       ? {
           run: retry,
-          blocksEdit,
+          blocksEdit: blocksEdit || pendingAttributes,
           textTarget,
           photoTarget,
+          canDiscardTrackAttributes: pendingAttributes && !blocksEdit && !unconfirmedTrackAttributes && error instanceof EditorResponseError
+            && error.status >= 400 && error.status < 500,
         }
       : null;
     if (status.value === 'conflict') {
@@ -293,9 +311,10 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
   async function execute<T>(
     command: (signal: AbortSignal) => Promise<T>,
     finish: (result: T) => (() => Promise<void>) | undefined,
-    { textTarget, photoTarget, recover, failed }: EditCommandOptions = {},
+    { textTarget, photoTarget, trackAttributes, recover, failed }: EditCommandOptions = {},
   ) {
     const { signal } = routeRequest;
+    let unconfirmedTrackAttributes = false;
     const run = async () => {
       busy.value = true;
       status.value = 'saving';
@@ -310,7 +329,15 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
       }
       catch (error) {
         if (!signal.aborted && !recover?.(error)) {
-          runFailure(error, run, textTarget, photoTarget);
+          if (trackAttributes && (!(error instanceof EditorResponseError) || error.status >= 500 || error.status === 408)) {
+            unconfirmedTrackAttributes = true;
+          }
+          runFailure(error, run, {
+            textTarget,
+            photoTarget,
+            trackAttributes,
+            unconfirmedTrackAttributes,
+          });
           failed?.(error);
         }
       }
@@ -379,7 +406,10 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const previous = [...history.value.previous, body.route_revision_id];
     await execute(signal => requestWithSession(
       token => editorApi.updateRouteObjectText(confirmed.route_id, body, { csrf: token, key, signal }), signal,
-    ), result => applySaved(applySavedText(confirmed, result), { previous, next: [] }), { textTarget: body.target });
+    ), result => applySaved(applySavedText(confirmed, result), { previous, next: [] }), {
+      textTarget: body.target,
+      trackAttributes: body.changes.difficulty !== undefined || body.changes.surface_override !== undefined,
+    });
   }
 
   async function addPhoto(upload: ImageUpload) {
@@ -471,30 +501,38 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     }
   }
 
+  function canSaveCompact(target: TextTarget) {
+    const failed = retryAction.value?.textTarget;
+    return Boolean(saved.value?.route_revision_id && saved.value.route_id === routeId()
+      && (!changed.value || (failed?.kind === target.kind && failed.id === target.id)));
+  }
+
   async function updateDraft(next: WorkingRoute, candidates: number[] = [],
-    { textTarget, movingPoint }: { textTarget?: TextTarget; movingPoint?: boolean } = {}) {
+    { textTarget, movingPoint, compactOnly }: { textTarget?: TextTarget; movingPoint?: boolean; compactOnly?: boolean } = {}) {
     if (!canEdit.value || (geometryLocked.value && !textTarget && next.points.length > 0)) {
       return;
     }
     const confirmed = saved.value;
     const revision = confirmed?.route_revision_id;
-    const failedText = retryAction.value?.textTarget;
+    const changes = textTarget && confirmed && canSaveCompact(textTarget)
+      ? routeTextChanges(confirmed, next, textTarget)
+      : null;
+    if (compactOnly && !changes) {
+      issue.value = 'Сначала сохрани текущие правки маршрута.';
+      return;
+    }
     rememberDraft();
     closeEditor();
-    if (textTarget && confirmed && revision && confirmed.route_id === routeId()
-      && (!changed.value || (failedText?.kind === textTarget.kind && failedText.id === textTarget.id))) {
-      const changes = routeTextChanges(confirmed, next, textTarget);
-      if (changes) {
-        if (Object.keys(changes).length) {
-          changed.value = true;
-          working.value = next;
-          await saveText(confirmed, { route_revision_id: revision, target: textTarget, changes });
-        }
-        else if (changed.value) {
-          applySaved(confirmed, history.value);
-        }
-        return;
+    if (changes && textTarget && confirmed && revision) {
+      if (Object.keys(changes).length) {
+        changed.value = true;
+        working.value = next;
+        await saveText(confirmed, { route_revision_id: revision, target: textTarget, changes });
       }
+      else if (changed.value) {
+        applySaved(confirmed, history.value);
+      }
+      return;
     }
     if (geometryLocked.value && next.points.length > 0) {
       return;
@@ -565,8 +603,16 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     const rebuild = Boolean(rebuildPreservedGeometry && track.geometry_preserved);
     const changedSettings = track.build_mode !== input.build_mode || track.transport_mode !== input.transport_mode;
     const changesGeometry = rebuild || (changedSettings && !track.geometry_preserved);
+    const target = { kind: 'track', id } as const;
+    const pending = changed.value && saved.value ? routeTextChanges(saved.value, working.value, target) : null;
+    const changesAttributes = patch.difficulty !== undefined || patch.surface_override !== undefined
+      || pending?.difficulty !== undefined || pending?.surface_override !== undefined;
+    if (changesAttributes && (changedSettings || rebuild)) {
+      issue.value = 'Сначала сохрани сложность и покрытие. Затем измени параметры построения.';
+      return;
+    }
     await updateDraft(updateTrack(working.value, id, patch, rebuild), changesGeometry ? [index] : [],
-      changedSettings || rebuild ? undefined : { textTarget: { kind: 'track', id } });
+      changedSettings || rebuild ? undefined : { textTarget: target, compactOnly: changesAttributes });
   }
 
   async function dropPoint(id: string) {
@@ -818,6 +864,16 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     finishPositionEdit();
   }
 
+  function discardTrackAttributes() {
+    if (!canDiscardTrackAttributes.value) {
+      return;
+    }
+    retryAction.value = null;
+    issue.value = null;
+    cancelPreview();
+    closeEditor();
+  }
+
   function cancelRejectedEdit(error: unknown): boolean {
     if (!checkpoint || !(error instanceof EditorResponseError) || error.status !== 422
       || error.code === 'ROUTE_GEOMETRY_RESTRICTED') {
@@ -942,6 +998,8 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     canRedo,
     photoSource,
     canAddPhoto,
+    canEditTrackAttributes,
+    canDiscardTrackAttributes,
     canRetryPhoto,
     pendingSplitTrackIds,
     savedTrackKeys,
@@ -976,6 +1034,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     acceptPreview,
     chooseAlternative,
     cancelPreview,
+    discardTrackAttributes,
     loadServer,
     cancelServer,
     useServer,

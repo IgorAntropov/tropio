@@ -2,6 +2,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from 'vitest';
 import {
   addPoint,
@@ -16,7 +17,13 @@ import {
   updateTrack,
 } from '../src/features/edit-route/route-draft';
 import type { WorkingRoute } from '../src/features/edit-route/route-draft';
-import type { Track } from '../src/shared/api';
+import { useRouteEditor } from '../src/features/edit-route/use-route-editor';
+import type {
+  ReadableRouteDraft,
+  Track,
+} from '../src/shared/api';
+
+vi.mock('@fsd/shared/api', () => import('../src/shared/api'));
 
 const A = { lon: 84.95, lat: 56.48 };
 const B = { lon: 84.96, lat: 56.49 };
@@ -35,8 +42,8 @@ const elevation: NonNullable<Track['elevation_profile']> = {
   method: 'test',
 };
 
-function savedRoute(geometryPreserved?: boolean) {
-  return fromServer({
+function confirmedRoute(geometryPreserved?: boolean): ReadableRouteDraft {
+  return {
     availability: 'available',
     route_id: 'route',
     route_revision_id: 'one',
@@ -58,10 +65,79 @@ function savedRoute(geometryPreserved?: boolean) {
       elevation_profile: elevation,
       geometry_preserved: geometryPreserved,
     }],
-  });
+  };
+}
+
+function savedRoute(geometryPreserved?: boolean) {
+  return fromServer(confirmedRoute(geometryPreserved));
 }
 
 describe('route editor working draft', () => {
+  it('keeps rejected track attributes from being displaced by another edit', async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation(async () =>
+      new Response(null, { status: 429 }));
+    vi.stubGlobal('fetch', request);
+    try {
+      const editor = useRouteEditor(() => 'route', () => 'csrf');
+      editor.resetDraft(confirmedRoute());
+      await editor.changeTrack({
+        id: 'ab',
+        build_mode: 'straight',
+        transport_mode: 'foot',
+        difficulty: 'hard',
+      });
+      await editor.updatePoint({
+        id: 'a',
+        position: A,
+        name: 'Начало',
+        description: '',
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(editor.draft.value.tracks[0]?.difficulty).toBe('hard');
+      expect(editor.canDiscardTrackAttributes.value).toBe(true);
+      await editor.retry();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[1]?.[1]).toMatchObject({
+        method: 'PATCH',
+        body: request.mock.calls[0]?.[1]?.body,
+      });
+      const commandKey = (index: number) => new Headers(request.mock.calls[index]?.[1]?.headers).get('idempotency-key');
+      expect(commandKey(1)).toBe(commandKey(0));
+      editor.discardTrackAttributes();
+      expect(editor.canEdit.value).toBe(true);
+      expect(editor.draft.value.tracks[0]?.difficulty).toBeUndefined();
+    }
+    finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps an unconfirmed save pending if its retry is rate limited', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('Connection lost'))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    vi.stubGlobal('fetch', request);
+    try {
+      const editor = useRouteEditor(() => 'route', () => 'csrf');
+      editor.resetDraft(confirmedRoute());
+      await editor.changeTrack({
+        id: 'ab',
+        build_mode: 'straight',
+        transport_mode: 'foot',
+        difficulty: 'hard',
+      });
+      await editor.retry();
+
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(editor.canDiscardTrackAttributes.value).toBe(false);
+      expect(editor.canEdit.value).toBe(false);
+      expect(editor.draft.value.tracks[0]?.difficulty).toBe('hard');
+    }
+    finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uses the track endpoint ids after a gap and saves the real pair positions', () => {
     const ab = savedRoute().tracks[0]!;
     const points = [
@@ -199,5 +275,48 @@ describe('route editor working draft', () => {
       target,
       changes: { schedule: null },
     }).points[0]).toEqual({ point_id: 'a', position: A });
+  });
+
+  it('saves and clears manual track attributes with the compact draft update', () => {
+    const target = { kind: 'track', id: 'ab' } as const;
+    const previous = confirmedRoute();
+    const edit = updateTrack(fromServer(previous), 'ab', {
+      build_mode: 'straight',
+      transport_mode: 'foot',
+      difficulty: 'medium',
+      surface_override: 'forest',
+    });
+    const changes = routeTextChanges(previous, edit, target);
+    expect(changes).toEqual({ difficulty: 'medium', surface_override: 'forest' });
+    const saved = applySavedText(previous, {
+      route_id: 'route',
+      route_revision_id: 'two',
+      target,
+      changes: changes!,
+    });
+    expect(saved.route_revision_id).toBe('two');
+    expect(saved.tracks[0]).toMatchObject({
+      difficulty: 'medium',
+      surface_override: 'forest',
+      geometry: previous.tracks[0]!.geometry,
+      elevation_profile: elevation,
+    });
+    const clearing = updateTrack(fromServer(saved), 'ab', {
+      build_mode: 'straight',
+      transport_mode: 'foot',
+      difficulty: null,
+    });
+    expect(routeTextChanges(saved, clearing, target)).toEqual({ difficulty: null });
+    expect(toReplaceCommand(clearing, saved).tracks[0]).toEqual({
+      track_id: 'ab',
+      build_mode: 'straight',
+      transport_mode: 'foot',
+    });
+    expect(applySavedText(saved, {
+      route_id: 'route',
+      route_revision_id: 'three',
+      target,
+      changes: { difficulty: null },
+    }).tracks[0]).toMatchObject({ difficulty: null, surface_override: 'forest' });
   });
 });

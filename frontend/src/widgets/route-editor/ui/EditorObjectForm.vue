@@ -42,6 +42,7 @@ const props = defineProps<{
   canRemoveTrack?: boolean;
   canReplacePoi?: boolean;
   canEdit?: boolean;
+  canEditTrackAttributes?: boolean;
   meetingPoint?: boolean;
   dayDate?: string | null;
   geometryLocked?: boolean;
@@ -101,6 +102,9 @@ const cancelRemoval = ref<HTMLButtonElement>();
 const removeDescription = useId();
 const transportMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.transport_mode] : []);
 const buildMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.build_mode] : []);
+const savedTrack = props.object.type === 'track' ? props.object.track : undefined;
+const difficulty = ref<readonly string[]>([savedTrack?.difficulty ?? '']);
+const surface = ref<readonly string[]>([savedTrack?.surface_override ?? '']);
 const lockedPosition = computed(() => props.object.type === 'point' && (props.geometryLocked || !!props.object.point.poi_id));
 const photoTarget = computed(() => props.object.type === 'point'
   ? { type: props.object.type, id: props.object.point.point_id }
@@ -115,6 +119,23 @@ const buildOptions = computed<{ value: EditorBuildMode; label: string }[]>(() =>
   { value: 'automatic', label: t('automatic') },
   { value: 'straight', label: t('straight') },
 ]);
+const difficultyOptions = computed(() => [
+  { value: '', label: t('trackDifficultyMissing') },
+  { value: 'easy', label: t('trackDifficultyEasy') },
+  { value: 'medium', label: t('trackDifficultyMedium') },
+  { value: 'hard', label: t('trackDifficultyHard') },
+] as const);
+const surfaceOptions = computed(() => [
+  { value: '', label: t('trackSurfaceMissing') },
+  { value: 'asphalt', label: t('trackSurfaceAsphalt') },
+  { value: 'gravel', label: t('trackSurfaceGravel') },
+  { value: 'dirt', label: t('trackSurfaceDirt') },
+  { value: 'forest', label: t('trackSurfaceForest') },
+  { value: 'sand', label: t('trackSurfaceSand') },
+  { value: 'rock', label: t('trackSurfaceRock') },
+  { value: 'water', label: t('trackSurfaceWater') },
+  { value: 'mixed', label: t('trackSurfaceMixed') },
+] as const);
 
 function parseCoordinate(raw: string, limit: number) {
   const clean = raw.trim().replace(',', '.');
@@ -130,6 +151,14 @@ const longitude = computed(() => parseCoordinate(lon.value, 180));
 const editingPosition = computed(() => props.object.type === 'point' && showPosition.value && !lockedPosition.value);
 const selectedTransport = computed(() => transportChoices.find(value => value === transportMode.value[0]));
 const selectedBuild = computed(() => buildOptions.value.find(option => option.value === buildMode.value[0])?.value);
+const selectedDifficulty = computed(() => difficultyOptions.value.find(option => option.value === difficulty.value[0])?.value || null);
+const selectedSurface = computed(() => surfaceOptions.value.find(option => option.value === surface.value[0])?.value || null);
+const changedDifficulty = computed(() => selectedDifficulty.value !== (savedTrack?.difficulty ?? null));
+const changedSurface = computed(() => selectedSurface.value !== (savedTrack?.surface_override ?? null));
+const changedAttributes = computed(() => changedDifficulty.value || changedSurface.value);
+const changedGeometrySettings = computed(() => !props.geometryLocked && savedTrack
+  && (selectedTransport.value !== savedTrack.transport_mode || selectedBuild.value !== savedTrack.build_mode));
+const attributesDisabled = computed(() => props.disabled || !props.canEdit || !props.canEditTrackAttributes || changedGeometrySettings.value);
 const { valid, errors, touch } = useFormValidation({
   name: () => {
     if (hasInvalidText(name.value)) {
@@ -251,13 +280,15 @@ function submit(rebuildPreservedGeometry = false) {
     const { track } = props.object;
     const transport = props.geometryLocked ? track.transport_mode : selectedTransport.value;
     const build = props.geometryLocked ? track.build_mode : selectedBuild.value;
-    if (transport && build) {
+    if (transport && build && !(rebuildPreservedGeometry && changedAttributes.value)) {
       emit('track', {
         id: track.track_id,
         name: name.value.trim(),
         description: description.value.trim(),
         transport_mode: transport,
         build_mode: build,
+        ...(changedDifficulty.value ? { difficulty: selectedDifficulty.value } : {}),
+        ...(changedSurface.value ? { surface_override: selectedSurface.value } : {}),
         ...(rebuildPreservedGeometry && !props.geometryLocked ? { rebuildPreservedGeometry } : {}),
       });
     }
@@ -407,13 +438,13 @@ function submit(rebuildPreservedGeometry = false) {
         <div v-if="!geometryLocked" class="editor-coordinate-fields">
           <UiSelect
             v-model="transportMode"
-            :disabled="disabled || !canEdit"
+            :disabled="disabled || !canEdit || changedAttributes"
             :label="t('transport')"
             :options="transports"
           />
           <UiSelect
             v-model="buildMode"
-            :disabled="disabled || !canEdit"
+            :disabled="disabled || !canEdit || changedAttributes"
             :label="t('segmentMode')"
             :options="buildOptions"
           />
@@ -421,8 +452,31 @@ function submit(rebuildPreservedGeometry = false) {
         <p v-else class="editor-support">{{ t('ferryGeometryLocked') }}</p>
         <div v-if="object.track.geometry_preserved && canEdit && !geometryLocked" class="editor-preserved-geometry">
           <p class="editor-support">{{ t('rebuildPreservedHelp') }}</p>
-          <UiButton :disabled="!canSubmit" @click="submit(true)">{{ t('rebuildPreserved') }}</UiButton>
+          <UiButton :disabled="!canSubmit || changedAttributes" @click="submit(true)">{{ t('rebuildPreserved') }}</UiButton>
         </div>
+        <div class="editor-coordinate-fields">
+          <div class="editor-track-attribute">
+            <UiSelect
+              v-model="difficulty"
+              :disabled="attributesDisabled"
+              :label="t('trackDifficulty')"
+              :options="difficultyOptions"
+            />
+            <p class="editor-support">{{ t('trackDifficultyHelp') }}</p>
+          </div>
+          <div class="editor-track-attribute">
+            <UiSelect
+              v-model="surface"
+              :disabled="attributesDisabled"
+              :label="t('trackSurface')"
+              :options="surfaceOptions"
+            />
+            <p v-if="selectedSurface" class="editor-support">{{ t('trackSurfaceManual') }}</p>
+          </div>
+        </div>
+        <p v-if="canEdit && !canEditTrackAttributes" class="editor-support">{{ t('trackAttributesPending') }}</p>
+        <p v-else-if="canEdit && changedGeometrySettings" class="editor-support">{{ t('trackAttributesAfterGeometry') }}</p>
+        <p v-else-if="canEdit && changedAttributes && !geometryLocked" class="editor-support">{{ t('trackGeometryAfterAttributes') }}</p>
         <EditorElevation :profile="object.track.status === 'ready' ? object.track.elevation_profile : undefined" />
       </template>
 
@@ -502,6 +556,13 @@ function submit(rebuildPreservedGeometry = false) {
   display: grid;
   justify-items: start;
   gap: var(--tk-space-2);
+}
+
+.editor-track-attribute {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: var(--tk-space-1);
 }
 
 .editor-object-position {

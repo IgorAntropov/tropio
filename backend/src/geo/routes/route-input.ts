@@ -9,6 +9,14 @@ import {
   viewportQuery,
   viewportQueryKeys,
 } from '../route-view-input.js';
+import {
+  isTrackDifficulty,
+  isTrackSurface,
+} from './route-track-attributes.js';
+import type {
+  TrackDifficulty,
+  TrackSurface,
+} from './route-track-attributes.js';
 
 export type BuildMode = 'automatic' | 'straight';
 
@@ -57,7 +65,13 @@ export type RouteReorderInput = {
 };
 
 export type RouteObjectTarget = { kind: 'point' | 'track'; id: string };
-export type RouteObjectText = { name?: string | null; description?: string | null; schedule?: RoutePointSchedule | null };
+export type RouteObjectText = {
+  name?: string | null;
+  description?: string | null;
+  schedule?: RoutePointSchedule | null;
+  difficulty?: TrackDifficulty | null;
+  surface_override?: TrackSurface | null;
+};
 
 function object(input: unknown, keys: string[]): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)
@@ -239,10 +253,17 @@ export function routeGapConnection(input: unknown) {
   };
 }
 
+function optionalTrackValue<T extends string>(value: unknown, allowed: (input: unknown) => input is T): T | null | undefined {
+  if (value === undefined || value === null || allowed(value)) {
+    return value;
+  }
+  throw new BffProblem('INVALID_REQUEST');
+}
+
 export function routeObjectText(input: unknown) {
   const body = object(input, ['route_revision_id', 'target', 'changes']);
   const target = object(body.target, ['kind', 'id']);
-  const changes = object(body.changes, ['name', 'description', 'schedule']);
+  const changes = object(body.changes, ['name', 'description', 'schedule', 'difficulty', 'surface_override']);
   const { kind } = target;
   if (kind !== 'point' && kind !== 'track') {
     throw new BffProblem('INVALID_REQUEST');
@@ -250,13 +271,20 @@ export function routeObjectText(input: unknown) {
   const name = optionalText(changes.name, 120);
   const description = optionalText(changes.description, 4000);
   const schedule = pointSchedule(changes.schedule);
-  if ((schedule !== undefined && kind !== 'point') || (name === undefined && description === undefined && schedule === undefined)) {
+  const difficulty = optionalTrackValue(changes.difficulty, isTrackDifficulty);
+  const surface = optionalTrackValue(changes.surface_override, isTrackSurface);
+  const hasTrackAttributes = difficulty !== undefined || surface !== undefined;
+  if ((schedule !== undefined && kind !== 'point')
+    || (hasTrackAttributes && kind !== 'track')
+    || (name === undefined && description === undefined && schedule === undefined && !hasTrackAttributes)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const result: RouteObjectText = {
     ...(name === undefined ? {} : { name: name || null }),
     ...(description === undefined ? {} : { description: description || null }),
     ...(schedule === undefined ? {} : { schedule }),
+    ...(difficulty === undefined ? {} : { difficulty }),
+    ...(surface === undefined ? {} : { surface_override: surface }),
   };
   return {
     route_revision_id: routeUuid(body.route_revision_id),

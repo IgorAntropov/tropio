@@ -10,6 +10,7 @@ import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import type {
   PointInput,
+  RouteObjectText,
   TrackInput,
 } from '../src/geo/routes/route-input.js';
 import { RouteService } from '../src/geo/routes/route.service.js';
@@ -61,10 +62,11 @@ interface DemoStop {
   lat: number;
   poi?: number;
   incomingTrack?: Pick<TrackInput, 'name' | 'description'> & { transport_mode?: TrackInput['transport_mode'] };
+  incomingTrackAttributes?: Pick<RouteObjectText, 'difficulty' | 'surface_override'>;
   schedule?: NonNullable<PointInput['schedule']>;
 }
 
-type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'schedule' | 'poi'> & { name: string; category: string; description: string };
+type DemoPoi = Omit<DemoStop, 'incomingTrack' | 'incomingTrackAttributes' | 'schedule' | 'poi'> & { name: string; category: string; description: string };
 
 interface DemoTrip {
   id: string;
@@ -478,6 +480,16 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
         })),
       });
       let routeRevision = geometry.route_revision_id!;
+      for (const [position, { incomingTrackAttributes }] of day.stops.slice(1).entries()) {
+        if (incomingTrackAttributes) {
+          const saved = await geo.updateObjectText(editor.userId, routeId, key(`track-attributes/${index}/${position}`), {
+            route_revision_id: routeRevision,
+            target: { kind: 'track', id: geometry.tracks[position]!.track_id },
+            changes: incomingTrackAttributes,
+          });
+          routeRevision = saved.route_revision_id;
+        }
+      }
       for (const [position, photo] of (index === 0 ? trip.routePhotos ?? [] : []).entries()) {
         const image = await demoPhoto(assetsDirectory, photo.asset);
         const target = 'point' in photo

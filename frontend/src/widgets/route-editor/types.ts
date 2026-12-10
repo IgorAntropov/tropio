@@ -32,6 +32,8 @@ export type EditorTrack = {
   ferry?: Track['ferry'];
   distance_m?: number;
   elevation_profile?: Track['elevation_profile'];
+  difficulty?: Track['difficulty'];
+  surface_override?: Track['surface_override'];
   name?: string;
   description?: string;
 };
@@ -100,6 +102,8 @@ export type EditorTrackChange = {
   description: string;
   transport_mode: EditorTrack['transport_mode'];
   build_mode: EditorTrack['build_mode'];
+  difficulty?: EditorTrack['difficulty'];
+  surface_override?: EditorTrack['surface_override'];
   rebuildPreservedGeometry?: boolean;
 };
 
@@ -251,5 +255,7 @@ export type EditorProps = {
   poiReplacementResult?: EditorPoiReplacementResult | null;
   photoSource?: { routeId: string; revisionId: string };
   canAddPhoto?: boolean;
+  canEditTrackAttributes?: boolean;
+  canDiscardTrackAttributes?: boolean;
   canRetryPhoto?: boolean;
 };

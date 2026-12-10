@@ -24,10 +24,16 @@ const { t } = useEditorCopy();
       <span v-if="kind === 'point'" class="tk-sr-only" role="status">{{ t('preparingEdit') }}</span>
       <UiSkeleton class="editor-field-skeleton" />
       <UiSkeleton class="editor-description-skeleton" />
-      <div v-if="kind === 'track'" class="editor-coordinate-fields">
-        <UiSkeleton class="editor-field-skeleton" />
-        <UiSkeleton class="editor-field-skeleton" />
-      </div>
+      <template v-if="kind === 'track'">
+        <div class="editor-coordinate-fields">
+          <UiSkeleton class="editor-field-skeleton" />
+          <UiSkeleton class="editor-field-skeleton" />
+        </div>
+        <div class="editor-coordinate-fields">
+          <UiSkeleton class="editor-field-skeleton" />
+          <UiSkeleton class="editor-field-skeleton" />
+        </div>
+      </template>
       <UiSkeleton v-else class="editor-field-skeleton" />
       <UiSkeleton class="editor-tool-skeleton" />
       <div class="editor-form-footer">

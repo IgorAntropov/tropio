@@ -57,6 +57,7 @@ function snapshot(): Snapshot {
       estimated_duration_s: 430,
       name: 'До берега',
       description: 'Поворот у моста',
+      difficulty: 'hard',
       surface_override: 'asphalt',
       routing_provider: 'valhalla',
       route_source_version: 'previous-map',
@@ -115,7 +116,8 @@ it('rebuilds the adjacent leg at fixed endpoints, keeping stop and track metadat
     end_point_id: 'visit',
     name: 'До берега',
     description: 'Поворот у моста',
-    surface_override: 'asphalt',
+    difficulty: undefined,
+    surface_override: undefined,
     estimated_duration_s: 480,
     route_source_version: 'next-map',
   });

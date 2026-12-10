@@ -12,6 +12,7 @@ import {
   lineGeoJsonSql,
   pointWkt,
 } from './route-store.js';
+import { homogeneousSurface } from './route-track-attributes.js';
 import type {
   RoutePoint,
   RouteTrack,
@@ -54,6 +55,16 @@ function matchingGeometry(line: GeoLine, from: LonLat, to: LonLat): boolean {
 
 function exactEndpoints(line: GeoLine, from: LonLat, to: LonLat): GeoLine {
   return [coordinate(from), ...line.slice(1, -1), coordinate(to)];
+}
+
+export function trackAttributesForLine(old: RouteTrack | undefined, line: GeoLine, transport: RouteTrack['transport_mode']) {
+  const previous = old?.geometry.coordinates;
+  const sameLine = previous?.length === line.length && previous.every(([lon, lat], index) =>
+    lon === line[index]?.[0] && lat === line[index]?.[1]);
+  return {
+    difficulty: sameLine && old?.transport_mode === transport ? old.difficulty : undefined,
+    surface_override: sameLine ? old?.surface_override : undefined,
+  };
 }
 
 function previousShape(old: RouteTrack, first: RoutePoint, last: RoutePoint,
@@ -337,6 +348,7 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
         ...old,
         build_mode: input.build_mode,
         transport_mode: input.transport_mode,
+        difficulty: input.transport_mode === old.transport_mode ? old.difficulty : undefined,
         estimated_duration_s: input.transport_mode === old.transport_mode ? old.estimated_duration_s : null,
         name: editedText(input.name, old.name),
         description: editedText(input.description, old.description),
@@ -363,6 +375,7 @@ export async function buildRouteTracks(providers: RouteProviders, points: RouteP
       route_source_version: candidate?.version ?? null,
       name: editedText(input.name, old?.name),
       description: editedText(input.description, old?.description),
+      ...trackAttributesForLine(old, line, input.transport_mode),
       ...await elevationValues(providers, line, ready),
     };
     result.push(track);
@@ -464,9 +477,11 @@ export async function splitSnapshot(providers: RouteProviders, snapshot: Snapsho
   const rightDuration = duration == null || leftDuration == null ? null : duration - leftDuration;
   const left = exactEndpoints(cut.left.coordinates, start.position, midpoint);
   const right = exactEndpoints(cut.right.coordinates, midpoint, finish.position);
+  const inherited = { difficulty: undefined, surface_override: homogeneousSurface(original.surface_override) };
   snapshot.points.splice(pointIndex + 1, 0, point);
   snapshot.tracks.splice(index, 1, {
     ...original,
+    ...inherited,
     track_id: leftId,
     end_point_id: point.point_id,
     distance_m: 0,
@@ -475,6 +490,7 @@ export async function splitSnapshot(providers: RouteProviders, snapshot: Snapsho
     ...await elevationValues(providers, left, true),
   }, {
     ...original,
+    ...inherited,
     track_id: rightId,
     start_point_id: point.point_id,
     distance_m: 0,
@@ -552,7 +568,7 @@ export async function mergeSnapshot(
     description: input.description || undefined,
     routing_provider: sameSource ? left.routing_provider : undefined,
     route_source_version: sameSource ? left.route_source_version : undefined,
-    surface_override: left.surface_override === right.surface_override ? left.surface_override : undefined,
+    surface_override: left.surface_override === right.surface_override ? homogeneousSurface(left.surface_override) : undefined,
     estimated_duration_s: matchingTransport && left.estimated_duration_s != null && right.estimated_duration_s != null
       ? left.estimated_duration_s + right.estimated_duration_s
       : undefined,

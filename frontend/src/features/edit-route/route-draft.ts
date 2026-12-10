@@ -39,10 +39,12 @@ export type WorkingTrack = {
   elevation_profile?: Track['elevation_profile'];
   name?: string;
   description?: string;
+  difficulty?: Track['difficulty'];
+  surface_override?: Track['surface_override'];
   confirm_snap?: RouteTrackInput['confirm_snap'];
 };
 export type WorkingRoute = { points: WorkingPoint[]; tracks: WorkingTrack[] };
-export type TrackPatch = Pick<WorkingTrack, 'build_mode' | 'transport_mode' | 'name' | 'description'>;
+export type TrackPatch = Pick<WorkingTrack, 'build_mode' | 'transport_mode' | 'name' | 'description' | 'difficulty' | 'surface_override'>;
 type RouteConnections = {
   points: readonly Pick<WorkingPoint, 'point_id'>[];
   tracks: readonly Pick<WorkingTrack, 'start_point_id' | 'end_point_id'>[];
@@ -58,6 +60,8 @@ const pendingTrackMetrics = {
   descent_m: undefined,
   elevation_profile: undefined,
   confirm_snap: undefined,
+  difficulty: undefined,
+  surface_override: undefined,
 };
 
 export function samePosition(first: Position, second: Position) {
@@ -168,6 +172,7 @@ export function updateTrack(route: WorkingRoute, trackId: string, patch: TrackPa
     return {
       ...track,
       ...patch,
+      ...(track.transport_mode !== patch.transport_mode ? { difficulty: undefined } : {}),
       ...(changesGeometry
         ? {
             ...pendingTrackMetrics,
@@ -212,6 +217,15 @@ export function routeTextChanges(
       changes.schedule = after;
     }
   }
+  if ('track_id' in previous && 'track_id' in edited) {
+    const { difficulty, surface_override } = edited;
+    if (difficulty !== undefined && difficulty !== (previous.difficulty ?? null)) {
+      changes.difficulty = difficulty;
+    }
+    if (surface_override !== undefined && surface_override !== (previous.surface_override ?? null)) {
+      changes.surface_override = surface_override;
+    }
+  }
   return changes;
 }
 
@@ -248,7 +262,15 @@ export function applySavedText(route: ReadableRouteDraft, savedText: UpdatedRout
     route_revision_id,
     ...(target.kind === 'point'
       ? { points: route.points.map(point => point.point_id === target.id ? updatePoint(point) : point) }
-      : { tracks: route.tracks.map(track => track.track_id === target.id ? update(track) : track) }),
+      : {
+          tracks: route.tracks.map(track => track.track_id === target.id
+            ? {
+                ...update(track),
+                ...(changes.difficulty === undefined ? {} : { difficulty: changes.difficulty }),
+                ...(changes.surface_override === undefined ? {} : { surface_override: changes.surface_override }),
+              }
+            : track),
+        }),
   };
 }
 

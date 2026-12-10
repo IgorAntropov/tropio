@@ -95,6 +95,7 @@ const emit = defineEmits<{
   'redo': [];
   'clear-route': [];
   'retry': [];
+  'discard-track-attributes': [];
   'accept-preview': [];
   'choose-alternative': [index: number];
   'cancel-preview': [];
@@ -565,7 +566,7 @@ const buildOptions = computed(() => [
   { value: 'automatic', label: t('automatic') },
   { value: 'straight', label: t('straight') },
 ]);
-const blocked = computed(() => props.busy || props.readOnly || props.loading);
+const blocked = computed(() => props.busy || props.readOnly || props.loading || props.canDiscardTrackAttributes);
 const isBuild = computed(() => props.mode === 'draw');
 const dayIndex = computed(() => props.otherDays?.findIndex(day => props.dayId ? day.id === props.dayId : day.label === props.dayLabel) ?? -1);
 const poiReplacementDay = computed(() => props.poiReplacement?.days?.find(day => day.routeId === props.poiReplacement?.selectedRouteId)
@@ -744,6 +745,12 @@ watch(() => props.routeFilePreview, (shown) => {
           type="button"
           @click="emit('keep-local')"
         >{{ t('keepLocal') }}</button>
+        <button
+          v-if="canDiscardTrackAttributes"
+          class="tk-button tk-button-text editor-status-action"
+          type="button"
+          @click="emit('discard-track-attributes')"
+        >{{ t('discardTrackAttributes') }}</button>
         <button
           :aria-label="t('clearRoute')"
           class="tk-button tk-button-text tk-icon-button editor-clear"
@@ -1210,6 +1217,7 @@ watch(() => props.routeFilePreview, (shown) => {
       :key="selection?.id"
       :can-add-photo="canAddPhoto"
       :can-edit="!readOnly"
+      :can-edit-track-attributes="canEditTrackAttributes"
       :can-remove="!geometryLocked && draft.points.length > 1"
       :can-remove-track="canRemoveTrack"
       :can-replace-poi="canReplacePointPoi"
