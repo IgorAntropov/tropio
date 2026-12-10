@@ -6,13 +6,15 @@ import {
 import {
   openFreeMapResource,
   openFreeMapStyleUrl,
+  prepareOpenFreeMapBasemapLayers,
   prepareOpenFreeMapStyle,
 } from '../src/shared/map/open-free-map';
 
-it('allows only the HTTPS resources used by the Liberty basemap', () => {
+it('allows only the HTTPS resources used by Liberty and Positron', () => {
   const origin = 'https://tiles.openfreemap.org';
   const allowed = [
     openFreeMapStyleUrl,
+    `${origin}/styles/positron`,
     `${origin}/planet`,
     `${origin}/planet/20261122_124456_pt/14/11790/5073.pbf`,
     `${origin}/backup_planet`,
@@ -29,7 +31,8 @@ it('allows only the HTTPS resources used by the Liberty basemap', () => {
     'https://tiles.openfreemap.org.evil.example/planet',
     'https://tiles.openfreemap.org:8443/planet',
     'https://user:pass@tiles.openfreemap.org/planet',
-    `${origin}/styles/positron`,
+    `${origin}/styles/bright`,
+    `${origin}/styles/positron?download=1`,
     `${origin}/planet/anything`,
     `${origin}/planet?redirect=https://elsewhere.example`,
     `${origin}/backup_planet/anything`,
@@ -88,5 +91,31 @@ it('keeps Liberty sources and layer order while localizing labels and adding str
     { id: 'place-city', layout: { 'text-field': names } },
     { id: 'water-name', layout: { 'text-field': names } },
     { 'minzoom': 17.5, 'source-layer': 'housenumber', 'layout': { 'text-field': ['get', 'housenumber'] } },
+  ]);
+});
+
+it('keeps the active map when a replacement has an incomplete or incompatible style', () => {
+  const current: StyleSpecification = {
+    version: 8,
+    sources: { openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+    layers: [
+      { id: 'background', type: 'background' },
+      {
+        'id': 'water',
+        'type': 'fill',
+        'source': 'openmaptiles',
+        'source-layer': 'water',
+      },
+    ],
+  };
+  expect(prepareOpenFreeMapBasemapLayers(current, { version: 8, sources: {}, layers: [] })).toBeUndefined();
+  expect(prepareOpenFreeMapBasemapLayers(current, { ...current, layers: current.layers.slice(0, 1) })).toBeUndefined();
+  expect(prepareOpenFreeMapBasemapLayers(current, {
+    ...current,
+    sources: { openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/backup_planet' } },
+  })).toBeUndefined();
+  expect(prepareOpenFreeMapBasemapLayers(current, current)).toMatchObject([
+    ...current.layers,
+    { id: 'tropio-address-number' },
   ]);
 });

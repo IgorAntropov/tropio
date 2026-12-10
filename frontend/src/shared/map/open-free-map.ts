@@ -5,10 +5,15 @@ import type {
 
 const origin = 'https://tiles.openfreemap.org';
 export const openFreeMapStyleUrl = `${origin}/styles/liberty`;
+export const openFreeMapBasemaps = {
+  liberty: openFreeMapStyleUrl,
+  positron: `${origin}/styles/positron`,
+} as const;
+export type OpenFreeMapBasemap = keyof typeof openFreeMapBasemaps;
 export const openFreeMapSource = 'openmaptiles';
 
 const resourcePaths = [
-  /^\/styles\/liberty$/,
+  /^\/styles\/(?:liberty|positron)$/,
   /^\/(?:planet|backup_planet)$/,
   /^\/(?:planet|backup_planet)\/\d{8}_\d{6}_pt\/\d+\/\d+\/\d+\.pbf$/,
   /^\/natural_earth\/ne2sr\/\d+\/\d+\/\d+\.png$/,
@@ -87,4 +92,17 @@ export function prepareOpenFreeMapStyle(_previous: StyleSpecification | undefine
     } satisfies SymbolLayerSpecification;
   });
   return { ...style, layers: [...layers, addressLayer] };
+}
+
+export function prepareOpenFreeMapBasemapLayers(current: StyleSpecification, next: StyleSpecification): StyleSpecification['layers'] | undefined {
+  const activeSource = current.sources[openFreeMapSource];
+  const nextSource = next?.sources?.[openFreeMapSource];
+  if (next?.version !== 8 || activeSource?.type !== 'vector' || nextSource?.type !== 'vector'
+    || !nextSource.url || nextSource.url !== activeSource.url
+    || !Object.keys(next.sources).every(source => Object.hasOwn(current.sources, source))
+    || !Array.isArray(next.layers) || !next.layers.some(layer => layer?.type === 'background')
+    || !next.layers.some(layer => layer?.type === 'fill' && layer.source === openFreeMapSource)) {
+    return undefined;
+  }
+  return prepareOpenFreeMapStyle(undefined, next).layers;
 }

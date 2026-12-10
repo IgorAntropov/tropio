@@ -1790,6 +1790,7 @@ onBeforeUnmount(() => {
       <ClientOnly>
         <RouteMap
           ref="routeMap"
+          basemap-chooser
           :bounds="poiReplacement.onMap.value ? undefined : overview?.bounds"
           :center="center"
           compass

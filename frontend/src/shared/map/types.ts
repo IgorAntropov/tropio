@@ -1,3 +1,5 @@
+import type { OpenFreeMapBasemap } from './open-free-map';
+
 export type MapPosition = { lon: number; lat: number };
 export type MapCoordinate = [longitude: number, latitude: number];
 export type MapBounds = readonly [west: number, south: number, east: number, north: number];
@@ -78,7 +80,9 @@ export type MapScene = {
 export interface MapRendererAdapter {
   setScene(scene: MapScene): void;
   getViewport(): MapViewport;
-  setStyle(styleUrl?: string): void;
+  setStyle(styleUrl?: string): boolean;
+  canSwitchBasemap(): boolean;
+  switchBasemap(basemap: OpenFreeMapBasemap): Promise<boolean>;
   approachTrip(flight: MapTripFlight, scene: MapScene): MapFlightPhase;
   leaveTrip(): boolean;
   focus(target: MapFocus): boolean;

@@ -108,11 +108,11 @@
   cursor: pointer;
 }
 
-.tk-button:hover:not(:disabled), .tk-select-trigger:hover:not(:disabled) {
+.tk-button:hover:not(:disabled), .tk-select-trigger:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--tk-raised);
 }
 
-.tk-button:disabled, .tk-select-trigger:disabled, .tk-input:disabled {
+.tk-button:disabled, .tk-select-trigger:is(:disabled, [aria-disabled="true"]), .tk-input:disabled {
   opacity: .55;
   cursor: not-allowed;
 }
@@ -450,7 +450,7 @@
   text-align: start;
 }
 
-.tk-select-trigger:where(:enabled) {
+.tk-select-trigger:where(:enabled:not([aria-disabled="true"])) {
   border-color: var(--tk-field-line);
 }
 

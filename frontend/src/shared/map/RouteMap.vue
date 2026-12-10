@@ -8,8 +8,13 @@ import {
   watch,
 } from 'vue';
 import { UiIcon } from '@fsd/shared/ui/icon';
+import {
+  UiSelect,
+  UiStatus,
+} from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
 import RouteMapState from './RouteMapState.vue';
+import type { OpenFreeMapBasemap } from './open-free-map';
 import type {
   MapBounds,
   MapCoordinate,
@@ -47,6 +52,7 @@ const props = withDefaults(defineProps<{
   tripMarkers?: boolean;
   kitZoom?: boolean;
   compass?: boolean;
+  basemapChooser?: boolean;
   loadingView?: 'label' | 'mosaic' | 'surface';
   unavailableText?: string;
   routeKey?: string;
@@ -93,6 +99,14 @@ const unavailable = ref(false);
 const canZoomIn = ref(false);
 const canZoomOut = ref(false);
 const bearing = ref(0);
+const basemap = ref<OpenFreeMapBasemap>('liberty');
+const basemapAvailable = ref(false);
+const basemapPending = ref(false);
+const basemapFailed = ref(false);
+const basemapOptions = [
+  { value: 'liberty', label: 'Liberty', icon: 'layers' },
+  { value: 'positron', label: 'Positron', icon: 'layers' },
+] as const;
 const toolsHost = shallowRef<HTMLElement>();
 const flightPhase = ref<MapFlightPhase>();
 const { app: { baseURL } } = useRuntimeConfig();
@@ -116,6 +130,25 @@ const emptyScene: MapScene = {
 function updateZoomAvailability(zoomIn: boolean, zoomOut: boolean): void {
   canZoomIn.value = zoomIn;
   canZoomOut.value = zoomOut;
+}
+
+async function chooseBasemap(values: readonly string[]): Promise<void> {
+  const [next] = values;
+  if ((next !== 'liberty' && next !== 'positron') || !renderer || basemapPending.value || next === basemap.value) {
+    return;
+  }
+
+  basemapFailed.value = false;
+  basemapPending.value = true;
+  const applied = await renderer.switchBasemap(next);
+  if (disposed) {
+    return;
+  }
+  if (applied) {
+    basemap.value = next;
+  }
+  basemapFailed.value = !applied;
+  basemapPending.value = false;
 }
 
 function fitRoute(): void {
@@ -222,7 +255,13 @@ watch(() => [
   props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers, props.bounds, props.selectedTrack, props.layeredPoints, props.keepCamera,
   props.trackDoubleClick,
 ], syncScene, { flush: 'post' });
-watch(() => props.styleUrl, value => renderer?.setStyle(value));
+watch(() => props.styleUrl, (value) => {
+  if (renderer?.setStyle(value)) {
+    basemapAvailable.value = false;
+    basemap.value = 'liberty';
+    basemapFailed.value = false;
+  }
+});
 watch(() => props.mode, (value) => {
   if (value === 'split' || value === 'move' || value === 'measure') {
     renderer?.focusCanvas();
@@ -251,6 +290,7 @@ onMounted(async () => {
       viewportChanged: viewport => emit('viewport', viewport, lastRouteKey),
       tools: slots.tools ? host => toolsHost.value = host : undefined,
       ready: () => {
+        basemapAvailable.value = renderer?.canSwitchBasemap() ?? false;
         loading.value = false;
         emit('ready');
       },
@@ -315,6 +355,17 @@ onBeforeUnmount(() => {
       class="route-map__canvas"
       :inert="flightPhase === 'flying' || (tripMarkers && loading)"
     />
+    <div v-if="basemapChooser && basemapAvailable && mode === 'view'" class="route-map__basemap">
+      <UiSelect
+        :label="t('mapControls.basemap')"
+        label-hidden
+        :model-value="[basemap]"
+        :options="basemapOptions"
+        :pending="basemapPending"
+        @update:model-value="chooseBasemap"
+      />
+      <UiStatus v-if="basemapFailed" tone="danger">{{ t('mapControls.basemapUnavailable') }}</UiStatus>
+    </div>
     <div v-if="(kitZoom || compass) && !unavailable" class="route-map__controls" :inert="flightPhase === 'flying'">
       <div v-if="compass" class="route-map__orientation tk-map-controls tk-map-controls-surface">
         <button
@@ -374,6 +425,16 @@ onBeforeUnmount(() => {
 .route-map__canvas {
   position: absolute;
   inset: 0;
+}
+
+.route-map__basemap {
+  position: absolute;
+  z-index: 4;
+  inset-block-start: calc(var(--tk-space-4) + var(--tk-target) + var(--tk-space-2));
+  inset-inline-end: var(--tk-space-4);
+  display: grid;
+  gap: var(--tk-space-1);
+  inline-size: 9.5rem;
 }
 
 .route-map__controls {

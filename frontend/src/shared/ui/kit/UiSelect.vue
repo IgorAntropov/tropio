@@ -71,6 +71,9 @@ function close(returnFocus = false) {
 }
 
 async function toggle() {
+  if (props.pending) {
+    return;
+  }
   if (open.value) {
     close(true);
     return;
@@ -228,7 +231,7 @@ onMounted(() => document.addEventListener('pointerdown', onPointer));
 onUnmounted(() => document.removeEventListener('pointerdown', onPointer));
 watch(() => props.disabled || props.pending, (blocked) => {
   if (blocked) {
-    close();
+    close(props.pending && !props.disabled && Boolean(panel.value?.contains(document.activeElement)));
   }
 });
 </script>
@@ -253,12 +256,13 @@ watch(() => props.disabled || props.pending, (blocked) => {
         :aria-busy="pending"
         :aria-controls="id"
         :aria-describedby="error ? `${id}-error` : undefined"
+        :aria-disabled="pending || undefined"
         :aria-expanded="open"
         :aria-invalid="error ? 'true' : undefined"
         :aria-label="iconSummary ? label + ' — ' + summary : undefined"
         :aria-labelledby="iconSummary ? undefined : `${id}-label ${id}-value`"
         class="tk-select-trigger"
-        :disabled="disabled || pending"
+        :disabled="disabled"
         type="button"
         @click="toggle"
         @mousedown.left="dialog && $event.preventDefault()"

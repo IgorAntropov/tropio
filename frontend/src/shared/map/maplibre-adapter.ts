@@ -18,9 +18,12 @@ import type {
   StyleSpecification,
 } from 'maplibre-gl';
 import {
+  type OpenFreeMapBasemap,
+  openFreeMapBasemaps,
   openFreeMapResource,
   openFreeMapSource,
   openFreeMapStyleUrl,
+  prepareOpenFreeMapBasemapLayers,
   prepareOpenFreeMapStyle,
 } from './open-free-map';
 import {
@@ -263,6 +266,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   private readonly localBasemap: boolean;
   private fallbackActive = false;
   private bootstrapTimer?: number;
+  private basemapRequest?: AbortController;
   private hoveredPoint: string | null = null;
   private hoveredTrack: string | null = null;
 
@@ -365,14 +369,64 @@ export class MapLibreRenderer implements MapRendererAdapter {
     this.applyStyle();
   }
 
-  setStyle(styleUrl?: string): void {
+  setStyle(styleUrl?: string): boolean {
     const style = localResource(styleUrl);
     if (this.styleUrl === style) {
-      return;
+      return false;
     }
     this.styleUrl = style;
+    this.basemapRequest?.abort();
     this.fallbackActive = false;
     this.applyStyle();
+    return true;
+  }
+
+  canSwitchBasemap(): boolean {
+    return !this.localBasemap && !this.styleUrl && !this.fallbackActive && Boolean(this.map.getSource(openFreeMapSource));
+  }
+
+  async switchBasemap(basemap: OpenFreeMapBasemap): Promise<boolean> {
+    if (this.basemapRequest || !this.canSwitchBasemap()) {
+      return false;
+    }
+
+    const request = new AbortController();
+    this.basemapRequest = request;
+    const timeout = window.setTimeout(() => request.abort(), openFreeMapBootstrapTimeout);
+    try {
+      const response = await fetch(openFreeMapBasemaps[basemap], {
+        signal: request.signal,
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      if (!response.ok) {
+        return false;
+      }
+
+      const style: StyleSpecification = await response.json();
+      if (request.signal.aborted || !this.canSwitchBasemap()) {
+        return false;
+      }
+
+      const current = this.map.getStyle();
+      const layers = prepareOpenFreeMapBasemapLayers(current, style);
+      if (!layers) {
+        return false;
+      }
+      const routeLayers = current.layers.filter(layer => layer.id.startsWith(layerPrefix));
+      const nextLayers = [...layers, ...routeLayers];
+      this.map.setStyle({ ...current, layers: nextLayers });
+
+      const appliedLayers = this.map.getStyle().layers;
+      return appliedLayers.length === nextLayers.length && appliedLayers.every((layer, index) => layer.id === nextLayers[index]?.id);
+    }
+    catch {
+      return false;
+    }
+    finally {
+      window.clearTimeout(timeout);
+      this.basemapRequest = undefined;
+    }
   }
 
   approachTrip(flight: MapTripFlight, scene: MapScene): MapFlightPhase {
@@ -1461,6 +1515,7 @@ export class MapLibreRenderer implements MapRendererAdapter {
   }
 
   destroy(): void {
+    this.basemapRequest?.abort();
     this.pointGesture.destroy();
     this.trackClicks.cancel();
     this.cancelBootstrapTimeout();
