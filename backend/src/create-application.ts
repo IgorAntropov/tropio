@@ -18,6 +18,7 @@ const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
+const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(?:\/|\?|$)/u;
 const routeFilePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-(?:import|export))\/?$/u;
 const routeFileWritePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-import)$/u;
 
@@ -88,7 +89,8 @@ export async function createApplication(
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
-      || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || routeFilePath.test(request.path)) {
+      || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path)
+      || routeFilePath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }

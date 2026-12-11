@@ -70,6 +70,7 @@ const verifiedFerryMigration = '0010_verified_vehicle_ferry.sql';
 const poiReplacementMigration = '0011_poi_replacements.sql';
 const routeElevationMigration = '0012_route_elevation_receipts.sql';
 const tripRouteCopyMigration = '0013_trip_route_copy_batches.sql';
+const poiDuplicatesMigration = '0014_global_poi_duplicates.sql';
 const travelMigrationsSinceOrganizationCompletion = readdirSync(join(migrationDirectory, 'travel'))
   .filter(name => name.endsWith('.sql') && name.slice(0, 4) >= '0036');
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
@@ -185,6 +186,126 @@ BEGIN
     SELECT route_id, 2, position, start_point_id, end_point_id, geom, 'verified', 'ferry', status, distance_m,
         'verified_crossing', 'fixture-line', verified_track
     FROM geo.tracks WHERE (route_id, route_version) = (route, 1);
+END;
+$fixture$;
+`);
+}
+
+function checkPoiDuplicateStorage(sql) {
+  assert.equal(sql(`COPY (SELECT
+    has_column_privilege('tropio_geo_runtime', 'geo.pois', 'head_revision_id', 'UPDATE')
+    AND NOT has_column_privilege('tropio_geo_runtime', 'geo.pois', 'duplicate_conditions_revision_id', 'UPDATE')
+    AND NOT has_table_privilege('tropio_geo_runtime', 'geo.poi_duplicate_reports', 'UPDATE,DELETE')
+    AND NOT has_table_privilege('tropio_geo_runtime', 'geo.poi_duplicate_decisions', 'UPDATE,DELETE')
+    AND NOT has_table_privilege('tropio_travel_runtime', 'geo.poi_duplicate_reports', 'SELECT')
+  ) TO STDOUT;`), 't');
+  sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+DO $fixture$
+DECLARE
+    place uuid := '90000000-0000-4000-8000-000000000001';
+    original geo.poi_revisions%ROWTYPE;
+    step record;
+    conditions uuid;
+    next_conditions uuid;
+    next_revision uuid;
+    coords uuid;
+    moved_coords uuid := gen_random_uuid();
+BEGIN
+    SELECT r.* INTO STRICT original FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
+    WHERE p.id = place;
+    SELECT duplicate_conditions_revision_id INTO STRICT conditions FROM geo.pois WHERE id = place FOR UPDATE;
+    INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+    VALUES (place, moved_coords, public.ST_SetSRID(public.ST_MakePoint(84.999, 56.489), 4326));
+
+    FOR step IN SELECT * FROM (VALUES
+        (2, 'text', false), (3, 'new_category', true), (4, 'old_category', true),
+        (5, 'move', true), (6, 'return', true), (7, 'reject', true), (8, 'approve', false),
+        (9, 'hide', true), (10, 'show', false)
+    ) AS steps(version, kind, rotates) ORDER BY version LOOP
+        next_revision := gen_random_uuid();
+        coords := CASE WHEN step.kind = 'move' THEN moved_coords ELSE original.position_revision_id END;
+        INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+            category_id, name, source, visibility, moderation_status)
+        VALUES (place, next_revision, step.version, coords, CASE WHEN step.kind NOT IN ('hide', 'reject') THEN coords END,
+            CASE WHEN step.kind = 'new_category' THEN '5d9a807f-b066-4a6b-af95-ecdb8689df02'::uuid ELSE original.category_id END,
+            'Edited name', original.source, CASE WHEN step.kind = 'hide' THEN 'private' ELSE 'global' END,
+            CASE step.kind WHEN 'hide' THEN 'pending' WHEN 'reject' THEN 'rejected' ELSE 'approved' END);
+        UPDATE geo.pois SET head_revision_id = next_revision WHERE id = place RETURNING duplicate_conditions_revision_id INTO next_conditions;
+        IF (conditions IS DISTINCT FROM next_conditions) <> step.rotates THEN
+            RAISE EXCEPTION 'Unexpected POI duplicate conditions for %', step.kind;
+        END IF;
+        conditions := next_conditions;
+    END LOOP;
+END;
+$fixture$;
+
+DO $fixture$
+DECLARE
+    a uuid := '90000000-0000-4000-8000-000000000001';
+    b uuid := '90000000-0000-4000-8000-000000000002';
+    c uuid := '90000000-0000-4000-8000-000000000003';
+    d uuid := '90000000-0000-4000-8000-000000000004';
+    actor uuid := gen_random_uuid();
+    relation record;
+    pair uuid;
+    cycle uuid;
+    earlier_cycle uuid;
+    decision uuid;
+    prior_decision uuid;
+    report uuid;
+    first_revision uuid;
+    second_revision uuid;
+    duplicate_conditions uuid;
+    primary_conditions uuid;
+BEGIN
+    FOR relation IN SELECT * FROM (VALUES (a,b,true),(c,b,true),(b,d,false),(d,a,false)) AS proposed(duplicate, primary_poi, allowed) LOOP
+        INSERT INTO geo.poi_duplicate_pairs (first_poi_id, second_poi_id)
+        VALUES (least(relation.duplicate, relation.primary_poi), greatest(relation.duplicate, relation.primary_poi)) RETURNING id INTO pair;
+        INSERT INTO geo.poi_duplicate_cases (pair_id) VALUES (pair) RETURNING id INTO cycle;
+        UPDATE geo.poi_duplicate_pairs SET current_case_id = cycle WHERE id = pair;
+
+        SELECT head_revision_id INTO first_revision FROM geo.pois WHERE id = least(relation.duplicate, relation.primary_poi);
+        SELECT head_revision_id INTO second_revision FROM geo.pois WHERE id = greatest(relation.duplicate, relation.primary_poi);
+        SELECT duplicate_conditions_revision_id INTO duplicate_conditions FROM geo.pois WHERE id = relation.duplicate;
+        SELECT duplicate_conditions_revision_id INTO primary_conditions FROM geo.pois WHERE id = relation.primary_poi;
+        INSERT INTO geo.poi_duplicate_decisions (case_id, actor_user_id, idempotency_key, fingerprint, action, reason,
+            first_poi_revision_id, second_poi_revision_id, duplicate_poi_id, primary_poi_id)
+        VALUES (cycle, actor, gen_random_uuid(), repeat('a',64), 'confirm', 'Reviewed',
+            first_revision, second_revision, relation.duplicate, relation.primary_poi) RETURNING id INTO decision;
+
+        BEGIN
+            INSERT INTO geo.poi_duplicate_links (duplicate_poi_id, primary_poi_id, case_id, decision_id,
+                duplicate_conditions_revision_id, primary_conditions_revision_id)
+            VALUES (relation.duplicate, relation.primary_poi, cycle, decision, duplicate_conditions, primary_conditions);
+            IF NOT relation.allowed THEN
+                RAISE EXCEPTION 'An incompatible duplicate link was accepted';
+            END IF;
+            UPDATE geo.poi_duplicate_cases SET state = 'confirmed', current_decision_id = decision WHERE id = cycle;
+        EXCEPTION WHEN check_violation THEN
+            IF relation.allowed THEN
+                RAISE;
+            END IF;
+        END;
+    END LOOP;
+
+    SELECT case_id, decision_id INTO STRICT earlier_cycle, prior_decision FROM geo.poi_duplicate_links WHERE duplicate_poi_id = a;
+    SELECT pair_id INTO STRICT pair FROM geo.poi_duplicate_cases WHERE id = earlier_cycle;
+    INSERT INTO geo.poi_duplicate_reports (case_id, actor_user_id, idempotency_key, fingerprint, reason)
+    VALUES (earlier_cycle, actor, gen_random_uuid(), repeat('a',64), 'Reported') RETURNING id INTO report;
+    INSERT INTO geo.poi_duplicate_decisions (case_id, actor_user_id, idempotency_key, fingerprint, action, reason,
+        duplicate_poi_id, primary_poi_id, previous_decision_id)
+    VALUES (earlier_cycle, actor, gen_random_uuid(), repeat('a',64), 'withdraw', 'Withdrawn', a, b, prior_decision) RETURNING id INTO decision;
+    DELETE FROM geo.poi_duplicate_links WHERE duplicate_poi_id = a;
+    UPDATE geo.poi_duplicate_cases SET state = 'withdrawn', current_decision_id = decision, revision_id = gen_random_uuid(),
+        updated_at = clock_timestamp() WHERE id = earlier_cycle;
+    INSERT INTO geo.poi_duplicate_cases (pair_id) VALUES (pair) RETURNING id INTO cycle;
+    UPDATE geo.poi_duplicate_pairs SET current_case_id = cycle WHERE id = pair;
+    IF NOT EXISTS (SELECT FROM geo.poi_duplicate_reports WHERE id = report AND case_id = earlier_cycle)
+        OR NOT EXISTS (SELECT FROM geo.poi_duplicate_links WHERE duplicate_poi_id = c AND primary_poi_id = b)
+        OR EXISTS (SELECT FROM geo.poi_duplicate_links WHERE duplicate_poi_id = a) THEN
+        RAISE EXCEPTION 'A new duplicate cycle altered previous reports or independent links';
+    END IF;
 END;
 $fixture$;
 `);
@@ -627,7 +748,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
   try {
-    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration];
+    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -645,7 +766,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-replacement-upgrade-'));
   try {
-    const laterGeoMigrations = [poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration];
+    const laterGeoMigrations = [poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -674,7 +795,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-route-elevation-upgrade-'));
   try {
-    const laterGeoMigrations = [routeElevationMigration, tripRouteCopyMigration];
+    const laterGeoMigrations = [routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -731,7 +852,8 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-route-copy-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripRouteCopyMigration });
+    const laterGeoMigrations = [tripRouteCopyMigration, poiDuplicatesMigration];
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     const tracks = 'COPY (SELECT row_to_json(track) FROM geo.tracks track ORDER BY track_id) TO STDOUT;';
@@ -753,6 +875,72 @@ VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Geo 0013 сохраняет прежнюю геометрию и добавляет неизменяемые пакетные квитанции копий.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-duplicates-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiDuplicatesMigration });
+    applyMigrations({ database, directory: prior });
+    sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+DO $fixture$
+DECLARE
+    category uuid := '5d9a807f-b066-4a6b-af95-ecdb8689df01';
+    owner uuid := gen_random_uuid();
+    route uuid := gen_random_uuid();
+    trip uuid := gen_random_uuid();
+    hold uuid := gen_random_uuid();
+    first_place uuid := '90000000-0000-4000-8000-000000000001';
+    place uuid;
+    coords uuid;
+    revision uuid;
+    counter integer;
+BEGIN
+    FOR counter IN 1..4 LOOP
+        place := ('90000000-0000-4000-8000-00000000000' || counter)::uuid;
+        coords := gen_random_uuid();
+        revision := gen_random_uuid();
+        INSERT INTO geo.pois (id, author_user_id, head_revision_id) VALUES (place, owner, revision);
+        INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+        VALUES (place, coords, public.ST_SetSRID(public.ST_MakePoint(84.9 + counter / 100.0, 56.48), 4326));
+        INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+            category_id, name, source, visibility, moderation_status)
+        VALUES (place, revision, 1, coords, coords, category, 'Fixture POI ' || counter, 'test', 'global', 'approved');
+    END LOOP;
+    INSERT INTO geo.trip_pois (trip_id, poi_id, added_by_user_id) VALUES (trip, first_place, owner);
+    INSERT INTO geo.route_geometries (route_id) VALUES (route);
+    INSERT INTO geo.route_geometry_versions (route_id, version, status) VALUES (route, 1, 'ready');
+    INSERT INTO geo.route_points (route_id, route_version, position, geom, point_type, poi_id)
+    SELECT route, 1, 0, geom, 'start', poi_id FROM geo.poi_position_revisions WHERE poi_id = first_place;
+    INSERT INTO geo.route_poi_dependencies (route_id, route_version, poi_id, position_revision_id)
+    SELECT route, 1, poi_id, id FROM geo.poi_position_revisions WHERE poi_id = first_place;
+    UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp() WHERE (route_id, version) = (route, 1);
+    UPDATE geo.route_geometries SET head_version = 1 WHERE route_id = route;
+    INSERT INTO geo.route_hold_batches (travel_operation_id, trip_id) VALUES (hold, trip);
+    INSERT INTO geo.route_geometry_holds (travel_operation_id, route_id, route_version) VALUES (hold, route, 1);
+END;
+$fixture$;
+`);
+    const records = [
+      'COPY (SELECT to_jsonb(p) - \'duplicate_conditions_revision_id\' FROM geo.pois p ORDER BY id) TO STDOUT;',
+      'COPY (SELECT row_to_json(r) FROM geo.poi_revisions r ORDER BY id) TO STDOUT;',
+      'COPY (SELECT row_to_json(p) FROM geo.poi_position_revisions p ORDER BY id) TO STDOUT;',
+      'COPY (SELECT row_to_json(l) FROM geo.trip_pois l ORDER BY trip_id, poi_id) TO STDOUT;',
+      'COPY (SELECT row_to_json(d) FROM geo.route_poi_dependencies d ORDER BY route_id, route_version, poi_id) TO STDOUT;',
+      'COPY (SELECT row_to_json(h) FROM geo.route_geometry_holds h ORDER BY travel_operation_id, route_id) TO STDOUT;',
+    ];
+    const before = records.map(record => sql(record));
+    applyMigrations({ database });
+    assert.deepEqual(records.map(record => sql(record)), before);
+    checkPoiDuplicateStorage(sql);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Geo 0014 сохраняет POI, позиции, поездки и зависимости публикации, проверяет условия и инварианты дублей.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

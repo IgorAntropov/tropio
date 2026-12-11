@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.49.0
+  version: 0.50.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5240,6 +5240,137 @@ paths:
           $ref: '#/components/responses/GeoPoiCreationRejected'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /poi-duplicate-reports:
+    post:
+      operationId: createPoiDuplicateReport
+      tags: [Geo POI duplicate moderation]
+      summary: Сообщить о совпадении глобальных POI
+      description: Пара из двух доступных одобренных глобальных карточек имеет общий цикл рассмотрения. Порядок UUID не влияет на идемпотентность команды.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePoiDuplicateReport'}
+      responses:
+        '201':
+          description: Жалоба зарегистрирована. Повтор возвращает прежний UUID после проверки доступа к карточкам.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDuplicateReportReceipt'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/GeoKeyReused'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-duplicate-reports/{reportId}:
+    get:
+      operationId: getPoiDuplicateReport
+      tags: [Geo POI duplicate moderation]
+      summary: Получить статус своей жалобы
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/Uuid'}
+      responses:
+        '200':
+          description: Статус жалобы автора. При утрате глобального доступа к любой карточке возвращается unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDuplicateReportStatus'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-duplicate-cases:
+    get:
+      operationId: listPoiDuplicateCases
+      tags: [Geo POI duplicate moderation]
+      summary: Получить очередь дел модерации глобальных дублей
+      description: Требуется действующее полномочие модерации POI. Очередь показывает последний цикл каждой пары. Состояние для фильтра вычисляется до пагинации.
+      parameters:
+        - name: state
+          in: query
+          schema: {$ref: '#/components/schemas/PoiDuplicateCaseState'}
+        - name: cursor
+          in: query
+          description: Курсор для того же фильтра состояния.
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,300}$'}
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Страница дел по времени обновления и UUID дела.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDuplicateCasePage'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-duplicate-cases/{caseId}:
+    parameters:
+      - $ref: '#/components/parameters/PoiDuplicateCaseId'
+    get:
+      operationId: getPoiDuplicateCase
+      tags: [Geo POI duplicate moderation]
+      summary: Получить материалы дела модерации глобальных дублей
+      description: Требуется действующее полномочие модерации POI. Тексты жалоб и направление решения входят в ответ только при доступе к обеим карточкам. Идентификатор текущего решения сохраняется для отмены.
+      parameters:
+        - name: reports_cursor
+          in: query
+          description: Непрозрачный курсор жалоб этого дела.
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{1,300}$'}
+        - name: reports_limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 30}
+      responses:
+        '200':
+          description: Текущее дело и доступные материалы его цикла.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDuplicateCaseDetail'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-duplicate-cases/{caseId}/decisions:
+    parameters:
+      - $ref: '#/components/parameters/PoiDuplicateCaseId'
+    post:
+      operationId: decidePoiDuplicateCase
+      tags: [Geo POI duplicate moderation]
+      summary: Записать, подтвердить заново или отменить решение по глобальному дублю
+      description: Требуется действующее полномочие модерации POI. Повтор возвращает квитанцию ранее сохранённой команды после повторной проверки полномочия. Актуальное состояние читается отдельным GET.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DecidePoiDuplicateCase'}
+      responses:
+        '201':
+          description: Квитанция сохранённого решения.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDuplicateDecisionReceipt'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/GeoPoiDuplicateCaseConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /pois/{poiId}:
     parameters:
       - $ref: '#/components/parameters/PoiId'
@@ -6676,6 +6807,11 @@ components:
         maxItems: 4
         items:
           type: number
+    PoiDuplicateCaseId:
+      name: caseId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
     Cursor:
       name: cursor
       in: query
@@ -7001,6 +7137,17 @@ components:
                 properties:
                   status: {const: 422}
                   code: {enum: [POI_SCOPE_RESTRICTED, ROUTE_GEOMETRY_RESTRICTED]}
+    GeoPoiDuplicateCaseConflict:
+      description: Ревизия дела или POI изменилась, решение несовместимо с текущим состоянием либо ключ уже использован для другого запроса.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [POI_DUPLICATE_CASE_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
     GeoPoiDuplicateConflict:
       description: Ключ повтора занят или для доступных совпадений нужен актуальный выбор.
       content:
@@ -11842,6 +11989,150 @@ components:
         distance_m: {type: number, minimum: 0, maximum: 100}
         in_trip: {type: boolean}
         kind: {type: string, enum: [likely, similar]}
+    CreatePoiDuplicateReport:
+      type: object
+      additionalProperties: false
+      required: [poi_ids, reason]
+      properties:
+        poi_ids:
+          type: array
+          minItems: 2
+          maxItems: 2
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Uuid'}
+        reason: {$ref: '#/components/schemas/PoiDuplicateReason'}
+    PoiDuplicateReason:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      description: Текст основания. Пробелы в начале и конце удаляются. После этого основание должно быть непустым.
+    PoiDuplicateReportReceipt:
+      type: object
+      additionalProperties: false
+      required: [report_id]
+      properties:
+        report_id: {$ref: '#/components/schemas/Uuid'}
+    PoiDuplicateReportStatus:
+      type: object
+      additionalProperties: false
+      required: [report_id, state]
+      properties:
+        report_id: {$ref: '#/components/schemas/Uuid'}
+        state: {type: string, enum: [pending, rejected, confirmed, needs_review, withdrawn, unavailable]}
+    PoiDuplicateCaseState:
+      type: string
+      enum: [pending, rejected, confirmed, needs_review, withdrawn]
+    PoiDuplicateCasePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [case_id, state, updated_at]
+            properties:
+              case_id: {$ref: '#/components/schemas/Uuid'}
+              state: {$ref: '#/components/schemas/PoiDuplicateCaseState'}
+              updated_at: {type: string, format: date-time}
+        next_cursor: {type: [string, 'null']}
+    PoiDuplicateCaseDetail:
+      type: object
+      additionalProperties: false
+      required: [case_id, case_revision_id, state, pois, current_decision]
+      properties:
+        case_id: {$ref: '#/components/schemas/Uuid'}
+        case_revision_id: {$ref: '#/components/schemas/Uuid'}
+        state: {$ref: '#/components/schemas/PoiDuplicateCaseState'}
+        pois:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [poi_id, poi_revision_id, name, category_id, position]
+            properties:
+              poi_id: {$ref: '#/components/schemas/Uuid'}
+              poi_revision_id: {$ref: '#/components/schemas/Uuid'}
+              name: {type: string}
+              category_id: {$ref: '#/components/schemas/Uuid'}
+              position: {$ref: '#/components/schemas/LonLat'}
+        current_decision:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [decision_id]
+          dependentRequired:
+            duplicate_poi_id: [primary_poi_id]
+            primary_poi_id: [duplicate_poi_id]
+          properties:
+            decision_id: {$ref: '#/components/schemas/Uuid'}
+            duplicate_poi_id: {$ref: '#/components/schemas/Uuid'}
+            primary_poi_id: {$ref: '#/components/schemas/Uuid'}
+        reports:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [report_id, reason, created_at]
+            properties:
+              report_id: {$ref: '#/components/schemas/Uuid'}
+              reason: {$ref: '#/components/schemas/PoiDuplicateReason'}
+              created_at: {type: string, format: date-time}
+        next_reports_cursor: {type: [string, 'null']}
+      dependentRequired:
+        reports: [next_reports_cursor]
+        next_reports_cursor: [reports]
+    DecidePoiDuplicateCase:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, reason, primary_poi_id, poi_revisions]
+          properties:
+            action: {type: string, enum: [confirm, reconfirm]}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {$ref: '#/components/schemas/PoiDuplicateReason'}
+            primary_poi_id: {$ref: '#/components/schemas/Uuid'}
+            poi_revisions: {$ref: '#/components/schemas/PoiDuplicateReviewedCards'}
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, reason]
+          properties:
+            action: {const: reject}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {$ref: '#/components/schemas/PoiDuplicateReason'}
+            poi_revisions:
+              $ref: '#/components/schemas/PoiDuplicateReviewedCards'
+              description: Обязательно, когда доступны обе карточки. При закрытой карточке поле опускается.
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, reason, decision_id]
+          properties:
+            action: {const: withdraw}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {$ref: '#/components/schemas/PoiDuplicateReason'}
+            decision_id: {$ref: '#/components/schemas/Uuid'}
+    PoiDuplicateReviewedCards:
+      type: array
+      minItems: 2
+      maxItems: 2
+      uniqueItems: true
+      description: По одной ожидаемой ревизии для каждой карточки пары.
+      items:
+        type: object
+        additionalProperties: false
+        required: [poi_id, poi_revision_id]
+        properties:
+          poi_id: {$ref: '#/components/schemas/Uuid'}
+          poi_revision_id: {$ref: '#/components/schemas/Uuid'}
+    PoiDuplicateDecisionReceipt:
+      type: object
+      additionalProperties: false
+      required: [decision_id, action]
+      properties:
+        decision_id: {$ref: '#/components/schemas/Uuid'}
+        action: {type: string, enum: [confirm, reject, reconfirm, withdraw]}
     ChangePoiVisibility:
       type: object
       additionalProperties: false

@@ -8,6 +8,8 @@ import { GeoController } from './geo.controller.js';
 import { PhotonPlaceSearch } from './place-search/photon-place-search.js';
 import { PlaceSearchService } from './place-search/place-search.service.js';
 import { PoiAccess } from './pois/poi-access.js';
+import { PoiDuplicatesController } from './pois/poi-duplicates.controller.js';
+import { PoiDuplicatesService } from './pois/poi-duplicates.service.js';
 import { PoiReplacementService } from './pois/poi-replacement.service.js';
 import { PoiService } from './pois/poi.service.js';
 import { GeoPublicationService } from './publication/geo-publication.service.js';
@@ -23,7 +25,7 @@ export class GeoModule {
     return {
       module: GeoModule,
       imports: [identity, travel],
-      controllers: [GeoController],
+      controllers: [GeoController, PoiDuplicatesController],
       providers: [
         { provide: GEO_OPTIONS, useValue: options },
         { provide: GeoProviders, useFactory: () => new GeoProviders(options.providers) },
@@ -43,6 +45,7 @@ export class GeoModule {
         TripRouteCopies,
         AiRouteImports,
         PoiAccess,
+        PoiDuplicatesService,
         PoiReplacementService,
         PoiService,
       ],
