@@ -1,4 +1,10 @@
 import type { PoolClient } from 'pg';
+import {
+  duplicatePrimaryJoins,
+  duplicatePrimarySql,
+  globalPoiRevisionSql,
+  noActiveDuplicateLinkSql,
+} from './poi-duplicate-policy.js';
 import type {
   PlaceSearchScope,
   PoiListInput,
@@ -55,10 +61,11 @@ JOIN geo.poi_position_revisions pos ON pos.poi_id = p.id AND pos.id = r.position
 `;
 const candidate = `SELECT ${poiFields} ${poiRevisions}`;
 
-const discoverable = `(r.visibility = 'global' AND r.moderation_status = 'approved'
-  AND r.approved_position_revision_id = r.position_revision_id)`;
-export function visibleTripPoiSql(trip: string) {
-  return `NOT EXISTS (SELECT FROM geo.trip_poi_hides h WHERE (h.trip_id, h.poi_id) = (${trip}, p.id))`;
+const publiclyReadable = globalPoiRevisionSql('r');
+const globallyDiscoverable = `(${publiclyReadable} AND ${noActiveDuplicateLinkSql})`;
+
+export function visibleTripPoiSql(trip: string, poi = 'p.id') {
+  return `NOT EXISTS (SELECT FROM geo.trip_poi_hides h WHERE (h.trip_id, h.poi_id) = (${trip}, ${poi}))`;
 }
 
 function tripPoiMembershipSql(trip: string) {
@@ -86,9 +93,9 @@ export type SearchPoiRowsInput = Omit<PoiSearchInput, 'scope'> & { scope: PlaceS
 function searchScopeSql(scope: '$3' | '$5') {
   return `r.deleted_at IS NULL
        AND ($2::uuid IS NULL OR r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
-       AND ((${scope} IN ('global', 'all') AND ${discoverable})
+       AND ((${scope} IN ('global', 'all') AND ${globallyDiscoverable})
          OR (${scope} IN ('mine', 'all') AND p.author_user_id = $1::uuid)
-         OR (${scope} IN ('trip', 'all') AND (${inTrip}) AND (${discoverable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))`;
+         OR (${scope} IN ('trip', 'all') AND (${inTrip}) AND (${publiclyReadable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))`;
 }
 
 export async function searchPoiRows(
@@ -131,7 +138,8 @@ export async function nearbyPoiRows(client: PoolClient, actorId: string, tripId:
      ${matchingSource}
      WHERE r.deleted_at IS NULL AND r.category_id = $5::uuid
        AND (r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
-       AND (${discoverable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)
+       AND (${publiclyReadable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)
+       AND ${noActiveDuplicateLinkSql}
        AND public.ST_DWithin(pos.geom::public.geography, ${referencePosition}, 100)
      ORDER BY distance_m, p.id`,
     [actorId, tripId ?? null, point.lon, point.lat, categoryId],
@@ -153,9 +161,22 @@ export async function getPoiRow(client: PoolClient, poiId: string, lock?: 'share
   return row;
 }
 
+export async function getPoiDetailRow(client: PoolClient, poiId: string) {
+  const { rows: [row] } = await client.query<PoiRow & { primary_poi_id: string | null }>(
+    `SELECT ${poiFields}, ${duplicatePrimarySql} AS primary_poi_id ${poiRevisions} ${duplicatePrimaryJoins} WHERE p.id = $1`, [poiId],
+  );
+  return row;
+}
+
+export async function lockPoiRows(client: PoolClient, ids: readonly string[]): Promise<void> {
+  if (ids.length) {
+    await client.query('SELECT id FROM geo.pois WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
+  }
+}
+
 export async function getPoiRows(client: PoolClient, ids: string[], lock: boolean) {
   if (lock) {
-    await client.query('SELECT id FROM geo.pois WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
+    await lockPoiRows(client, ids);
   }
   const { rows } = await client.query<PoiRow & { category_label: string }>(
     `SELECT ${poiFields}, c.label AS category_label ${matchingSource} WHERE p.id = ANY($1::uuid[])`, [ids],
@@ -165,6 +186,13 @@ export async function getPoiRows(client: PoolClient, ids: string[], lock: boolea
 
 export async function lockTripPoiLayer(client: PoolClient, tripId: string) {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`geo.trip_pois:${tripId}`]);
+}
+
+export async function hasVisibleTripPoiLink(client: PoolClient, tripId: string, poiId: string) {
+  const { rowCount } = await client.query(
+    `SELECT FROM geo.trip_pois WHERE (trip_id, poi_id) = ($1, $2) AND ${visibleTripPoiSql('$1', '$2')}`, [tripId, poiId],
+  );
+  return Boolean(rowCount);
 }
 
 export async function listPoiRows(
@@ -180,8 +208,7 @@ export async function listPoiRows(
     WHERE r.deleted_at IS NULL
       AND ($1::uuid IS NULL OR p.id > $1)
       AND (
-        ($2::text = 'global' AND r.visibility = 'global' AND r.moderation_status = 'approved'
-          AND r.approved_position_revision_id = r.position_revision_id)
+        ($2::text = 'global' AND ${globallyDiscoverable})
         OR ($2 = 'mine' AND p.author_user_id = $3::uuid)
         OR ($2 = 'trip' AND (${tripPoiMembershipSql('$4::uuid')}))
       )
@@ -193,12 +220,13 @@ export async function listPoiRows(
   return rows;
 }
 
-export function poiView(row: PoiRow, editable: boolean) {
+export function poiView(row: PoiRow, editable: boolean, primaryPoiId?: string | null) {
   return {
     poi_id: row.poi_id,
     category_id: row.category_id,
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),
+    ...(primaryPoiId ? { primary_poi_id: primaryPoiId } : {}),
     position: row.position,
     ...(editable
       ? {

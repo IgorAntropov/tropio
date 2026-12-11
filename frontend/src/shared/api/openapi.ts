@@ -2110,6 +2110,7 @@ export interface components {
         };
         Poi: {
             poi_id: components["schemas"]["Uuid"];
+            primary_poi_id?: components["schemas"]["Uuid"];
             category_id: components["schemas"]["Uuid"];
             name: string;
             description?: string;
@@ -2222,6 +2223,75 @@ export interface components {
             in_trip: boolean;
             kind: "likely" | "similar";
         };
+        CreatePoiDuplicateReport: {
+            poi_ids: components["schemas"]["Uuid"][];
+            reason: components["schemas"]["PoiDuplicateReason"];
+        };
+        PoiDuplicateReason: string;
+        PoiDuplicateReportReceipt: {
+            report_id: components["schemas"]["Uuid"];
+        };
+        PoiDuplicateReportStatus: {
+            report_id: components["schemas"]["Uuid"];
+            state: "pending" | "rejected" | "confirmed" | "needs_review" | "withdrawn" | "unavailable";
+        };
+        PoiDuplicateCaseState: "pending" | "rejected" | "confirmed" | "needs_review" | "withdrawn";
+        PoiDuplicateCasePage: {
+            items: {
+                case_id: components["schemas"]["Uuid"];
+                state: components["schemas"]["PoiDuplicateCaseState"];
+                updated_at: string;
+            }[];
+            next_cursor: string | null;
+        };
+        PoiDuplicateCaseDetail: {
+            case_id: components["schemas"]["Uuid"];
+            case_revision_id: components["schemas"]["Uuid"];
+            state: components["schemas"]["PoiDuplicateCaseState"];
+            pois: {
+                poi_id: components["schemas"]["Uuid"];
+                poi_revision_id: components["schemas"]["Uuid"];
+                name: string;
+                category_id: components["schemas"]["Uuid"];
+                position: components["schemas"]["LonLat"];
+            }[];
+            current_decision: {
+                decision_id: components["schemas"]["Uuid"];
+                duplicate_poi_id?: components["schemas"]["Uuid"];
+                primary_poi_id?: components["schemas"]["Uuid"];
+            } | null;
+            reports?: {
+                report_id: components["schemas"]["Uuid"];
+                reason: components["schemas"]["PoiDuplicateReason"];
+                created_at: string;
+            }[];
+            next_reports_cursor?: string | null;
+        };
+        DecidePoiDuplicateCase: {
+            action: "confirm" | "reconfirm";
+            case_revision_id: components["schemas"]["Uuid"];
+            reason: components["schemas"]["PoiDuplicateReason"];
+            primary_poi_id: components["schemas"]["Uuid"];
+            poi_revisions: components["schemas"]["PoiDuplicateReviewedCards"];
+        } | {
+            action: "reject";
+            case_revision_id: components["schemas"]["Uuid"];
+            reason: components["schemas"]["PoiDuplicateReason"];
+            poi_revisions?: components["schemas"]["PoiDuplicateReviewedCards"];
+        } | {
+            action: "withdraw";
+            case_revision_id: components["schemas"]["Uuid"];
+            reason: components["schemas"]["PoiDuplicateReason"];
+            decision_id: components["schemas"]["Uuid"];
+        };
+        PoiDuplicateReviewedCards: {
+            poi_id: components["schemas"]["Uuid"];
+            poi_revision_id: components["schemas"]["Uuid"];
+        }[];
+        PoiDuplicateDecisionReceipt: {
+            decision_id: components["schemas"]["Uuid"];
+            action: "confirm" | "reject" | "reconfirm" | "withdraw";
+        };
         Problem: {
             type: string;
             title: string;
@@ -2231,6 +2301,7 @@ export interface components {
             current_trip_revision_id?: components["schemas"]["Uuid"];
             current_route_revision_id?: components["schemas"]["Uuid"];
             current_poi_revision_id?: components["schemas"]["Uuid"];
+            primary_poi_id?: components["schemas"]["Uuid"];
             blocked_day_number?: number;
             destination_options?: string[];
             route_connection?: components["schemas"]["RouteConnectionProblemDetails"];
@@ -2402,6 +2473,17 @@ export interface components {
                 });
             };
         };
+        GeoRouteReplaceConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED" | "ROUTE_REVISION_CONFLICT" | "POI_MERGED";
+                };
+            };
+        };
         RouteDayCopyRejected: {
             headers: {
                 [name: string]: unknown;
@@ -2468,6 +2550,17 @@ export interface components {
                 };
             };
         };
+        GeoKeyReused: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
         GeoPoiReplacementPreviewConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2475,7 +2568,7 @@ export interface components {
             content: {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
-                    code?: "POI_REPLACEMENT_PREVIEW_CHANGED" | "IDEMPOTENCY_KEY_REUSED";
+                    code?: "POI_REPLACEMENT_PREVIEW_CHANGED" | "IDEMPOTENCY_KEY_REUSED" | "POI_MERGED";
                 };
             };
         };
@@ -2501,6 +2594,17 @@ export interface components {
                 };
             };
         };
+        GeoPoiDuplicateCaseConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_DUPLICATE_CASE_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
         GeoPoiDuplicateConflict: {
             headers: {
                 [name: string]: unknown;
@@ -2509,6 +2613,28 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
                     code?: "IDEMPOTENCY_KEY_REUSED" | "POI_DUPLICATE_CONFIRMATION_REQUIRED";
+                };
+            };
+        };
+        GeoPoiMerged: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_MERGED";
+                };
+            };
+        };
+        GeoPoiAttachmentConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED" | "POI_DUPLICATE_CONFIRMATION_REQUIRED" | "POI_MERGED";
                 };
             };
         };
@@ -3157,6 +3283,7 @@ export interface components {
         IdempotencyKey: components["schemas"]["Uuid"];
         CsrfToken: string;
         Bbox: number[];
+        PoiDuplicateCaseId: components["schemas"]["Uuid"];
         Cursor: string;
         Limit: number;
     };
@@ -7768,7 +7895,7 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
-            409: components["responses"]["GeoRouteConflict"];
+            409: components["responses"]["GeoRouteReplaceConflict"];
             422: components["responses"]["GeoRouteRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
@@ -8787,6 +8914,152 @@ export interface operations {
             503: components["responses"]["GeoUnavailable"];
         };
     };
+    createPoiDuplicateReport: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePoiDuplicateReport"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDuplicateReportReceipt"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoKeyReused"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiDuplicateReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDuplicateReportStatus"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiDuplicateCases: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["PoiDuplicateCaseState"];
+                cursor?: string;
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDuplicateCasePage"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiDuplicateCase: {
+        parameters: {
+            query?: {
+                reports_cursor?: string;
+                reports_limit?: number;
+            };
+            header?: never;
+            path: {
+                caseId: components["parameters"]["PoiDuplicateCaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDuplicateCaseDetail"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    decidePoiDuplicateCase: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                caseId: components["parameters"]["PoiDuplicateCaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecidePoiDuplicateCase"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDuplicateDecisionReceipt"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiDuplicateCaseConflict"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
     getPoi: {
         parameters: {
             query?: {
@@ -8880,7 +9153,7 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
-            409: components["responses"]["GeoPoiDuplicateConflict"];
+            409: components["responses"]["GeoPoiAttachmentConflict"];
             422: components["responses"]["GeoPoiScopeRestricted"];
             503: components["responses"]["GeoUnavailable"];
         };
@@ -8914,6 +9187,7 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiMerged"];
             422: components["responses"]["GeoPoiReplacementRejected"];
             503: components["responses"]["GeoUnavailable"];
         };

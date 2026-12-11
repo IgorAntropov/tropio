@@ -309,6 +309,7 @@ async function problem(response: Response, method: Method, path: string, status:
   expect(response.headers.get('content-type')).toMatch(/^application\/problem\+json(?:;|$)/);
   const actual = await json<{ status: number; code: string; type: string; title: string; request_id: string;
     current_route_revision_id?: string; current_poi_revision_id?: string; current_trip_revision_id?: string;
+    primary_poi_id?: string;
     route_connection?: { start_point_id: string; end_point_id: string; reason: string }; }>(response, status);
   expect(actual).toMatchObject({
     status,
@@ -322,6 +323,7 @@ async function problem(response: Response, method: Method, path: string, status:
     ...(actual.current_route_revision_id ? ['current_route_revision_id'] : []),
     ...(actual.current_trip_revision_id ? ['current_trip_revision_id'] : []),
     ...(actual.current_poi_revision_id ? ['current_poi_revision_id'] : []),
+    ...(code === 'POI_MERGED' && actual.primary_poi_id ? ['primary_poi_id'] : []),
     ...(code === 'ROUTE_GAP_CONNECTION_UNAVAILABLE' ? ['route_connection'] : []),
   ].sort());
   seen.add(`${method} ${path} ${status} ${code}`);

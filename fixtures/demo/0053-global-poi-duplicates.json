@@ -1,0 +1,71 @@
+{
+  "version": 53,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "7d603baf-8e27-41b6-af1f-3e6552a1f149",
+    "email": "duplicate-poi-moderator@tropio.test",
+    "displayName": "Модератор карточек Белого озера"
+  },
+  "globalPoiDuplicate": {
+    "duplicateTripId": "6494b5d8-fb5f-4f04-8271-02cdea38a4c6",
+    "primaryTripId": "6fd5996d-9bb5-4bb6-8ef3-17af6119c45f"
+  },
+  "trips": [
+    {
+      "id": "6494b5d8-fb5f-4f04-8271-02cdea38a4c6",
+      "slug": "white-lake-north-walk",
+      "owner": "traveler",
+      "status": "published",
+      "title": "От северного берега Белого озера",
+      "summary": "Короткая прогулка вдоль озера по верхней дорожке сквера.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 4,
+      "admissionMode": "request",
+      "publicPois": [
+        { "name": "Терраса Белого озера у воды", "category": "viewpoint", "description": "Прежняя отметка площадки у спуска к озеру.", "lon": 84.9668, "lat": 56.5021 }
+      ],
+      "days": [
+        {
+          "description": "От северного входа к дорожке вдоль воды.",
+          "stops": [
+            { "name": "Вход в сквер", "lon": 84.9643, "lat": 56.5042 },
+            { "name": "Дорожка у озера", "lon": 84.9664, "lat": 56.5024 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6fd5996d-9bb5-4bb6-8ef3-17af6119c45f",
+      "slug": "white-lake-south-walk",
+      "owner": "traveler",
+      "status": "published",
+      "title": "Южная аллея Белого озера",
+      "summary": "Небольшой маршрут от южной аллеи к смотровой площадке.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 4,
+      "admissionMode": "request",
+      "publicPois": [
+        { "name": "Терраса Белого озера", "category": "viewpoint", "description": "Смотровая площадка над спуском с южной аллеи.", "lon": 84.9643, "lat": 56.5021 }
+      ],
+      "days": [
+        {
+          "description": "По южной аллее к смотровой площадке.",
+          "stops": [
+            { "name": "Южный вход", "lon": 84.9633, "lat": 56.5015 },
+            { "name": "Смотровая площадка", "lon": 84.9643, "lat": 56.5021 }
+          ]
+        }
+      ]
+    }
+  ]
+}

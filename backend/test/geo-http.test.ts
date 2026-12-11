@@ -2911,7 +2911,7 @@ describe('GIS-04 through the BFF', () => {
     await problem(await send('DELETE', item, owner, { poi_revision_id: stale }, { key: deleteKey }),
       'DELETE', poiApi, 409, 'IDEMPOTENCY_KEY_REUSED');
     await problem(await send('POST', '/pois', owner, createBody, { key: createKey }), 'POST', createApi, 404, 'NOT_FOUND');
-    expect([...seen].sort()).toEqual(declaredErrors().sort());
+    expect([...seen].sort()).toEqual(declaredErrors().filter(entry => !entry.endsWith(' POI_MERGED')).sort());
   }, 20_000);
 });
 

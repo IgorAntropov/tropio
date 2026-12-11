@@ -66,11 +66,14 @@ import trackAttributesVersion from '../../fixtures/demo/0049-route-track-attribu
 import routeElevationVersion from '../../fixtures/demo/0050-route-elevation.json' with { type: 'json' };
 import routeDayCopyVersion from '../../fixtures/demo/0051-route-day-copy.json' with { type: 'json' };
 import tripCopyVersion from '../../fixtures/demo/0052-trip-copy.json' with { type: 'json' };
+import poiDuplicatesVersion from '../../fixtures/demo/0053-global-poi-duplicates.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
+import { GeoDatabase } from '../src/geo/geo-database.js';
 import { createApplication } from '../src/create-application.js';
+import { IdentityDatabase } from '../src/identity/identity-database.js';
 import { IdentityService } from '../src/identity/identity.service.js';
 import type { ChatEmailSender } from '../src/mail/chat-digest-mail.js';
 import { ApplicationNotificationIntake } from '../src/notification/application-notification-intake.js';
@@ -2881,6 +2884,132 @@ it('adds a whole-trip copy example and preserves manual changes after replaying 
     .toEqual([...before.items.map(item => item.trip_id), fixture.id, result.trip_id].sort());
 }, 120_000);
 
+it('keeps both published trip markers and shows only the primary POI in global search', async () => {
+  const filename = '0053-global-poi-duplicates.json';
+  const { duplicateTripId, primaryTripId } = poiDuplicatesVersion.globalPoiDuplicate;
+  const paths = [duplicateTripId, primaryTripId].map(id => `/catalog/trips/${id}`);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  type PublicPoi = { poi_id: string; name: string; primary_poi_id?: string };
+  const cards = await Promise.all(paths.map(path => read<Card & { publication_id: string; pois: PublicPoi[] }>(path)));
+  const duplicate = cards[0]!.pois[0]!;
+  const primary = cards[1]!.pois[0]!;
+  expect(duplicate.poi_id).not.toBe(primary.poi_id);
+  expect(cards.map(card => card.pois.map(poi => poi.name))).toEqual(poiDuplicatesVersion.trips.map(trip => trip.publicPois.map(poi => poi.name)));
+  const detailPath = `/pois/${duplicate.poi_id}`;
+  const displayed = await read<PublicPoi>(detailPath);
+  expect(displayed).toMatchObject({ ...duplicate, primary_poi_id: primary.poi_id });
+  const query = new URLSearchParams({ scope: 'global', q: primary.name });
+  const searchPath = `/pois/search?${query}`;
+  const search = await read<{ items: { poi: PublicPoi }[] }>(searchPath);
+  expect(search.items.map(({ poi }) => poi.poi_id)).toEqual([primary.poi_id]);
+
+  const readDecision = () => app.get(GeoDatabase).transaction(async (client) => {
+    const { rows } = await client.query(
+      'SELECT case_id, decision_id FROM geo.poi_duplicate_links WHERE duplicate_poi_id = $1 AND primary_poi_id = $2',
+      [duplicate.poi_id, primary.poi_id],
+    );
+    return rows;
+  });
+  const decision = await readDecision();
+  expect(decision).toHaveLength(1);
+  const draftPath = `/trips/${duplicateTripId}/draft`;
+  const draft = await read<Trip>(draftPath, auth);
+  const manual = await fetch(`${base}/trips/${duplicateTripId}`, {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, title: 'Моя прогулка у Белого озера' }),
+  });
+  expect(manual.status).toBe(200);
+  const edited = await read<Trip>(draftPath, auth);
+  expect(edited.title).toBe('Моя прогулка у Белого озера');
+
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await readDecision()).toEqual(decision);
+  expect(await read(draftPath, auth)).toEqual(edited);
+  expect(await read(detailPath)).toEqual(displayed);
+  expect(await read(searchPath)).toEqual(search);
+  expect(await Promise.all(paths.map(path => read(path)))).toEqual(cards);
+  expect(await app.get(IdentityService).canModeratePois(poiDuplicatesVersion.poiModerator.id)).toBe(false);
+}, 120_000);
+
+it.each([
+  { edit: 'archiving a published trip', archive: true, offset: 0.1 },
+  { edit: 'editing an unpublished trip', archive: false, offset: 0.2 },
+])('resumes global duplicate demo after $edit', async ({ archive, offset }) => {
+  const [duplicateTripId, primaryTripId, moderatorId] = [randomUUID(), randomUUID(), randomUUID()] as const;
+  const poiModerator = { id: moderatorId, email: `demo-moderator-${moderatorId}@tropio.test`, displayName: 'Дежурный модератор POI' };
+  const fixture = {
+    ...poiDuplicatesVersion,
+    poiModerator,
+    globalPoiDuplicate: { duplicateTripId, primaryTripId },
+    trips: poiDuplicatesVersion.trips.map((trip, index) => ({
+      ...trip,
+      id: index === 0 ? duplicateTripId : primaryTripId,
+      publicPois: trip.publicPois.map(poi => ({ ...poi, name: `Тест возобновления ${poi.name}`, lon: poi.lon + offset })),
+    })),
+  };
+  const context = { ...databases, travelerId: account.id, startedAt: new Date() };
+  await ensureLocalDemoAccount(databases.identityUrl, poiModerator);
+  const identity = app.get(IdentityDatabase);
+  await identity.transaction(client => client.query(`INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, 'poi_moderator')`, [moderatorId]));
+  try {
+    const create = TravelService.prototype.createTrip;
+    const message = 'Interrupted while preparing the duplicate demo';
+    const interruption = archive
+      ? vi.spyOn(TravelService.prototype, 'createTrip').mockImplementation(function (this: TravelService, ...args) {
+          if (args[3] === primaryTripId) {
+            throw new Error(message);
+          }
+          return create.apply(this, args);
+        })
+      : vi.spyOn(TravelService.prototype, 'updateDay').mockRejectedValueOnce(new Error(message));
+    try {
+      await expect(applyTravelDemoVersion(context, fixture)).rejects.toThrow(message);
+    }
+    finally {
+      interruption.mockRestore();
+    }
+    const draftPath = `/trips/${duplicateTripId}/draft`;
+    const draft = await read<Trip>(draftPath, auth);
+    const publicPath = `/catalog/trips/${duplicateTripId}`;
+    const publication = archive ? await read<Card & { pois: { poi_id: string }[] }>(publicPath) : undefined;
+    expect(await app.get(IdentityService).canModeratePois(moderatorId)).toBe(true);
+    const title = 'Мои изменения незавершённой демопоездки';
+    const response = await fetch(`${base}/trips/${duplicateTripId}${archive ? '/archive' : ''}`, {
+      method: archive ? 'POST' : 'PATCH',
+      headers: {
+        ...auth,
+        origin,
+        'content-type': 'application/json',
+        'idempotency-key': randomUUID(),
+      },
+      body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, ...(!archive && { title }) }),
+    });
+    expect(response.status).toBe(200);
+
+    await applyTravelDemoVersion(context, fixture);
+    expect((await fetch(`${base}${publicPath}`)).status).toBe(404);
+    expect(await read(`/catalog/trips/${primaryTripId}`)).toMatchObject({ trip_id: primaryTripId, pois: [expect.any(Object)] });
+    if (publication) {
+      expect(await read(`/pois/${publication.pois[0]!.poi_id}`)).not.toHaveProperty('primary_poi_id');
+    }
+    else {
+      expect(await read<Trip>(draftPath, auth)).toMatchObject({ title, publication_id: null });
+    }
+    expect(await app.get(IdentityService).canModeratePois(moderatorId)).toBe(true);
+  }
+  finally {
+    await identity.transaction(client => client.query(`DELETE FROM identity.user_roles WHERE (user_id, role_code) = ($1, 'poi_moderator')`, [moderatorId]));
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2890,7 +3019,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = tripCopyVersion.version + 1;
+  const version = poiDuplicatesVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2954,7 +3083,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = tripCopyVersion.version + 2;
+  const version = poiDuplicatesVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

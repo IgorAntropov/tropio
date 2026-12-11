@@ -309,6 +309,22 @@ function readDemoVersions(directory: string) {
     if ('organizer' in data) {
       users.add(data.organizer.id);
     }
+    const moderator = 'poiModerator' in data ? data.poiModerator : undefined;
+    if (moderator) {
+      if (!uuidPattern.test(moderator.id) || users.has(moderator.id) || !moderator.email?.endsWith('.test')
+        || !moderator.displayName?.trim()) {
+        throw new Error(`Некорректный модератор демонстрационных POI: ${filename}`);
+      }
+      users.add(moderator.id);
+    }
+    if ('globalPoiDuplicate' in data && data.globalPoiDuplicate) {
+      const { duplicateTripId, primaryTripId } = data.globalPoiDuplicate;
+      if (!filename.endsWith('-global-poi-duplicates.json') || !moderator || duplicateTripId === primaryTripId
+        || ![duplicateTripId, primaryTripId].every(tripId => data.trips.some(trip =>
+          trip.id === tripId && trip.status === 'published' && trip.publicPois?.length === 1))) {
+        throw new Error(`Некорректная демонстрационная пара дублей POI: ${filename}`);
+      }
+    }
     if ('organizations' in data) {
       for (const org of data.organizations) {
         if (organizationIds.has(org.id) || !users.has(org.ownerId) || !users.has(org.editorId)) {
@@ -356,14 +372,6 @@ function readDemoVersions(directory: string) {
         || data.bios.some(item => !item || !users.has(item.userId) || typeof item.bio !== 'string'
           || !item.bio.trim() || Array.from(item.bio).length > 1000))) {
         throw new Error(`Некорректные описания демонстрационных профилей: ${filename}`);
-      }
-      const moderator = data.poiModerator;
-      if (moderator) {
-        if (!uuidPattern.test(moderator.id) || users.has(moderator.id) || !moderator.email?.endsWith('.test')
-          || !moderator.displayName?.trim()) {
-          throw new Error(`Некорректный модератор демонстрационных POI: ${filename}`);
-        }
-        users.add(moderator.id);
       }
       for (const journey of data.journeys) {
         const id = journey.id.toLowerCase();
@@ -509,7 +517,7 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
             await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
           }
         }
-        if ('journeys' in data && data.poiModerator) {
+        if ('poiModerator' in data && data.poiModerator) {
           const { id, email, displayName } = data.poiModerator;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
         }

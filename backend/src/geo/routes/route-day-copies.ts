@@ -11,6 +11,7 @@ import {
   getPoiRows,
   lockTripPoiLayer,
 } from '../pois/poi-data.js';
+import { findMergedPoiIds } from '../pois/poi-duplicate-policy.js';
 import { assertRouteCopyPois } from './route-copy-poi-policy.js';
 import {
   attachCopiedDayPois,
@@ -43,11 +44,13 @@ type DayCopyResult = {
 
 async function assertDependencies(client: PoolClient, routeId: string, version: string, actorId: string) {
   const dependencies = await readDayCopyDependencies(client, routeId, version);
-  if (!dependencies.length) {
-    return;
+  const poiIds = [...new Set(dependencies.map(({ poi_id }) => poi_id))];
+  if (!poiIds.length) {
+    return poiIds;
   }
-  const places = await getPoiRows(client, [...new Set(dependencies.map(({ poi_id }) => poi_id))], true);
+  const places = await getPoiRows(client, poiIds, true);
   assertRouteCopyPois(dependencies, places, actorId);
+  return poiIds;
 }
 
 function fingerprint(input: DayCopyRequest): string {
@@ -105,7 +108,10 @@ export class RouteDayCopies {
       if (!source || source.revision_id !== sourceRevisionId) {
         throw new BffProblem('ROUTE_REVISION_CONFLICT', { currentRouteRevisionId: source?.revision_id });
       }
-      await assertDependencies(client, sourceRouteId, source.version, actorId);
+      const poiIds = await assertDependencies(client, sourceRouteId, source.version, actorId);
+      if ((await findMergedPoiIds(client, poiIds)).size > 0) {
+        throw new BffProblem('ROUTE_GEOMETRY_RESTRICTED');
+      }
       await this.travel.assertAccess(input);
       const revision = await copyDayGeometry(client, sourceRouteId, source.version, targetRouteId);
       await attachCopiedDayPois(client, targetTripId, targetRouteId, revision.version, actorId);

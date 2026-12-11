@@ -12,6 +12,8 @@ import { readImageUpload } from '../../http/image-upload.js';
 import { GeoAccess } from '../geo-access.js';
 import { GeoDatabase } from '../geo-database.js';
 import { PoiAccess } from '../pois/poi-access.js';
+import { lockPoiRows } from '../pois/poi-data.js';
+import { assertNewPoiLinks } from '../pois/poi-duplicate-policy.js';
 import { GeoProviders } from '../providers/index.js';
 import {
   geometryPage,
@@ -115,6 +117,7 @@ interface OperationResult {
 
 interface Plan {
   snapshot: Snapshot;
+  poiLinks?: { lockIds: string[]; addedIds: string[] };
   details?: Record<string, unknown>;
   media?: { version?: string; track?: TrackMediaTransfer };
   write?: (client: PoolClient, operation: SaveOperation) => Promise<Revision>;
@@ -412,7 +415,9 @@ export class RouteService {
         return this.readOperation(client, command, receipt);
       }
       latestRevision(now, command.base);
+      await lockPoiRows(client, plan.poiLinks?.lockIds ?? []);
       await this.assertReadable(client, command.actorId, command.tripId, plan.snapshot.dependencies);
+      await assertNewPoiLinks(client, plan.poiLinks?.addedIds ?? []);
       const operation = commandOperation(command, plan.details);
       if (plan.write) {
         signal?.throwIfAborted();
@@ -445,8 +450,9 @@ export class RouteService {
   }
 
   private async preparedPoints(client: PoolClient, command: Command, input: PointInput[], previous: Snapshot) {
+    const previousPoints = new Map(previous.points.map(point => [point.point_id, point]));
     const points = input.map((edit) => {
-      const old = edit.point_id ? previous.points.find(point => point.point_id === edit.point_id) : undefined;
+      const old = edit.point_id ? previousPoints.get(edit.point_id) : undefined;
       if (edit.point_id && !old) {
         throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
       }
@@ -475,8 +481,8 @@ export class RouteService {
     for (const poiId of linked) {
       resolved.set(poiId, await this.poi.resolvePoint(client, command.actorId, command.tripId, poiId));
     }
-
     const dependencies: Dependency[] = [];
+    const added = new Set<string>();
     for (const point of points) {
       if (!point.poi_id) {
         continue;
@@ -485,10 +491,15 @@ export class RouteService {
       if (!place) {
         throw new BffProblem('NOT_FOUND');
       }
+      if (previousPoints.get(point.point_id)?.poi_id !== point.poi_id) {
+        added.add(point.poi_id);
+      }
       point.position = place.position;
       dependencies.push({ poi_id: point.poi_id, position_revision_id: place.positionRevisionId });
     }
-    return { points, dependencies };
+    const addedIds = [...added];
+    await assertNewPoiLinks(client, addedIds);
+    return { points, dependencies, addedIds };
   }
 
   async replace(actorId: string, routeId: string, key: string, body: unknown) {
@@ -499,11 +510,16 @@ export class RouteService {
       if (edit.points.length) {
         assertEditableGeometry(previous);
       }
+      const lockIds = [...new Set([
+        ...previous.dependencies.map(dependency => dependency.poi_id),
+        ...[...previous.points, ...edit.points].flatMap(point => point.poi_id ? [point.poi_id] : []),
+      ])];
+      await lockPoiRows(client, lockIds);
       const keepsEntities = edit.points.some(point => !!point.point_id) || edit.tracks.some(track => !!track.track_id);
       if (keepsEntities) {
         await this.assertReadable(client, actorId, command.tripId, previous.dependencies);
       }
-      const { points, dependencies } = await this.preparedPoints(client, command, edit.points, previous);
+      const { points, dependencies, addedIds } = await this.preparedPoints(client, command, edit.points, previous);
       return async () => {
         const { tracks, surfaces } = await this.providers.withStableGraph(providers => buildRouteTracks(providers, points, edit.tracks, previous));
         return {
@@ -513,6 +529,7 @@ export class RouteService {
             surfaces,
             dependencies: uniqueDependencies(keepsEntities ? [...previous.dependencies, ...dependencies] : dependencies),
           },
+          poiLinks: { lockIds, addedIds },
         };
       };
     });

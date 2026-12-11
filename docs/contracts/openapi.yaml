@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.50.0
+  version: 0.51.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4106,7 +4106,7 @@ paths:
       operationId: replaceRouteDraft
       tags: [Geo]
       summary: Сохранить точки и треки новой ревизией
-      description: Порядок задают массивы. По умолчанию треки соединяют все соседние пары точек. Для сохранения черновика с разрывами передай allow_gaps и индексы стартовых точек указанных треков. Два пустых массива сохраняют пустую ревизию маршрута. Сервер строит геометрию и проверяет актуальное положение связанных POI.
+      description: Порядок задают массивы. По умолчанию треки соединяют все соседние пары точек. Для сохранения черновика с разрывами передай allow_gaps и индексы стартовых точек указанных треков. Два пустых массива сохраняют пустую ревизию маршрута. Сервер строит геометрию и проверяет актуальное положение связанных POI. Для новой привязки дубля возвращает POI_MERGED. Сохранённая привязка той же точки проверяется по действующим правам и точной серверной ревизии.
       security:
         - session: []
           csrf: []
@@ -4135,7 +4135,7 @@ paths:
         '404':
           $ref: '#/components/responses/GeoNotFound'
         '409':
-          $ref: '#/components/responses/GeoRouteConflict'
+          $ref: '#/components/responses/GeoRouteReplaceConflict'
         '422':
           $ref: '#/components/responses/GeoRouteRejected'
         '503':
@@ -5378,6 +5378,7 @@ paths:
       operationId: getPoi
       tags: [Geo]
       summary: Получить доступную POI
+      description: Возвращает карточку указанной POI с исходным UUID и её медиа. Для подтверждённого дубля добавляет primary_poi_id, пока глобально доступны обе карточки и действуют проверенные версии условий решения.
       parameters:
         - $ref: '#/components/parameters/PoiPublicScope'
       security:
@@ -5649,6 +5650,8 @@ paths:
           $ref: '#/components/responses/GeoCsrfRejected'
         '404':
           $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/GeoPoiMerged'
         '422':
           $ref: '#/components/responses/GeoPoiReplacementRejected'
         '503':
@@ -5736,7 +5739,7 @@ paths:
       operationId: attachExistingPoi
       tags: [Geo]
       summary: Добавить существующую POI в поездку
-      description: Travel проверяет редактора целевой поездки. Geo повторно проверяет доступность исходного места и список совпадений при передаче токена сравнения.
+      description: Travel проверяет редактора целевой поездки. Geo повторно проверяет доступность исходного места и список совпадений при передаче токена сравнения. Добавление дубля возвращает POI_MERGED. Сохранённую видимую связь можно запросить повторно.
       security:
         - session: []
           csrf: []
@@ -5767,7 +5770,7 @@ paths:
         '404':
           $ref: '#/components/responses/GeoNotFound'
         '409':
-          $ref: '#/components/responses/GeoPoiDuplicateConflict'
+          $ref: '#/components/responses/GeoPoiAttachmentConflict'
         '422':
           $ref: '#/components/responses/GeoPoiScopeRestricted'
         '503':
@@ -7009,6 +7012,17 @@ components:
                     properties:
                       status: {const: 409}
                       code: {const: ROUTE_REVISION_CONFLICT}
+    GeoRouteReplaceConflict:
+      description: Ревизия изменилась, ключ уже использован или новая точка ссылается на дубль.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [IDEMPOTENCY_KEY_REUSED, ROUTE_REVISION_CONFLICT, POI_MERGED]}
     RouteDayCopyRejected:
       description: В исходном маршруте нет треков или одна из опор недоступна для копии.
       content:
@@ -7105,7 +7119,7 @@ components:
                   status: {const: 409}
                   code: {const: IDEMPOTENCY_KEY_REUSED}
     GeoPoiReplacementPreviewConflict:
-      description: Требуется заново проверить замену или ключ повтора уже использован.
+      description: Требуется заново проверить замену, ключ повтора уже использован или целевая POI является дублем.
       content:
         application/problem+json:
           schema:
@@ -7114,7 +7128,7 @@ components:
               - type: object
                 properties:
                   status: {const: 409}
-                  code: {enum: [POI_REPLACEMENT_PREVIEW_CHANGED, IDEMPOTENCY_KEY_REUSED]}
+                  code: {enum: [POI_REPLACEMENT_PREVIEW_CHANGED, IDEMPOTENCY_KEY_REUSED, POI_MERGED]}
     GeoPoiReplacementUndoConflict:
       description: Черновик изменился после замены или ключ повтора уже использован.
       content:
@@ -7159,6 +7173,28 @@ components:
                 properties:
                   status: {const: 409}
                   code: {enum: [IDEMPOTENCY_KEY_REUSED, POI_DUPLICATE_CONFIRMATION_REQUIRED]}
+    GeoPoiMerged:
+      description: Новая привязка дубля отклонена. Ответ содержит primary_poi_id при действующем глобальном доступе к обеим карточкам и актуальном решении.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: POI_MERGED}
+    GeoPoiAttachmentConflict:
+      description: Ключ повтора занят, совпадения требуют актуального выбора или новая связь ссылается на дубль.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [IDEMPOTENCY_KEY_REUSED, POI_DUPLICATE_CONFIRMATION_REQUIRED, POI_MERGED]}
     GeoRouteRejected:
       description: Инварианты маршрута, дорожная привязка или текущий доступ к зависимости отклонили сохранение.
       content:
@@ -11772,6 +11808,9 @@ components:
       required: [poi_id, category_id, name, position, media]
       properties:
         poi_id: {$ref: '#/components/schemas/Uuid'}
+        primary_poi_id:
+          $ref: '#/components/schemas/Uuid'
+          description: UUID доступной основной карточки на прямом чтении подтверждённого дубля. Выдаётся при актуальной проверке обеих POI.
         category_id: {$ref: '#/components/schemas/Uuid'}
         name: {type: string}
         description: {type: string}
@@ -12171,6 +12210,9 @@ components:
         current_trip_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_route_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_poi_revision_id: {$ref: '#/components/schemas/Uuid'}
+        primary_poi_id:
+          $ref: '#/components/schemas/Uuid'
+          description: UUID доступной основной POI при POI_MERGED и актуальном решении.
         blocked_day_number:
           type: integer
           minimum: 1

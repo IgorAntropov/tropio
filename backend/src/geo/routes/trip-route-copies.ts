@@ -11,6 +11,7 @@ import {
   getPoiRows,
   lockTripPoiLayer,
 } from '../pois/poi-data.js';
+import { findMergedPoiIds } from '../pois/poi-duplicate-policy.js';
 import {
   copyDayGeometry,
   copyDayPhotos,
@@ -85,7 +86,7 @@ async function checkTripCopyPois(client: PoolClient, variants: readonly RouteVer
   for (const { routeId, dayNumber } of variants) {
     assertRouteCopyPois(grouped.get(routeId) ?? [], places, actorId, dayNumber);
   }
-  return places;
+  return { places, grouped, dependencies };
 }
 
 async function copyTripDay(
@@ -138,12 +139,18 @@ export class TripRouteCopies {
       const variants = capture.heads.flatMap((head, index) => head.version
         ? [{ dayNumber: scope.routes[index]!.dayNumber, routeId: head.routeId, version: head.version }]
         : []);
-      const places = await checkTripCopyPois(client, variants, scope.actorId, capture.selection);
+      const { places, grouped, dependencies } = await checkTripCopyPois(client, variants, scope.actorId, capture.selection);
       const { copiedIds, omittedPoiCount } = selectTripCopyPois(capture.selection, places, scope.actorId, scope.sourceTripId);
+      const merged = await findMergedPoiIds(client, [...dependencies.map(({ poi_id }) => poi_id), ...copiedIds]);
+      const blocked = variants.find(({ routeId }) => grouped.get(routeId)?.some(({ poi_id }) => merged.has(poi_id)));
+      if (blocked) {
+        throw new BffProblem('ROUTE_GEOMETRY_RESTRICTED', { blockedDayNumber: blocked.dayNumber });
+      }
+      const selectedIds = copiedIds.filter(poiId => !merged.has(poiId));
       await this.travel.assertAccess(scope);
       const result: TripRouteCopyResult = {
         routes: [],
-        omittedPoiCount,
+        omittedPoiCount: omittedPoiCount + copiedIds.length - selectedIds.length,
         copiedPhotoCount: 0,
         omittedPhotoCount: 0,
         ferryDayNumbers: [],
@@ -158,7 +165,7 @@ export class TripRouteCopies {
           result.ferryDayNumbers.push(pair.dayNumber);
         }
       }
-      await attachTripCopyPois(client, scope.actorId, scope.targetTripId, copiedIds);
+      await attachTripCopyPois(client, scope.actorId, scope.targetTripId, selectedIds);
       await storeTripRouteCopy(client, scope, requestHash, capture.heads, result);
       return result;
     });

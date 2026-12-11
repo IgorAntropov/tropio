@@ -88,6 +88,7 @@ const draftCopyPath = /^POST (?:routes|trips)\/[^/]+\/copy$/;
 const routeFileWritePath = /^POST (?:route-files\/preview|routes\/[^/]+\/file-import)$/u;
 const routeFileExportPath = /^GET routes\/[^/]+\/file-export$/u;
 const poiReplacementPath = /^POST trips\/[^/]+\/poi-replacements(?:\/preview|\/[^/]+\/undo)?$/u;
+const poiDuplicateModerationPath = /^(?:GET poi-duplicate-(?:reports\/[^/]+|cases(?:\/[^/]+)?)|POST poi-duplicate-(?:reports|cases\/[^/]+\/decisions))$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
@@ -197,6 +198,7 @@ const editorPaths = [
   routeFileWritePath,
   routeFileExportPath,
   poiReplacementPath,
+  poiDuplicateModerationPath,
   placeSearchPath,
   /^POST routes\/[^/]+\/delete-track$/,
   /^GET routes\/[^/]+\/tracks\/[^/]+\/deletion-preview$/,
@@ -373,7 +375,8 @@ export default defineEventHandler(async (event) => {
   const participation = methodPath === 'GET catalog/participation';
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
-  const moderation = /^admin\/(?:feed-(?:comment|entry)|trip-review)-reports(?:\/|$)/.test(path);
+  const poiDuplicateModeration = poiDuplicateModerationPath.test(methodPath);
+  const moderation = poiDuplicateModeration || /^admin\/(?:feed-(?:comment|entry)|trip-review)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
@@ -423,7 +426,7 @@ export default defineEventHandler(async (event) => {
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || placeSearchRead || routeFileRead
-    || ((invitation || notifications || conversations) && method === 'GET')
+    || ((invitation || notifications || conversations || poiDuplicateModeration) && method === 'GET')
     ? []
     : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {

@@ -17,7 +17,9 @@ import {
 } from './poi-access.js';
 import {
   advanceHead,
+  getPoiDetailRow,
   getPoiRow,
+  hasVisibleTripPoiLink,
   insertRevision,
   listPoiRows,
   lockTripPoiLayer,
@@ -28,6 +30,7 @@ import {
   storePosition,
   visibilityView,
 } from './poi-data.js';
+import { assertNewPoiLinks } from './poi-duplicate-policy.js';
 import type {
   NearbyPoiRow,
   PoiRow,
@@ -310,8 +313,11 @@ export class PoiService {
 
   async get(actorId: string | null, poiId: string) {
     return this.database.transaction(async (client) => {
-      const row = await this.requireReadable(client, actorId, poiId);
-      return poiView(row, row.author_user_id === actorId);
+      const row = await getPoiDetailRow(client, poiId);
+      if (!row || !await this.poiAccess.canRead(row, actorId)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return poiView(row, row.author_user_id === actorId, row.primary_poi_id);
     });
   }
 
@@ -475,6 +481,9 @@ export class PoiService {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
       if (await receipt<null>(client, cmd)) {
         return;
+      }
+      if (!await hasVisibleTripPoiLink(client, tripId, poiId)) {
+        await assertNewPoiLinks(client, [poiId]);
       }
       if (expected) {
         const review = await reviewDuplicates(client, actorId, { ...expected, visibility: 'trip', scope_trip_id: tripId });

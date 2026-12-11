@@ -35,6 +35,7 @@ import {
   poiView,
 } from './poi-data.js';
 import type { PoiRow } from './poi-data.js';
+import { assertNewPoiLinks } from './poi-duplicate-policy.js';
 import {
   lockReplacementRoutes,
   readPoiLayer,
@@ -197,6 +198,7 @@ export class PoiReplacementService {
       throw action === 'apply' ? changed() : new BffProblem('NOT_FOUND');
     }
     await this.requireDependencies(ctx, cards, dependencies);
+    await assertNewPoiLinks(client, [target.poi_id]);
     return {
       cards,
       layer,

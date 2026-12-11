@@ -49,6 +49,7 @@ const problems = {
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
   POI_DUPLICATE_CONFIRMATION_REQUIRED: [409, 'POI duplicate confirmation required'],
   POI_DUPLICATE_CASE_CONFLICT: [409, 'POI duplicate case conflict'],
+  POI_MERGED: [409, 'POI is a merged duplicate'],
   POI_REPLACEMENT_PREVIEW_CHANGED: [409, 'POI replacement preview changed'],
   POI_REPLACEMENT_CONFLICT: [409, 'POI replacement conflict'],
   INVALID_PUBLICATION_MANIFEST: [422, 'Invalid publication manifest'],
@@ -93,6 +94,7 @@ export class BffProblem extends Error {
       currentTripRevisionId?: string;
       currentRouteRevisionId?: string | null;
       currentPoiRevisionId?: string;
+      primaryPoiId?: string;
       blockedDayNumber?: number;
       routeConnection?: {
         start_point_id: string;
@@ -156,6 +158,9 @@ export class BffProblemFilter implements ExceptionFilter {
         : {}),
       ...(code === 'POI_REVISION_CONFLICT' && details?.currentPoiRevisionId
         ? { current_poi_revision_id: details.currentPoiRevisionId }
+        : {}),
+      ...(code === 'POI_MERGED' && details?.primaryPoiId
+        ? { primary_poi_id: details.primaryPoiId }
         : {}),
       ...((code === 'ROUTE_GEOMETRY_RESTRICTED' || code === 'COPY_RESULT_RESTRICTED') && details?.blockedDayNumber !== undefined
         ? { blocked_day_number: details.blockedDayNumber }

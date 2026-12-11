@@ -6,6 +6,12 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module.js';
 import { Organizations } from '../src/commerce/organizations.js';
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
+import { GeoDatabase } from '../src/geo/geo-database.js';
+import {
+  duplicateDecisionInput,
+  duplicateReportInput,
+} from '../src/geo/pois/poi-duplicates.input.js';
+import { PoiDuplicatesService } from '../src/geo/pois/poi-duplicates.service.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import type {
@@ -94,6 +100,8 @@ interface TravelVersion {
   version: number;
   organizer: { id: string; email: string; displayName: string };
   trips: DemoTrip[];
+  poiModerator?: TravelVersion['organizer'];
+  globalPoiDuplicate?: { duplicateTripId: string; primaryTripId: string };
 }
 
 interface EquipmentVersion {
@@ -744,19 +752,119 @@ async function seedJourney(
 
 function demoPoiModerator(application: INestApplicationContext, moderatorId: string | undefined) {
   const database = application.get(IdentityDatabase);
+  let granted = false;
   return {
-    grant: () => moderatorId
-      ? database.transaction(client => client.query(
+    grant: async () => {
+      if (moderatorId) {
+        const inserted = await database.transaction(client => client.query(
           `INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, 'poi_moderator') ON CONFLICT DO NOTHING`,
           [moderatorId],
-        ))
-      : undefined,
-    revoke: () => moderatorId
+        ));
+        granted = inserted.rowCount === 1;
+      }
+    },
+    revoke: () => moderatorId && granted
       ? database.transaction(client => client.query(
           `DELETE FROM identity.user_roles WHERE user_id = $1 AND role_code = 'poi_moderator'`, [moderatorId],
         ))
       : undefined,
   };
+}
+
+async function duplicateTripProgress(application: INestApplicationContext, trip: DemoTrip, version: number, actorId: string, moderatorId: string) {
+  const tripId = trip.id;
+  const steps = ['create', 'public', ...trip.days.flatMap((_, index) => [index === 0 ? 'first-day' : `day/${index}`, `bind/${index}`])];
+  const travel = application.get(TravelDatabase);
+  const { rows: [saved] } = await travel.transaction(client => client.query<{
+    archived: boolean; published: boolean; original_publication: boolean; fixture_revision: boolean;
+  }>(
+    `WITH RECURSIVE attempts AS (
+       SELECT id, status FROM travel.route_operations WHERE (trip_id, initiator_user_id, kind, idempotency_key) = ($1, $2, 'publish', $3)
+       UNION
+       SELECT next.id, next.status FROM travel.route_operations next JOIN attempts prev ON next.idempotency_key = prev.id
+       WHERE (next.trip_id, next.initiator_user_id, next.kind) = ($1, $2, 'publish') AND prev.status = 'failed'
+     )
+     SELECT trip.archived_at IS NOT NULL AS archived, EXISTS (SELECT FROM attempts WHERE status = 'succeeded') AS published,
+       EXISTS (SELECT FROM travel.trip_versions saved JOIN attempts ON attempts.id = saved.operation_id
+         WHERE (saved.trip_id, saved.publication_id) = (trip.id, trip.publication_id) AND attempts.status = 'succeeded') AS original_publication,
+       EXISTS (SELECT FROM travel.draft_commands known WHERE (known.trip_id, known.actor_user_id) = (trip.id, $2)
+         AND known.idempotency_key = ANY($5::uuid[]) AND known.response->>'trip_revision_id' = trip.trip_revision_id::text) AS fixture_revision
+     FROM travel.draft_commands original JOIN travel.trips trip ON trip.id = original.trip_id
+     WHERE (original.trip_id, original.actor_user_id, original.action, original.idempotency_key) = ($1, $2, 'trip.create', $4)`,
+    [tripId, actorId, commandKey(tripId, version, 'publish'), commandKey(tripId, version, 'create'), steps.map(step => commandKey(tripId, version, step))],
+  ));
+  if (!saved) {
+    return { skip: false, proven: false };
+  }
+  if (saved.archived || (saved.published ? !saved.original_publication : !saved.fixture_revision)) {
+    return { skip: true, proven: true };
+  }
+  const geo = application.get(GeoDatabase);
+  const { rows: [place] } = await geo.transaction(client => client.query<{ poi_id: string; unchanged: boolean; approved: boolean }>(
+    `SELECT command.poi_id, command.result_revision_id = poi.head_revision_id AS unchanged, command.operation = 'moderate' AS approved
+     FROM geo.poi_commands command JOIN geo.pois poi ON poi.id = command.poi_id
+     WHERE (command.actor_id, command.operation, command.idempotency_key) IN (($1,'moderate',$2),($3,'create',$4))
+     ORDER BY command.operation DESC LIMIT 1`,
+    [moderatorId, commandKey(tripId, version, 'review-poi/0'), actorId, commandKey(tripId, version, 'public-poi/0')],
+  ));
+  if (saved.published) {
+    return { skip: true, proven: true, poiId: place?.unchanged && place.approved ? place.poi_id : undefined };
+  }
+  return { skip: place !== undefined && !place.unchanged, proven: true };
+}
+
+async function seedGlobalPoiDuplicate(
+  application: INestApplicationContext, version: TravelVersion, moderatorId: string, reporterId: string,
+  places: ReadonlyMap<string, string>,
+) {
+  const { duplicateTripId, primaryTripId } = version.globalPoiDuplicate!;
+  const duplicatePoiId = places.get(duplicateTripId);
+  const primaryPoiId = places.get(primaryTripId);
+  if (!duplicatePoiId || !primaryPoiId) {
+    return;
+  }
+  const database = application.get(GeoDatabase);
+  const service = application.get(PoiDuplicatesService);
+  const reportKey = commandKey(duplicateTripId, version.version, 'report-global-duplicate');
+  const readCase = () => database.transaction(async (client) => {
+    const { rows: [report] } = await client.query<{ case_id: string }>(
+      'SELECT case_id FROM geo.poi_duplicate_reports WHERE (actor_user_id, idempotency_key) = ($1, $2)', [reporterId, reportKey],
+    );
+    return report?.case_id;
+  });
+  let caseId = await readCase();
+  if (!caseId) {
+    await service.report(reporterId, reportKey, duplicateReportInput({
+      poi_ids: [duplicatePoiId, primaryPoiId],
+      reason: 'Две отметки одной смотровой площадки у Белого озера.',
+    }));
+    caseId = await readCase();
+  }
+  if (!caseId) {
+    throw new Error('Geo не вернул дело по демонстрационной жалобе.');
+  }
+  const reviewed = await service.caseDetail(moderatorId, caseId, { limit: 1, cursor: undefined });
+  if (reviewed.state !== 'pending' || reviewed.pois.length !== 2) {
+    return;
+  }
+  const keys = [duplicateTripId, primaryTripId].map(tripId => commandKey(tripId, version.version, 'review-poi/0'));
+  const unchanged = await database.transaction(async (client) => {
+    const { rows } = await client.query<{ poi_id: string; result_revision_id: string }>(
+      `SELECT poi_id, result_revision_id FROM geo.poi_commands WHERE actor_id = $1 AND operation = 'moderate' AND idempotency_key = ANY($2::uuid[])`,
+      [moderatorId, keys],
+    );
+    return reviewed.pois.every(poi => rows.some(row => row.poi_id === poi.poi_id && row.result_revision_id === poi.poi_revision_id));
+  });
+  if (!unchanged) {
+    return;
+  }
+  await service.decide(moderatorId, caseId, commandKey(duplicateTripId, version.version, 'confirm-global-duplicate'), duplicateDecisionInput({
+    action: 'confirm',
+    case_revision_id: reviewed.case_revision_id,
+    poi_revisions: reviewed.pois.map(({ poi_id, poi_revision_id }) => ({ poi_id, poi_revision_id })),
+    primary_poi_id: primaryPoiId,
+    reason: 'Основная карточка указывает на площадку с южной аллеи. Связи прежних публикаций сохранены.',
+  }));
 }
 
 export async function applyTravelDemoVersion(context: DemoContext, version: Exclude<DemoVersion, TravelersVersion>) {
@@ -770,7 +878,7 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     false,
     context.commerceUrl,
   ), { logger: false, abortOnError: false });
-  const moderatorId = 'journeys' in version ? version.poiModerator?.id : undefined;
+  const moderatorId = 'poiModerator' in version ? version.poiModerator?.id : undefined;
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
@@ -878,6 +986,15 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
       }
       return;
     }
+    if ('trips' in version && version.globalPoiDuplicate && moderatorId) {
+      const key = commandKey(version.globalPoiDuplicate.duplicateTripId, version.version, 'confirm-global-duplicate');
+      const previous = await application.get(GeoDatabase).transaction(client => client.query(
+        'SELECT FROM geo.poi_duplicate_decisions WHERE (actor_user_id, idempotency_key) = ($1, $2)', [moderatorId, key],
+      ));
+      if (previous.rowCount) {
+        return;
+      }
+    }
     await moderator.grant();
     const seedTrip = await prepareTripSeeder(application, version.version, context.assetsDirectory, moderatorId);
     if ('journeys' in version) {
@@ -952,12 +1069,44 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
       }
       return;
     }
+    const places = new Map<string, string>();
     for (const trip of version.trips) {
       if (!['company', 'traveler'].includes(trip.owner)) {
         throw new Error(`Некорректный организатор демопоездки ${trip.id}`);
       }
       const userId = trip.owner === 'company' ? version.organizer.id : context.travelerId;
-      await seedTrip(owner(userId), trip);
+      const progress = moderatorId && (version.globalPoiDuplicate?.duplicateTripId === trip.id || version.globalPoiDuplicate?.primaryTripId === trip.id)
+        ? () => duplicateTripProgress(application, trip, version.version, userId, moderatorId)
+        : undefined;
+      if (progress) {
+        const saved = await progress();
+        if (saved.skip) {
+          if (saved.poiId) {
+            places.set(trip.id, saved.poiId);
+          }
+          continue;
+        }
+      }
+      try {
+        const seeded = await seedTrip(owner(userId), trip);
+        if (seeded?.poiIds[0]) {
+          places.set(trip.id, seeded.poiIds[0]);
+        }
+      }
+      catch (error) {
+        if (!progress || !(error instanceof BffProblem)) {
+          throw error;
+        }
+        const interrupted = error.code === 'IDEMPOTENCY_KEY_REUSED'
+          ? (await progress()).skip
+          : ['NOT_FOUND', 'TRIP_REVISION_CONFLICT', 'ROUTE_REVISION_CONFLICT', 'POI_REVISION_CONFLICT'].includes(error.code) && (await progress()).proven;
+        if (!interrupted) {
+          throw error;
+        }
+      }
+    }
+    if (version.globalPoiDuplicate && moderatorId) {
+      await seedGlobalPoiDuplicate(application, version, moderatorId, context.travelerId, places);
     }
   }
   finally {

@@ -72,6 +72,15 @@ const draftRouteReads = [
 ];
 const placeSearchPath = `/api/v1/trips/${routeId}/place-search?q=%D0%93%D0%BE%D1%80%D0%B0+%D0%AD%D0%BB%D1%8C%D0%B1%D1%80%D1%83%D1%81&near=42.4%2C43.3`;
 const placeSelectionPath = `/api/v1/trips/${routeId}/place-search/pois/${dayId}?scope=mine`;
+const duplicateReportPath = '/api/v1/poi-duplicate-reports';
+const duplicateCasePath = `/api/v1/poi-duplicate-cases/${dayId}`;
+const duplicateModerationRequests = new Map([
+  [`POST ${duplicateReportPath}`, 201],
+  [`GET ${duplicateReportPath}/${routeId}`, 200],
+  ['GET /api/v1/poi-duplicate-cases?state=needs_review&limit=2', 200],
+  [`GET ${duplicateCasePath}?reports_limit=2`, 200],
+  [`POST ${duplicateCasePath}/decisions`, 201],
+]);
 const routeFilePreviewPath = '/api/v1/route-files/preview';
 const routeFileImportPath = `/api/v1/routes/${routeId}/file-import`;
 const routeFileExportPath = `/api/v1/routes/${routeId}/file-export?format=gpx&route_revision_id=${revision}`;
@@ -121,6 +130,22 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  const duplicateStatus = duplicateModerationRequests.get(`${request.method} ${request.url}`);
+  if (duplicateStatus) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (!request.headers.cookie) {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end('{"code":"SESSION_REQUIRED"}');
+      return;
+    }
+    if (request.method === 'POST' && request.headers['x-csrf-token'] !== 'csrf') {
+      response.writeHead(403, { 'content-type': 'application/problem+json' }).end('{"code":"CSRF_REJECTED"}');
+      return;
+    }
+    response.writeHead(duplicateStatus, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
   if (request.method === 'POST' && [aiPreviewPath, aiRoadTripPath, aiConfirmPath, aiDialogPath].some(path => request.url === path)) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -1377,6 +1402,43 @@ it.each([placeSearchPath, placeSelectionPath])('proxies private place search rea
   expect(forwarded['x-csrf-token']).toBeUndefined();
   expect(forwarded['idempotency-key']).toBeUndefined();
   expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
+});
+
+it('proxies the five POI duplicate operations with a private response and only the permitted headers', async () => {
+  for (const [command, status] of duplicateModerationRequests) {
+    const [method, path] = command.split(' ') as [string, string];
+    const headers = {
+      'cookie': 'tropio_session=active; unrelated=hidden',
+      'origin': 'http://127.0.0.1:3000',
+      'x-csrf-token': 'csrf',
+      'idempotency-key': requestId,
+      'x-request-id': requestId,
+    };
+    const body = method === 'POST' ? JSON.stringify({ reason: 'Проверка совпадения' }) : undefined;
+    const response = await fetch(path, { method, headers: body ? { ...headers, 'content-type': 'application/json' } : headers, body });
+    expect(response.status, command).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe('tropio_session=active');
+    expect(forwarded['x-request-id']).toBe(requestId);
+    expect(forwarded['x-csrf-token']).toBe(body ? 'csrf' : undefined);
+    expect(forwarded['idempotency-key']).toBe(body ? requestId : undefined);
+    expect(forwarded.origin).toBe(body ? headers.origin : undefined);
+    expect(forwardedBody).toBe(body ?? '');
+  }
+  const guest = await fetch(`${duplicateReportPath}/${routeId}`);
+  expect(guest.status).toBe(401);
+  expect(await guest.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
+  const rejected = await fetch(`${duplicateCasePath}/decisions`, {
+    method: 'POST',
+    headers: { 'cookie': 'tropio_session=active', 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(rejected.status).toBe(403);
+  expect(await rejected.json()).toMatchObject({ code: 'CSRF_REJECTED' });
+  expect((await fetch(`${duplicateCasePath}/decisions`)).status).toBe(404);
+  expect((await fetch(`${duplicateCasePath}/history`)).status).toBe(404);
 });
 
 it('preserves the place search rate limit response', async () => {
