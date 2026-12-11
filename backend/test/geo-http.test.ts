@@ -95,6 +95,7 @@ const trackDeletionPreviewApi = '/routes/{routeId}/tracks/{trackId}/deletion-pre
 const trackDeletionApi = '/routes/{routeId}/delete-track';
 const gapConnectionApi = '/routes/{routeId}/connect-gap';
 const recalculateElevationApi = '/routes/{routeId}/recalculate-elevation';
+const routeDayCopyApi = '/routes/{routeId}/copy';
 const poiReplacementApi = '/trips/{tripId}/poi-replacements';
 const poiReplacementPreviewApi = `${poiReplacementApi}/preview`;
 const poiReplacementUndoApi = `${poiReplacementApi}/{operationId}/undo`;
@@ -190,6 +191,125 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it('copies a saved day once, preserves route data and includes owner photos only when requested', async () => {
+    const source = await trip(owner);
+    const path = routePath(source);
+    const poi = await createPoi(owner, 'private');
+    const schedule = { local_date: '2026-12-11', local_time: '10:00', timezone: 'Asia/Tomsk' };
+    const original = await json<Route>(await send('PUT', path, owner, {
+      route_revision_id: null,
+      allow_gaps: true,
+      points: [
+        {
+          position: positions[0],
+          poi_id: poi.poi_id,
+          name: 'Старт',
+          schedule,
+        },
+        { position: positions[1], name: 'Поворот' },
+        { position: positions[2], description: 'Финиш' },
+      ],
+      tracks: [{
+        start_point_index: 0,
+        transport_mode: 'foot',
+        build_mode: 'straight',
+        name: 'Тропа',
+      }],
+    }), 200);
+    const photo = await tripCover('png');
+    const uploaded = await json<{ route_revision_id: string; media_id: string }>(await send('POST', `${path}/media`, owner, {
+      ...photo,
+      route_revision_id: original.route_revision_id,
+      point_id: original.points[0]!.point_id,
+    }), 201);
+    const savedTrip = await json<Trip>(await send('GET', `/trips/${source.trip_id}/draft`, owner), 200);
+    const command = { trip_revision_id: savedTrip.trip_revision_id, route_revision_id: uploaded.route_revision_id, include_photos: false };
+    const key = randomUUID();
+    const endpoint = `${path}/copy`;
+    type Copy = { trip_id: string; day_id: string; route_id: string; route_revision_id: string; copied_photo_count: number; omitted_photo_count: number };
+    const [copy, replay] = await Promise.all([1, 2].map(async () => json<Copy>(await send('POST', endpoint, owner, command, { key }), 201)));
+    expect(copy).toEqual(replay);
+    expect(copy).toMatchObject({ copied_photo_count: 0, omitted_photo_count: 0 });
+    expect(copy!.trip_id).not.toBe(source.trip_id);
+    expect(copy!.day_id).not.toBe(source.days[0]!.day_id);
+    expect(copy!.route_id).not.toBe(original.route_id);
+    expect(copy!.route_revision_id).not.toBe(uploaded.route_revision_id);
+    const copiedTrip = await json<Trip>(await send('GET', `/trips/${copy!.trip_id}/draft`, owner), 200);
+    expect(copiedTrip).toMatchObject({
+      publication_id: null,
+      start_date: null,
+      end_date: null,
+      days: [{ day_id: copy!.day_id, route_id: copy!.route_id, local_date: null }],
+    });
+    expect(copiedTrip.days).toHaveLength(1);
+    const targetPath = `/routes/${copy!.route_id}`;
+    const target = await json<Route>(await send('GET', targetPath, owner), 200);
+    expect(target.points).toHaveLength(3);
+    expect(target.points[0]).toMatchObject({ name: 'Старт', poi_id: poi.poi_id, schedule: { ...schedule, local_date: null } });
+    expect(target.points[0]!.point_id).not.toBe(original.points[0]!.point_id);
+    expect(target.tracks).toHaveLength(1);
+    expect(target.tracks[0]).toMatchObject({
+      geometry: original.tracks[0]!.geometry,
+      name: 'Тропа',
+      distance_m: original.tracks[0]!.distance_m,
+      start_point_id: target.points[0]!.point_id,
+      end_point_id: target.points[1]!.point_id,
+    });
+    expect(target.tracks[0]!.track_id).not.toBe(original.tracks[0]!.track_id);
+    expect(await json(await send('GET', `${targetPath}/media?route_revision_id=${copy!.route_revision_id}`, owner), 200)).toMatchObject({ items: [] });
+    expect((await send('GET', targetPath, visitor)).status).toBe(404);
+    expect((await send('PATCH', targetPath, owner, {
+      route_revision_id: target.route_revision_id,
+      target: { kind: 'point', id: target.points[0]!.point_id },
+      changes: { name: 'Новый старт' },
+    })).status).toBe(200);
+    expect((await json<Route>(await send('GET', path, owner), 200)).points[0]).toMatchObject({ name: 'Старт', schedule });
+
+    await problem(await send('POST', endpoint, owner, { ...command, include_photos: true }, { key }), 'POST', routeDayCopyApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+    const noisy = await json<Copy>(await send('POST', endpoint, owner, { ...command, include_photos: true }), 201);
+    expect(noisy.copied_photo_count).toBe(1);
+    const noisyMedia = await json<{ items: { id: string; href: string }[] }>(await send('GET', `/routes/${noisy.route_id}/media?route_revision_id=${noisy.route_revision_id}`, owner), 200);
+    expect(noisyMedia.items).toHaveLength(1);
+    expect(noisyMedia.items[0]!.id).not.toBe(uploaded.media_id);
+    const copiedImage = await send('GET', noisyMedia.items[0]!.href.replace(/^\/api\/v1/, ''), owner);
+    expect(copiedImage.status).toBe(200);
+    expect(Buffer.from(await copiedImage.arrayBuffer())).toEqual(Buffer.from(photo.data_base64, 'base64'));
+  }, 30_000);
+
+  it('checks copy access, expected revisions and the destination POI scope without a visible partial trip', async () => {
+    const source = await trip(owner);
+    const poi = await createPoi(owner, 'trip', source.trip_id);
+    const path = routePath(source);
+    const route = await json<Route>(await send('PUT', path, owner, {
+      route_revision_id: null,
+      points: [{ position: positions[0], poi_id: poi.poi_id }, { position: positions[1] }],
+      tracks: [{ build_mode: 'straight', transport_mode: 'foot' }],
+    }), 200);
+    const savedTrip = await json<Trip>(await send('GET', `/trips/${source.trip_id}/draft`, owner), 200);
+    const body = { trip_revision_id: savedTrip.trip_revision_id, route_revision_id: route.route_revision_id, include_photos: false };
+    const endpoint = `${path}/copy`;
+    await problem(await send('POST', endpoint, undefined, body), 'POST', routeDayCopyApi, 401, 'SESSION_REQUIRED');
+    await problem(await send('POST', endpoint, owner, body, { csrf: 'invalid' }), 'POST', routeDayCopyApi, 403, 'CSRF_REJECTED');
+    await problem(await send('POST', endpoint, visitor, body), 'POST', routeDayCopyApi, 404, 'NOT_FOUND');
+    await problem(await send('POST', endpoint, owner, body, { key: false }), 'POST', routeDayCopyApi, 400, 'INVALID_REQUEST');
+    await problem(await send('POST', endpoint, owner, { ...body, trip_revision_id: randomUUID() }), 'POST', routeDayCopyApi, 409, 'TRIP_REVISION_CONFLICT');
+    await problem(await send('POST', endpoint, owner, { ...body, route_revision_id: randomUUID() }), 'POST', routeDayCopyApi, 409, 'ROUTE_REVISION_CONFLICT');
+    const list = '/me/trips?collection=created&status=draft&limit=100';
+    const before = await json(await send('GET', list, owner), 200);
+    await problem(await send('POST', endpoint, owner, body), 'POST', routeDayCopyApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    expect(await json(await send('GET', list, owner), 200)).toEqual(before);
+    await problem(await send('POST', endpoint, owner, body, { server: unavailable }), 'POST', routeDayCopyApi, 503, 'DEPENDENCY_UNAVAILABLE');
+    const empty = await json<Route>(await send('PUT', path, owner, draftBody([], [], route.route_revision_id)), 200);
+    const currentTrip = await json<Trip>(await send('GET', `/trips/${source.trip_id}/draft`, owner), 200);
+    const afterClear = await json(await send('GET', list, owner), 200);
+    await problem(await send('POST', endpoint, owner, {
+      ...body,
+      trip_revision_id: currentTrip.trip_revision_id,
+      route_revision_id: empty.route_revision_id,
+    }), 'POST', routeDayCopyApi, 422, 'INVALID_ROUTE_TOPOLOGY');
+    expect(await json(await send('GET', list, owner), 200)).toEqual(afterClear);
+  }, 30_000);
+
   it.each([
     { format: 'gpx', contents: gpxRouteFile, expectedIgnored: ['elevation', 'time', 'other_features'] },
     { format: 'geojson', contents: geoJsonRouteFile, expectedIgnored: [] },

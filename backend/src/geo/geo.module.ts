@@ -13,6 +13,7 @@ import { PoiService } from './pois/poi.service.js';
 import { GeoPublicationService } from './publication/geo-publication.service.js';
 import { GeoProviders } from './providers/index.js';
 import { AiRouteImports } from './routes/ai-route-imports.js';
+import { RouteDayCopies } from './routes/route-day-copies.js';
 import { RouteService } from './routes/route.service.js';
 
 @Module({})
@@ -36,13 +37,14 @@ export class GeoModule {
         GeoPublicationService,
         GeoAccess,
         PlaceSearchService,
+        RouteDayCopies,
         RouteService,
         AiRouteImports,
         PoiAccess,
         PoiReplacementService,
         PoiService,
       ],
-      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PoiService],
+      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PoiService, RouteDayCopies],
     };
   }
 }

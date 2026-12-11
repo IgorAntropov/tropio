@@ -1119,6 +1119,23 @@ describe('GIS-06 through the BFF', () => {
     expect((await json<Page>(await send('GET', `${publicPath}?${filters}`), 200)).items).toHaveLength(0);
   }, 30_000);
 
+  it('copies a day from the owner editor without changing its published snapshot', async () => {
+    const { draft, path, card, route } = await prepareTrip();
+    const publication = await publish(path, manifest(draft, route));
+    const original = await json<Card>(await send('GET', card), 200);
+    const source = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+    const body = { trip_revision_id: source.trip_revision_id, route_revision_id: route.route_revision_id, include_photos: false };
+    const endpoint = `${routePath(source)}/copy`;
+    expect((await send('POST', endpoint, visitor, body)).status).toBe(404);
+    const copy = await json<{ trip_id: string; route_id: string }>(await send('POST', endpoint, owner, body), 201);
+    const copied = await json<Draft>(await send('GET', `/trips/${copy.trip_id}/draft`, owner), 200);
+    expect(copied.publication_id).toBeNull();
+    expect(copied.days).toMatchObject([{ route_id: copy.route_id }]);
+    expect((await send('GET', `/catalog/trips/${copy.trip_id}`)).status).toBe(404);
+    expect(await json<Card>(await send('GET', card), 200)).toEqual(original);
+    expect((await json<Draft>(await send('GET', `${path}/draft`, owner), 200)).publication_id).toBe(publication.publication_id);
+  }, 30_000);
+
   it('keeps the active public route revision when elevation is calculated for its draft', async () => {
     const { draft, path, card, route } = await prepareTrip();
     const first = await publish(path, manifest(draft, route));

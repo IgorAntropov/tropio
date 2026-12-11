@@ -271,7 +271,7 @@ export interface SaveOperation {
   key: string;
   fingerprint: string;
   kind: 'replace' | 'split' | 'merge' | 'reorder' | 'delete-track' | 'connect-gap' | 'restore' | 'text' | 'media'
-    | 'poi-replacement' | 'poi-replacement-undo' | 'recalculate-elevation';
+    | 'poi-replacement' | 'poi-replacement-undo' | 'recalculate-elevation' | 'day-copy';
   details?: Record<string, unknown>;
 }
 
@@ -470,7 +470,7 @@ async function insertReceipt(client: PoolClient, routeId: string, baseVersion: s
   return operationId;
 }
 
-async function sealRevision(client: PoolClient, routeId: string, baseVersion: string | null, revision: Revision, operation: SaveOperation) {
+export async function sealRevision(client: PoolClient, routeId: string, baseVersion: string | null, revision: Revision, operation: SaveOperation) {
   const version = revision.version;
   await client.query(
     'UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp() WHERE route_id = $1 AND version = $2',

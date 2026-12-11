@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.47.0
+  version: 0.48.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -4137,6 +4137,47 @@ paths:
           $ref: '#/components/responses/GeoGeometryRestricted'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /routes/{routeId}/copy:
+    parameters:
+      - $ref: '#/components/parameters/RouteId'
+    post:
+      operationId: copyRouteDay
+      tags: [Geo]
+      summary: Скопировать маршрут дня в новый приватный черновик
+      description: Travel проверяет право владельца личной поездки и создаёт отдельный черновик с одним днём. Geo переносит выбранную сохранённую линию и её допустимые зависимости. Календарные даты сбрасываются. Опция include_photos переносит доступные маршрутные вложения владельца. Подборка мест всей поездки и медиа карточек POI остаются по исходным связям. Повтор с исходным ключом и запросом возвращает тот же черновик после проверки доступа.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteDayCopyCommand'
+      responses:
+        '201':
+          description: Создан один приватный черновик с сохранённой копией маршрута.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteDayCopyResult'
+        '400':
+          $ref: '#/components/responses/GeoInvalidRequest'
+        '401':
+          $ref: '#/components/responses/GeoSessionRequired'
+        '403':
+          $ref: '#/components/responses/GeoCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/RouteDayCopyConflict'
+        '422':
+          $ref: '#/components/responses/RouteDayCopyRejected'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /route-files/preview:
     post:
       operationId: previewRouteFile
@@ -6791,6 +6832,28 @@ components:
                     properties:
                       status: {const: 409}
                       code: {const: ROUTE_REVISION_CONFLICT}
+    RouteDayCopyRejected:
+      description: В исходном маршруте нет треков или одна из опор недоступна для копии.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 422}
+                  code: {enum: [INVALID_ROUTE_TOPOLOGY, ROUTE_GEOMETRY_RESTRICTED]}
+    RouteDayCopyConflict:
+      description: Изменилась редакторская ревизия поездки или маршрута либо ключ уже использован для другого запроса.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [TRIP_REVISION_CONFLICT, ROUTE_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
     GeoRouteFileImportConflict:
       description: Маршрут уже заполнен, ревизия изменилась или ключ повтора занят.
       content:
@@ -8806,6 +8869,26 @@ components:
       properties:
         route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
         target_revision_id: {$ref: '#/components/schemas/Uuid'}
+    RouteDayCopyCommand:
+      type: object
+      additionalProperties: false
+      required: [trip_revision_id, route_revision_id, include_photos]
+      properties:
+        trip_revision_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        include_photos: {type: boolean}
+    RouteDayCopyResult:
+      type: object
+      additionalProperties: false
+      required: [trip_id, day_id, route_id, route_revision_id, omitted_poi_count, copied_photo_count, omitted_photo_count]
+      properties:
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        day_id: {$ref: '#/components/schemas/Uuid'}
+        route_id: {$ref: '#/components/schemas/Uuid'}
+        route_revision_id: {$ref: '#/components/schemas/Uuid'}
+        omitted_poi_count: {type: integer, minimum: 0}
+        copied_photo_count: {type: integer, minimum: 0}
+        omitted_photo_count: {type: integer, minimum: 0}
     RouteElevationCommand:
       type: object
       additionalProperties: false

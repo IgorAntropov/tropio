@@ -65,6 +65,8 @@ export type RouteFileInput = Input<'previewRouteFile'>;
 export type RouteFilePreview = Output<'previewRouteFile'>;
 export type RouteFileImport = Input<'importRouteFile'>;
 export type RouteFileFormat = RouteFileImport['format'];
+export type RouteDayCopyInput = Input<'copyRouteDay'>;
+export type RouteDayCopyResult = Output<'copyRouteDay'>;
 export type UpdateRouteObjectText = Input<'updateRouteObjectText'>;
 export type UpdatedRouteObjectText = Output<'updateRouteObjectText'>;
 export type RestoreRouteDraft = Input<'restoreRouteDraft'>;
@@ -157,10 +159,10 @@ function queryPath(path: string, query: Record<string, string | number | readonl
   return params.size ? `${path}?${params.toString()}` : path;
 }
 
-async function readConfirmation<T>(response: Response, accepts: (value: unknown) => value is T, signal?: AbortSignal): Promise<T> {
+async function readConfirmation<T>(response: Response, accepts: (value: unknown) => value is T, signal?: AbortSignal, status = 200): Promise<T> {
   const value: unknown = await response.json().catch(() => null);
   signal?.throwIfAborted();
-  if (response.status !== 200 || !accepts(value)) {
+  if (response.status !== status || !accepts(value)) {
     throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' }, response.headers.get('x-request-id') ?? undefined);
   }
   return value;
@@ -175,6 +177,7 @@ async function call<T>(path: string, options: {
   credentials?: RequestCredentials;
   changesOverview?: boolean | ((result: T) => boolean);
   acceptsConfirmation?: (value: unknown) => value is T;
+  confirmationStatus?: number;
 } = {}): Promise<T> {
   const { body, csrf, key, method = 'GET', signal } = options;
   const headers = new Headers({ accept: 'application/json, application/problem+json' });
@@ -206,7 +209,7 @@ async function call<T>(path: string, options: {
     throw error;
   }
   const result = options.acceptsConfirmation
-    ? await readConfirmation(response, options.acceptsConfirmation, signal)
+    ? await readConfirmation(response, options.acceptsConfirmation, signal, options.confirmationStatus)
     : response.status === 204 ? undefined as T : await response.json() as T;
   const changed = options.changesOverview;
   if (accountId === browserSession?.profile.value?.id && (changed === true || (typeof changed === 'function' && changed(result)))) {
@@ -230,6 +233,14 @@ function responseObject(value: unknown): value is Record<string, unknown> {
 
 function isAiTripConfirmation(value: unknown): value is Output<'confirmAiTripPreview'> {
   return responseObject(value) && isResourceId(value.trip_id) && isResourceId(value.version_id);
+}
+
+function isRouteDayCopyConfirmation(value: unknown): value is RouteDayCopyResult {
+  return responseObject(value) && ['trip_id', 'day_id', 'route_id', 'route_revision_id'].every(field => isResourceId(value[field]))
+    && ['omitted_poi_count', 'copied_photo_count', 'omitted_photo_count'].every((field) => {
+      const count = value[field];
+      return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+    });
 }
 
 function isMergeConfirmation(value: unknown, routeId: string, previousRevision: string): value is MergeResult {
@@ -440,6 +451,15 @@ export const editorApi = {
     }),
   previewRouteFile: (body: RouteFileInput, options: EditorRequest) =>
     call<RouteFilePreview>('/route-files/preview', { ...options, method: 'POST', body }),
+  copyRouteDay: (routeId: string, body: RouteDayCopyInput, command: EditorCommand) =>
+    call<RouteDayCopyResult>(`/routes/${encodeURIComponent(routeId)}/copy`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: isRouteDayCopyConfirmation,
+      confirmationStatus: 201,
+      changesOverview: true,
+    }),
   importRouteFile: (routeId: string, body: RouteFileImport, command: EditorCommand) =>
     call<Output<'importRouteFile'>>(`/routes/${encodeURIComponent(routeId)}/file-import`, {
       ...command,

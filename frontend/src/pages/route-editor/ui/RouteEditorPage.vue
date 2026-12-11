@@ -49,6 +49,7 @@ import type {
   PoiReplacementResult,
   Position,
   ReadableRouteDraft,
+  RouteDayCopyResult,
   RouteFileFormat,
   Track,
   TrackDeletionPreview,
@@ -69,11 +70,14 @@ import {
   UiBackLink,
   UiButton,
   UiDialog,
+  UiStatus,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import '@fsd/shared/ui/kit/kit.css';
 import { useRouteDraftViewport } from '../model/use-route-draft-viewport';
 import { useRouteDayElevation } from '../model/use-route-day-elevation';
+import { useRouteDayCopy } from '../model/use-route-day-copy';
+import type { RouteDayCopyAttempt } from '../model/use-route-day-copy';
 import { useRouteFileExchange } from '../model/use-route-file-exchange';
 import type { RouteFileImportContext } from '../model/use-route-file-exchange';
 import { routePair } from '../model/route-reorder-plan';
@@ -85,15 +89,18 @@ import { useRoutePoiSearch } from '../model/use-route-poi-search';
 import RouteChangeDialogs from './RouteChangeDialogs.vue';
 import type { TrackDeletionDialog } from './RouteChangeDialogs.vue';
 import RouteFileImportPanel from './RouteFileImportPanel.vue';
+import RouteDayCopyDialog from './RouteDayCopyDialog.vue';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
 const showTerrainPilot = import.meta.dev;
 const route = useRoute();
+const router = useRouter();
 const { t } = useI18n();
 const loaded = shallowRef<TravelDraft | null>(null);
 const day = shallowRef<DraftDay | null>(null);
 const csrf = ref('');
+const viewerId = ref('');
 const loading = ref(true);
 const loadIssue = ref('');
 const readStatus = ref<number>();
@@ -103,6 +110,7 @@ const key = ref('');
 const map = useTemplateRef<InstanceType<typeof RouteMap>>('routeMap');
 const routeFileInput = useTemplateRef<HTMLInputElement>('routeFileInput');
 const routeFileLauncher = useTemplateRef<InstanceType<typeof UiButton>>('routeFileLauncher');
+const routeCopyLauncher = useTemplateRef<InstanceType<typeof UiButton>>('routeCopyLauncher');
 const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
@@ -141,6 +149,7 @@ let gapInvoker: HTMLElement | undefined;
 async function renewCsrf(signal: AbortSignal) {
   const profile = await identityApi.me(signal);
   signal.throwIfAborted();
+  viewerId.value = profile.id;
   csrf.value = profile.csrf_token;
   return profile.csrf_token;
 }
@@ -402,6 +411,45 @@ const routeFileExportTarget = computed(() => {
     ? { routeId: saved.route_id, revision: saved.route_revision_id }
     : null;
 });
+const routeCopySource = computed(() => {
+  const trip = loaded.value;
+  const active = day.value;
+  const saved = routeFileExportTarget.value;
+  if (!viewerId.value || !csrf.value || signIn.value || !trip || trip.trip_id !== props.tripId || trip.organization_id
+    || active?.day_id !== props.dayId || !active.route_id) {
+    return null;
+  }
+  const canCreate = saved?.routeId === active.route_id && canEdit.value && !changed.value && !editing.value
+    && !preparing.value && !poiBusy.value && !routeFilePreview.value && !reordering.value;
+  return {
+    viewerId: viewerId.value,
+    dayId: active.day_id,
+    routeId: active.route_id,
+    tripRevision: trip.trip_revision_id,
+    routeRevision: canCreate ? saved.revision : null,
+  };
+});
+const routeCopyAttempts = useState<Map<string, RouteDayCopyAttempt>>('route-day-copy-attempts', () => new Map());
+const routeCopyNotice = useState<RouteDayCopyResult | null>('route-day-copy-notice', () => null);
+const routeCopy = useRouteDayCopy({
+  source: () => routeCopySource.value,
+  signal: () => request.signal,
+  request: editor.requestWithSession,
+  attempts: routeCopyAttempts,
+  finish: openCopiedRoute,
+});
+const copyNotice = computed(() => {
+  const result = routeCopyNotice.value;
+  if (result?.trip_id !== props.tripId || result.day_id !== props.dayId) {
+    return '';
+  }
+  if (result.omitted_photo_count && result.omitted_poi_count) {
+    return 'Некоторые фотографии и точки интереса не перенеслись в черновик.';
+  }
+  return result.omitted_photo_count
+    ? 'Некоторые фотографии не перенеслись в черновик.'
+    : result.omitted_poi_count ? 'Некоторые точки интереса не перенеслись в черновик.' : '';
+});
 const systemError = computed(() => readStatus.value && (!activeDay.value || !canRetryRead(readStatus.value))
   ? readStatus.value
   : undefined);
@@ -658,6 +706,7 @@ function resetDay() {
   request.abort();
   request = new AbortController();
   routeFiles.reset();
+  routeCopy.close();
   viewport.clear();
   reorder.close();
   closeTrackDeletion(false);
@@ -854,6 +903,19 @@ function exportRouteFile(format: RouteFileFormat) {
   if (target && day.value) {
     return routeFiles.save(format, target, day.value.position);
   }
+}
+
+function openCopiedRoute(result: RouteDayCopyResult | undefined) {
+  if (result) {
+    routeCopyNotice.value = result;
+    void router.push(`/trips/${result.trip_id}/days/${result.day_id}/route`).catch(() => undefined);
+  }
+}
+
+async function closeRouteCopy() {
+  routeCopy.close();
+  await nextTick();
+  routeCopyLauncher.value?.$el.focus();
 }
 
 function editRoute(action: (data?: ReadableRouteDraft) => void | Promise<void>, object?: EditSelection['type']) {
@@ -1633,8 +1695,18 @@ function confirmRouteChange() {
     || window.confirm('Маршрут содержит несохранённые изменения. Выйти из редактора?');
 }
 
-onBeforeRouteLeave(confirmRouteChange);
-onBeforeRouteUpdate((to, from) => to.path === from.path || confirmRouteChange());
+function leaveDay() {
+  if (!confirmRouteChange()) {
+    return false;
+  }
+  if (routeCopy.state.value?.status !== 'done') {
+    routeCopy.close();
+  }
+  return true;
+}
+
+onBeforeRouteLeave(leaveDay);
+onBeforeRouteUpdate((to, from) => to.path === from.path || leaveDay());
 watch(() => props.dayId, reload);
 onMounted(() => {
   window.addEventListener('beforeunload', guardUnsaved);
@@ -1823,7 +1895,7 @@ onBeforeUnmount(() => {
         @confirm="routeFiles.confirm"
         @transport="routeFiles.changeTransport"
       />
-      <section v-else-if="!unboundDay && (canImportRouteFile || routeFileExportTarget)" aria-label="Файлы маршрута" class="route-file-actions">
+      <section v-else-if="!unboundDay && (canImportRouteFile || routeFileExportTarget || routeCopy.pending.value)" aria-label="Действия с маршрутом" class="route-file-actions">
         <p v-if="routeFiles.exportIssue.value" class="route-file-export-issue" role="alert">{{ routeFiles.exportIssue.value }}</p>
         <UiButton
           v-if="canImportRouteFile"
@@ -1845,7 +1917,15 @@ onBeforeUnmount(() => {
             @click="exportRouteFile('geojson')"
           >Скачать GeoJSON</UiButton>
         </template>
+        <UiButton
+          v-if="!systemError && routeCopySource && (routeFileExportTarget || routeCopy.pending.value)"
+          ref="routeCopyLauncher"
+          :disabled="!routeCopy.canOpen.value"
+          variant="ghost"
+          @click="routeCopy.open"
+        >{{ routeCopy.pending.value ? 'Проверить копию маршрута' : 'Дублировать маршрут' }}</UiButton>
       </section>
+      <UiStatus v-if="copyNotice" class="route-copy-notice" tone="warning">{{ copyNotice }}</UiStatus>
     </template>
     <template #map>
       <ClientOnly>
@@ -1906,6 +1986,7 @@ onBeforeUnmount(() => {
 
   <main v-if="systemError" class="workspace-frame route-load-error">
     <SystemErrorState heading="h1" :status-code="systemError">
+      <UiButton v-if="routeCopy.pending.value" ref="routeCopyLauncher" @click="routeCopy.open">Проверить копию маршрута</UiButton>
       <button
         v-if="canRetryRead(systemError)"
         class="tk-button tk-button-primary"
@@ -1929,6 +2010,16 @@ onBeforeUnmount(() => {
     @confirm-deletion="deleteTrack"
     @retry-connection="editor.retry"
     @retry-deletion="loadTrackDeletion"
+  />
+
+  <RouteDayCopyDialog
+    v-if="routeCopy.state.value"
+    :state="routeCopy.state.value"
+    @close="closeRouteCopy"
+    @confirm="routeCopy.confirm"
+    @open="openCopiedRoute(routeCopy.state.value.result)"
+    @photos="routeCopy.changePhotos"
+    @refresh="reload"
   />
 
   <UiDialog
@@ -1974,6 +2065,10 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--tk-warning);
   overflow-wrap: anywhere;
+}
+
+.route-copy-notice {
+  justify-self: start;
 }
 
 .route-load-error {

@@ -64,6 +64,7 @@ import poiSearchVersion from '../../fixtures/demo/0047-poi-search-route.json' wi
 import poiReplacementVersion from '../../fixtures/demo/0048-poi-replacement.json' with { type: 'json' };
 import trackAttributesVersion from '../../fixtures/demo/0049-route-track-attributes.json' with { type: 'json' };
 import routeElevationVersion from '../../fixtures/demo/0050-route-elevation.json' with { type: 'json' };
+import routeDayCopyVersion from '../../fixtures/demo/0051-route-day-copy.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -2773,6 +2774,62 @@ it('adds saved tracks for elevation coverage and preserves edited tracks on reru
     .toEqual([...personalBefore.items.map(item => item.trip_id), fixture.id].sort());
 }, 120_000);
 
+it('adds a dated two-day route copy example and preserves the copied draft on demo replay', async () => {
+  const fixture = routeDayCopyVersion.trips[0]!;
+  const filename = '0051-route-day-copy.json';
+  const personalPath = '/me/trips?collection=created&status=draft&limit=100';
+  const catalogPath = '/catalog/trips?limit=100';
+  const before = await read<{ items: Trip[] }>(personalPath, auth);
+  const catalog = await read(catalogPath);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const source = await read<Trip & { days: { route_id: string }[] }>(`/trips/${fixture.id}/draft`, auth);
+  expect(source.days).toHaveLength(2);
+  const routePath = `/routes/${source.days[0]!.route_id}`;
+  const route = await read<{ route_revision_id: string; points: { point_id: string }[] }>(routePath, auth);
+  const request = await fetch(`${base}${routePath}/copy`, {
+    method: 'POST',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({
+      trip_revision_id: source.trip_revision_id,
+      route_revision_id: route.route_revision_id,
+      include_photos: true,
+    }),
+  });
+  expect(request.status).toBe(201);
+  const copied = await request.json() as { trip_id: string; route_id: string; copied_photo_count: number };
+  expect(copied.copied_photo_count).toBe(2);
+  const copiedRoute = await read<typeof route>(`/routes/${copied.route_id}`, auth);
+  const edit = await fetch(`${base}/routes/${copied.route_id}`, {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({
+      route_revision_id: copiedRoute.route_revision_id,
+      target: { kind: 'point', id: copiedRoute.points[0]!.point_id },
+      changes: { name: 'Моя правка копии' },
+    }),
+  });
+  expect(edit.status).toBe(200);
+  const edited = await read<typeof route>(`/routes/${copied.route_id}`, auth);
+  expect(edited.points[0]).toMatchObject({ name: 'Моя правка копии' });
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await read(`/routes/${copied.route_id}`, auth)).toEqual(edited);
+  expect(await read(routePath, auth)).toEqual(route);
+  expect(await read(catalogPath)).toEqual(catalog);
+  expect((await read<{ items: Trip[] }>(personalPath, auth)).items.map(item => item.trip_id).sort())
+    .toEqual([...before.items.map(item => item.trip_id), fixture.id, copied.trip_id].sort());
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2782,7 +2839,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = routeElevationVersion.version + 1;
+  const version = routeDayCopyVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2846,7 +2903,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = routeElevationVersion.version + 2;
+  const version = routeDayCopyVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

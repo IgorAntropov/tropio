@@ -21,6 +21,7 @@ import {
   PublicationWorker,
 } from './publication-worker.js';
 import { PublicationController } from './publication.controller.js';
+import { RouteDayCopyController } from './route-day-copy.controller.js';
 
 @Module({})
 export class PublicationModule {
@@ -32,7 +33,7 @@ export class PublicationModule {
       module: PublicationModule,
       imports: [identity, travel, geo, social, commerce],
       exports: [CatalogService, FriendInvitationCatalog],
-      controllers: [PublicationController, FriendInvitationsController, OrganizationProfileController, ...(checkout.enabled ? [CheckoutController] : [])],
+      controllers: [PublicationController, FriendInvitationsController, OrganizationProfileController, RouteDayCopyController, ...(checkout.enabled ? [CheckoutController] : [])],
       providers: [
         CatalogService, FriendInvitationCatalog, OrganizationProfileService, PublicationWorker,
         { provide: PUBLICATION_WORKER_ENABLED, useValue: workerEnabled },

@@ -194,6 +194,7 @@ const editorOperations = [
   'previewRouteTrackDeletion',
   'deleteRouteTrack',
   'recalculateRouteElevation',
+  'copyRouteDay',
   'connectRouteGap',
   'restoreRouteDraft',
   'listPoiCategories',

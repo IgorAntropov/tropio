@@ -16,6 +16,7 @@ import { PaidParticipation } from './paid-participation.js';
 import { ProfileTrips } from './profile-trips.js';
 import { PublicCatalog } from './public-catalog.js';
 import { PublicationService } from './publication.service.js';
+import { RouteDraftCopies } from './route-draft-copies.js';
 import { TravelDatabase } from './travel-database.js';
 import { TravelController } from './travel.controller.js';
 import {
@@ -68,6 +69,7 @@ export class TravelModule {
         PublicationService,
         ProfileTrips,
         PublicCatalog,
+        RouteDraftCopies,
         TripApplications,
         TripChatAccess,
         TripChatPublicationFacts,
@@ -77,7 +79,7 @@ export class TravelModule {
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, AiDraftImports, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, AiDraftImports, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, RouteDraftCopies, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

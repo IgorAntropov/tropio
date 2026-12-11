@@ -1,0 +1,47 @@
+{
+  "version": 51,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "c4cba46c-4235-4db4-bf76-784126f7fd53",
+      "slug": "tomsk-copy-route-day",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Две прогулки у Лагерного сада",
+      "summary": "Два дня, у первого есть время встречи и фото на маршруте.",
+      "startDate": "2027-01-09",
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "routePhotos": [
+        { "point": 0, "asset": "places/grove.webp" },
+        { "track": 0, "asset": "places/lake.webp" }
+      ],
+      "pois": [
+        { "name": "Вид на долину Томи", "category": "viewpoint", "description": "Место в общей подборке путешествия.", "lon": 84.9469, "lat": 56.4564 }
+      ],
+      "days": [
+        {
+          "description": "От входа в Лагерный сад к смотровой площадке.",
+          "stops": [
+            { "name": "Вход в сад", "lon": 84.9541, "lat": 56.4487, "schedule": { "local_date": "2027-01-09", "local_time": "10:00", "timezone": "Asia/Tomsk" } },
+            { "name": "Смотровая площадка", "lon": 84.9483, "lat": 56.449, "incomingTrack": { "name": "Аллея к смотровой" }, "incomingTrackAttributes": { "difficulty": "easy", "surface_override": "asphalt" } }
+          ]
+        },
+        {
+          "description": "Отдельная прогулка от склона до берега.",
+          "stops": [
+            { "name": "Начало спуска", "lon": 84.9483, "lat": 56.4539 },
+            { "name": "Берег Томи", "lon": 84.9437, "lat": 56.4549, "incomingTrack": { "name": "Спуск к реке" } }
+          ]
+        }
+      ]
+    }
+  ]
+}

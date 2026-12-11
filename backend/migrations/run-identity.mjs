@@ -69,7 +69,7 @@ async function testService(service) {
     const vitest = ['--filter', '@tropio/backend', 'exec', 'vitest', 'run'];
     const args = [...vitest, `test/${service}-http.test.${extension}`];
     if (service === 'travel') {
-      args.push('test/equipment-library-http.test.ts');
+      args.push('test/equipment-library-http.test.ts', 'test/route-draft-copies-http.test.ts');
     }
     if (service === 'ai-import') {
       args.push('test/ai-draft-imports-http.test.ts');

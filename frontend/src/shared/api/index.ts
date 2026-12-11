@@ -46,6 +46,8 @@ export type {
   ReorderCommand,
   ReorderPreview,
   RestoreRouteDraft,
+  RouteDayCopyInput,
+  RouteDayCopyResult,
   RouteDraft,
   RouteDraftGeometry,
   RouteDraftOverview,

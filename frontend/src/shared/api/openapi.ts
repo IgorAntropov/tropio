@@ -608,6 +608,20 @@ export interface components {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
         };
+        RouteDayCopyCommand: {
+            trip_revision_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            include_photos: boolean;
+        };
+        RouteDayCopyResult: {
+            trip_id: components["schemas"]["Uuid"];
+            day_id: components["schemas"]["Uuid"];
+            route_id: components["schemas"]["Uuid"];
+            route_revision_id: components["schemas"]["Uuid"];
+            omitted_poi_count: number;
+            copied_photo_count: number;
+            omitted_photo_count: number;
+        };
         RouteElevationCommand: {
             route_revision_id: components["schemas"]["Uuid"];
         };
@@ -2372,6 +2386,28 @@ export interface components {
                     status?: 409;
                     code?: "ROUTE_REVISION_CONFLICT";
                 });
+            };
+        };
+        RouteDayCopyRejected: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "INVALID_ROUTE_TOPOLOGY" | "ROUTE_GEOMETRY_RESTRICTED";
+                };
+            };
+        };
+        RouteDayCopyConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "TRIP_REVISION_CONFLICT" | "ROUTE_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
             };
         };
         GeoRouteFileImportConflict: {
@@ -8418,6 +8454,41 @@ export interface operations {
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoRouteConflict"];
             422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    copyRouteDay: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteDayCopyCommand"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteDayCopyResult"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["RouteDayCopyConflict"];
+            422: components["responses"]["RouteDayCopyRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };
