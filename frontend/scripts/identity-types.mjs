@@ -193,6 +193,7 @@ const editorOperations = [
   'previewRouteReorder',
   'previewRouteTrackDeletion',
   'deleteRouteTrack',
+  'recalculateRouteElevation',
   'connectRouteGap',
   'restoreRouteDraft',
   'listPoiCategories',

@@ -18,6 +18,7 @@ import type {
   RouteDraft,
   RoutePoint,
   RouteTrackPreview,
+  Track,
   UpdateRouteObjectText,
 } from '@fsd/shared/api';
 import type { ImageUpload } from '@fsd/shared/image-file';
@@ -74,6 +75,12 @@ type EditCommandOptions = {
   recover?: (error: unknown) => boolean;
   failed?: (error: unknown) => void;
 };
+
+export function trackNeedsElevation(track: Track): boolean {
+  return track.status === 'ready' && !track.ferry
+    && (track.transport_mode === 'foot' || track.transport_mode === 'bicycle' || track.transport_mode === 'car')
+    && !track.elevation_profile?.profile.some(sample => Number.isFinite(sample.elevation_m));
+}
 
 export function useRouteEditor(routeId: () => string, csrf: () => string, refreshCsrf?: (signal: AbortSignal) => Promise<string>) {
   const saved = shallowRef<ReadableRouteDraft | null>(null);
@@ -705,7 +712,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
 
   async function editRevision(
     send: (id: string, revision: string, command: EditorCommand) => Promise<ReadableRouteDraft>,
-    rejected?: (error: unknown) => void,
+    actions: { accepted?: (route: ReadableRouteDraft) => void; rejected?: (error: unknown) => void } = {},
   ) {
     const revision = saved.value?.route_revision_id;
     if (!canEdit.value || !revision || changed.value) {
@@ -717,12 +724,15 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     rememberDraft();
     changed.value = true;
     await execute(signal => requestWithSession(token => send(id, revision, { csrf: token, key, signal }), signal),
-      route => applySaved(route, { previous, next: [] }), {
+      (route) => {
+        actions.accepted?.(route);
+        return applySaved(route, route.route_revision_id === revision ? history.value : { previous, next: [] });
+      }, {
         recover(error) {
           if (cancelRejectedEdit(error)) {
-            if (rejected) {
+            if (actions.rejected) {
               issue.value = null;
-              rejected(error);
+              actions.rejected(error);
             }
             return true;
           }
@@ -732,7 +742,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
           if (!retryAction.value) {
             changed.value = false;
             checkpoint = null;
-            rejected?.(error);
+            actions.rejected?.(error);
           }
         },
       });
@@ -742,7 +752,17 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     if (hasGaps.value || saved.value?.route_revision_id !== input.route_revision_id) {
       return;
     }
-    await editRevision((id, _, command) => editorApi.reorderPoints(id, input, command), rejected);
+    await editRevision((id, _, command) => editorApi.reorderPoints(id, input, command), { rejected });
+  }
+
+  async function recalculateElevation(expectedRevision: string, accepted: (route: ReadableRouteDraft) => void) {
+    const route = saved.value;
+    if (!route || route.route_id !== routeId() || route.route_revision_id !== expectedRevision || !route.tracks.some(trackNeedsElevation)) {
+      return;
+    }
+    await editRevision((id, revision, command) => editorApi.recalculateRouteElevation(
+      id, { route_revision_id: revision }, command,
+    ), { accepted });
   }
 
   async function deleteTrack(trackId: string, expectedRevision: string) {
@@ -1022,6 +1042,7 @@ export function useRouteEditor(routeId: () => string, csrf: () => string, refres
     deleteTrack,
     connectGap,
     clearRoute,
+    recalculateElevation,
     split,
     mergeTracks,
     reorderPoints,

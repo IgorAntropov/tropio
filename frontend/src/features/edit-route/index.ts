@@ -1,4 +1,7 @@
-export { useRouteEditor } from './use-route-editor';
+export {
+  trackNeedsElevation,
+  useRouteEditor,
+} from './use-route-editor';
 export {
   routeGaps,
   samePosition,

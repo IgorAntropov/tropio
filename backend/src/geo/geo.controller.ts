@@ -205,6 +205,18 @@ export class GeoController {
     });
   }
 
+  @Post('routes/:routeId/recalculate-elevation')
+  @HttpCode(200)
+  async recalculateRouteElevation(
+    @Req() request: NodeRequest, @Param('routeId') routeId: string, @Body() body: unknown,
+    @Res({ passthrough: true }) response: NodeResponse,
+  ) {
+    return withClientSignal(response, async (signal) => {
+      const { actorId, key } = await this.access.mutation(request);
+      return this.routes.recalculateElevation(actorId, id(routeId), key, body, signal);
+    });
+  }
+
   @Post('routes/:routeId/reorder')
   @HttpCode(200)
   async reorderRoutePoints(

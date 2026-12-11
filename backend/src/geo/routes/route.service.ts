@@ -46,6 +46,7 @@ import {
   missingConnection,
 } from './route-gaps.js';
 import {
+  routeDraftRevisionInput,
   routeEdit,
   routeGapConnection,
   routeMerge,
@@ -57,6 +58,7 @@ import {
   routeTrackDeletion,
   routeUuid,
 } from './route-input.js';
+import { calculateMissingTrackElevations } from './route-elevation.js';
 import type {
   DraftViewportQuery,
   PointInput,
@@ -77,6 +79,7 @@ import {
   readRouteDependencies,
   readSnapshot,
   revisionById,
+  saveRouteElevation,
   saveRouteObjectMedia,
   saveRouteObjectText,
   saveSnapshot,
@@ -114,6 +117,7 @@ interface Plan {
   snapshot: Snapshot;
   details?: Record<string, unknown>;
   media?: { version?: string; track?: TrackMediaTransfer };
+  write?: (client: PoolClient, operation: SaveOperation) => Promise<Revision>;
 }
 
 type Prepare = (client: PoolClient, current: Revision | null) => Promise<() => Promise<Plan>>;
@@ -409,9 +413,16 @@ export class RouteService {
       }
       latestRevision(now, command.base);
       await this.assertReadable(client, command.actorId, command.tripId, plan.snapshot.dependencies);
+      const operation = commandOperation(command, plan.details);
+      if (plan.write) {
+        signal?.throwIfAborted();
+        const revision = await plan.write(client, operation);
+        signal?.throwIfAborted();
+        return { revision, details: plan.details };
+      }
       await finalizeDistances(client, plan.snapshot.tracks, command.kind);
       signal?.throwIfAborted();
-      const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, commandOperation(command, plan.details), plan.media);
+      const revision = await saveSnapshot(client, command.routeId, now?.version ?? null, plan.snapshot, operation, plan.media);
       signal?.throwIfAborted();
       return { revision, details: plan.details };
     });
@@ -675,6 +686,22 @@ export class RouteService {
         const settings = { build_mode: input.build_mode, transport_mode: input.transport_mode };
         const track = await this.providers.withStableGraph(providers => buildFixedRouteTrack(providers, first, last, settings, signal, 'connect-gap'));
         return { snapshot: insertGapConnection(source, insertion, track) };
+      };
+    }, signal);
+    return this.renderOperation(command, result);
+  }
+
+  async recalculateElevation(actorId: string, routeId: string, key: string, body: unknown, signal: AbortSignal) {
+    const command = await this.initialize(actorId, routeId, key, 'recalculate-elevation', { route_revision_id: routeDraftRevisionInput(body) });
+    const result = await this.execute(command, async (client, head) => {
+      if (!head) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const snapshot = await readSnapshot(client, routeId, head.version);
+      await this.assertReadable(client, actorId, command.tripId, snapshot.dependencies);
+      return async () => {
+        const profiles = await calculateMissingTrackElevations(this.providers, snapshot.tracks, signal);
+        return { snapshot, write: (client, operation) => saveRouteElevation(client, routeId, head, snapshot.tracks, profiles, operation) };
       };
     }, signal);
     return this.renderOperation(command, result);

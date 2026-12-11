@@ -105,6 +105,27 @@ it('reads the compact scheme for a remembered selection while the scheme is hidd
   }
 });
 
+it('reuses the full day profile snapshot only if it matches the overview revision', async () => {
+  const { scope, model, apply } = setup();
+  const action = vi.fn();
+  try {
+    api.getRoute.mockResolvedValue(full);
+    await model.prepareEdit(action, { ...full, route_revision_id: 'outdated' });
+    expect(api.getRoute).toHaveBeenCalledOnce();
+    expect(apply).toHaveBeenCalledWith(full);
+    expect(action).toHaveBeenCalledWith(full);
+    model.show(overview);
+
+    await model.prepareEdit(action, full);
+    expect(api.getRoute).toHaveBeenCalledOnce();
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(action).toHaveBeenCalledTimes(2);
+  }
+  finally {
+    scope.stop();
+  }
+});
+
 it('keeps the overview when a hidden scheme temporarily fails and retries on opening the scheme', async () => {
   const { scope, model, restoreSelection, schemeVisible, fail } = setup();
   try {

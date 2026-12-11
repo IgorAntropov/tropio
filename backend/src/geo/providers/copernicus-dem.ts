@@ -256,7 +256,8 @@ export class CopernicusDem {
 
   constructor(private readonly manifestPath?: string) {}
 
-  async elevation(line: GeoLine): Promise<Elevation> {
+  async elevation(line: GeoLine, signal?: AbortSignal): Promise<Elevation> {
+    signal?.throwIfAborted();
     if (!this.manifestPath) {
       return { ...missingElevation, profile: [] };
     }
@@ -265,6 +266,7 @@ export class CopernicusDem {
       throw error;
     });
     const manifest = await this.manifest;
+    signal?.throwIfAborted();
     const samples = samplePositions(line);
     const profile: HeightSample[] = [];
     for (let start = 0; start < samples.length; start += 16) {
@@ -273,6 +275,7 @@ export class CopernicusDem {
         distance_m: position.distance,
         elevation_m: await this.heightAt(position, manifest),
       })));
+      signal?.throwIfAborted();
       profile.push(...heights);
     }
     return {

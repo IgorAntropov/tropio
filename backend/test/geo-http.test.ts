@@ -94,6 +94,7 @@ const reorderPreviewApi = `${reorderApi}/preview`;
 const trackDeletionPreviewApi = '/routes/{routeId}/tracks/{trackId}/deletion-preview';
 const trackDeletionApi = '/routes/{routeId}/delete-track';
 const gapConnectionApi = '/routes/{routeId}/connect-gap';
+const recalculateElevationApi = '/routes/{routeId}/recalculate-elevation';
 const poiReplacementApi = '/trips/{tripId}/poi-replacements';
 const poiReplacementPreviewApi = `${poiReplacementApi}/preview`;
 const poiReplacementUndoApi = `${poiReplacementApi}/{operationId}/undo`;
@@ -2047,6 +2048,8 @@ describe('GIS-04 through the BFF', () => {
       'GET', '/routes/{routeId}/geometry', 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('GET', exportRouteFile(path, 'geojson', draft.route_revision_id), visitor),
       'GET', routeFileExportApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+    await problem(await send('POST', `${path}/recalculate-elevation`, visitor, { route_revision_id: draft.route_revision_id }),
+      'POST', recalculateElevationApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
     await problem(await send('POST', `${path}/file-import`, visitor, {
       format: 'geojson',
       contents: geoJsonRouteFile,
@@ -2093,6 +2096,81 @@ describe('GIS-04 through the BFF', () => {
     }), 'POST', '/routes/{routeId}/restore', 422, 'ROUTE_GEOMETRY_RESTRICTED');
   });
 
+  it('calculates complete and partial profiles on the saved lines and preserves a no-coverage receipt', async () => {
+    const path = routePath(await trip(owner));
+    const endpoint = `${path}/recalculate-elevation`;
+    const draft = await json<Route>(await send('PUT', path, owner, draftBody(positions.slice(0, 3), ['foot', 'foot'])), 200);
+    const input = { route_revision_id: draft.route_revision_id };
+    const key = randomUUID();
+    await problem(await send('POST', endpoint, owner, input, { key }), 'POST', recalculateElevationApi, 503, 'DEPENDENCY_UNAVAILABLE');
+    const profileMetadata = {
+      source: 'copernicus-dem-glo-30-public',
+      version: 'test-dem',
+      vertical_datum: 'EGM2008' as const,
+      method: 'wgs84-30m-bilinear-median3-v1',
+    };
+    const missing = {
+      ...profileMetadata,
+      ascent_m: null,
+      descent_m: null,
+      min_elevation_m: null,
+      max_elevation_m: null,
+      covered_distance_m: 0,
+      profile: [{ distance_m: 0, elevation_m: null }],
+    };
+    const complete = {
+      ...missing,
+      ascent_m: 4,
+      descent_m: 0,
+      min_elevation_m: 120,
+      max_elevation_m: 124,
+      covered_distance_m: 30,
+      profile: [{ distance_m: 0, elevation_m: 120 }, { distance_m: 30, elevation_m: 124 }],
+    };
+    const partial = {
+      ...complete,
+      ascent_m: null,
+      descent_m: null,
+      profile: [...complete.profile, { distance_m: 60, elevation_m: null }],
+    };
+    const elevation = vi.spyOn(server.app.get(GeoProviders), 'elevation').mockResolvedValue(missing);
+    try {
+      await problem(await send('POST', endpoint, visitor, input), 'POST', recalculateElevationApi, 404, 'NOT_FOUND');
+      expect(elevation).not.toHaveBeenCalled();
+      expect(await json(await send('POST', endpoint, owner, input, { key }), 200)).toEqual(draft);
+      expect(elevation.mock.calls.map(([line]) => line)).toEqual(draft.tracks.map(track => track.geometry.coordinates));
+      elevation.mockClear().mockResolvedValueOnce(complete).mockResolvedValueOnce(partial);
+
+      const calculationKey = randomUUID();
+      const saved = await json<Route>(await send('POST', endpoint, owner, input, { key: calculationKey }), 200);
+      expect(saved.route_revision_id).not.toBe(draft.route_revision_id);
+      expect(saved.points).toEqual(draft.points);
+      expect(saved.tracks).toEqual(draft.tracks.map((track, index) => {
+        const profile = index === 0 ? complete : partial;
+        return {
+          ...track,
+          ascent_m: profile.ascent_m,
+          descent_m: profile.descent_m,
+          min_elevation_m: profile.min_elevation_m,
+          max_elevation_m: profile.max_elevation_m,
+          elevation_profile: profile,
+        };
+      }));
+      expect(await json(await send('GET', path, owner), 200)).toEqual(saved);
+      elevation.mockClear();
+      expect(await json(await send('POST', endpoint, owner, input, { key: calculationKey }), 200)).toEqual(saved);
+      expect(await json(await send('POST', endpoint, owner, input, { key }), 200)).toEqual(draft);
+      await problem(await send('POST', endpoint, owner, input), 'POST', recalculateElevationApi, 409, 'ROUTE_REVISION_CONFLICT');
+      const current = { route_revision_id: saved.route_revision_id };
+      await problem(await send('POST', endpoint, owner, current, { key }), 'POST', recalculateElevationApi, 409, 'IDEMPOTENCY_KEY_REUSED');
+      expect(await json(await send('POST', endpoint, owner, current), 200)).toEqual(saved);
+      expect(elevation).not.toHaveBeenCalled();
+    }
+    finally {
+      elevation.mockRestore();
+    }
+  });
+
   it.runIf(process.env.TROPIO_GEO_PILOT_CHECK === '1')('saves and rereads a Valhalla track with the real Copernicus profile', async () => {
     const pilot = await start(process.env.TROPIO_GEO_TEST_DATABASE_URL!, process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
       process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!, 'pilot');
@@ -2112,6 +2190,18 @@ describe('GIS-04 through the BFF', () => {
     expect(saved.tracks[0]?.estimated_duration_s).toBe(Math.round(preview.duration_s));
     expect(saved.tracks[0]?.elevation_profile).toEqual(preview.elevation_profile);
     expect(await json(await send('GET', path, owner, undefined, { server: pilot }), 200)).toEqual(saved);
+
+    const savedPath = routePath(await trip(owner));
+    const withoutHeights = await json<Route>(await send('PUT', savedPath, owner, draftBody([from, to], ['foot'])), 200);
+    expect(withoutHeights.tracks[0]?.elevation_profile?.profile).toEqual([]);
+    const withHeights = await json<Route>(await send('POST', `${savedPath}/recalculate-elevation`, owner,
+      { route_revision_id: withoutHeights.route_revision_id }, { server: pilot }), 200);
+    const track = withHeights.tracks[0]!;
+    expect(withHeights.route_revision_id).not.toBe(withoutHeights.route_revision_id);
+    expect(track.geometry).toEqual(withoutHeights.tracks[0]?.geometry);
+    expect(track.elevation_profile).toMatchObject({ source: 'copernicus-dem-glo-30-public', vertical_datum: 'EGM2008' });
+    expect(track.elevation_profile?.profile.length).toBeGreaterThan(2);
+    expect(track.elevation_profile?.profile.every(item => item.elevation_m !== null)).toBe(true);
   });
 
   it('validates input, session, Origin, visibility and dependency failures for every Geo operation', async () => {
@@ -2239,6 +2329,14 @@ describe('GIS-04 through the BFF', () => {
         actor: owner,
         foreignActor: visitor,
         body: { route_revision_id: routeRevision, ...connection(route.points[0]!.point_id, route.points[1]!.point_id) },
+      },
+      {
+        method: 'POST',
+        path: recalculateElevationApi,
+        endpoint: `${path}/recalculate-elevation`,
+        actor: owner,
+        foreignActor: visitor,
+        body: { route_revision_id: routeRevision },
       },
       ...([['reorder', reorderApi], ['reorder/preview', reorderPreviewApi]] as const).map(([suffix, api]) => ({
         method: 'POST' as const,
@@ -2531,7 +2629,7 @@ describe('GIS-04 through the BFF', () => {
 });
 
 describe('Geo publication holds', () => {
-  it('keeps ferry proof on a text revision and refuses to hold it for publication', async () => {
+  it('keeps ferry proof through edits and calculates heights for the adjacent Trulya tracks', async () => {
     const privateTrip = await trip(owner);
     const { day_id, route_id } = privateTrip.days[0]!;
     const routePath = `/routes/${route_id}`;
@@ -2592,12 +2690,36 @@ describe('Geo publication holds', () => {
       ferry: { service_date: '2027-07-15' },
     });
     expect(JSON.stringify(renaming)).not.toContain(proofId);
+    const profile = {
+      source: 'copernicus-dem-glo-30-public',
+      version: 'test-dem',
+      vertical_datum: 'EGM2008' as const,
+      method: 'wgs84-30m-bilinear-median3-v1',
+      ascent_m: 4,
+      descent_m: 0,
+      min_elevation_m: 120,
+      max_elevation_m: 124,
+      covered_distance_m: 30,
+      profile: [{ distance_m: 0, elevation_m: 120 }, { distance_m: 30, elevation_m: 124 }],
+    };
+    const elevation = vi.spyOn(server.app.get(GeoProviders), 'elevation').mockResolvedValue(profile);
+    let withHeights: Route;
+    try {
+      withHeights = await json<Route>(await send('POST', `${routePath}/recalculate-elevation`, owner, { route_revision_id }), 200);
+      expect(elevation.mock.calls.map(([line]) => line)).toEqual([renaming.tracks[0]!.geometry.coordinates, renaming.tracks[2]!.geometry.coordinates]);
+    }
+    finally {
+      elevation.mockRestore();
+    }
+    expect(withHeights.tracks[1]).toEqual(renaming.tracks[1]);
+    expect(withHeights.tracks[0]?.elevation_profile).toEqual(profile);
+    expect(withHeights.tracks[2]?.elevation_profile).toEqual(profile);
     const operationId = randomUUID();
     const geo = server.app.get(GeoPublicationService);
     const manifest = {
       operationId,
       tripId: privateTrip.trip_id,
-      routes: [{ day_id, route_id, route_revision_id }],
+      routes: [{ day_id, route_id, route_revision_id: withHeights.route_revision_id }],
       poiIds: [],
     };
     await expect(geo.prepare(manifest)).rejects.toMatchObject({ code: 'PUBLICATION_PRECONDITION_FAILED' });

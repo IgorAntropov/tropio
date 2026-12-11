@@ -63,6 +63,7 @@ import mergeTracksVersion from '../../fixtures/demo/0046-route-track-merge.json'
 import poiSearchVersion from '../../fixtures/demo/0047-poi-search-route.json' with { type: 'json' };
 import poiReplacementVersion from '../../fixtures/demo/0048-poi-replacement.json' with { type: 'json' };
 import trackAttributesVersion from '../../fixtures/demo/0049-route-track-attributes.json' with { type: 'json' };
+import routeElevationVersion from '../../fixtures/demo/0050-route-elevation.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -2729,6 +2730,49 @@ it('adds hand-entered difficulty and surface in a draft and preserves manual rou
     .toEqual([...personalBefore.items.map(item => item.trip_id), fixture.id].sort());
 }, 120_000);
 
+it('adds saved tracks for elevation coverage and preserves edited tracks on rerun', async () => {
+  const fixture = routeElevationVersion.trips[0]!;
+  const catalogPath = '/catalog/trips?limit=100';
+  const personalPath = '/me/trips?collection=created&status=draft&limit=100';
+  const catalogBefore = await read(catalogPath);
+  const personalBefore = await read<{ items: Trip[] }>(personalPath, auth);
+  const filename = '0050-route-elevation.json';
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const draft = await read<Trip & { days: { route_id: string }[] }>(`/trips/${fixture.id}/draft`, auth);
+  const routePaths = draft.days.map(day => `/routes/${day.route_id}`);
+  const uncalculated = () => Promise.all(routePaths.map(path => read<{
+    route_revision_id: string;
+    tracks: { track_id: string; status: string; geometry: unknown; elevation_profile?: { profile: unknown[] } }[];
+  }>(path, auth)));
+  const initial = await uncalculated();
+  expect(initial.map(route => route.tracks.length)).toEqual([2, 1]);
+  expect(initial.flatMap(route => route.tracks).every(track => track.status === 'ready' && !track.elevation_profile?.profile.length)).toBe(true);
+  const patch = await fetch(base + routePaths[0], {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({
+      route_revision_id: initial[0]!.route_revision_id,
+      target: { kind: 'track', id: initial[0]!.tracks[0]!.track_id },
+      changes: { name: 'Моя правка трека' },
+    }),
+  });
+  expect(patch.status).toBe(200);
+  const edited = await uncalculated();
+  expect(edited[0]!.tracks[0]).toMatchObject({ name: 'Моя правка трека', geometry: initial[0]!.tracks[0]!.geometry });
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await uncalculated()).toEqual(edited);
+  expect(await read(catalogPath)).toEqual(catalogBefore);
+  expect((await read<{ items: Trip[] }>(personalPath, auth)).items.map(item => item.trip_id).sort())
+    .toEqual([...personalBefore.items.map(item => item.trip_id), fixture.id].sort());
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -2738,7 +2782,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = trackAttributesVersion.version + 1;
+  const version = routeElevationVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -2802,7 +2846,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = trackAttributesVersion.version + 2;
+  const version = routeElevationVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

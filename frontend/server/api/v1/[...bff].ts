@@ -83,6 +83,7 @@ const routeTextCommandPath = /^PATCH routes\/[^/]+$/;
 const routeMergeCommandPath = /^POST routes\/[^/]+\/merge$/;
 const routeReorderCommandPath = /^POST routes\/[^/]+\/reorder(?:\/preview)?$/;
 const routeGapConnectionPath = /^POST routes\/[^/]+\/connect-gap$/;
+const routeElevationPath = /^POST routes\/[^/]+\/recalculate-elevation$/;
 const routeFileWritePath = /^POST (?:route-files\/preview|routes\/[^/]+\/file-import)$/u;
 const routeFileExportPath = /^GET routes\/[^/]+\/file-export$/u;
 const poiReplacementPath = /^POST trips\/[^/]+\/poi-replacements(?:\/preview|\/[^/]+\/undo)?$/u;
@@ -190,6 +191,7 @@ const editorPaths = [
   routeMergeCommandPath,
   routeReorderCommandPath,
   routeGapConnectionPath,
+  routeElevationPath,
   routeFileWritePath,
   routeFileExportPath,
   poiReplacementPath,
@@ -493,7 +495,8 @@ export default defineEventHandler(async (event) => {
 
   const unavailable = () => problem(event, requestId, 503, 'DEPENDENCY_UNAVAILABLE', identity ? 'Identity unavailable' : 'Editor unavailable');
   const binaryTransfer = binaryRead || binaryUpload;
-  const routeCalculation = routeReorderCommandPath.test(methodPath) || routeGapConnectionPath.test(methodPath) || poiReplacementPath.test(methodPath);
+  const routeCalculation = routeReorderCommandPath.test(methodPath) || routeGapConnectionPath.test(methodPath)
+    || routeElevationPath.test(methodPath) || poiReplacementPath.test(methodPath);
   const clientAbort = binaryTransfer || aiRouting || methodPath === aiDialogPost || methodPath === aiPreviewPlacesPost || routeCalculation || placeSearchRead || routeFileRead || routeFileWrite
     ? new AbortController()
     : undefined;

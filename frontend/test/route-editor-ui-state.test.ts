@@ -54,6 +54,89 @@ function editor() {
   return useRouteEditor(() => routeId, () => 'csrf');
 }
 
+it('retries a day elevation calculation with the same key and undoes the saved profile', async () => {
+  const before = route(oldRevision);
+  const updated = route(newRevision);
+  updated.tracks[0]!.elevation_profile = {
+    ascent_m: null,
+    descent_m: null,
+    min_elevation_m: 100,
+    max_elevation_m: 110,
+    profile: [
+      { distance_m: 0, elevation_m: 100 },
+      { distance_m: 610, elevation_m: null },
+      { distance_m: 1256, elevation_m: 110 },
+    ],
+    source: 'copernicus-dem-glo-30-public',
+    version: 'pilot',
+    covered_distance_m: 0,
+    vertical_datum: 'EGM2008',
+    method: 'test',
+  };
+  const fetch = vi.fn()
+    .mockRejectedValueOnce(new TypeError('Network unavailable'))
+    .mockResolvedValueOnce(Response.json(updated))
+    .mockResolvedValueOnce(Response.json(route(newerRevision)));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(before);
+  const accepted = vi.fn();
+
+  await model.recalculateElevation(oldRevision, accepted);
+  expect(model.changed.value).toBe(true);
+  expect(accepted).not.toHaveBeenCalled();
+  await model.retry();
+
+  const [[url, firstRequest], [, secondRequest]] = fetch.mock.calls;
+  expect(url).toBe(`/api/v1/routes/${routeId}/recalculate-elevation`);
+  expect(firstRequest.method).toBe('POST');
+  expect(JSON.parse(firstRequest.body)).toEqual({ route_revision_id: oldRevision });
+  expect(firstRequest.headers.get('idempotency-key')).toBe(secondRequest.headers.get('idempotency-key'));
+  expect(accepted).toHaveBeenCalledWith(updated);
+  expect(model.confirmedRoute.value).toEqual(updated);
+  await model.undo();
+  expect(JSON.parse(fetch.mock.calls[2]![1].body).target_revision_id).toBe(oldRevision);
+  expect(model.confirmedRoute.value?.tracks[0]?.elevation_profile).toBeUndefined();
+});
+
+it('accepts a day elevation result without changes while preserving the previous history', async () => {
+  const original = route(oldRevision);
+  const before = route(newRevision);
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(before));
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(original);
+  model.acceptImportedRoute(before);
+  const accepted = vi.fn();
+
+  await model.recalculateElevation(newRevision, accepted);
+  expect(accepted).toHaveBeenCalledWith(before);
+  expect(model.changed.value).toBe(false);
+  expect(model.canUndo.value).toBe(true);
+  fetch.mockResolvedValueOnce(Response.json(route(newerRevision)));
+  await model.undo();
+  expect(JSON.parse(fetch.mock.calls[1]![1].body).target_revision_id).toBe(oldRevision);
+});
+
+it('ignores a saved day elevation result after resetting the route', async () => {
+  const result = Promise.withResolvers<Response>();
+  const fetch = vi.fn().mockReturnValueOnce(result.promise);
+  vi.stubGlobal('fetch', fetch);
+  const model = editor();
+  model.resetDraft(route(oldRevision));
+  const accepted = vi.fn();
+  const calculating = model.recalculateElevation(oldRevision, accepted);
+
+  model.resetRoute();
+  const current = { ...route(newerRevision), route_id: 'fa075fee-f940-4af4-9084-f9c0596ed207' };
+  model.resetDraft(current);
+  result.resolve(Response.json(route(newRevision)));
+  await calculating;
+
+  expect(model.confirmedRoute.value).toEqual(current);
+  expect(accepted).not.toHaveBeenCalled();
+});
+
 it('applies deletion and connection as revisions and undoes both changes', async () => {
   const before = route(oldRevision);
   const gap = {

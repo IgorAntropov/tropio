@@ -50,6 +50,15 @@ export type EditorDayElevation
     | { status: 'error'; issue: string }
     | { status: 'ready'; tracks: readonly EditorElevationTrack[] };
 
+export type EditorDayElevationCalculation = {
+  hasCandidates: boolean;
+  enabled: boolean;
+  busy: boolean;
+  canRetry: boolean;
+  issue?: string | null;
+  result?: 'updated' | 'no-data';
+};
+
 export type EditorDraft = {
   points: readonly EditorPoint[];
   tracks: readonly EditorTrack[];
@@ -236,6 +245,7 @@ export type EditorProps = {
   canRetryTrackMerge?: boolean;
   canShowDayElevation?: boolean;
   dayElevation?: EditorDayElevation | null;
+  dayElevationCalculation?: EditorDayElevationCalculation;
   routeFilePreview?: boolean;
   hasLocalVersion?: boolean;
   viewingLocal?: boolean;

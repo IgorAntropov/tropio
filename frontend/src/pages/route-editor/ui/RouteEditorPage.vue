@@ -59,6 +59,7 @@ import {
   editorProblemCode,
   routeGaps,
   samePosition,
+  trackNeedsElevation,
   useRouteEditor,
 } from '@fsd/features/edit-route';
 import type { EditSelection } from '@fsd/features/edit-route';
@@ -261,6 +262,30 @@ const dayElevation = useRouteDayElevation(elevationRoute, {
     viewport.clear();
     showViewportError(error);
   },
+});
+const elevationAttempt = shallowRef<{ routeId: string; revision: string }>();
+const dayElevationCalculation = computed(() => {
+  const saved = dayElevation.snapshot.value;
+  if (!saved) {
+    return;
+  }
+  const submitted = elevationAttempt.value?.routeId === saved.route_id
+    && elevationAttempt.value.revision === saved.route_revision_id;
+  const hasCandidates = saved.tracks.some(trackNeedsElevation);
+  return {
+    hasCandidates,
+    enabled: hasCandidates && !!saved.route_revision_id && !!csrf.value && canEdit.value && !changed.value
+      && !preparing.value && !poiBusy.value && !reordering.value,
+    busy: submitted && busy.value,
+    canRetry: submitted && !canEdit.value && !busy.value && (status.value === 'offline' || status.value === 'error'),
+    issue: submitted ? issue.value : null,
+    result: dayElevation.calculation.value,
+  };
+});
+watch(status, (current) => {
+  if (current === 'conflict' && elevationAttempt.value?.revision === dayElevation.snapshot.value?.route_revision_id) {
+    dayElevation.close();
+  }
 });
 const workingReady = computed(() => routeAvailable.value && !overview.value && !readOnly.value);
 const canMeasure = computed(() => !routeFilePreview.value && routeAvailable.value && map.value?.ready === true && !readOnly.value
@@ -846,6 +871,34 @@ function editRoute(action: (data?: ReadableRouteDraft) => void | Promise<void>, 
 function editWorking(action: () => void | Promise<void>) {
   if (workingReady.value && !reordering.value) {
     return action();
+  }
+}
+
+function calculateDayElevation() {
+  const snapshot = dayElevation.snapshot.value;
+  const revision = snapshot?.route_revision_id;
+  if (!snapshot || !revision || !dayElevationCalculation.value?.enabled) {
+    return;
+  }
+  elevationAttempt.value = { routeId: snapshot.route_id, revision };
+  dayElevation.calculation.value = undefined;
+  const calculate = () => editor.recalculateElevation(revision, (saved) => {
+    elevationAttempt.value = undefined;
+    dayElevation.applyCalculation(revision, saved);
+  });
+  return overview.value ? viewport.prepareEdit(calculate, snapshot) : calculate();
+}
+
+function retryDayElevation() {
+  if (dayElevationCalculation.value?.canRetry) {
+    return editor.retry();
+  }
+}
+
+function reloadDayElevationRoute() {
+  if (dayElevationCalculation.value?.canRetry) {
+    elevationAttempt.value = undefined;
+    reload();
   }
 }
 
@@ -1631,6 +1684,7 @@ onBeforeUnmount(() => {
     :conflict="conflict"
     :day-date="activeDay?.local_date"
     :day-elevation="dayElevation.state.value"
+    :day-elevation-calculation="dayElevationCalculation"
     :day-id="dayId"
     :day-label="dayLabel"
     :draft="shownDraft"
@@ -1675,6 +1729,7 @@ onBeforeUnmount(() => {
     @add-photo="editWorking(() => editor.addPhoto($event))"
     @attach-poi="(match: EditorPoiMatch) => openFoundPoi(match, true)"
     @build-change="buildMode = $event"
+    @calculate-day-elevation="calculateDayElevation"
     @cancel-opening="viewport.cancelEdit"
     @cancel-poi="stopPoi"
     @cancel-preview="editor.cancelPreview"
@@ -1710,6 +1765,7 @@ onBeforeUnmount(() => {
     @open-point-reorder="openPointReorder"
     @open-track-merge="openTrackMerge"
     @redo="editWorking(editor.redo)"
+    @reload-day-elevation-route="reloadDayElevationRoute"
     @remove-point="editWorking(() => editor.dropPoint($event))"
     @remove-track="requestTrackDeletion"
     @reorder-cancel="reorder.close"
@@ -1720,6 +1776,7 @@ onBeforeUnmount(() => {
     @reorder-save="reorder.save"
     @reorder-transfer="reorder.transfer"
     @retry="editor.retry"
+    @retry-day-elevation="retryDayElevation"
     @retry-photo="editor.retry"
     @retry-poi-replacement="poiReplacement.retry"
     @retry-poi-search="poiSearch.retry"

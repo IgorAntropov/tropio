@@ -271,7 +271,7 @@ export interface SaveOperation {
   key: string;
   fingerprint: string;
   kind: 'replace' | 'split' | 'merge' | 'reorder' | 'delete-track' | 'connect-gap' | 'restore' | 'text' | 'media'
-    | 'poi-replacement' | 'poi-replacement-undo';
+    | 'poi-replacement' | 'poi-replacement-undo' | 'recalculate-elevation';
   details?: Record<string, unknown>;
 }
 
@@ -329,6 +329,55 @@ export async function hasRouteObject(client: PoolClient, routeId: string, versio
   return result.rowCount === 1;
 }
 
+export async function saveRouteElevation(
+  client: PoolClient, routeId: string, base: Revision, tracks: RouteTrack[],
+  profiles: ReadonlyMap<string, Elevation>, operation: SaveOperation,
+): Promise<Revision> {
+  if (!profiles.size) {
+    await insertReceipt(client, routeId, base.version, base.version, operation);
+    return base;
+  }
+  const updatedTracks = tracks.map((track) => {
+    const profile = profiles.get(track.track_id);
+    return profile ? { ...track, ascent_m: profile.ascent_m, descent_m: profile.descent_m } : track;
+  });
+  const { rows: [revision] } = await client.query<Revision>(
+    `INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status, distance_m, ascent_m, descent_m)
+     SELECT route_id, version + 1, version, status, distance_m, $3, $4
+     FROM geo.route_geometry_versions WHERE route_id = $1 AND version = $2 AND sealed
+     RETURNING revision_id, version`,
+    [routeId, base.version, completeSum(updatedTracks, 'ascent_m'), completeSum(updatedTracks, 'descent_m')],
+  );
+  if (!revision) {
+    throw new Error('Route elevation revision insert returned no result');
+  }
+  const revisions = [routeId, base.version, revision.version];
+  await client.query(
+    `INSERT INTO geo.route_points (route_id, route_version, ${pointColumns}, name, description)
+     SELECT route_id, $3, ${pointColumns}, name, description
+     FROM geo.route_points WHERE route_id = $1 AND route_version = $2`,
+    revisions,
+  );
+  await client.query(
+    `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)
+     SELECT route_id, $3, track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
+       status, distance_m, estimated_duration_s,
+       CASE WHEN updated_track_id IS NULL THEN ascent_m ELSE (profile->>'ascent_m')::double precision END,
+       CASE WHEN updated_track_id IS NULL THEN descent_m ELSE (profile->>'descent_m')::double precision END,
+       CASE WHEN updated_track_id IS NULL THEN min_elevation_m ELSE (profile->>'min_elevation_m')::double precision END,
+       CASE WHEN updated_track_id IS NULL THEN max_elevation_m ELSE (profile->>'max_elevation_m')::double precision END,
+       routing_provider, route_source_version, COALESCE(profile, elevation_profile), ferry, ${scheduleColumns},
+       difficulty, surface_override, name, description
+     FROM geo.tracks
+     LEFT JOIN jsonb_to_recordset($4::jsonb) AS heights(updated_track_id uuid, profile jsonb) ON updated_track_id = track_id
+     WHERE route_id = $1 AND route_version = $2`,
+    [...revisions, JSON.stringify([...profiles].map(([updated_track_id, profile]) => ({ updated_track_id, profile })))],
+  );
+  await copyRouteRelations(client, routeId, base.version, revision.version);
+  await sealRevision(client, routeId, base.version, revision, operation);
+  return revision;
+}
+
 async function copyRouteObjectRevision(
   client: PoolClient, routeId: string, baseVersion: string, target: RouteObjectTarget, changes: RouteObjectText,
 ): Promise<Revision> {
@@ -371,6 +420,12 @@ async function copyRouteObjectRevision(
       changes.difficulty !== undefined, changes.difficulty ?? null, changes.surface_override !== undefined, changes.surface_override ?? null,
     ],
   );
+  await copyRouteRelations(client, routeId, baseVersion, revision.version);
+  return revision;
+}
+
+async function copyRouteRelations(client: PoolClient, routeId: string, baseVersion: string, version: string) {
+  const revisions = [routeId, baseVersion, version];
   await client.query(
     `INSERT INTO geo.route_poi_dependencies (route_id, route_version, poi_id, position_revision_id)
      SELECT route_id, $3, poi_id, position_revision_id
@@ -383,8 +438,7 @@ async function copyRouteObjectRevision(
      FROM geo.track_surfaces WHERE route_id = $1 AND route_version = $2`,
     revisions,
   );
-  await copyRouteMedia(client, routeId, baseVersion, revision.version);
-  return revision;
+  await copyRouteMedia(client, routeId, baseVersion, version);
 }
 
 export async function saveRouteObjectText(
@@ -404,13 +458,7 @@ export async function saveRouteObjectMedia(
   return { revision, details };
 }
 
-async function sealRevision(client: PoolClient, routeId: string, baseVersion: string | null, revision: Revision, operation: SaveOperation) {
-  const version = revision.version;
-  await client.query(
-    'UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp() WHERE route_id = $1 AND version = $2',
-    [routeId, version],
-  );
-  await client.query('UPDATE geo.route_geometries SET head_version = $2 WHERE route_id = $1', [routeId, version]);
+async function insertReceipt(client: PoolClient, routeId: string, baseVersion: string | null, version: string, operation: SaveOperation) {
   const operationId = randomUUID();
   await client.query(
     `INSERT INTO geo.route_edit_operations
@@ -419,6 +467,17 @@ async function sealRevision(client: PoolClient, routeId: string, baseVersion: st
     [operationId, routeId, operation.actorId, operation.key, operation.fingerprint, baseVersion, version,
       operation.kind, JSON.stringify(operation.details ?? {})],
   );
+  return operationId;
+}
+
+async function sealRevision(client: PoolClient, routeId: string, baseVersion: string | null, revision: Revision, operation: SaveOperation) {
+  const version = revision.version;
+  await client.query(
+    'UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp() WHERE route_id = $1 AND version = $2',
+    [routeId, version],
+  );
+  await client.query('UPDATE geo.route_geometries SET head_version = $2 WHERE route_id = $1', [routeId, version]);
+  const operationId = await insertReceipt(client, routeId, baseVersion, version, operation);
   if (operation.kind === 'split') {
     const event = {
       event_id: randomUUID(),

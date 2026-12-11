@@ -10,6 +10,7 @@ import {
   vi,
 } from 'vitest';
 import { parse } from 'yaml';
+import { GeoProviders } from '../src/geo/providers/index.js';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityService } from '../src/identity/identity.service.js';
@@ -1116,6 +1117,42 @@ describe('GIS-06 through the BFF', () => {
     filters.delete('radius_km');
     filters.set('trip_type', 'car');
     expect((await json<Page>(await send('GET', `${publicPath}?${filters}`), 200)).items).toHaveLength(0);
+  }, 30_000);
+
+  it('keeps the active public route revision when elevation is calculated for its draft', async () => {
+    const { draft, path, card, route } = await prepareTrip();
+    const first = await publish(path, manifest(draft, route));
+    const originalPath = routeReadPaths(card, route, first.publication_id!).exact;
+    const original = await json(await send('GET', originalPath), 200);
+    const distance = route.tracks[0]!.distance_m;
+    const elevation = vi.spyOn(server.app.get(GeoProviders), 'elevation').mockResolvedValue({
+      source: 'copernicus-dem-glo-30-public',
+      version: 'publication-fixture',
+      vertical_datum: 'EGM2008',
+      method: 'wgs84-30m-bilinear-median3-v1',
+      covered_distance_m: distance,
+      ascent_m: 5,
+      descent_m: 0,
+      min_elevation_m: 100,
+      max_elevation_m: 105,
+      profile: [{ distance_m: 0, elevation_m: 100 }, { distance_m: distance, elevation_m: 105 }],
+    });
+    try {
+      const recalc = await json<Route>(await send('POST', `${routePath(draft)}/recalculate-elevation`, owner, {
+        route_revision_id: route.route_revision_id,
+      }), 200);
+      expect(recalc.route_revision_id).not.toBe(route.route_revision_id);
+      expect(recalc.tracks[0]).toMatchObject({ geometry: route.tracks[0]!.geometry, elevation_profile: { version: 'publication-fixture' } });
+      expect(await json(await send('GET', originalPath), 200)).toEqual(original);
+      const active = await json<Draft>(await send('GET', `${path}/draft`, owner), 200);
+      expect(active.publication_id).toBe(first.publication_id);
+      const next = await publish(path, manifest(active, recalc));
+      expect(await json(await send('GET', routeReadPaths(card, recalc, next.publication_id!).exact), 200))
+        .toMatchObject({ route_revision_id: recalc.route_revision_id, geometry: route.tracks[0]!.geometry });
+    }
+    finally {
+      elevation.mockRestore();
+    }
   }, 30_000);
 
   it('serves a complete small route and extracts exact tracks only from the active publication', async () => {

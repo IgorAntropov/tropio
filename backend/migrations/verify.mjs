@@ -68,6 +68,7 @@ const checkoutMigration = '0006_catalog_checkout_orders.sql';
 const partnerVerificationMigration = '0007_partner_verifications.sql';
 const verifiedFerryMigration = '0010_verified_vehicle_ferry.sql';
 const poiReplacementMigration = '0011_poi_replacements.sql';
+const routeElevationMigration = '0012_route_elevation_receipts.sql';
 const travelMigrationsSinceOrganizationCompletion = readdirSync(join(migrationDirectory, 'travel'))
   .filter(name => name.endsWith('.sql') && name.slice(0, 4) >= '0036');
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
@@ -625,7 +626,8 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![verifiedFerryMigration, poiReplacementMigration].includes(basename(entry)) });
+    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration];
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     applyMigrations({ database });
@@ -642,7 +644,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-replacement-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiReplacementMigration });
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![poiReplacementMigration, routeElevationMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     const geometry = 'COPY (SELECT track_id, ST_AsText(geom) FROM geo.tracks ORDER BY track_id) TO STDOUT;';
@@ -661,6 +663,62 @@ inTestDatabase((database, sql) => {
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Geo 0011 сохраняет прежнюю геометрию и ограничивает права на слой POI и историю замен.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-route-elevation-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== routeElevationMigration });
+    applyMigrations({ database, directory: prior });
+    seedFerryMigrationGeometry(sql);
+    sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+INSERT INTO geo.route_edit_operations (route_id, actor_user_id, idempotency_key, request_hash, result_version, kind)
+VALUES ('10000000-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), 'first-route-edit', 1, 'replace');
+`);
+    const receipt = `COPY (SELECT row_to_json(receipt) FROM geo.route_edit_operations receipt WHERE kind = 'replace') TO STDOUT;`;
+    const before = sql(receipt);
+    applyMigrations({ database });
+    assert.equal(sql(receipt), before);
+    sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+DO $fixture$
+DECLARE
+    route uuid := '10000000-0000-4000-8000-000000000001';
+    actor uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO geo.route_edit_operations
+        (route_id, actor_user_id, idempotency_key, request_hash, base_version, result_version, kind)
+    VALUES (route, actor, gen_random_uuid(), 'no-data-first', 1, 1, 'recalculate-elevation'),
+           (route, actor, gen_random_uuid(), 'no-data-second', 1, 1, 'recalculate-elevation');
+
+    BEGIN
+        INSERT INTO geo.route_edit_operations
+            (route_id, actor_user_id, idempotency_key, request_hash, result_version, kind)
+        VALUES (route, actor, gen_random_uuid(), 'duplicate-change', 1, 'replace');
+        RAISE EXCEPTION 'Duplicate changed revision accepted';
+    EXCEPTION WHEN unique_violation THEN
+        NULL;
+    END;
+
+    BEGIN
+        INSERT INTO geo.route_edit_operations
+            (route_id, actor_user_id, idempotency_key, request_hash, base_version, result_version, kind)
+        VALUES (route, actor, gen_random_uuid(), 'other-no-op', 1, 1, 'replace');
+        RAISE EXCEPTION 'An unrelated operation accepted an equal base and result';
+    EXCEPTION WHEN check_violation THEN
+        NULL;
+    END;
+END;
+$fixture$;
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Geo 0012 сохраняет старые квитанции и допускает квитанции расчёта без новой ревизии.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

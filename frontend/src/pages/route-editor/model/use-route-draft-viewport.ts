@@ -39,7 +39,7 @@ function invalidResponse(): never {
   throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
 }
 
-function matchesRoute(route: RouteContext, response: RouteContext) {
+function matchesRoute(route: RouteContext, response: Pick<ReadableRouteDraft, 'route_id' | 'route_revision_id'>) {
   return route.route_id === response.route_id && route.route_revision_id === response.route_revision_id;
 }
 
@@ -276,9 +276,15 @@ export function useRouteDraftViewport(options: {
     preparing.value = false;
   }
 
-  async function prepareEdit(action: (draft: ReadableRouteDraft) => void | Promise<void>) {
+  async function prepareEdit(action: (draft: ReadableRouteDraft) => void | Promise<void>, cached?: ReadableRouteDraft) {
     const route = overview.value;
     if (!route || preparing.value) {
+      return;
+    }
+    if (cached && matchesRoute(route, cached)) {
+      options.apply(cached);
+      clear();
+      await action(cached);
       return;
     }
     editRequest = new AbortController();

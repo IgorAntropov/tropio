@@ -33,6 +33,8 @@ let aiPreviewInterrupted = false;
 let waitForPlaceSearchAbort = false;
 let placeSearchStarted = false;
 let placeSearchInterrupted = false;
+let elevationCalculationStarted = false;
+let elevationCalculationInterrupted = false;
 const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
@@ -53,6 +55,7 @@ const pushConfigPath = '/api/v1/notifications/push';
 const pushSubscriptionPath = `${pushConfigPath}/subscriptions/${invitationId}`;
 const chatPushPath = `${pushConfigPath}/chat-messages/${routeId}/${invitationId}`;
 const reorderPreviewPath = `/api/v1/routes/${routeId}/reorder/preview`;
+const elevationCalculationPath = `/api/v1/routes/${routeId}/recalculate-elevation`;
 const unavailableConnection = { start_point_id: dayId, end_point_id: invitationId, reason: 'unavailable' };
 const catalogTripPath = `/api/v1/catalog/trips/${routeId}`;
 const routeContext = `publication_id=${revision}&route_revision_id=${dayId}`;
@@ -413,6 +416,16 @@ const upstream = createServer(async (request, response) => {
   }
   if (request.url === `/api/v1/trips/${routeId}/place-search?q=limited` && request.method === 'GET') {
     response.writeHead(429, { 'content-type': 'application/problem+json', 'retry-after': '5' }).end('{"code":"RATE_LIMITED"}');
+    return;
+  }
+  if (request.url === elevationCalculationPath && request.method === 'POST') {
+    request.resume();
+    const timer = setTimeout(() => response.end('{}'), 4000);
+    response.once('close', () => {
+      elevationCalculationInterrupted = !response.writableFinished;
+      clearTimeout(timer);
+    });
+    elevationCalculationStarted = true;
     return;
   }
   if ((request.method === 'POST' && (request.url === routeFilePreviewPath || request.url === routeFileImportPath))
@@ -1426,6 +1439,30 @@ it.each([placeSearchPath, placeSelectionPath])('interrupts the upstream place se
   }
   finally {
     waitForPlaceSearchAbort = false;
+    controller.abort();
+  }
+});
+
+it('interrupts the upstream day elevation calculation when the client leaves', async () => {
+  const controller = new AbortController();
+  const pending = fetch(elevationCalculationPath, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'cookie': 'tropio_session=active',
+      'idempotency-key': requestId,
+      'x-csrf-token': ownerProof,
+    },
+    body: JSON.stringify({ route_revision_id: revision }),
+    signal: controller.signal,
+  }).catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() => expect(elevationCalculationStarted).toBe(true), { timeout: 2000 });
+    controller.abort();
+    await expect(pending).resolves.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(elevationCalculationInterrupted).toBe(true), { timeout: 2000 });
+  }
+  finally {
     controller.abort();
   }
 });

@@ -70,7 +70,7 @@ export class GeoProviders {
     return result;
   }
 
-  elevation(line: GeoLine) {
-    return this.dem.elevation(line);
+  elevation(line: GeoLine, signal?: AbortSignal) {
+    return this.dem.elevation(line, signal);
   }
 }

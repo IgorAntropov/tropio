@@ -72,6 +72,9 @@ const emit = defineEmits<{
   'close-editor': [];
   'open-day-elevation': [];
   'close-day-elevation': [];
+  'calculate-day-elevation': [];
+  'retry-day-elevation': [];
+  'reload-day-elevation-route': [];
   'cancel-opening': [];
   'update-point': [change: EditorPointChange];
   'update-track': [change: EditorTrackChange];
@@ -1207,10 +1210,14 @@ watch(() => props.routeFilePreview, (shown) => {
     />
     <EditorDayElevation
       v-else-if="dayElevation"
+      :calculation="dayElevationCalculation"
       :day-label="dayLabel"
       :state="dayElevation"
+      @calculate="emit('calculate-day-elevation')"
       @close="closeDayElevation"
+      @reload-route="emit('reload-day-elevation-route')"
       @retry="emit('open-day-elevation')"
+      @retry-calculation="emit('retry-day-elevation')"
     />
     <EditorObjectForm
       v-else-if="editing && object"

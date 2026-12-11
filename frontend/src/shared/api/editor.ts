@@ -89,6 +89,7 @@ export type ReorderPreview = Output<'previewRouteReorder'>;
 export type TrackDeletionPreview = Output<'previewRouteTrackDeletion'>;
 type TrackDeletionCommand = Input<'deleteRouteTrack'>;
 type ConnectRouteGapCommand = Input<'connectRouteGap'>;
+type RouteElevationCommand = Input<'recalculateRouteElevation'>;
 
 export type Poi = Schemas['Poi'];
 export type PoiCategories = Output<'listPoiCategories'>;
@@ -236,10 +237,13 @@ function isMergeConfirmation(value: unknown, routeId: string, previousRevision: 
     && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision.toLowerCase();
 }
 
-function isRouteEditConfirmation(value: unknown, routeId: string, previousRevision: string | null): value is ReadableRouteDraft {
+function isRouteConfirmation(value: unknown, routeId: string): value is ReadableRouteDraft & { route_revision_id: string } {
   return responseObject(value) && value.route_id === routeId && value.availability === 'available'
-    && isResourceId(value.route_revision_id) && value.route_revision_id.toLowerCase() !== previousRevision?.toLowerCase()
-    && Array.isArray(value.points) && Array.isArray(value.tracks);
+    && isResourceId(value.route_revision_id) && Array.isArray(value.points) && Array.isArray(value.tracks);
+}
+
+function isRouteEditConfirmation(value: unknown, routeId: string, previousRevision: string | null): value is ReadableRouteDraft {
+  return isRouteConfirmation(value, routeId) && value.route_revision_id.toLowerCase() !== previousRevision?.toLowerCase();
 }
 
 function isPointSchedule(value: unknown) {
@@ -498,6 +502,13 @@ export const editorApi = {
       acceptsConfirmation: (value): value is ReadableRouteDraft => isRouteEditConfirmation(value, routeId, body.route_revision_id)
         && value.tracks.some(track => track.start_point_id === body.start_point_id && track.end_point_id === body.end_point_id),
       changesOverview: true,
+    }),
+  recalculateRouteElevation: (routeId: string, body: RouteElevationCommand, command: EditorCommand) =>
+    call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/recalculate-elevation`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: (value): value is ReadableRouteDraft => isRouteConfirmation(value, routeId),
     }),
   restoreRoute: (routeId: string, body: RestoreRouteDraft, command: EditorCommand) =>
     call<ReadableRouteDraft>(`/routes/${encodeURIComponent(routeId)}/restore`, {

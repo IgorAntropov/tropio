@@ -608,6 +608,9 @@ export interface components {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
         };
+        RouteElevationCommand: {
+            route_revision_id: components["schemas"]["Uuid"];
+        };
         RouteTrackDeletionCommand: {
             route_revision_id: components["schemas"]["Uuid"];
             track_id: components["schemas"]["Uuid"];
@@ -8363,6 +8366,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RouteTrackDeletionCommand"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadableRouteDraft"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoRouteConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    recalculateRouteElevation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                routeId: components["parameters"]["RouteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteElevationCommand"];
             };
         };
         responses: {

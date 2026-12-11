@@ -97,6 +97,32 @@ it('forgets a pending profile when the route changes and ignores a late reply', 
   stop();
 });
 
+it('keeps the profile open while applying a matching day elevation result', async () => {
+  const { model, route, stop } = setup(saved);
+  const next = { ...saved, route_revision_id: 'two' };
+  await model.open();
+
+  model.applyCalculation('one', next);
+  route.value = next;
+  expect(model.state.value?.status).toBe('ready');
+  expect(model.calculation.value).toBe('updated');
+
+  route.value = { route_id: 'next-day', route_revision_id: 'two' };
+  model.applyCalculation('one', saved);
+  expect(model.state.value).toBeNull();
+  expect(model.calculation.value).toBeUndefined();
+  stop();
+});
+
+it('keeps the saved profile visible when the day has no elevation data', async () => {
+  const { model, stop } = setup(saved);
+  await model.open();
+  model.applyCalculation('one', saved);
+  expect(model.state.value?.status).toBe('ready');
+  expect(model.calculation.value).toBe('no-data');
+  stop();
+});
+
 it('asks the editor to refresh the overview when the server revision changed', async () => {
   const { model, changed, stop } = setup(current);
   api.getRoute.mockResolvedValue({ ...saved, route_revision_id: 'two' });

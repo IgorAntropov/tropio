@@ -1,0 +1,41 @@
+{
+  "version": 50,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "67d5717e-39be-46cf-82a8-998ba94d93d3",
+      "slug": "tomsk-saved-track-elevation",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Профили высот к востоку от Томска",
+      "summary": "Два дня с сохранёнными пешими треками для проверки покрытия DEM.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "days": [
+        {
+          "description": "Один трек внутри покрытия пилота, второй пересекает его границу.",
+          "stops": [
+            { "name": "Западная опора", "lon": 84.9918, "lat": 56.4563 },
+            { "name": "Средняя опора", "lon": 84.9967, "lat": 56.4542, "incomingTrack": { "name": "Участок внутри покрытия" } },
+            { "name": "Восточная опора", "lon": 85.0023, "lat": 56.4555, "incomingTrack": { "name": "Участок на границе тайла" } }
+          ]
+        },
+        {
+          "description": "Готовый трек восточнее покрытия пилота.",
+          "stops": [
+            { "name": "Начало участка", "lon": 85.0112, "lat": 56.4562 },
+            { "name": "Конец участка", "lon": 85.0156, "lat": 56.4581, "incomingTrack": { "name": "Участок вне покрытия" } }
+          ]
+        }
+      ]
+    }
+  ]
+}
