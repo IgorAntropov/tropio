@@ -2110,6 +2110,7 @@ export interface components {
         };
         Poi: {
             poi_id: components["schemas"]["Uuid"];
+            author_user_id?: components["schemas"]["Uuid"];
             primary_poi_id?: components["schemas"]["Uuid"];
             category_id: components["schemas"]["Uuid"];
             name: string;
@@ -2215,6 +2216,62 @@ export interface components {
             category_label: string;
             distance_m?: number;
             in_trip: boolean;
+        };
+        PoiPublication: {
+            poi_id: components["schemas"]["Uuid"];
+            workflow_revision_id: components["schemas"]["Uuid"] | null;
+            state: "draft" | "pending" | "rejected" | "published";
+            draft: {
+                category_id: components["schemas"]["Uuid"];
+                name: string;
+                description: string | null;
+                position: components["schemas"]["LonLat"];
+                media: components["schemas"]["PoiMedia"][];
+            };
+            has_publication: boolean;
+            public_media_ids?: components["schemas"]["Uuid"][];
+            reason: string | null;
+            duplicate_reason?: string | null;
+            unattached_media?: components["schemas"]["PoiMedia"][];
+            updated_at: string;
+        };
+        PoiPublicationPage: {
+            items: components["schemas"]["PoiPublication"][];
+            next_cursor: string | null;
+        };
+        PoiPublicationRevision: {
+            workflow_revision_id: components["schemas"]["Uuid"];
+        };
+        PoiPublicationPhotoRevision: {
+            workflow_revision_id: components["schemas"]["Uuid"] | null;
+        };
+        SavePoiPublication: {
+            workflow_revision_id: components["schemas"]["Uuid"] | null;
+            category_id: components["schemas"]["Uuid"];
+            name: string;
+            description: string | null;
+            position: components["schemas"]["LonLat"];
+            media_ids?: components["schemas"]["Uuid"][];
+        };
+        SubmitPoiPublication: {
+            workflow_revision_id: components["schemas"]["Uuid"];
+            duplicate_confirmation?: {
+                review_token: string;
+                reason?: string;
+            };
+        };
+        DecidePoiPublication: {
+            workflow_revision_id: components["schemas"]["Uuid"];
+            decision: "approved" | "rejected";
+            reason?: string;
+        };
+        PoiPublicationDuplicateCheck: {
+            items: components["schemas"]["PoiDuplicateHit"][];
+            review_token: string;
+        };
+        PoiPublicationPhotoUpload: {
+            content_type: "image/jpeg" | "image/png" | "image/webp";
+            data_base64: string;
         };
         PoiDuplicateHit: {
             poi: components["schemas"]["Poi"];
@@ -2548,6 +2605,20 @@ export interface components {
                     status?: 409;
                     code?: "ROUTE_REVISION_CONFLICT";
                 };
+            };
+        };
+        GeoPoiConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": (components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED";
+                }) | (components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_REVISION_CONFLICT";
+                });
             };
         };
         GeoKeyReused: {
@@ -9057,6 +9128,394 @@ export interface operations {
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
             409: components["responses"]["GeoPoiDuplicateCaseConflict"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiPublications: {
+        parameters: {
+            query: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: string;
+                scope: "mine" | "moderation";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublicationPage"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiPublicationsByAuthor: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                authorId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPage"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiPublication: {
+        parameters: {
+            query?: {
+                scope?: "moderation";
+            };
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    savePoiPublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavePoiPublication"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    checkPoiPublicationDuplicates: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublicationDuplicateCheck"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    submitPoiPublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitPoiPublication"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    decidePoiPublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecidePoiPublication"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    withdrawPoiPublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiPublicationRevision"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    cancelPoiPublication: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiPublicationRevision"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    uploadPoiPublicationPhoto: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiPublicationPhotoUpload"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiMedia"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiPublicationPhoto: {
+        parameters: {
+            query?: {
+                scope?: "moderation";
+            };
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+                mediaId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    removePoiPublicationPhoto: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+                mediaId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiPublicationPhotoRevision"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPublication"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiConflict"];
+            422: components["responses"]["GeoPoiCreationRejected"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

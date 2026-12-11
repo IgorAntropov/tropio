@@ -91,6 +91,7 @@ export default defineNuxtConfig({
     '/trip-friend-invitations/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' } },
     '/map': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/pois/**': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
+    '/pois/manage': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/poi-duplicate-reports/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/moderation/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/login': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },

@@ -89,6 +89,9 @@ const routeFileWritePath = /^POST (?:route-files\/preview|routes\/[^/]+\/file-im
 const routeFileExportPath = /^GET routes\/[^/]+\/file-export$/u;
 const poiReplacementPath = /^POST trips\/[^/]+\/poi-replacements(?:\/preview|\/[^/]+\/undo)?$/u;
 const poiDuplicateModerationPath = /^(?:GET poi-duplicate-(?:reports\/[^/]+|cases(?:\/[^/]+)?)|POST poi-duplicate-(?:reports|cases\/[^/]+\/decisions))$/u;
+const publicPoiAuthorPath = /^GET poi-publications\/author\/[^/]+$/u;
+const poiPublicationPath = /^(?:GET poi-publications|(?:GET|PUT) pois\/[^/]+\/publication|POST pois\/[^/]+\/publication\/(?:duplicate-check|submit|decide|withdraw|cancel|draft-media)|(?:GET|DELETE) pois\/[^/]+\/publication\/draft-media\/[^/]+)$/u;
+const poiPublicationPhoto = /^GET pois\/[^/]+\/publication\/draft-media\/[^/]+$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
@@ -199,6 +202,8 @@ const editorPaths = [
   routeFileExportPath,
   poiReplacementPath,
   poiDuplicateModerationPath,
+  poiPublicationPath,
+  publicPoiAuthorPath,
   placeSearchPath,
   /^POST routes\/[^/]+\/delete-track$/,
   /^GET routes\/[^/]+\/tracks\/[^/]+\/deletion-preview$/,
@@ -226,6 +231,12 @@ const editorCookies = ['tropio_session'];
 const localProxyAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 function bodyLimit(methodPath: string) {
+  if (/^POST pois\/[^/]+\/publication\/draft-media$/u.test(methodPath)) {
+    return 3 * 1024 * 1024;
+  }
+  if (/^PUT pois\/[^/]+\/publication$/u.test(methodPath)) {
+    return 32 * 1024;
+  }
   if (routeFileWritePath.test(methodPath)) {
     return 3 * 1024 * 1024;
   }
@@ -376,7 +387,7 @@ export default defineEventHandler(async (event) => {
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
   const poiDuplicateModeration = poiDuplicateModerationPath.test(methodPath);
-  const moderation = poiDuplicateModeration || /^admin\/(?:feed-(?:comment|entry)|trip-review)-reports(?:\/|$)/.test(path);
+  const moderation = poiDuplicateModeration || poiPublicationPath.test(methodPath) || /^admin\/(?:feed-(?:comment|entry)|trip-review)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
@@ -405,7 +416,7 @@ export default defineEventHandler(async (event) => {
   const publicOrganization = /^GET organizations\/[^/]+\/profile$/u.test(methodPath);
   const identity = identityRoutes.has(methodPath) || !!oauthRedirect || avatarImage || publicProfile;
   const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath) || publicOrganization;
-  const publicRead = catalog || avatarImage || publicProfile || methodPath === 'GET auth/registration-documents';
+  const publicRead = catalog || avatarImage || publicProfile || publicPoiAuthorPath.test(methodPath) || methodPath === 'GET auth/registration-documents';
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
     return problem(event, requestId, 404, 'NOT_FOUND', 'Not found');
   }
@@ -415,7 +426,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const config = useRuntimeConfig(event);
-  const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path);
+  const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path) || poiPublicationPhoto.test(methodPath);
   const readRecording = conversationMediaReadPath.test(methodPath);
   const uploadRecording = conversationMediaUploadPath.test(methodPath);
   const readAttachment = conversationAttachmentReadPath.test(methodPath);
@@ -426,7 +437,7 @@ export default defineEventHandler(async (event) => {
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || placeSearchRead || routeFileRead
-    || ((invitation || notifications || conversations || poiDuplicateModeration) && method === 'GET')
+    || ((invitation || notifications || conversations || poiDuplicateModeration || poiPublicationPath.test(methodPath)) && method === 'GET')
     ? []
     : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {

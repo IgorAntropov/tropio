@@ -19,6 +19,8 @@ const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
 const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(?:\/|\?|$)/u;
+const poiPublicationPath = /^\/api\/v1\/(?:poi-publications(?=\?|$)|pois\/[^/]+\/publication(?:\/|\?|$))/u;
+const poiDraftPhotoPath = /^\/api\/v1\/pois\/[^/]+\/publication\/draft-media$/u;
 const routeFilePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-(?:import|export))\/?$/u;
 const routeFileWritePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-import)$/u;
 
@@ -40,7 +42,7 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'route
   if (method === 'POST' && routeFileWritePath.test(path)) {
     return 'route-file';
   }
-  if ((method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/media$/.test(path)) || (method === 'POST' && path === '/api/v1/trips')
+  if ((method === 'POST' && (/^\/api\/v1\/routes\/[^/]+\/media$/.test(path) || poiDraftPhotoPath.test(path))) || (method === 'POST' && path === '/api/v1/trips')
     || (method === 'PATCH' && (path === '/api/v1/me' || /^\/api\/v1\/trips\/[^/]+$/.test(path)))) {
     return 'image';
   }
@@ -62,6 +64,7 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'route
   }
 
   if ((method === 'PATCH' && /^\/api\/v1\/routes\/[^/]+$/.test(path))
+    || (method === 'PUT' && /^\/api\/v1\/pois\/[^/]+\/publication$/u.test(path))
     || (method === 'POST' && /^\/api\/v1\/routes\/[^/]+\/merge$/.test(path))) {
     return 'route-text';
   }
@@ -69,7 +72,7 @@ function jsonBodyKind(request: IncomingMessage): 'feed-image' | 'image' | 'route
     return 'chat-text';
   }
 
-  if (method === 'PATCH' || method === 'PUT' || (method === 'DELETE' && /^\/api\/v1\/pois\/[^/]+$/.test(path))
+  if (method === 'PATCH' || method === 'PUT' || (method === 'DELETE' && /^\/api\/v1\/pois\/[^/]+(?:\/publication\/draft-media\/[^/]+)?$/u.test(path))
     || (method === 'POST' && path !== '/api/v1/auth/refresh' && path !== '/api/v1/auth/logout')) {
     return 'default';
   }
@@ -90,6 +93,7 @@ export async function createApplication(
     response.setHeader('x-request-id', randomUUID());
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
       || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path)
+      || poiPublicationPath.test(request.path)
       || routeFilePath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');

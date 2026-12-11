@@ -71,6 +71,7 @@ const poiReplacementMigration = '0011_poi_replacements.sql';
 const routeElevationMigration = '0012_route_elevation_receipts.sql';
 const tripRouteCopyMigration = '0013_trip_route_copy_batches.sql';
 const poiDuplicatesMigration = '0014_global_poi_duplicates.sql';
+const poiPublicationMigrations = ['0015_poi_publications.sql', '0016_poi_publication_media.sql'];
 const travelMigrationsSinceOrganizationCompletion = readdirSync(join(migrationDirectory, 'travel'))
   .filter(name => name.endsWith('.sql') && name.slice(0, 4) >= '0036');
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
@@ -748,7 +749,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
   try {
-    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration];
+    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -766,7 +767,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-replacement-upgrade-'));
   try {
-    const laterGeoMigrations = [poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration];
+    const laterGeoMigrations = [poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -795,7 +796,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-route-elevation-upgrade-'));
   try {
-    const laterGeoMigrations = [routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration];
+    const laterGeoMigrations = [routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -852,7 +853,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-route-copy-upgrade-'));
   try {
-    const laterGeoMigrations = [tripRouteCopyMigration, poiDuplicatesMigration];
+    const laterGeoMigrations = [tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -884,7 +885,8 @@ VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-duplicates-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiDuplicatesMigration });
+    const laterGeoMigrations = [poiDuplicatesMigration, ...poiPublicationMigrations];
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_geo_runtime;

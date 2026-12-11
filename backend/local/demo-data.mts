@@ -329,6 +329,16 @@ function readDemoVersions(directory: string) {
         throw new Error(`Некорректная демонстрационная пара дублей POI: ${filename}`);
       }
     }
+    if ('standalonePoiPublications' in data && (!filename.endsWith('-standalone-poi-publications.json')
+      || !moderator || !Array.isArray(data.standalonePoiPublications) || !data.standalonePoiPublications.length
+      || new Set(data.standalonePoiPublications.map(place => place.id)).size !== data.standalonePoiPublications.length
+      || !data.standalonePoiPublications.every(place => canonicalDemoUuid(place.id)
+        && typeof place.name === 'string' && place.name.trim() && typeof place.description === 'string'
+        && typeof place.category === 'string' && place.category.trim()
+        && (place.state === 'pending' || place.state === 'approved')
+        && Number.isFinite(place.position?.lon) && Number.isFinite(place.position?.lat)))) {
+      throw new Error(`Некорректные демонстрационные публикации POI: ${filename}`);
+    }
     if ('organizations' in data) {
       for (const org of data.organizations) {
         if (organizationIds.has(org.id) || !users.has(org.ownerId) || !users.has(org.editorId)) {

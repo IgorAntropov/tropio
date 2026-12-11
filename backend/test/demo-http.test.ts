@@ -68,11 +68,13 @@ import routeDayCopyVersion from '../../fixtures/demo/0051-route-day-copy.json' w
 import tripCopyVersion from '../../fixtures/demo/0052-trip-copy.json' with { type: 'json' };
 import poiDuplicatesVersion from '../../fixtures/demo/0053-global-poi-duplicates.json' with { type: 'json' };
 import poiModerationQueueVersion from '../../fixtures/demo/0054-global-poi-duplicates.json' with { type: 'json' };
+import standalonePoisVersion from '../../fixtures/demo/0055-standalone-poi-publications.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { applyTravelDemoVersion } from '../local/travel-demo.js';
 import { GeoDatabase } from '../src/geo/geo-database.js';
+import { PoiPublicationsService } from '../src/geo/pois/poi-publications.service.js';
 import { createApplication } from '../src/create-application.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
 import { IdentityService } from '../src/identity/identity.service.js';
@@ -1931,10 +1933,10 @@ it('adds playable recordings over an existing demo and preserves playback state 
   const chat = chats.find(item => item.trip_id === trip!.id)!;
   const path = '/conversations/' + chat.id + '/messages';
   type Recording = { id: string; media?: { id: string; kind: string; listened?: boolean }; reply_to?: { text: string } };
-  const history = () => read<{ items: Recording[] }>(path, auth);
+  const history = async () => (await read<{ items: Recording[] }>(path, auth)).items;
   const first = await history();
-  const [reply, video, voice] = first.items;
-  expect(first.items).toHaveLength(4);
+  const [reply, video, voice] = first;
+  expect(first).toHaveLength(4);
   expect(reply?.reply_to?.text).toBe('Голосовое сообщение');
   for (const [message, kind, mime] of [[video, 'video', 'video/mp4'], [voice, 'voice', 'audio/mp4']] as const) {
     expect(message?.media?.kind).toBe(kind);
@@ -1952,7 +1954,7 @@ it('adds playable recordings over an existing demo and preserves playback state 
   });
   expect(listened.status).toBe(200);
   const before = await history();
-  expect(before.items[2]?.media?.listened).toBe(true);
+  expect(before[2]?.media?.listened).toBe(true);
 
   const travel = new pg.Client({ connectionString: databases.travelUrl });
   await travel.connect();
@@ -3095,6 +3097,49 @@ it('adds a pending global duplicate case and preserves a manual decision when re
   }
 }, 120_000);
 
+it('adds standalone places to the author and public listings without replacing manual changes on resume', async () => {
+  const filename = '0055-standalone-poi-publications.json';
+  const catalogBefore = await read('/catalog/trips?limit=100');
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const [approved, pending] = standalonePoisVersion.standalonePoiPublications;
+  const service = app.get(PoiPublicationsService);
+  const own = await service.list(account.id, { scope: 'mine', cursor: undefined, limit: 100 });
+  const publicPlace = own.items.find(item => item.draft.name === approved!.name);
+  const pendingPlace = own.items.find(item => item.draft.name === pending!.name);
+  expect(publicPlace).toMatchObject({ state: 'published', has_publication: true });
+  expect(pendingPlace).toMatchObject({ state: 'pending', has_publication: false });
+  const publicPlaces = await read<{ items: { poi_id: string; author_user_id?: string }[] }>(`/poi-publications/author/${account.id}?limit=100`);
+  expect(publicPlaces.items).toContainEqual(expect.objectContaining({ poi_id: publicPlace!.poi_id, author_user_id: account.id }));
+  expect(publicPlaces.items.some(item => item.poi_id === pendingPlace!.poi_id)).toBe(false);
+  expect(await app.get(IdentityService).canModeratePois(standalonePoisVersion.poiModerator.id)).toBe(false);
+
+  const opened = await service.cancel(account.id, pendingPlace!.poi_id, randomUUID(), {
+    workflow_revision_id: pendingPlace!.workflow_revision_id!,
+  });
+  const edited = await service.save(account.id, pendingPlace!.poi_id, randomUUID(), {
+    workflow_revision_id: opened.workflow_revision_id,
+    category_id: opened.draft.category_id,
+    name: 'Моя правка точки встречи',
+    description: opened.draft.description,
+    position: opened.draft.position,
+    media_ids: [],
+  });
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [standalonePoisVersion.version]);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await service.get(account.id, pendingPlace!.poi_id)).toEqual(edited);
+  expect(await read('/catalog/trips?limit=100')).toEqual(catalogBefore);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3104,7 +3149,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiModerationQueueVersion.version + 1;
+  const version = standalonePoisVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3168,7 +3213,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiModerationQueueVersion.version + 2;
+  const version = standalonePoisVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

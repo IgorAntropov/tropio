@@ -38,13 +38,14 @@ export interface PoiRow {
   primary_media_id: string | null;
   deleted: boolean;
   media: MediaLink[];
+  updated_at?: Date;
 }
 
 const poiFields = `
        p.id AS poi_id, p.author_user_id, r.id AS poi_revision_id, r.version,
        r.position_revision_id, r.approved_position_revision_id, r.category_id, r.name, r.description, r.source,
        jsonb_build_object('lon', public.ST_X(pos.geom), 'lat', public.ST_Y(pos.geom)) AS position,
-       r.visibility, r.scope_trip_id, r.moderation_status, r.primary_media_id, r.deleted_at IS NOT NULL AS deleted,
+       r.visibility, r.scope_trip_id, r.moderation_status, r.primary_media_id, r.deleted_at IS NOT NULL AS deleted, r.created_at AS updated_at,
        coalesce((
          SELECT jsonb_agg(
            jsonb_build_object('media_id', m.id, 'href', '/api/v1/pois/' || p.id || '/media/' || m.id)
@@ -132,17 +133,29 @@ export async function searchPoiSelectionRow(
   return row;
 }
 
-export async function nearbyPoiRows(client: PoolClient, actorId: string, tripId: string | undefined, point: PoiPosition, categoryId: string) {
+export async function nearbyPoiRows(
+  client: PoolClient, actorId: string, tripId: string | undefined, point: PoiPosition, categoryId: string, excludedPoiId?: string,
+) {
   const { rows } = await client.query<NearbyPoiRow>(
     `SELECT ${matchingColumns}, ${poiDistance} AS distance_m
      ${matchingSource}
      WHERE r.deleted_at IS NULL AND r.category_id = $5::uuid
        AND (r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
-       AND (${publiclyReadable} OR p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)
+       AND (${publiclyReadable} OR ($6::uuid IS NULL AND (p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))
+       AND ($6::uuid IS NULL OR p.id <> $6)
        AND ${noActiveDuplicateLinkSql}
        AND public.ST_DWithin(pos.geom::public.geography, ${referencePosition}, 100)
      ORDER BY distance_m, p.id`,
-    [actorId, tripId ?? null, point.lon, point.lat, categoryId],
+    [actorId, tripId ?? null, point.lon, point.lat, categoryId, excludedPoiId ?? null],
+  );
+  return rows;
+}
+
+export async function listPublicAuthorPoiRows(client: PoolClient, authorId: string, after: string | null, limit: number) {
+  const { rows } = await client.query<PoiRow>(
+    `${candidate} WHERE p.author_user_id = $1 AND ($2::uuid IS NULL OR p.id > $2)
+       AND ${globallyDiscoverable} ORDER BY p.id LIMIT $3`,
+    [authorId, after, limit],
   );
   return rows;
 }
@@ -227,6 +240,7 @@ export function poiView(row: PoiRow, editable: boolean, primaryPoiId?: string | 
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),
     ...(primaryPoiId ? { primary_poi_id: primaryPoiId } : {}),
+    ...(isPublicPoi(row) ? { author_user_id: row.author_user_id } : {}),
     position: row.position,
     ...(editable
       ? {
@@ -238,6 +252,23 @@ export function poiView(row: PoiRow, editable: boolean, primaryPoiId?: string | 
       : {}),
     media: row.media,
   };
+}
+
+export function isPublicPoi(row: PoiRow) {
+  return !row.deleted && row.visibility === 'global' && row.moderation_status === 'approved'
+    && row.approved_position_revision_id === row.position_revision_id;
+}
+
+export async function listPublicationPoiRows<T>(client: PoolClient, authorId: string | null, after: string | null, limit: number) {
+  const { rows } = await client.query<PoiRow & { workflow: T | null }>(
+    `SELECT ${poiFields}, CASE WHEN w.poi_id IS NOT NULL THEN to_jsonb(w) END AS workflow
+       ${poiRevisions} LEFT JOIN geo.poi_publications w ON w.poi_id = p.id
+       WHERE ($2::uuid IS NULL OR p.id > $2) AND r.visibility IN ('global', 'private') AND r.deleted_at IS NULL
+         AND (($1::uuid IS NOT NULL AND p.author_user_id = $1) OR ($1::uuid IS NULL AND w.state = 'pending'))
+       ORDER BY p.id LIMIT $3`,
+    [authorId, after, limit],
+  );
+  return rows;
 }
 
 export function visibilityView(row: PoiRow) {

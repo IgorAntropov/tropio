@@ -5,7 +5,7 @@ import {
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
 import { GeoDatabase } from '../geo-database.js';
-import { readPrivatePoiMedia } from '../pois/poi-storage.js';
+import { readPoiMedia } from '../pois/poi-storage.js';
 import { readRouteImage } from '../routes/route-media-store.js';
 import type { GeoImage } from '../routes/route-media-store.js';
 import { feedMediaRows } from './feed-media-store.js';
@@ -247,7 +247,7 @@ export class GeoPublicationService {
     if ('bytes' in image) {
       return image;
     }
-    const bytes = await readPrivatePoiMedia(image.object_key, image.content_type);
+    const bytes = await readPoiMedia(this.database, image.object_key, image.content_type);
     const [current] = await this.snapshot(client => feedMediaRows(client, manifest, mediaId));
     if (current?.source !== 'poi' || current.poi_id !== image.poi_id
       || current.object_key !== image.object_key || current.content_type !== image.content_type) {

@@ -81,6 +81,9 @@ const duplicateModerationRequests = new Map([
   [`GET ${duplicateCasePath}?reports_limit=2`, 200],
   [`POST ${duplicateCasePath}/decisions`, 201],
 ]);
+const publicationPath = `/api/v1/pois/${dayId}/publication`;
+const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
+const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
 const routeFilePreviewPath = '/api/v1/route-files/preview';
 const routeFileImportPath = `/api/v1/routes/${routeId}/file-import`;
 const routeFileExportPath = `/api/v1/routes/${routeId}/file-export?format=gpx&route_revision_id=${revision}`;
@@ -130,6 +133,17 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if ([publicationPhotoPath, publicationPath, publicAuthorPoisPath].includes(request.url ?? '')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (request.url === publicationPhotoPath) {
+      response.writeHead(200, { 'content-type': 'image/png' }).end(picture);
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
   const duplicateStatus = duplicateModerationRequests.get(`${request.method} ${request.url}`);
   if (duplicateStatus) {
     forwarded = request.headers;
@@ -1439,6 +1453,33 @@ it('proxies the five POI duplicate operations with a private response and only t
   expect(await rejected.json()).toMatchObject({ code: 'CSRF_REJECTED' });
   expect((await fetch(`${duplicateCasePath}/decisions`)).status).toBe(404);
   expect((await fetch(`${duplicateCasePath}/history`)).status).toBe(404);
+});
+
+it('keeps POI publication drafts private and reads author listings as a guest', async () => {
+  const headers = {
+    'cookie': 'tropio_session=active; unrelated=hidden',
+    'origin': 'http://127.0.0.1:3000',
+    'x-csrf-token': 'csrf',
+    'idempotency-key': requestId,
+    'content-type': 'application/json',
+  };
+  const draft = await fetch(publicationPath, { headers });
+  expect(draft.status).toBe(200);
+  expect(draft.headers.get('cache-control')).toBe('private, no-store');
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect(forwarded.origin).toBeUndefined();
+  const body = JSON.stringify({ workflow_revision_id: revision });
+  expect((await fetch(publicationPath, { method: 'PUT', headers, body })).status).toBe(200);
+  expect(forwardedBody).toBe(body);
+  expect(forwarded['x-csrf-token']).toBe('csrf');
+  expect(forwarded['idempotency-key']).toBe(requestId);
+  const photo = await fetch(publicationPhotoPath, { headers });
+  expect(photo.headers.get('cache-control')).toBe('private, no-store');
+  expect(photo.headers.get('content-type')).toBe('image/png');
+  expect(new Uint8Array(await photo.arrayBuffer())).toEqual(picture);
+  expect((await fetch(publicAuthorPoisPath, { headers })).status).toBe(200);
+  expect(forwardedRouteView).toBe(publicAuthorPoisPath);
+  expect(forwarded.cookie).toBeUndefined();
 });
 
 it('preserves the place search rate limit response', async () => {

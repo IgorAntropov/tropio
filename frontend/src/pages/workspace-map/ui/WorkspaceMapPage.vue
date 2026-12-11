@@ -37,6 +37,8 @@ const { t, n } = useI18n({
       buildRoute: 'Построить маршрут',
       openTrip: 'Открыть путешествие',
       createTrip: 'Создать путешествие',
+      myPlaces: 'Мои места',
+      addPlace: 'Добавить место',
       sessionExpired: 'Сессия завершилась. Войди, чтобы открыть свои маршруты.',
       login: 'Войти',
     },
@@ -89,6 +91,11 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
   <main class="workspace-frame workspace-map" data-scroll-region="workspace-map">
     <section aria-labelledby="workspace-map-title" class="workspace-map__panel">
       <h1 id="workspace-map-title">{{ t('title') }}</h1>
+
+      <div v-if="!signedOut" class="workspace-map__places">
+        <NuxtLink class="tk-button" to="/pois/manage">{{ t('myPlaces') }}</NuxtLink>
+        <NuxtLink class="tk-button" :to="{ path: '/pois/manage', query: { new: '1' } }">{{ t('addPlace') }}</NuxtLink>
+      </div>
 
       <template v-if="signedOut">
         <p role="alert">{{ t('sessionExpired') }}</p>
@@ -236,6 +243,8 @@ const editorPath = computed(() => tripPath.value && day.value && preview.value &
 
 .workspace-map__panel .workspace-map__error { color: var(--tk-danger); }
 .workspace-map__panel a { text-decoration: none; }
+
+.workspace-map__places { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }
 
 .workspace-map__selectors,
 .workspace-map__route {

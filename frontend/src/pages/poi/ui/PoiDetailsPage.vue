@@ -3,9 +3,14 @@ import {
   PoiDuplicateReportAction,
   usePrimaryPoi,
 } from '@fsd/features/report-poi-duplicate';
-import { canRetryRead } from '@fsd/shared/api';
+import {
+  canRetryRead,
+  isResourceId,
+} from '@fsd/shared/api';
+import type { PublicIdentityProfile } from '@fsd/shared/api';
 import { editorApi } from '@fsd/shared/api/editor';
 import type { Poi } from '@fsd/shared/api/editor';
+import { organizerReturnPath } from '@fsd/shared/session';
 import {
   UiBackLink,
   UiButton,
@@ -26,16 +31,41 @@ const media = computed(() => displayed.value?.media.map((item, index) => ({
 const viewer = useTemplateRef<InstanceType<typeof UiPhotoViewer>>('viewer');
 const photoIndex = ref(0);
 const ready = ref(false);
+const route = useRoute();
+const profileOrigin = computed(() => organizerReturnPath(route.query.returnTo));
+const author = shallowRef<PublicIdentityProfile>();
 
 onMounted(() => {
   ready.value = true;
+  watch(() => displayed.value?.author_user_id, async (id, _, cleanup) => {
+    author.value = undefined;
+    if (!isResourceId(id)) {
+      return;
+    }
+    const request = new AbortController();
+    cleanup(() => request.abort());
+    try {
+      const profile = await $fetch<PublicIdentityProfile>('/api/v1/users/' + encodeURIComponent(id), {
+        cache: 'no-store',
+        credentials: 'omit',
+        retry: 0,
+        signal: request.signal,
+      });
+      if (!request.signal.aborted && profile.id === id) {
+        author.value = profile;
+      }
+    }
+    catch {
+      return;
+    }
+  }, { immediate: true, flush: 'sync' });
 });
 </script>
 
 <template>
   <WorkspacePage>
     <div class="poi-page">
-      <UiBackLink class="tk-text-link poi-page-return" to="/catalog">К каталогу</UiBackLink>
+      <UiBackLink class="tk-text-link poi-page-return" :to="profileOrigin ?? '/catalog'">{{ profileOrigin ? 'К профилю' : 'К каталогу' }}</UiBackLink>
       <article v-if="displayed" class="poi-page-card">
         <h1>{{ displayed.name }}</h1>
         <div v-if="showingPrimary || displayed.primary_poi_id" class="poi-page-primary">
@@ -52,6 +82,13 @@ onMounted(() => {
           </p>
         </div>
         <p v-if="displayed.description" class="poi-page-description">{{ displayed.description }}</p>
+        <p v-if="author" class="poi-page-author">
+          <span>Автор места</span>
+          <NuxtLink
+            class="tk-text-link"
+            :to="{ path: '/organizers/' + author.id, query: { returnTo: '/pois/' + displayed.poi_id } }"
+          >{{ author.display_name }}</NuxtLink>
+        </p>
         <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">
           <UiButton
             v-for="(photo, index) in media"
@@ -117,6 +154,8 @@ onMounted(() => {
 .poi-page-card p { margin: 0; }
 .poi-page-skeleton-title { inline-size: 58%; }
 .poi-page-description { white-space: pre-wrap; }
+.poi-page-author { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); color: var(--tk-muted); }
+.poi-page-author .tk-text-link { display: inline-flex; align-items: center; min-block-size: var(--tk-target); color: var(--tk-accent); }
 .poi-page-primary {
   display: grid;
   justify-items: start;

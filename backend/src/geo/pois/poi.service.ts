@@ -49,7 +49,7 @@ import type {
   PoiVisibilityInput,
 } from './poi-input.js';
 import { imageType } from '../../http/image-format.js';
-import { readPrivatePoiMedia } from './poi-storage.js';
+import { readPoiMedia } from './poi-storage.js';
 import {
   normalizePoiName,
   poiMatchKind,
@@ -126,7 +126,7 @@ async function storeReceipt(client: PoolClient, cmd: Command, row: PoiRow, respo
   );
 }
 
-async function requireCategory(client: PoolClient, id: string) {
+export async function requireCategory(client: PoolClient, id: string) {
   const { rowCount } = await client.query('SELECT FROM geo.poi_categories WHERE id = $1 AND active', [id]);
   if (!rowCount) {
     throw new BffProblem('INVALID_POI_CATEGORY');
@@ -140,7 +140,7 @@ function requireRevision(row: PoiRow, expected: string, actorId: string) {
   }
 }
 
-function nextRevision(row: PoiRow, patch: Partial<PoiRow> = {}): PoiRow {
+export function nextRevision(row: PoiRow, patch: Partial<PoiRow> = {}): PoiRow {
   return {
     ...row,
     ...patch,
@@ -162,9 +162,9 @@ function duplicateHit(row: NearbyPoiRow, actorId: string, kind: 'likely' | 'simi
   return { ...searchHit(row, actorId), distance_m: row.distance_m, kind };
 }
 
-async function reviewDuplicates(client: PoolClient, actorId: string, input: PoiCreateInput) {
+export async function reviewDuplicates(client: PoolClient, actorId: string, input: PoiCreateInput, excludedPoiId?: string) {
   const name = normalizePoiName(input.name);
-  const rows = name ? await nearbyPoiRows(client, actorId, input.scope_trip_id, input.position, input.category_id) : [];
+  const rows = name ? await nearbyPoiRows(client, actorId, input.scope_trip_id, input.position, input.category_id, excludedPoiId) : [];
   const candidates = rows.flatMap((row) => {
     const kind = poiMatchKind(name, row.name, row.distance_m);
     return kind ? [{ row, kind }] : [];
@@ -172,8 +172,16 @@ async function reviewDuplicates(client: PoolClient, actorId: string, input: PoiC
   return {
     items: candidates.slice(0, 12).map(({ row, kind }) => duplicateHit(row, actorId, kind)),
     review_token: fingerprint([actorId, input.visibility, input.scope_trip_id, input.category_id, name, input.position,
+      ...(excludedPoiId ? [excludedPoiId] : []),
       candidates.map(({ row, kind }) => [row.poi_id, row.poi_revision_id, kind])]),
   };
+}
+
+async function requireLegacyMutation(client: PoolClient, poiId: string) {
+  const { rowCount } = await client.query('SELECT FROM geo.poi_publications WHERE poi_id = $1', [poiId]);
+  if (rowCount) {
+    throw new BffProblem('POI_REVISION_CONFLICT');
+  }
 }
 
 @Injectable()
@@ -385,6 +393,7 @@ export class PoiService {
     const cmd = command(actorId, 'edit', poiId, key, input);
     return this.database.transaction(async (client) => {
       const before = await this.requireEditor(client, actorId, poiId);
+      await requireLegacyMutation(client, poiId);
       const previous = await receipt<PoiView>(client, cmd);
       if (previous) {
         await this.requireReceiptScope(actorId, previous);
@@ -424,6 +433,7 @@ export class PoiService {
     const cmd = command(actorId, 'visibility', poiId, key, input);
     return this.database.transaction(async (client) => {
       const before = await this.requireEditor(client, actorId, poiId);
+      await requireLegacyMutation(client, poiId);
       await this.requireNewScope(actorId, input);
       const previous = await receipt<VisibilityView>(client, cmd);
       if (previous) {
@@ -510,6 +520,7 @@ export class PoiService {
       if (!before || before.deleted || before.visibility !== 'global' || !await this.access.canModerate(actorId)) {
         throw new BffProblem('NOT_FOUND');
       }
+      await requireLegacyMutation(client, poiId);
       const previous = await receipt<VisibilityView>(client, cmd);
       if (previous) {
         return previous.response;
@@ -550,7 +561,7 @@ export class PoiService {
 
   async media(actorId: string | null, poiId: string, mediaId: string) {
     const expected = await this.approvedMedia(actorId, poiId, mediaId);
-    const bytes = await readPrivatePoiMedia(expected.objectKey, expected.contentType);
+    const bytes = await readPoiMedia(this.database, expected.objectKey, expected.contentType);
     const current = await this.approvedMedia(actorId, poiId, mediaId);
     if (current.objectKey !== expected.objectKey || current.contentType !== expected.contentType) {
       throw new BffProblem('NOT_FOUND');

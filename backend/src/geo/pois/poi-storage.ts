@@ -7,10 +7,28 @@ import { BffProblem } from '../../http/bff-problem.js';
 
 import { isImage } from '../../http/image-format.js';
 import type { ImageType } from '../../http/image-format.js';
+import type { GeoDatabase } from '../geo-database.js';
 
 const payloadHash = createHash('sha256').update('').digest('hex');
 const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
 const maxBytes = 10 * 1024 * 1024;
+const publicationMedia = /^poi-publication\/[a-f0-9-]{36}$/u;
+
+export async function readPoiMedia(database: GeoDatabase, objectKey: string, contentType: ImageType): Promise<Buffer> {
+  if (!publicationMedia.test(objectKey)) {
+    return readPrivatePoiMedia(objectKey, contentType);
+  }
+  const { rows: [image] } = await database.transaction(client => client.query<{ bytes: Buffer }>(
+    `SELECT b.bytes FROM geo.poi_publication_media_blobs b
+     JOIN geo.poi_media m ON (m.poi_id, m.id) = (b.poi_id, b.media_id)
+     WHERE m.id = $1 AND m.object_key = $2 AND m.media_type = $3 AND m.deleted_at IS NULL`,
+    [objectKey.slice('poi-publication/'.length), objectKey, contentType],
+  ));
+  if (!image) {
+    throw new BffProblem('NOT_FOUND');
+  }
+  return image.bytes;
+}
 
 function pathPart(part: string): string {
   return encodeURIComponent(part).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());

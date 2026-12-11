@@ -165,6 +165,10 @@ onBeforeUnmount(() => {
         <PhBuildings aria-hidden="true" />
         {{ t('workspace.organizationCabinet') }}
       </NuxtLink>
+      <NuxtLink class="workspace-account-action" to="/pois/manage" @click="expanded = false">
+        <UiIcon name="mapPin" />
+        {{ t('workspace.myPlaces') }}
+      </NuxtLink>
       <NuxtLink
         v-if="canModeratePois"
         class="workspace-account-action"
@@ -174,6 +178,16 @@ onBeforeUnmount(() => {
       >
         <UiIcon name="shieldCheck" />
         {{ t('workspace.poiModeration') }}
+      </NuxtLink>
+      <NuxtLink
+        v-if="canModeratePois"
+        class="workspace-account-action"
+        no-prefetch
+        to="/moderation/poi-publications"
+        @click="expanded = false"
+      >
+        <UiIcon name="shieldCheck" />
+        {{ t('workspace.poiPublications') }}
       </NuxtLink>
       <button
         aria-haspopup="dialog"

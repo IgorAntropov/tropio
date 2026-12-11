@@ -13,6 +13,7 @@ import {
 } from '../src/geo/pois/poi-duplicates.input.js';
 import { PoiDuplicatesService } from '../src/geo/pois/poi-duplicates.service.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
+import { PoiPublicationsService } from '../src/geo/pois/poi-publications.service.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import type {
   PointInput,
@@ -101,6 +102,14 @@ interface TravelVersion {
   organizer: { id: string; email: string; displayName: string };
   trips: DemoTrip[];
   poiModerator?: TravelVersion['organizer'];
+  standalonePoiPublications?: {
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    position: { lon: number; lat: number };
+    state: 'pending' | 'approved';
+  }[];
   globalPoiDuplicate?: {
     duplicateTripId: string;
     primaryTripId: string;
@@ -875,6 +884,81 @@ async function seedGlobalPoiDuplicate(
   }));
 }
 
+async function seedStandalonePoiPublications(
+  application: INestApplicationContext, version: TravelVersion, actorId: string, moderatorId: string,
+) {
+  const service = application.get(PoiService);
+  const publications = application.get(PoiPublicationsService);
+  const database = application.get(GeoDatabase);
+  const categories = new Map((await service.categories()).items.map(category => [category.code, category.category_id]));
+  for (const place of version.standalonePoiPublications ?? []) {
+    const key = (step: string) => commandKey(place.id, version.version, step);
+    const categoryId = categories.get(place.category);
+    if (!categoryId) {
+      throw new Error('В демоданных не найдена категория места.');
+    }
+    const input = {
+      category_id: categoryId,
+      name: place.name,
+      description: place.description,
+      position: place.position,
+      visibility: 'private' as const,
+    };
+    const { rows: [receipt] } = await database.transaction(client => client.query<{
+      poi_id: string; untouched: boolean; workflow_revision_id: string | null; saved_revision: string | null; submitted_revision: string | null;
+    }>(
+      `SELECT p.id AS poi_id, p.head_revision_id = started.result_revision_id AS untouched,
+         w.revision_id AS workflow_revision_id,
+         saved.response->>'workflow_revision_id' AS saved_revision,
+         submitted.response->>'workflow_revision_id' AS submitted_revision
+       FROM geo.poi_commands started JOIN geo.pois p ON p.id = started.poi_id
+       LEFT JOIN geo.poi_publications w ON w.poi_id = p.id
+       LEFT JOIN geo.poi_publication_commands saved ON (saved.actor_id,saved.operation,saved.poi_id,saved.idempotency_key) = ($1,'save',p.id,$3)
+       LEFT JOIN geo.poi_publication_commands submitted ON (submitted.actor_id,submitted.operation,submitted.poi_id,submitted.idempotency_key) = ($1,'submit',p.id,$4)
+       WHERE (started.actor_id,started.operation,started.idempotency_key) = ($1,'create',$2)`,
+      [actorId, key('create'), key('save'), key('submit')],
+    ));
+    if (receipt && (receipt.workflow_revision_id
+      ? ![receipt.saved_revision, receipt.submitted_revision].includes(receipt.workflow_revision_id)
+      : !receipt.untouched)) {
+      continue;
+    }
+    let poiId = receipt?.poi_id;
+    if (!poiId) {
+      const createReview = await service.duplicateCheck(actorId, input);
+      poiId = (await service.create(actorId, key('create'), {
+        ...input,
+        duplicate_confirmation: { review_token: createReview.review_token, reason: 'Проверены название и положение отдельного места.' },
+      })).poi_id;
+    }
+    let revision = receipt?.workflow_revision_id;
+    if (!revision) {
+      revision = (await publications.save(actorId, poiId, key('save'), {
+        workflow_revision_id: null,
+        category_id: categoryId,
+        name: place.name,
+        description: place.description,
+        position: place.position,
+        media_ids: [],
+      })).workflow_revision_id;
+    }
+    if (revision && revision !== receipt?.submitted_revision) {
+      const check = await publications.duplicateCheck(actorId, poiId);
+      revision = (await publications.submit(actorId, poiId, key('submit'), {
+        workflow_revision_id: revision,
+        duplicate_confirmation: { review_token: check.review_token, reason: 'Отдельное место с подтверждённым положением.' },
+      })).workflow_revision_id;
+    }
+    if (revision && place.state === 'approved') {
+      await publications.decide(moderatorId, poiId, key('decide'), {
+        workflow_revision_id: revision,
+        decision: 'approved',
+        reason: 'Название и положение места подтверждены.',
+      });
+    }
+  }
+}
+
 export async function applyTravelDemoVersion(context: DemoContext, version: Exclude<DemoVersion, TravelersVersion>) {
   const application = await NestFactory.createApplicationContext(AppModule.configure(
     { databaseUrl: context.identityUrl },
@@ -890,6 +974,11 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('standalonePoiPublications' in version && moderatorId) {
+      await moderator.grant();
+      await seedStandalonePoiPublications(application, version, context.travelerId, moderatorId);
+      return;
+    }
     if ('partnerVerification' in version) {
       const { organizationId, decisionId, verifierId, durationDays } = version.partnerVerification;
       const expiresAt = new Date(context.startedAt.getTime() + durationDays * 86_400_000).toISOString();

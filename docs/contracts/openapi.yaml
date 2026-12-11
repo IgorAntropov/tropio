@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.51.0
+  version: 0.52.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5240,6 +5240,342 @@ paths:
           $ref: '#/components/responses/GeoPoiCreationRejected'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /poi-publications:
+    get:
+      operationId: listPoiPublications
+      tags: [Geo POI publication]
+      summary: Получить свои карточки или заявки на модерацию
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - name: cursor
+          in: query
+          schema: {type: string, maxLength: 300}
+        - name: scope
+          in: query
+          required: true
+          schema: {type: string, enum: [mine, moderation]}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublicationPage'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-publications/author/{authorId}:
+    parameters:
+      - name: authorId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: listPoiPublicationsByAuthor
+      tags: [Geo POI publication]
+      summary: Получить опубликованные POI автора
+      security: [{ }]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - name: cursor
+          in: query
+          schema: {type: string, maxLength: 300}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPage'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /pois/{poiId}/publication:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    get:
+      operationId: getPoiPublication
+      tags: [Geo POI publication]
+      summary: Прочитать черновик автора или отправленную на проверку версию
+      parameters:
+        - name: scope
+          in: query
+          schema: {const: moderation}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    put:
+      operationId: savePoiPublication
+      tags: [Geo POI publication]
+      summary: Сохранить приватную версию места
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavePoiPublication'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/duplicate-check:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: checkPoiPublicationDuplicates
+      tags: [Geo POI publication]
+      summary: Проверить дубли для черновика
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublicationDuplicateCheck'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/submit:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: submitPoiPublication
+      tags: [Geo POI publication]
+      summary: Отправить сохранённую версию на проверку
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SubmitPoiPublication'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/decide:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: decidePoiPublication
+      tags: [Geo POI publication]
+      summary: Одобрить или отклонить проверяемую версию
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DecidePoiPublication'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/withdraw:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: withdrawPoiPublication
+      tags: [Geo POI publication]
+      summary: Снять место с публикации
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiPublicationRevision'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/cancel:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: cancelPoiPublication
+      tags: [Geo POI publication]
+      summary: Отозвать заявку с проверки
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiPublicationRevision'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/draft-media:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: uploadPoiPublicationPhoto
+      tags: [Geo POI publication]
+      summary: Загрузить фотографию в приватный черновик
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiPublicationPhotoUpload'}
+      responses:
+        '201':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiMedia'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/publication/draft-media/{mediaId}:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+      - name: mediaId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: getPoiPublicationPhoto
+      tags: [Geo POI publication]
+      summary: Открыть доступную фотографию для редактирования или проверки
+      parameters:
+        - name: scope
+          in: query
+          schema: {const: moderation}
+      responses:
+        '200':
+          description: Фотография после проверки роли и доступа к версии карточки.
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    delete:
+      operationId: removePoiPublicationPhoto
+      tags: [Geo POI publication]
+      summary: Удалить фотографию и сразу закрыть её публичный доступ
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiPublicationPhotoRevision'}
+      responses:
+        '200':
+          description: Текущее состояние или квитанция операции.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPublication'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
   /poi-duplicate-reports:
     post:
       operationId: createPoiDuplicateReport
@@ -11808,6 +12144,9 @@ components:
       required: [poi_id, category_id, name, position, media]
       properties:
         poi_id: {$ref: '#/components/schemas/Uuid'}
+        author_user_id:
+          $ref: '#/components/schemas/Uuid'
+          description: Автор доступной глобальной карточки.
         primary_poi_id:
           $ref: '#/components/schemas/Uuid'
           description: UUID доступной основной карточки на прямом чтении подтверждённого дубля. Выдаётся при актуальной проверке обеих POI.
@@ -12018,6 +12357,125 @@ components:
         category_label: {type: string}
         distance_m: {type: number, minimum: 0}
         in_trip: {type: boolean}
+    PoiPublication:
+      type: object
+      additionalProperties: false
+      required: [poi_id, workflow_revision_id, state, draft, has_publication, reason, updated_at]
+      properties:
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        workflow_revision_id:
+          oneOf:
+            - {$ref: '#/components/schemas/Uuid'}
+            - {type: 'null'}
+        state: {type: string, enum: [draft, pending, rejected, published]}
+        draft:
+          type: object
+          additionalProperties: false
+          required: [category_id, name, description, position, media]
+          properties:
+            category_id: {$ref: '#/components/schemas/Uuid'}
+            name: {type: string}
+            description: {type: [string, 'null']}
+            position: {$ref: '#/components/schemas/LonLat'}
+            media:
+              type: array
+              items: {$ref: '#/components/schemas/PoiMedia'}
+        has_publication: {type: boolean}
+        public_media_ids:
+          type: array
+          description: Фотографии действующей карточки. Поле доступно автору.
+          items: {$ref: '#/components/schemas/Uuid'}
+        reason: {type: [string, 'null']}
+        duplicate_reason: {type: [string, 'null']}
+        unattached_media:
+          type: array
+          description: Загруженные, ещё не сохранённые в черновике фотографии. Доступны при чтении карточки автором.
+          items: {$ref: '#/components/schemas/PoiMedia'}
+        updated_at: {type: string, format: date-time}
+    PoiPublicationPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PoiPublication'}
+        next_cursor: {type: [string, 'null']}
+    PoiPublicationRevision:
+      type: object
+      additionalProperties: false
+      required: [workflow_revision_id]
+      properties:
+        workflow_revision_id: {$ref: '#/components/schemas/Uuid'}
+    PoiPublicationPhotoRevision:
+      type: object
+      additionalProperties: false
+      required: [workflow_revision_id]
+      properties:
+        workflow_revision_id:
+          oneOf:
+            - {$ref: '#/components/schemas/Uuid'}
+            - {type: 'null'}
+    SavePoiPublication:
+      type: object
+      additionalProperties: false
+      required: [workflow_revision_id, category_id, name, description, position]
+      properties:
+        workflow_revision_id:
+          oneOf:
+            - {$ref: '#/components/schemas/Uuid'}
+            - {type: 'null'}
+        category_id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string, minLength: 1, maxLength: 120}
+        description: {type: [string, 'null'], maxLength: 4000}
+        position: {$ref: '#/components/schemas/LonLat'}
+        media_ids:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Uuid'}
+    SubmitPoiPublication:
+      type: object
+      additionalProperties: false
+      required: [workflow_revision_id]
+      properties:
+        workflow_revision_id: {$ref: '#/components/schemas/Uuid'}
+        duplicate_confirmation:
+          type: object
+          additionalProperties: false
+          required: [review_token]
+          properties:
+            review_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+            reason: {type: string, minLength: 1, maxLength: 240}
+    DecidePoiPublication:
+      type: object
+      additionalProperties: false
+      required: [workflow_revision_id, decision]
+      properties:
+        workflow_revision_id: {$ref: '#/components/schemas/Uuid'}
+        decision: {type: string, enum: [approved, rejected]}
+        reason: {type: string, minLength: 1, maxLength: 1000}
+      if:
+        properties:
+          decision: {const: rejected}
+      then:
+        required: [reason]
+    PoiPublicationDuplicateCheck:
+      type: object
+      additionalProperties: false
+      required: [items, review_token]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PoiDuplicateHit'}
+        review_token: {type: string, pattern: '^[a-f0-9]{64}$'}
+    PoiPublicationPhotoUpload:
+      type: object
+      additionalProperties: false
+      required: [content_type, data_base64]
+      properties:
+        content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}
+        data_base64: {type: string, maxLength: 2796204, contentEncoding: base64}
     PoiDuplicateHit:
       type: object
       additionalProperties: false

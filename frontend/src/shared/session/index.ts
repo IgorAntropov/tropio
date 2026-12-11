@@ -16,7 +16,7 @@ export {
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const organizationWorkspace = `/trips/organizations(?:/${uuid}/templates/${uuid})?`;
 const workspacePaths = new RegExp(
-  `^(?:/(?:feed(?:/people)?|chats(?:/${uuid})?|map|pois/${uuid}|poi-duplicate-reports/${uuid}|moderation/poi-duplicates|notifications|profile(?:/friends)?|trips(?:/${uuid}(?:/days/${uuid}/route)?)?)|${organizationWorkspace})/?$`,
+  `^(?:/(?:feed(?:/people)?|chats(?:/${uuid})?|map|pois/(?:${uuid}|manage)|poi-duplicate-reports/${uuid}|moderation/poi-(?:duplicates|publications)|notifications|profile(?:/friends)?|trips(?:/${uuid}(?:/days/${uuid}/route)?)?)|${organizationWorkspace})/?$`,
   'i',
 );
 const localOrigin = 'https://tropio.invalid';

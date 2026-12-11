@@ -10,6 +10,10 @@ import { PlaceSearchService } from './place-search/place-search.service.js';
 import { PoiAccess } from './pois/poi-access.js';
 import { PoiDuplicatesController } from './pois/poi-duplicates.controller.js';
 import { PoiDuplicatesService } from './pois/poi-duplicates.service.js';
+import { PoiPublicationMediaController } from './pois/poi-publication-media.controller.js';
+import { PoiPublicationMediaService } from './pois/poi-publication-media.service.js';
+import { PoiPublicationsController } from './pois/poi-publications.controller.js';
+import { PoiPublicationsService } from './pois/poi-publications.service.js';
 import { PoiReplacementService } from './pois/poi-replacement.service.js';
 import { PoiService } from './pois/poi.service.js';
 import { GeoPublicationService } from './publication/geo-publication.service.js';
@@ -25,7 +29,7 @@ export class GeoModule {
     return {
       module: GeoModule,
       imports: [identity, travel],
-      controllers: [GeoController, PoiDuplicatesController],
+      controllers: [GeoController, PoiDuplicatesController, PoiPublicationsController, PoiPublicationMediaController],
       providers: [
         { provide: GEO_OPTIONS, useValue: options },
         { provide: GeoProviders, useFactory: () => new GeoProviders(options.providers) },
@@ -46,6 +50,8 @@ export class GeoModule {
         AiRouteImports,
         PoiAccess,
         PoiDuplicatesService,
+        PoiPublicationsService,
+        PoiPublicationMediaService,
         PoiReplacementService,
         PoiService,
       ],

@@ -1,0 +1,32 @@
+{
+  "version": 55,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "88bca0f2-27c9-400b-9600-8c4ac673a7dd",
+    "email": "place-publication-moderator@tropio.test",
+    "displayName": "Модератор мест Томска"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "95ebb009-7275-44bc-9dcf-940cb550d346",
+      "name": "Обзорная площадка на Воскресенской горе",
+      "description": "С площадки открывается вид на исторический центр Томска.",
+      "category": "viewpoint",
+      "position": { "lon": 84.9546, "lat": 56.4899 },
+      "state": "approved"
+    },
+    {
+      "id": "db12356f-afd9-4ec1-a977-56c428591d45",
+      "name": "Аллея у южного входа в Буфф-сад",
+      "description": "Ориентир для встречи перед прогулкой в саду со стороны улицы Герцена.",
+      "category": "viewpoint",
+      "position": { "lon": 84.9593, "lat": 56.4733 },
+      "state": "pending"
+    }
+  ]
+}

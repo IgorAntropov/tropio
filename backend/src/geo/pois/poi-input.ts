@@ -98,21 +98,23 @@ function reviewToken(value: unknown): string {
 
 export function poiCreateInput(value: unknown): PoiCreateInput {
   const input = object(value, ['category_id', 'name', 'description', 'position', 'visibility', 'scope_trip_id', 'duplicate_confirmation']);
-  let duplicateConfirmation: PoiCreateInput['duplicate_confirmation'];
-  if (Object.hasOwn(input, 'duplicate_confirmation')) {
-    const confirmation = object(input.duplicate_confirmation, ['review_token', 'reason']);
-    duplicateConfirmation = {
-      review_token: reviewToken(confirmation.review_token),
-      ...(Object.hasOwn(confirmation, 'reason') ? { reason: text(confirmation.reason, 1, 240) } : {}),
-    };
-  }
   return {
     category_id: normalizedUuid(input.category_id),
     name: text(input.name, 1, 120),
     ...(Object.hasOwn(input, 'description') ? { description: description(input.description) } : {}),
     position: position(input.position),
     ...visibility(input),
-    ...(duplicateConfirmation ? { duplicate_confirmation: duplicateConfirmation } : {}),
+    ...(Object.hasOwn(input, 'duplicate_confirmation')
+      ? { duplicate_confirmation: poiDuplicateConfirmation(input.duplicate_confirmation) }
+      : {}),
+  };
+}
+
+export function poiDuplicateConfirmation(value: unknown): NonNullable<PoiCreateInput['duplicate_confirmation']> {
+  const confirmation = object(value, ['review_token', 'reason']);
+  return {
+    review_token: reviewToken(confirmation.review_token),
+    ...(Object.hasOwn(confirmation, 'reason') ? { reason: text(confirmation.reason, 1, 240) } : {}),
   };
 }
 

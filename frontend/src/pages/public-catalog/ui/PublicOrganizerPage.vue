@@ -32,6 +32,7 @@ import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { usePublicResource } from '../model/use-public-resource';
 import { useVisitingProfile } from '../model/use-visiting-profile';
 import CatalogFrame from './CatalogFrame.vue';
+import PublicOrganizerPois from './PublicOrganizerPois.vue';
 
 const props = defineProps<{ id: string; sessionConfirmed: boolean | null }>();
 const { t } = useI18n();
@@ -39,6 +40,10 @@ const route = useRoute();
 const router = useRouter();
 const fromTrips = computed(() => accountTripsReturnPath(route.query.returnTo));
 const fromRoster = computed(() => tripRosterReturnPath(route.query.returnTo));
+const fromPlace = computed(() => {
+  const path = route.query.returnTo;
+  return typeof path === 'string' && path.startsWith('/pois/') && isResourceId(path.slice(6)) ? path : undefined;
+});
 const fromFeed = computed(() => {
   const path = workspaceReturnPath(route.query.returnTo);
   return props.sessionConfirmed && path && ['/feed', '/feed/people'].includes(router.resolve(path).path) ? path : undefined;
@@ -204,6 +209,7 @@ if (import.meta.server) {
               </SystemErrorState>
             </div>
             <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
+            <PublicOrganizerPois v-if="profile" :author-id="profile.id" />
           </div>
         </template>
         <template #activity>
@@ -219,9 +225,9 @@ if (import.meta.server) {
         </template>
         <template #footer>
           <footer class="public-profile-footer">
-            <UiBackLink class="tk-button" :to="fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? fromChats ?? previousCatalog ?? '/catalog'">
+            <UiBackLink class="tk-button" :to="fromPlace ?? fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? fromChats ?? previousCatalog ?? '/catalog'">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
-              {{ t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : fromChats ? chatReturnLabel : 'catalog.title') }}
+              {{ fromPlace ? 'К месту' : t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : fromChats ? chatReturnLabel : 'catalog.title') }}
             </UiBackLink>
             <div v-if="!profileError && profile && viewer && viewer !== profile.id" class="public-profile-actions">
               <OpenConversationButton kind="direct" :target-id="profile.id" :viewer-id="viewer" />
