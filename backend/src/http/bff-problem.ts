@@ -43,6 +43,7 @@ const problems = {
   FRIEND_REQUEST_ALREADY_HANDLED: [409, 'Friend request already handled'],
   PUSH_SUBSCRIPTION_CONFLICT: [409, 'Push subscription conflict'],
   ROUTE_REVISION_CONFLICT: [409, 'Route revision conflict'],
+  COPY_RESULT_RESTRICTED: [409, 'Copy result is restricted'],
   ROUTE_IMPORT_NOT_EMPTY: [409, 'Route import requires an empty draft'],
   AI_PREVIEW_STALE: [409, 'AI preview is stale'],
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
@@ -91,6 +92,7 @@ export class BffProblem extends Error {
       currentTripRevisionId?: string;
       currentRouteRevisionId?: string | null;
       currentPoiRevisionId?: string;
+      blockedDayNumber?: number;
       routeConnection?: {
         start_point_id: string;
         end_point_id: string;
@@ -153,6 +155,9 @@ export class BffProblemFilter implements ExceptionFilter {
         : {}),
       ...(code === 'POI_REVISION_CONFLICT' && details?.currentPoiRevisionId
         ? { current_poi_revision_id: details.currentPoiRevisionId }
+        : {}),
+      ...((code === 'ROUTE_GEOMETRY_RESTRICTED' || code === 'COPY_RESULT_RESTRICTED') && details?.blockedDayNumber !== undefined
+        ? { blocked_day_number: details.blockedDayNumber }
         : {}),
       ...((code === 'ROUTE_REORDER_CONNECTION_UNAVAILABLE' || code === 'ROUTE_GAP_CONNECTION_UNAVAILABLE' || code === 'DEPENDENCY_UNAVAILABLE')
         && details?.routeConnection

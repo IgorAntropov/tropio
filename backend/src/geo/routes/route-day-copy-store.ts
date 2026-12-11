@@ -6,29 +6,39 @@ export type GeometryStatus = 'ready' | 'needs_rebuild';
 
 export type PhotoOrigin = { media_id: string; source_route_id: string; source_media_id: string };
 
-export async function readDayCopyDependencies(client: PoolClient, routeId: string, version: string) {
-  const { rows } = await client.query<{ poi_id: string; position_revision_id: string | null }>(
-    `WITH dependencies AS (
-       SELECT poi_id, position_revision_id FROM geo.route_poi_dependencies WHERE (route_id, route_version) = ($1, $2)
+export function readDayCopyDependencies(client: PoolClient, routeId: string, version: string) {
+  return readRouteCopyDependencies(client, [{ routeId, version }]);
+}
+
+export async function readRouteCopyDependencies(client: PoolClient, routes: readonly { routeId: string; version: string }[]) {
+  const { rows } = await client.query<{ route_id: string; poi_id: string; position_revision_id: string | null }>(
+    `WITH requested AS (
+       SELECT * FROM unnest($1::uuid[], $2::bigint[]) AS route(route_id, route_version)
+     ), dependencies AS (
+       SELECT d.route_id, d.poi_id, d.position_revision_id
+       FROM geo.route_poi_dependencies d JOIN requested USING (route_id, route_version)
      )
-     SELECT poi_id, position_revision_id FROM dependencies
+     SELECT route_id, poi_id, position_revision_id FROM dependencies
      UNION ALL
-     SELECT DISTINCT point.poi_id, NULL::uuid FROM geo.route_points point
-     WHERE (point.route_id, point.route_version) = ($1, $2) AND point.poi_id IS NOT NULL
-       AND NOT EXISTS (SELECT FROM dependencies WHERE dependencies.poi_id = point.poi_id)`,
-    [routeId, version],
+     SELECT DISTINCT point.route_id, point.poi_id, NULL::uuid
+     FROM geo.route_points point JOIN requested USING (route_id, route_version)
+     WHERE point.poi_id IS NOT NULL
+       AND NOT EXISTS (SELECT FROM dependencies WHERE dependencies.route_id = point.route_id AND dependencies.poi_id = point.poi_id)`,
+    [routes.map(({ routeId }) => routeId), routes.map(({ version }) => version)],
   );
   return rows;
 }
 
-export async function copyDayGeometry(client: PoolClient, sourceRouteId: string, sourceVersion: string, targetRouteId: string) {
+export async function copyDayGeometry(
+  client: PoolClient, sourceRouteId: string, sourceVersion: string, targetRouteId: string, allowEmpty = false,
+) {
   const { rows: [revision] } = await client.query<Revision & { status: GeometryStatus }>(
     `INSERT INTO geo.route_geometry_versions (route_id, version, status, distance_m, ascent_m, descent_m)
      SELECT $3, 1, status, distance_m, ascent_m, descent_m
      FROM geo.route_geometry_versions WHERE (route_id, version) = ($1, $2) AND sealed
-       AND EXISTS (SELECT FROM geo.tracks WHERE (route_id, route_version) = ($1, $2))
+       AND ($4::boolean OR EXISTS (SELECT FROM geo.tracks WHERE (route_id, route_version) = ($1, $2)))
      RETURNING revision_id, version, status`,
-    [sourceRouteId, sourceVersion, targetRouteId],
+    [sourceRouteId, sourceVersion, targetRouteId, allowEmpty],
   );
   if (!revision) {
     throw new BffProblem('INVALID_ROUTE_TOPOLOGY');
@@ -103,7 +113,7 @@ export async function copyDayPhotos(
          AS origin(media_id uuid, source_route_id uuid, source_media_id uuid)
        JOIN geo.route_edit_operations upload ON upload.route_id = origin.source_route_id AND upload.actor_user_id = $5
          AND upload.kind = 'media' AND upload.operation_details->>'media_id' = origin.source_media_id::text
-       WHERE copied.route_id = $1 AND copied.kind = 'day-copy'
+       WHERE copied.route_id = $1 AND copied.kind IN ('day-copy', 'trip-copy')
      ), eligible AS (
        SELECT gen_random_uuid() AS id, target_point.point_id, target_track.track_id, image.content_type, image.bytes,
          (row_number() OVER (PARTITION BY media.point_id, media.track_id ORDER BY media.position) - 1)::integer AS position,

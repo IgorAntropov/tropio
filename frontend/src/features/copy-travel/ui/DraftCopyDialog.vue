@@ -3,9 +3,15 @@ import {
   UiButton,
   UiDialog,
 } from '@fsd/shared/ui/kit';
-import type { RouteDayCopyState } from '../model/use-route-day-copy';
+import type { DraftCopyState } from '../model/use-draft-copy';
 
-defineProps<{ state: RouteDayCopyState }>();
+defineProps<{
+  state: DraftCopyState<unknown>;
+  title: string;
+  photoLabel: string;
+  pendingLabel: string;
+  refreshLabel: string;
+}>();
 const emit = defineEmits<{
   close: [];
   confirm: [];
@@ -20,11 +26,11 @@ const emit = defineEmits<{
     layout="confirmation"
     :model-value="true"
     :persistent="state.status === 'saving'"
-    title="Дублировать маршрут"
+    :title="title"
     @update:model-value="!$event && emit('close')"
   >
     <div class="route-copy-details">
-      <p>Маршрут и программа этого дня попадут в новый приватный черновик. Местное время встреч сохранится. Даты нужно будет указать заново.</p>
+      <p><slot /></p>
       <label class="route-copy-photos">
         <input
           :checked="state.includePhotos"
@@ -32,17 +38,17 @@ const emit = defineEmits<{
           type="checkbox"
           @change="emit('photos', ($event.target as HTMLInputElement).checked)"
         >
-        Перенести мои фото
+        {{ photoLabel }}
       </label>
       <p v-if="state.issue" class="route-copy-issue" role="alert">{{ state.issue }}</p>
       <p v-else-if="state.status === 'done'" role="status">Копия создана.</p>
-      <span v-else-if="state.status === 'saving'" class="tk-sr-only" role="status">Копируем маршрут…</span>
+      <span v-else-if="state.status === 'saving'" class="tk-sr-only" role="status">{{ pendingLabel }}</span>
     </div>
     <div class="route-copy-actions">
       <UiButton autofocus :disabled="state.status === 'saving'" @click="emit('close')">
         {{ state.status === 'ready' || state.status === 'saving' ? 'Отмена' : 'Закрыть' }}
       </UiButton>
-      <UiButton v-if="state.status === 'conflict'" variant="primary" @click="emit('refresh')">Обновить маршрут</UiButton>
+      <UiButton v-if="state.status === 'conflict'" variant="primary" @click="emit('refresh')">{{ refreshLabel }}</UiButton>
       <UiButton v-else-if="state.status === 'done'" variant="primary" @click="emit('open')">Открыть новый черновик</UiButton>
       <UiButton
         v-else-if="state.status !== 'blocked'"

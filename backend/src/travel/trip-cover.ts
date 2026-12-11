@@ -20,10 +20,10 @@ export async function decodeCover(input: CoverUpload): Promise<TripCoverFile> {
   return { bytes, content_type: input.content_type };
 }
 
-export async function storeCover(client: PoolClient, tripId: string, image: TripCoverFile) {
+export async function storeCover(client: PoolClient, tripId: string, actorId: string, image: TripCoverFile) {
   const { rows: [row] } = await client.query<{ id: string }>(
-    'INSERT INTO travel.trip_covers (trip_id, content_type, bytes) VALUES ($1, $2, $3) RETURNING id',
-    [tripId, image.content_type, image.bytes],
+    'INSERT INTO travel.trip_covers (trip_id, content_type, bytes, uploaded_by_user_id) VALUES ($1, $2, $3, $4) RETURNING id',
+    [tripId, image.content_type, image.bytes, actorId],
   );
   return row!.id;
 }

@@ -4,7 +4,7 @@ import {
   expect,
   it,
 } from 'vitest';
-import { canCopyRoutePoi } from '../src/geo/routes/route-day-copies.js';
+import { canCopyRoutePoi } from '../src/geo/routes/route-copy-poi-policy.js';
 
 const owner = randomUUID();
 const other = randomUUID();

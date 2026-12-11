@@ -16,6 +16,7 @@ import type {
 
 vi.mock('@fsd/shared/api', () => import('../src/shared/api'));
 vi.mock('@fsd/features/edit-route', () => import('../src/features/edit-route'));
+vi.mock('@fsd/features/copy-travel', () => import('../src/features/copy-travel/model/use-draft-copy'));
 
 const source: RouteDayCopySource = {
   viewerId: '4e07971f-fae9-431d-8a3c-3a4b6c23a456',

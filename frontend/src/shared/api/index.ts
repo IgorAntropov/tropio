@@ -81,6 +81,8 @@ export type {
   TravelDraft,
   TripCompletion,
   TripDraft,
+  TripDraftCopyInput,
+  TripDraftCopyResult,
   TripDraftSummary,
   TripInvitation,
   TripInvitationLink,

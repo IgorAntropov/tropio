@@ -169,6 +169,7 @@ const editorOperations = [
   'getPublicTripRouteGeometry',
   'getPublicTripRouteTrack',
   'getTripDraft',
+  'copyTripDraft',
   'ensureTripDayRoute',
   'getRouteDraft',
   'getRouteDraftView',

@@ -150,6 +150,22 @@ afterAll(async () => {
   await Promise.all(servers.map(({ app }) => app.close()));
 });
 
+async function expectCoverUploader(draft: Draft) {
+  const database = new pg.Client({ connectionString: travelDatabaseUrl });
+  await database.connect();
+  try {
+    const provenance = await database.query(
+      `SELECT c.uploaded_by_user_id = t.owner_user_id AS owner_uploaded
+       FROM travel.trip_covers c JOIN travel.trips t ON t.id = c.trip_id WHERE t.id = $1 AND c.id = $2`,
+      [draft.trip_id, draft.cover_id],
+    );
+    expect(provenance.rows).toEqual([{ owner_uploaded: true }]);
+  }
+  finally {
+    await database.end();
+  }
+}
+
 function send(path: string, request: Request = {}, target = server, cookie?: string) {
   const method = request.method ?? 'GET';
   const headers = new Headers();
@@ -384,6 +400,7 @@ describe('Travel HTTP contract', () => {
     const request = mutation(createTrip, owner, { title: 'Сосновая тропа', cover });
     const draft = await draftResponse(await send('/trips', request), 201);
     expect(draft.cover_id).toMatch(uuid);
+    await expectCoverUploader(draft);
     expect(await draftResponse(await send('/trips', request), 201)).toEqual(draft);
     await expectProblem(await send('/trips', { ...request, body: { ...request.body, cover: replacement } }), createTrip, 409, 'IDEMPOTENCY_KEY_REUSED');
     const path = `/trips/${draft.trip_id}/covers/${draft.cover_id}`;
@@ -403,6 +420,7 @@ describe('Travel HTTP contract', () => {
     expect(changed.cover_id).toMatch(uuid);
     expect(changed.cover_id).not.toEqual(draft.cover_id);
     expect(await draftResponse(await edit(patchTrip, patched, { cover: replacement }, key))).toEqual(changed);
+    await expectCoverUploader(changed);
     expect((await send(path, { session: owner })).status).toBe(404);
     const cleared = await draftResponse(await edit(patchTrip, changed, { cover: null }));
     expect(cleared.cover_id).toBeNull();

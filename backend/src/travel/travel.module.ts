@@ -33,6 +33,7 @@ import { TripApplications } from './trip-applications.js';
 import { TripChatAccess } from './trip-chat-access.js';
 import { TripChatPublicationFacts } from './trip-chat-publication-facts.js';
 import { TripCompletionRevocations } from './trip-completion-revocations.js';
+import { TripDraftCopies } from './trip-draft-copies.js';
 import { TripFriendInvitations } from './trip-friend-invitations.js';
 import { TripInvitations } from './trip-invitations.js';
 import {
@@ -74,12 +75,13 @@ export class TravelModule {
         TripChatAccess,
         TripChatPublicationFacts,
         TripCompletionRevocations,
+        TripDraftCopies,
         TripFriendInvitations,
         TripInvitations,
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, AiDraftImports, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, RouteDraftCopies, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, AiDraftImports, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, RouteDraftCopies, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripDraftCopies, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

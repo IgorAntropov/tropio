@@ -191,6 +191,162 @@ function deferred<T>() {
 }
 
 describe('GIS-04 through the BFF', () => {
+  it('copies a whole personal trip once, preserving the program, point-only day, and selected owner media', async () => {
+    const cover = await tripCover('png');
+    const created = await json<Trip>(await send('POST', '/trips', owner, {
+      title: 'Три дня на Томи',
+      description: 'Прогулки по берегу',
+      timezone: 'Asia/Tomsk',
+      start_date: '2027-01-09',
+      end_date: '2027-01-13',
+      difficulty: 'Легко',
+      equipment: [{ label: 'Фонарь', required: true }, { label: 'Кружка', required: false }],
+      cover,
+    }), 201);
+    const tripPath = `/trips/${created.trip_id}`;
+    const bound = await json<Trip>(await send('PUT', `/days/${created.days[0]!.day_id}/route`, owner, {
+      trip_revision_id: created.trip_revision_id,
+    }), 200);
+    const firstPath = routePath(bound);
+    const allowed = await createPoi(owner, 'private');
+    const schedule = { local_date: '2027-01-09', local_time: '10:00', timezone: 'Asia/Tomsk' };
+    const first = await json<Route>(await send('PUT', firstPath, owner, {
+      ...draftBody([positions[0], positions[1]], ['foot']),
+      points: [{
+        position: positions[0],
+        name: 'Старт',
+        schedule,
+        poi_id: allowed.poi_id,
+      }, { position: positions[1], name: 'Финиш' }],
+    }), 200);
+    const photo = await tripCover('jpeg');
+    const uploaded = await json<{ media_id: string }>(await send('POST', `${firstPath}/media`, owner, {
+      ...photo,
+      route_revision_id: first.route_revision_id,
+      point_id: first.points[0]!.point_id,
+    }), 201);
+    const restDay = await json<Trip>(await send('POST', `${tripPath}/days`, owner, {
+      trip_revision_id: bound.trip_revision_id,
+      local_date: '2027-01-11',
+      description: 'День отдыха',
+      notes: 'Свободная программа',
+    }), 201);
+    const pointDay = await json<Trip>(await send('POST', `${tripPath}/days`, owner, {
+      trip_revision_id: restDay.trip_revision_id,
+      local_date: '2027-01-13',
+      description: 'Точка будущего маршрута',
+    }), 201);
+    const withPointRoute = await json<Trip>(await send('PUT', `/days/${pointDay.days[2]!.day_id}/route`, owner, {
+      trip_revision_id: pointDay.trip_revision_id,
+    }), 200);
+    await json<Route>(await send('PUT', `/routes/${withPointRoute.days[2]!.route_id}`, owner, {
+      route_revision_id: null,
+      points: [{ position: positions[2], name: 'Будущая опора' }],
+      tracks: [],
+    }), 200);
+    const scoped = await json<Poi>(await send('POST', '/pois', owner, {
+      category_id: categoryId,
+      name: 'Частная подборка у берега',
+      position: positions[3],
+      visibility: 'trip',
+      scope_trip_id: created.trip_id,
+    }), 201);
+    for (const place of [allowed, scoped]) {
+      expect((await send('PUT', `${tripPath}/pois/${place.poi_id}`, owner)).status).toBe(204);
+    }
+    const source = await json<Trip>(await send('GET', `${tripPath}/draft`, owner), 200);
+    const input = { trip_revision_id: source.trip_revision_id, include_photos: true };
+    const key = randomUUID();
+    type Copy = { trip_id: string; cover_copied: boolean; cover_omitted: boolean; omitted_poi_count: number; copied_photo_count: number };
+    const [copy, replay] = await Promise.all([1, 2].map(async () => json<Copy>(await send('POST', `${tripPath}/copy`, owner, input, { key }), 201)));
+    expect(copy).toEqual(replay);
+    expect(copy).toMatchObject({
+      cover_copied: true,
+      cover_omitted: false,
+      copied_photo_count: 1,
+      omitted_poi_count: 1,
+    });
+    type CopiedDraft = Trip & { cover_id: string | null };
+    const target = await json<CopiedDraft>(await send('GET', `/trips/${copy!.trip_id}/draft`, owner), 200);
+    expect(target).toMatchObject({
+      description: 'Прогулки по берегу',
+      timezone: 'Asia/Tomsk',
+      publication_id: null,
+      start_date: null,
+      end_date: null,
+      equipment: [{ label: 'Фонарь', required: true }, { label: 'Кружка', required: false }],
+      days: [{ local_date: null }, {
+        local_date: null,
+        route_id: null,
+        description: 'День отдыха',
+        notes: 'Свободная программа',
+      }, { local_date: null }],
+    });
+    expect(target.days).toHaveLength(3);
+    expect(target.days[0]!.day_id).not.toBe(source.days[0]!.day_id);
+    const clonedFirst = await json<Route>(await send('GET', routePath(target), owner), 200);
+    expect(clonedFirst.tracks[0]).toMatchObject({ geometry: first.tracks[0]!.geometry, distance_m: first.tracks[0]!.distance_m });
+    expect(clonedFirst.points[0]).toMatchObject({ schedule: { ...schedule, local_date: null } });
+    expect(clonedFirst.points[0]!.point_id).not.toBe(first.points[0]!.point_id);
+    const pointOnly = await json<Route>(await send('GET', `/routes/${target.days[2]!.route_id}`, owner), 200);
+    expect(pointOnly.points).toMatchObject([{ name: 'Будущая опора', position: positions[2] }]);
+    expect(pointOnly.tracks).toEqual([]);
+    const media = await json<{ items: { id: string }[] }>(await send('GET', `${routePath(target)}/media?route_revision_id=${clonedFirst.route_revision_id}`, owner), 200);
+    expect(media.items).toHaveLength(1);
+    expect(media.items[0]!.id).not.toBe(uploaded.media_id);
+    expect(target.cover_id).toBeTruthy();
+    const loadedCover = await send('GET', `/trips/${copy!.trip_id}/covers/${target.cover_id}`, owner);
+    expect(loadedCover.status).toBe(200);
+    expect(Buffer.from(await loadedCover.arrayBuffer())).toEqual(Buffer.from(cover.data_base64, 'base64'));
+    expect((await send('GET', `/trips/${copy!.trip_id}/covers/${target.cover_id}`, visitor)).status).toBe(404);
+    expect((await send('POST', `${tripPath}/copy`, visitor, input)).status).toBe(404);
+    expect((await send('POST', `${tripPath}/copy`, owner, { ...input, include_photos: false }, { key })).status).toBe(409);
+    const clean = await json<Copy>(await send('POST', `${tripPath}/copy`, owner, { ...input, include_photos: false }), 201);
+    expect(clean).toMatchObject({ cover_copied: false, cover_omitted: false, copied_photo_count: 0 });
+    expect((await json<CopiedDraft>(await send('GET', `/trips/${clean.trip_id}/draft`, owner), 200)).cover_id).toBeNull();
+    const beforeReplay = await json(await send('GET', '/me/trips?collection=created&status=draft&limit=100', owner), 200);
+    const restricted = await json<Poi>(await send('PATCH', `/pois/${allowed.poi_id}/visibility`, owner, {
+      poi_revision_id: allowed.poi_revision_id,
+      visibility: 'trip',
+      scope_trip_id: source.trip_id,
+    }), 200);
+    const blockedReplay = await json(await send('POST', `${tripPath}/copy`, owner, input, { key }), 409);
+    expect(blockedReplay).toMatchObject({ code: 'COPY_RESULT_RESTRICTED', blocked_day_number: 1 });
+    await json<Poi>(await send('PATCH', `/pois/${allowed.poi_id}/visibility`, owner, {
+      poi_revision_id: restricted.poi_revision_id,
+      visibility: 'private',
+    }), 200);
+    expect(await json<Copy>(await send('POST', `${tripPath}/copy`, owner, input, { key }), 201)).toEqual(copy);
+    expect(await json(await send('GET', '/me/trips?collection=created&status=draft&limit=100', owner), 200)).toEqual(beforeReplay);
+  }, 30_000);
+
+  it('rejects a whole trip copy on a later restricted day without exposing a partial draft', async () => {
+    const source = await trip(owner);
+    const path = `/trips/${source.trip_id}`;
+    await json<Route>(await send('PUT', routePath(source), owner, draftBody([positions[0], positions[1]], ['foot'])), 200);
+    const twoDays = await json<Trip>(await send('POST', `${path}/days`, owner, {
+      trip_revision_id: source.trip_revision_id,
+      description: 'Другой день',
+    }), 201);
+    const bound = await json<Trip>(await send('PUT', `/days/${twoDays.days[1]!.day_id}/route`, owner, {
+      trip_revision_id: twoDays.trip_revision_id,
+    }), 200);
+    const poi = await createPoi(owner, 'trip', source.trip_id);
+    await json<Route>(await send('PUT', `/routes/${bound.days[1]!.route_id}`, owner, {
+      ...draftBody([positions[0], positions[3]], ['foot']),
+      points: [{ position: positions[0], poi_id: poi.poi_id }, { position: positions[3] }],
+    }), 200);
+    const current = await json<Trip>(await send('GET', `${path}/draft`, owner), 200);
+    const list = '/me/trips?collection=created&status=draft&limit=100';
+    const before = await json(await send('GET', list, owner), 200);
+    const response = await json<{ code: string; blocked_day_number: number }>(await send('POST', `${path}/copy`, owner, {
+      trip_revision_id: current.trip_revision_id,
+      include_photos: false,
+    }), 422);
+    expect(response).toMatchObject({ code: 'ROUTE_GEOMETRY_RESTRICTED', blocked_day_number: 2 });
+    expect(await json(await send('GET', list, owner), 200)).toEqual(before);
+  }, 30_000);
+
   it('copies a saved day once, preserves route data and includes owner photos only when requested', async () => {
     const source = await trip(owner);
     const path = routePath(source);
@@ -274,6 +430,17 @@ describe('GIS-04 through the BFF', () => {
     const copiedImage = await send('GET', noisyMedia.items[0]!.href.replace(/^\/api\/v1/, ''), owner);
     expect(copiedImage.status).toBe(200);
     expect(Buffer.from(await copiedImage.arrayBuffer())).toEqual(Buffer.from(photo.data_base64, 'base64'));
+    const restricted = await json<Poi>(await send('PATCH', `/pois/${poi.poi_id}/visibility`, owner, {
+      poi_revision_id: poi.poi_revision_id,
+      visibility: 'trip',
+      scope_trip_id: source.trip_id,
+    }), 200);
+    await problem(await send('POST', endpoint, owner, command, { key }), 'POST', routeDayCopyApi, 409, 'COPY_RESULT_RESTRICTED');
+    await json<Poi>(await send('PATCH', `/pois/${poi.poi_id}/visibility`, owner, {
+      poi_revision_id: restricted.poi_revision_id,
+      visibility: 'private',
+    }), 200);
+    expect(await json<Copy>(await send('POST', endpoint, owner, command, { key }), 201)).toEqual(copy);
   }, 30_000);
 
   it('checks copy access, expected revisions and the destination POI scope without a visible partial trip', async () => {

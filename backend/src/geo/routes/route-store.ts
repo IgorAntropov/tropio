@@ -271,7 +271,7 @@ export interface SaveOperation {
   key: string;
   fingerprint: string;
   kind: 'replace' | 'split' | 'merge' | 'reorder' | 'delete-track' | 'connect-gap' | 'restore' | 'text' | 'media'
-    | 'poi-replacement' | 'poi-replacement-undo' | 'recalculate-elevation' | 'day-copy';
+    | 'poi-replacement' | 'poi-replacement-undo' | 'recalculate-elevation' | 'day-copy' | 'trip-copy';
   details?: Record<string, unknown>;
 }
 

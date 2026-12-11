@@ -69,6 +69,7 @@ const partnerVerificationMigration = '0007_partner_verifications.sql';
 const verifiedFerryMigration = '0010_verified_vehicle_ferry.sql';
 const poiReplacementMigration = '0011_poi_replacements.sql';
 const routeElevationMigration = '0012_route_elevation_receipts.sql';
+const tripRouteCopyMigration = '0013_trip_route_copy_batches.sql';
 const travelMigrationsSinceOrganizationCompletion = readdirSync(join(migrationDirectory, 'travel'))
   .filter(name => name.endsWith('.sql') && name.slice(0, 4) >= '0036');
 const organizationAchievementMigration = '0017_organization_achievement_projection.sql';
@@ -626,7 +627,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
   try {
-    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration];
+    const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration];
     cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
@@ -644,7 +645,8 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-replacement-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![poiReplacementMigration, routeElevationMigration].includes(basename(entry)) });
+    const laterGeoMigrations = [poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration];
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     const geometry = 'COPY (SELECT track_id, ST_AsText(geom) FROM geo.tracks ORDER BY track_id) TO STDOUT;';
@@ -672,7 +674,8 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-route-elevation-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== routeElevationMigration });
+    const laterGeoMigrations = [routeElevationMigration, tripRouteCopyMigration];
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     sql(`
@@ -719,6 +722,37 @@ $fixture$;
     assert.equal(applyMigrations({ database }), '');
     checkHistory(sql, migrationCount);
     log('Geo 0012 сохраняет старые квитанции и допускает квитанции расчёта без новой ревизии.');
+  }
+  finally {
+    rmSync(prior, { recursive: true, force: true });
+  }
+});
+
+inTestDatabase((database, sql) => {
+  const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-route-copy-upgrade-'));
+  try {
+    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== tripRouteCopyMigration });
+    applyMigrations({ database, directory: prior });
+    seedFerryMigrationGeometry(sql);
+    const tracks = 'COPY (SELECT row_to_json(track) FROM geo.tracks track ORDER BY track_id) TO STDOUT;';
+    const before = sql(tracks);
+    applyMigrations({ database });
+    assert.equal(sql(tracks), before);
+    assert.equal(sql(`COPY (SELECT
+      has_table_privilege('tropio_geo_runtime', 'geo.trip_route_copy_batches', 'SELECT')
+      AND has_table_privilege('tropio_geo_runtime', 'geo.trip_route_copy_batches', 'INSERT')
+      AND NOT has_table_privilege('tropio_geo_runtime', 'geo.trip_route_copy_batches', 'UPDATE')
+      AND NOT has_table_privilege('tropio_geo_runtime', 'geo.trip_route_copy_batches', 'DELETE')
+      AND NOT has_table_privilege('tropio_travel_runtime', 'geo.trip_route_copy_batches', 'SELECT')
+    ) TO STDOUT;`), 't');
+    sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+INSERT INTO geo.trip_route_copy_batches (operation_id, actor_user_id, source_trip_id, target_trip_id, request_hash, source_heads, result)
+VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), repeat('a',64), '[]', '{}');
+`);
+    assert.equal(applyMigrations({ database }), '');
+    checkHistory(sql, migrationCount);
+    log('Geo 0013 сохраняет прежнюю геометрию и добавляет неизменяемые пакетные квитанции копий.');
   }
   finally {
     rmSync(prior, { recursive: true, force: true });

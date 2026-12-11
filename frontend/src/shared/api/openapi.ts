@@ -608,6 +608,19 @@ export interface components {
             route_revision_id: components["schemas"]["NullableUuid"];
             target_revision_id: components["schemas"]["Uuid"];
         };
+        TripDraftCopyCommand: {
+            trip_revision_id: components["schemas"]["Uuid"];
+            include_photos: boolean;
+        };
+        TripDraftCopyResult: {
+            trip_id: components["schemas"]["Uuid"];
+            omitted_poi_count: number;
+            copied_photo_count: number;
+            omitted_photo_count: number;
+            cover_copied: boolean;
+            cover_omitted: boolean;
+            ferry_day_numbers: number[];
+        };
         RouteDayCopyCommand: {
             trip_revision_id: components["schemas"]["Uuid"];
             route_revision_id: components["schemas"]["Uuid"];
@@ -2218,6 +2231,7 @@ export interface components {
             current_trip_revision_id?: components["schemas"]["Uuid"];
             current_route_revision_id?: components["schemas"]["Uuid"];
             current_poi_revision_id?: components["schemas"]["Uuid"];
+            blocked_day_number?: number;
             destination_options?: string[];
             route_connection?: components["schemas"]["RouteConnectionProblemDetails"];
         };
@@ -2406,7 +2420,7 @@ export interface components {
             content: {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
-                    code?: "TRIP_REVISION_CONFLICT" | "ROUTE_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                    code?: "TRIP_REVISION_CONFLICT" | "ROUTE_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED" | "COPY_RESULT_RESTRICTED";
                 };
             };
         };
@@ -7540,6 +7554,41 @@ export interface operations {
             400: components["responses"]["TravelInvalidRequest"];
             401: components["responses"]["TravelSessionRequired"];
             404: components["responses"]["TravelDraftNotFound"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    copyTripDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripDraftCopyCommand"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripDraftCopyResult"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["TravelDraftNotFound"];
+            409: components["responses"]["RouteDayCopyConflict"];
+            422: components["responses"]["GeoGeometryRestricted"];
             503: components["responses"]["TravelUnavailable"];
         };
     };

@@ -65,6 +65,7 @@ import {
 } from '@fsd/features/edit-route';
 import type { EditSelection } from '@fsd/features/edit-route';
 import { useCreatedTripDay } from '@fsd/features/trip-draft-dialog';
+import { DraftCopyDialog } from '@fsd/features/copy-travel';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
@@ -89,7 +90,6 @@ import { useRoutePoiSearch } from '../model/use-route-poi-search';
 import RouteChangeDialogs from './RouteChangeDialogs.vue';
 import type { TrackDeletionDialog } from './RouteChangeDialogs.vue';
 import RouteFileImportPanel from './RouteFileImportPanel.vue';
-import RouteDayCopyDialog from './RouteDayCopyDialog.vue';
 
 const props = defineProps<{ tripId: string; dayId: string }>();
 const config = useRuntimeConfig();
@@ -2012,15 +2012,21 @@ onBeforeUnmount(() => {
     @retry-deletion="loadTrackDeletion"
   />
 
-  <RouteDayCopyDialog
+  <DraftCopyDialog
     v-if="routeCopy.state.value"
+    pending-label="Копируем маршрут…"
+    photo-label="Перенести мои фото"
+    refresh-label="Обновить маршрут"
     :state="routeCopy.state.value"
+    title="Дублировать маршрут"
     @close="closeRouteCopy"
     @confirm="routeCopy.confirm"
     @open="openCopiedRoute(routeCopy.state.value.result)"
     @photos="routeCopy.changePhotos"
     @refresh="reload"
-  />
+  >
+    Маршрут и программа этого дня попадут в новый приватный черновик. Местное время встреч сохранится. Даты нужно будет указать заново.
+  </DraftCopyDialog>
 
   <UiDialog
     v-if="ready"

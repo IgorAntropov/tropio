@@ -11,7 +11,7 @@ import {
   getPoiRows,
   lockTripPoiLayer,
 } from '../pois/poi-data.js';
-import type { PoiRow } from '../pois/poi-data.js';
+import { assertRouteCopyPois } from './route-copy-poi-policy.js';
 import {
   attachCopiedDayPois,
   copyDayGeometry,
@@ -41,28 +41,13 @@ type DayCopyResult = {
   omittedPhotoCount: number;
 };
 
-type CopyPoi = Pick<PoiRow, 'deleted' | 'position_revision_id' | 'visibility' | 'moderation_status' | 'approved_position_revision_id' | 'author_user_id'>;
-
-export function canCopyRoutePoi(row: CopyPoi, actorId: string, revisionId: string): boolean {
-  if (row.deleted || row.position_revision_id !== revisionId) {
-    return false;
-  }
-  return (row.visibility === 'global' && row.moderation_status === 'approved' && row.approved_position_revision_id === revisionId)
-    || (row.visibility === 'private' && row.author_user_id === actorId);
-}
-
 async function assertDependencies(client: PoolClient, routeId: string, version: string, actorId: string) {
   const dependencies = await readDayCopyDependencies(client, routeId, version);
   if (!dependencies.length) {
     return;
   }
   const places = await getPoiRows(client, [...new Set(dependencies.map(({ poi_id }) => poi_id))], true);
-  for (const { poi_id, position_revision_id } of dependencies) {
-    const place = places.get(poi_id);
-    if (!place || !position_revision_id || !canCopyRoutePoi(place, actorId, position_revision_id)) {
-      throw new BffProblem('ROUTE_GEOMETRY_RESTRICTED');
-    }
-  }
+  assertRouteCopyPois(dependencies, places, actorId);
 }
 
 function fingerprint(input: DayCopyRequest): string {
@@ -153,9 +138,10 @@ export class RouteDayCopies {
     });
   }
 
-  async revalidate(input: DayCopyTarget & { routeRevisionId: string }): Promise<void> {
+  async confirm<T>(input: DayCopyTarget & { routeRevisionId: string }, finish: () => Promise<T>): Promise<T> {
     const { targetRouteId, actorId, routeRevisionId, operationId } = input;
-    await this.database.transaction(async (client) => {
+    return this.database.transaction(async (client) => {
+      await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
       const receipt = await readReceipt(client, targetRouteId, actorId, operationId);
       if (receipt?.kind !== 'day-copy') {
         throw new BffProblem('NOT_FOUND');
@@ -166,6 +152,7 @@ export class RouteDayCopies {
         throw new BffProblem('ROUTE_REVISION_CONFLICT');
       }
       await assertDependencies(client, targetRouteId, receipt.result_version, actorId);
+      return finish();
     });
   }
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { offlineTripId } from '#shared/offline-trip';
 import {
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -9,6 +10,7 @@ import {
   useTemplateRef,
 } from 'vue';
 import { TripCompletionAction } from '@fsd/features/confirm-trip-completion';
+import { DraftCopyDialog } from '@fsd/features/copy-travel';
 import { OpenConversationButton } from '@fsd/features/open-conversation';
 import { TripPublication } from '@fsd/features/publish-trip';
 import { OfflineTripDownload } from '@fsd/features/save-offline-trip';
@@ -19,6 +21,8 @@ import {
   browserSession,
   canRetryRead,
   editorApi,
+  identityApi,
+  IdentityResponseError,
   readFailureStatus,
 } from '@fsd/shared/api';
 import {
@@ -30,20 +34,30 @@ import {
   UiBackLink,
   UiButton,
   UiSkeleton,
+  UiStatus,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page/index';
-import type { TravelDraft } from '@fsd/shared/api';
+import type {
+  TravelDraft,
+  TripDraftCopyResult,
+} from '@fsd/shared/api';
 import {
   describeEditorError,
   editorProblemCode,
 } from '@fsd/features/edit-route';
-import { dayRoutePath } from '../paths';
+import { useTripDraftCopy } from '../model/use-trip-draft-copy';
+import type { TripDraftCopyAttempt } from '../model/use-trip-draft-copy';
+import {
+  dayRoutePath,
+  tripDraftPath,
+} from '../paths';
 import '@fsd/shared/ui/kit/kit.css';
 
 const props = defineProps<{ tripId: string }>();
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const programHeadingId = useId();
 const draft = shallowRef<TravelDraft | null>(null);
 const organizationRestricted = computed(() => Boolean(draft.value?.organization_id && !draft.value.organization_publication_available));
@@ -78,8 +92,46 @@ const signedOut = ref(false);
 const loading = ref(true);
 const editing = ref(false);
 const publication = useTemplateRef<InstanceType<typeof TripPublication>>('publication');
+const copyLauncher = useTemplateRef<InstanceType<typeof UiButton>>('copyLauncher');
+const programTitle = useTemplateRef<HTMLHeadingElement>('programTitle');
 const settingsRevision = ref('');
 const request = new AbortController();
+const copyAttempts = useState<Map<string, TripDraftCopyAttempt>>('trip-draft-copy-attempts', () => new Map());
+const copiedTrip = useState<{ viewerId: string; result: TripDraftCopyResult } | null>('copied-trip-program', () => null);
+const copy = useTripDraftCopy({
+  source: () => draft.value?.trip_id === props.tripId && !draft.value.organization_id && ownerId.value && !signedOut.value
+    ? { viewerId: ownerId.value, tripId: draft.value.trip_id, tripRevision: draft.value.trip_revision_id }
+    : null,
+  signal: () => request.signal,
+  request: requestCopy,
+  attempts: copyAttempts,
+  finish: openTripCopy,
+});
+const copyResult = computed(() => copiedTrip.value?.viewerId === ownerId.value && copiedTrip.value?.result.trip_id === props.tripId
+  ? copiedTrip.value.result
+  : undefined);
+const copyWarnings = computed(() => {
+  const result = copyResult.value;
+  if (!result) {
+    return [];
+  }
+  const warnings: string[] = [];
+  if (result.omitted_poi_count) {
+    warnings.push('Некоторые места не перенеслись в черновик.');
+  }
+  if (result.omitted_photo_count) {
+    warnings.push('Некоторые фотографии не перенеслись в черновик.');
+  }
+  if (result.cover_omitted) {
+    warnings.push('Обложка не перенеслась в черновик.');
+  }
+  if (result.ferry_day_numbers.length) {
+    const days = result.ferry_day_numbers;
+    warnings.push(`Проверь расписание переправ на новых датах. ${days.length === 1 ? 'День' : 'Дни'} ${days.join(', ')}.`);
+  }
+  return warnings;
+});
+let movedCopyFocus = false;
 
 function denied(error: unknown) {
   draft.value = null;
@@ -102,6 +154,47 @@ function failure(error: unknown) {
   issue.value = describeEditorError(error);
 }
 
+async function requestCopy<T>(viewerId: string, send: (csrf: string) => Promise<T>, signal: AbortSignal) {
+  async function sendWithSession() {
+    const profile = await identityApi.me(signal);
+    signal.throwIfAborted();
+    if (profile.id !== viewerId || ownerId.value !== viewerId) {
+      throw new IdentityResponseError(401, 'SESSION_REQUIRED');
+    }
+    return send(profile.csrf_token);
+  }
+  try {
+    return await sendWithSession();
+  }
+  catch (error) {
+    if (signal.aborted || editorProblemCode(error) !== 'CSRF_REJECTED') {
+      throw error;
+    }
+    browserSession?.invalidateProfile();
+    return sendWithSession();
+  }
+}
+
+function openTripCopy(result: TripDraftCopyResult | undefined) {
+  const viewerId = ownerId.value;
+  if (result && viewerId) {
+    copiedTrip.value = { viewerId, result };
+    void router.push({ path: tripDraftPath(result.trip_id), query: { returnTo: '/trips?collection=created' } }).catch(() => undefined);
+  }
+}
+
+async function closeTripCopy() {
+  copy.close();
+  await nextTick();
+  copyLauncher.value?.$el.focus({ preventScroll: true });
+}
+
+async function refreshTripCopy() {
+  copy.close();
+  await load();
+  copyLauncher.value?.$el.focus({ preventScroll: true });
+}
+
 async function load() {
   loading.value = true;
   issue.value = '';
@@ -122,8 +215,25 @@ async function load() {
   finally {
     loading.value = false;
   }
+  if (!request.signal.aborted && draft.value && copyResult.value && !movedCopyFocus) {
+    movedCopyFocus = true;
+    await nextTick();
+    programTitle.value?.focus({ preventScroll: true });
+  }
 }
 
+function leaveTripCopy() {
+  if (copy.state.value?.status !== 'done') {
+    copy.close();
+  }
+}
+
+onBeforeRouteLeave(leaveTripCopy);
+onBeforeRouteUpdate((to, from) => {
+  if (to.path !== from.path) {
+    leaveTripCopy();
+  }
+});
 onMounted(() => {
   void load();
 });
@@ -155,7 +265,7 @@ onBeforeUnmount(() => request.abort());
         <UiSkeleton class="trip-workspace__skeleton-settings" />
       </header>
       <header v-else class="trip-workspace__header">
-        <h1 class="workspace-page-title">{{ draft?.title || t('tripDrafts.programTitle') }}</h1>
+        <h1 ref="programTitle" class="workspace-page-title" tabindex="-1">{{ draft?.title || t('tripDrafts.programTitle') }}</h1>
         <div v-if="draft" class="trip-workspace__actions">
           <OpenConversationButton
             v-if="chatTripId && ownerId"
@@ -173,6 +283,13 @@ onBeforeUnmount(() => request.abort());
             <span class="trip-workspace__settings-title">{{ t('tripDrafts.settings') }}</span>
             <span class="trip-workspace__settings-short">{{ t('tripDrafts.settingsShort') }}</span>
           </UiButton>
+          <UiButton
+            v-if="copy.canOpen.value"
+            ref="copyLauncher"
+            :disabled="loading || editing || publication?.locked"
+            variant="ghost"
+            @click="copy.open"
+          >{{ copy.pending.value ? 'Проверить копию поездки' : 'Копировать поездку' }}</UiButton>
         </div>
       </header>
       <TripDraftDialog
@@ -181,6 +298,25 @@ onBeforeUnmount(() => request.abort());
         :draft="draft"
         @saved="acceptSettings"
       />
+      <DraftCopyDialog
+        v-if="copy.state.value"
+        pending-label="Копируем поездку…"
+        photo-label="Перенести мои фото и обложку"
+        refresh-label="Обновить программу"
+        :state="copy.state.value"
+        title="Копировать поездку"
+        @close="closeTripCopy"
+        @confirm="copy.confirm"
+        @open="openTripCopy(copy.state.value.result)"
+        @photos="copy.changePhotos"
+        @refresh="refreshTripCopy"
+      >
+        Все дни поездки попадут в новый приватный черновик. Даты нужно будет указать заново.
+      </DraftCopyDialog>
+      <div v-if="draft && copyResult" class="trip-workspace__copy-result">
+        <UiStatus tone="success">Копия поездки создана</UiStatus>
+        <UiStatus v-for="warning in copyWarnings" :key="warning" tone="warning">{{ warning }}</UiStatus>
+      </div>
       <p v-if="issue" class="trip-workspace__message" role="alert">{{ issue }}</p>
       <NuxtLink v-if="signedOut" class="tk-button tk-button-primary" :to="{ path: '/login', query: { returnTo: route.fullPath } }">{{ t('identity.login.submit') }}</NuxtLink>
       <button
@@ -283,6 +419,7 @@ onBeforeUnmount(() => request.abort());
 .trip-workspace__list p { margin: .35rem 0 0; white-space: pre-wrap; color: var(--tk-muted); }
 .trip-workspace :deep(a.tk-button) { text-decoration: none; }
 .trip-workspace__message { color: var(--tk-danger); }
+.trip-workspace__copy-result { display: grid; justify-items: start; gap: var(--tk-space-2); margin-block-end: var(--tk-space-4); }
 @container (max-width: 35rem) or (min-width: 60rem) {
   .trip-workspace__chat:has(> button) :deep(.tk-field-error) {
     contain: inline-size;

@@ -453,7 +453,7 @@ export class TravelService {
 
       await client.query('INSERT INTO travel.trip_days (trip_id, position, local_date) VALUES ($1, 1, $2)', [trip.id, start_date]);
       if (cover) {
-        const coverId = await storeCover(client, trip.id, cover);
+        const coverId = await storeCover(client, trip.id, editor.userId, cover);
         await client.query('UPDATE travel.trips SET cover_id = $2 WHERE id = $1', [trip.id, coverId]);
       }
       await insertEquipment(client, trip.id, equipment);
@@ -561,7 +561,7 @@ export class TravelService {
         throw error;
       }
       if (cover !== undefined) {
-        const coverId = cover ? await storeCover(client, tripId, cover) : null;
+        const coverId = cover ? await storeCover(client, tripId, editor.userId, cover) : null;
         await client.query('UPDATE travel.trips SET cover_id = $2 WHERE id = $1', [tripId, coverId]);
         if (trip.cover_id) {
           await client.query(

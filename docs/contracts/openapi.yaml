@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.48.0
+  version: 0.49.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2907,6 +2907,47 @@ paths:
           $ref: '#/components/responses/TravelDraftNotFound'
         '409':
           $ref: '#/components/responses/TravelWriteConflict'
+        '503':
+          $ref: '#/components/responses/TravelUnavailable'
+  /trips/{tripId}/copy:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+    post:
+      operationId: copyTripDraft
+      tags: [Travel drafts]
+      summary: Скопировать всю личную поездку в новый приватный черновик
+      description: Travel создает один черновик со всеми сохраненными днями в исходном порядке после проверки Geo. Календарные даты очищаются. Местное время и часовые пояса сохраняются. Допустимые POI переиспользуются. При недоступной опоре весь перенос отклоняется. Собственные фотографии и обложка переносятся при включенной опции. Повтор с исходным ключом и запросом возвращает тот же черновик после проверки доступа.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripDraftCopyCommand'
+      responses:
+        '201':
+          description: Создан один приватный черновик с полной программой.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripDraftCopyResult'
+        '400':
+          $ref: '#/components/responses/TravelInvalidRequest'
+        '401':
+          $ref: '#/components/responses/TravelSessionRequired'
+        '403':
+          $ref: '#/components/responses/TravelCsrfRejected'
+        '404':
+          $ref: '#/components/responses/TravelDraftNotFound'
+        '409':
+          $ref: '#/components/responses/RouteDayCopyConflict'
+        '422':
+          $ref: '#/components/responses/GeoGeometryRestricted'
         '503':
           $ref: '#/components/responses/TravelUnavailable'
   /trips/{tripId}/publish:
@@ -6844,7 +6885,7 @@ components:
                   status: {const: 422}
                   code: {enum: [INVALID_ROUTE_TOPOLOGY, ROUTE_GEOMETRY_RESTRICTED]}
     RouteDayCopyConflict:
-      description: Изменилась редакторская ревизия поездки или маршрута либо ключ уже использован для другого запроса.
+      description: Редакторская ревизия изменилась, ключ использован для другого запроса или уже созданная копия сейчас недоступна из-за опоры. Для последнего случая можно повторить проверку с тем же ключом.
       content:
         application/problem+json:
           schema:
@@ -6853,7 +6894,7 @@ components:
               - type: object
                 properties:
                   status: {const: 409}
-                  code: {enum: [TRIP_REVISION_CONFLICT, ROUTE_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+                  code: {enum: [TRIP_REVISION_CONFLICT, ROUTE_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED, COPY_RESULT_RESTRICTED]}
     GeoRouteFileImportConflict:
       description: Маршрут уже заполнен, ревизия изменилась или ключ повтора занят.
       content:
@@ -8869,6 +8910,29 @@ components:
       properties:
         route_revision_id: {$ref: '#/components/schemas/NullableUuid'}
         target_revision_id: {$ref: '#/components/schemas/Uuid'}
+    TripDraftCopyCommand:
+      type: object
+      additionalProperties: false
+      required: [trip_revision_id, include_photos]
+      properties:
+        trip_revision_id: {$ref: '#/components/schemas/Uuid'}
+        include_photos: {type: boolean}
+    TripDraftCopyResult:
+      type: object
+      additionalProperties: false
+      required: [trip_id, omitted_poi_count, copied_photo_count, omitted_photo_count, cover_copied, cover_omitted, ferry_day_numbers]
+      properties:
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        omitted_poi_count: {type: integer, minimum: 0}
+        copied_photo_count: {type: integer, minimum: 0}
+        omitted_photo_count: {type: integer, minimum: 0}
+        cover_copied: {type: boolean}
+        cover_omitted: {type: boolean}
+        ferry_day_numbers:
+          type: array
+          uniqueItems: true
+          items: {type: integer, minimum: 1}
+          description: Дни нового черновика с переправами, привязанными к дате исходного рейса.
     RouteDayCopyCommand:
       type: object
       additionalProperties: false
@@ -11816,6 +11880,10 @@ components:
         current_trip_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_route_revision_id: {$ref: '#/components/schemas/Uuid'}
         current_poi_revision_id: {$ref: '#/components/schemas/Uuid'}
+        blocked_day_number:
+          type: integer
+          minimum: 1
+          description: Доступный владельцу номер дня, опора которого препятствует копированию.
         destination_options:
           type: array
           maxItems: 5

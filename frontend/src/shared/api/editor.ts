@@ -40,6 +40,8 @@ export type DraftDay = Schemas['DraftDay'];
 export type TripDraftSummary = Schemas['TripDraftSummary'];
 export type MyTripDraftList = Schemas['MyTripDraftList'];
 export type CreateTripDraftRequest = Input<'createTripDraft'>;
+export type TripDraftCopyInput = Input<'copyTripDraft'>;
+export type TripDraftCopyResult = Output<'copyTripDraft'>;
 export type EquipmentLibraryItem = Schemas['EquipmentLibraryItem'];
 export type UpdateTripDraftRequest = Input<'updateTripDraft'>;
 export type PublishCommand = Input<'publishTrip'>;
@@ -113,6 +115,7 @@ export class EditorResponseError extends Error {
   readonly currentRouteRevisionId: string | undefined;
   readonly currentTripRevisionId: string | undefined;
   readonly currentPoiRevisionId: string | undefined;
+  readonly blockedDayNumber: number | undefined;
   readonly destinationOptions: string[];
   readonly routeConnection: Schemas['RouteConnectionProblemDetails'] | undefined;
 
@@ -125,6 +128,8 @@ export class EditorResponseError extends Error {
     this.currentRouteRevisionId = problemField(problem, 'current_route_revision_id');
     this.currentTripRevisionId = problemField(problem, 'current_trip_revision_id');
     this.currentPoiRevisionId = problemField(problem, 'current_poi_revision_id');
+    const blockedDay = responseObject(problem) ? problem.blocked_day_number : undefined;
+    this.blockedDayNumber = isDayNumber(blockedDay) ? blockedDay : undefined;
     const connection = responseObject(problem) ? problem.route_connection : undefined;
     if (responseObject(connection) && isResourceId(connection.start_point_id) && isResourceId(connection.end_point_id)
       && (connection.reason === 'coincident_points' || connection.reason === 'snap_required' || connection.reason === 'unavailable')) {
@@ -237,10 +242,24 @@ function isAiTripConfirmation(value: unknown): value is Output<'confirmAiTripPre
 
 function isRouteDayCopyConfirmation(value: unknown): value is RouteDayCopyResult {
   return responseObject(value) && ['trip_id', 'day_id', 'route_id', 'route_revision_id'].every(field => isResourceId(value[field]))
-    && ['omitted_poi_count', 'copied_photo_count', 'omitted_photo_count'].every((field) => {
-      const count = value[field];
-      return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
-    });
+    && validCopyCounts(value);
+}
+
+function validCopyCounts(value: Record<string, unknown>) {
+  return ['omitted_poi_count', 'copied_photo_count', 'omitted_photo_count'].every((field) => {
+    const count = value[field];
+    return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0;
+  });
+}
+
+function isDayNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function isTripDraftCopyConfirmation(value: unknown): value is TripDraftCopyResult {
+  return responseObject(value) && isResourceId(value.trip_id) && validCopyCounts(value)
+    && typeof value.cover_copied === 'boolean' && typeof value.cover_omitted === 'boolean'
+    && Array.isArray(value.ferry_day_numbers) && value.ferry_day_numbers.every(isDayNumber);
 }
 
 function isMergeConfirmation(value: unknown, routeId: string, previousRevision: string): value is MergeResult {
@@ -393,6 +412,16 @@ export const editorApi = {
       method: 'PATCH',
       body,
       changesOverview: body.visibility === 'private',
+    }),
+  copyTripDraft: (tripId: string, body: TripDraftCopyInput, command: EditorCommand) =>
+    call<TripDraftCopyResult>(`/trips/${encodeURIComponent(tripId)}/copy`, {
+      ...command,
+      method: 'POST',
+      body,
+      acceptsConfirmation: (value): value is TripDraftCopyResult => isTripDraftCopyConfirmation(value)
+        && value.trip_id.toLowerCase() !== tripId.toLowerCase(),
+      confirmationStatus: 201,
+      changesOverview: true,
     }),
   tripCompletion: (tripId: string, signal?: AbortSignal) =>
     call<TripCompletion>(`/trips/${encodeURIComponent(tripId)}/completion`, { signal }),
