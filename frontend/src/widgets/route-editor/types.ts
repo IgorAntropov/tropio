@@ -2,6 +2,7 @@ import type {
   RoutePoint,
   Track,
 } from '@fsd/shared/api';
+import type { Poi } from '@fsd/shared/api/editor';
 import type { EditorPointReorderModel } from './model/reorder-panel';
 
 export type EditorPosition = { lon: number; lat: number };
@@ -134,7 +135,7 @@ export type EditorTrackMergeChange = {
   media_ids: string[];
 };
 
-export type EditorPoi = { poi_id?: string; name: string; description?: string; media?: readonly { href: string; media_id: string }[] };
+export type EditorPoi = Poi;
 export type EditorPoiInput = {
   position: EditorPosition;
   categories: readonly { category_id: string; label: string }[];

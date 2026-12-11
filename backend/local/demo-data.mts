@@ -318,8 +318,12 @@ function readDemoVersions(directory: string) {
       users.add(moderator.id);
     }
     if ('globalPoiDuplicate' in data && data.globalPoiDuplicate) {
-      const { duplicateTripId, primaryTripId } = data.globalPoiDuplicate;
+      const { duplicateTripId, primaryTripId, state, reportReason } = data.globalPoiDuplicate;
       if (!filename.endsWith('-global-poi-duplicates.json') || !moderator || duplicateTripId === primaryTripId
+        || (state !== undefined && !['pending', 'confirmed'].includes(state))
+        || (state === 'pending' && reportReason === undefined)
+        || (reportReason !== undefined && (typeof reportReason !== 'string' || !reportReason.trim()
+          || [...reportReason.trim()].length > 1000 || reportReason.includes('\0') || /[\uD800-\uDFFF]/u.test(reportReason)))
         || ![duplicateTripId, primaryTripId].every(tripId => data.trips.some(trip =>
           trip.id === tripId && trip.status === 'published' && trip.publicPois?.length === 1))) {
         throw new Error(`Некорректная демонстрационная пара дублей POI: ${filename}`);

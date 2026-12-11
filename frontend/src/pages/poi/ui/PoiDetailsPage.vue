@@ -1,0 +1,148 @@
+<script setup lang="ts">
+import {
+  PoiDuplicateReportAction,
+  usePrimaryPoi,
+} from '@fsd/features/report-poi-duplicate';
+import { canRetryRead } from '@fsd/shared/api';
+import { editorApi } from '@fsd/shared/api/editor';
+import type { Poi } from '@fsd/shared/api/editor';
+import {
+  UiBackLink,
+  UiButton,
+  UiPhotoViewer,
+  UiSkeleton,
+} from '@fsd/shared/ui/kit';
+import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+
+const props = defineProps<{ poi?: Poi; pending: boolean; status?: number }>();
+const emit = defineEmits<{ retry: [] }>();
+const { displayed, showingPrimary, loading, issue, openPrimary, returnToOriginal } = usePrimaryPoi(() => props.poi, editorApi.getPoi);
+const media = computed(() => displayed.value?.media.map((item, index) => ({
+  id: item.media_id,
+  src: item.href,
+  alt: `Фото ${index + 1}`,
+})) ?? []);
+const viewer = useTemplateRef<InstanceType<typeof UiPhotoViewer>>('viewer');
+const photoIndex = ref(0);
+const ready = ref(false);
+
+onMounted(() => {
+  ready.value = true;
+});
+</script>
+
+<template>
+  <WorkspacePage>
+    <div class="poi-page">
+      <UiBackLink class="tk-text-link poi-page-return" to="/catalog">К каталогу</UiBackLink>
+      <article v-if="displayed" class="poi-page-card">
+        <h1>{{ displayed.name }}</h1>
+        <div v-if="showingPrimary || displayed.primary_poi_id" class="poi-page-primary">
+          <UiButton v-if="showingPrimary" variant="ghost" @click="returnToOriginal">К исходному месту</UiButton>
+          <UiButton
+            v-else
+            :disabled="!ready"
+            :loading="loading"
+            variant="ghost"
+            @click="openPrimary"
+          >Открыть основное место</UiButton>
+          <p v-if="issue" class="tk-field-error" role="alert">
+            {{ issue === 'unavailable' ? 'Основное место сейчас недоступно.' : 'Не удалось открыть основное место. Повтори попытку.' }}
+          </p>
+        </div>
+        <p v-if="displayed.description" class="poi-page-description">{{ displayed.description }}</p>
+        <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">
+          <UiButton
+            v-for="(photo, index) in media"
+            :key="photo.id"
+            :aria-label="`Открыть фото ${index + 1}`"
+            variant="ghost"
+            @click="viewer?.open($event.currentTarget as HTMLElement, index)"
+          ><img :alt="photo.alt" loading="lazy" :src="photo.src"></UiButton>
+          <UiPhotoViewer
+            :key="displayed.poi_id"
+            ref="viewer"
+            v-model:index="photoIndex"
+            :images="media"
+            label="Фотографии места"
+          />
+        </div>
+        <div class="poi-page-actions">
+          <PoiDuplicateReportAction :key="displayed.poi_id" :poi="displayed" public-card />
+        </div>
+      </article>
+      <section v-else-if="pending" class="poi-page-card" role="status">
+        <h1>Место</h1>
+        <span class="tk-sr-only">Загружаем карточку места</span>
+        <UiSkeleton class="poi-page-skeleton-title" />
+        <UiSkeleton />
+        <UiSkeleton />
+      </section>
+      <SystemErrorState
+        v-else
+        compact
+        heading="h1"
+        :status-code="status"
+        :title="status === 404 ? 'Место недоступно' : undefined"
+      >
+        <UiButton v-if="status && canRetryRead(status)" @click="emit('retry')">Повторить попытку</UiButton>
+      </SystemErrorState>
+    </div>
+  </WorkspacePage>
+</template>
+
+<style scoped>
+.poi-page {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--tk-space-4);
+  padding: var(--tk-space-4);
+}
+.poi-page-return {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--tk-target);
+  color: var(--tk-accent);
+}
+.poi-page-card {
+  display: grid;
+  gap: var(--tk-space-3);
+  inline-size: min(100%, 42rem);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.poi-page-card h1,
+.poi-page-card p { margin: 0; }
+.poi-page-skeleton-title { inline-size: 58%; }
+.poi-page-description { white-space: pre-wrap; }
+.poi-page-primary {
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-1);
+}
+.poi-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.poi-page-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr));
+  gap: var(--tk-space-2);
+}
+.poi-page-media :deep(.tk-ui-button) {
+  display: block;
+  block-size: auto;
+  min-block-size: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.poi-page-media :deep(.tk-ui-button-content) { display: block; }
+.poi-page-media img {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+</style>

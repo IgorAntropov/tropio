@@ -113,6 +113,16 @@ describe('workspace sessions', () => {
     }
   });
 
+  it('returns to a POI card, its report status, or the moderation queue after sign in', () => {
+    const id = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
+    expect(workspaceReturnPath(`/pois/${id}`)).toBe(`/pois/${id}`);
+    expect(workspaceReturnPath(`/pois/${id}#report-duplicate`)).toBe(`/pois/${id}#report-duplicate`);
+    expect(workspaceReturnPath(`/poi-duplicate-reports/${id}`)).toBe(`/poi-duplicate-reports/${id}`);
+    expect(workspaceReturnPath('/moderation/poi-duplicates')).toBe('/moderation/poi-duplicates');
+    expect(workspaceReturnPath('/poi-duplicate-reports/invalid')).toBeUndefined();
+    expect(workspaceReturnPath(`//example.test/poi-duplicate-reports/${id}`)).toBeUndefined();
+  });
+
   it('retains only an implemented, local workspace destination', () => {
     const trip = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
     const day = '549502be-2927-4a52-a1f8-272836a0413a';

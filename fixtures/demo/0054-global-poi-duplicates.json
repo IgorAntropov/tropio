@@ -1,0 +1,73 @@
+{
+  "version": 54,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "122bd202-bbaf-4cb5-8140-d732dc347137",
+    "email": "museum-poi-moderator@tropio.test",
+    "displayName": "Модератор карточек Воскресенской горы"
+  },
+  "globalPoiDuplicate": {
+    "duplicateTripId": "54551092-2f91-473c-bfc1-ca19ecc8c7e4",
+    "primaryTripId": "98de8e17-5e0b-4867-b08b-c8df39372399",
+    "state": "pending",
+    "reportReason": "Обе карточки описывают вход в музей истории Томска. Метка у лестницы немного смещена относительно самого входа."
+  },
+  "trips": [
+    {
+      "id": "54551092-2f91-473c-bfc1-ca19ecc8c7e4",
+      "slug": "museum-history-tomsk-stairs-walk",
+      "owner": "traveler",
+      "status": "published",
+      "title": "К Воскресенской горе по лестнице",
+      "summary": "Подъём к музею истории Томска через исторический квартал.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 4,
+      "admissionMode": "request",
+      "publicPois": [
+        { "name": "Вход в музей истории Томска у лестницы", "category": "viewpoint", "description": "Место встречи у входа со стороны лестницы.", "lon": 84.95225, "lat": 56.49291 }
+      ],
+      "days": [
+        {
+          "description": "Поднимаемся к музею через квартал на Воскресенской горе.",
+          "stops": [
+            { "name": "Начало подъёма", "lon": 84.95121, "lat": 56.49197 },
+            { "name": "Площадка у музея", "lon": 84.95254, "lat": 56.49294 }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "98de8e17-5e0b-4867-b08b-c8df39372399",
+      "slug": "museum-history-tomsk-entrance-walk",
+      "owner": "traveler",
+      "status": "published",
+      "title": "Прогулка у музея истории Томска",
+      "summary": "Пеший маршрут по Воскресенской горе от входа в музей.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 4,
+      "admissionMode": "request",
+      "publicPois": [
+        { "name": "Вход в музей истории Томска", "category": "viewpoint", "description": "Вход в здание музея с площадки на Воскресенской горе.", "lon": 84.95293, "lat": 56.49291 }
+      ],
+      "days": [
+        {
+          "description": "От входа в музей идём вдоль старинной застройки.",
+          "stops": [
+            { "name": "Музей истории города", "lon": 84.95293, "lat": 56.49291 },
+            { "name": "Верхняя улица", "lon": 84.95436, "lat": 56.49372 }
+          ]
+        }
+      ]
+    }
+  ]
+}

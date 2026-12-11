@@ -101,7 +101,12 @@ interface TravelVersion {
   organizer: { id: string; email: string; displayName: string };
   trips: DemoTrip[];
   poiModerator?: TravelVersion['organizer'];
-  globalPoiDuplicate?: { duplicateTripId: string; primaryTripId: string };
+  globalPoiDuplicate?: {
+    duplicateTripId: string;
+    primaryTripId: string;
+    state?: 'pending' | 'confirmed';
+    reportReason?: string;
+  };
 }
 
 interface EquipmentVersion {
@@ -817,7 +822,7 @@ async function seedGlobalPoiDuplicate(
   application: INestApplicationContext, version: TravelVersion, moderatorId: string, reporterId: string,
   places: ReadonlyMap<string, string>,
 ) {
-  const { duplicateTripId, primaryTripId } = version.globalPoiDuplicate!;
+  const { duplicateTripId, primaryTripId, state, reportReason } = version.globalPoiDuplicate!;
   const duplicatePoiId = places.get(duplicateTripId);
   const primaryPoiId = places.get(primaryTripId);
   if (!duplicatePoiId || !primaryPoiId) {
@@ -836,12 +841,15 @@ async function seedGlobalPoiDuplicate(
   if (!caseId) {
     await service.report(reporterId, reportKey, duplicateReportInput({
       poi_ids: [duplicatePoiId, primaryPoiId],
-      reason: 'Две отметки одной смотровой площадки у Белого озера.',
+      reason: reportReason ?? 'Две отметки одной смотровой площадки у Белого озера.',
     }));
     caseId = await readCase();
   }
   if (!caseId) {
     throw new Error('Geo не вернул дело по демонстрационной жалобе.');
+  }
+  if (state === 'pending') {
+    return;
   }
   const reviewed = await service.caseDetail(moderatorId, caseId, { limit: 1, cursor: undefined });
   if (reviewed.state !== 'pending' || reviewed.pois.length !== 2) {
@@ -986,7 +994,7 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
       }
       return;
     }
-    if ('trips' in version && version.globalPoiDuplicate && moderatorId) {
+    if ('trips' in version && version.globalPoiDuplicate && version.globalPoiDuplicate.state !== 'pending' && moderatorId) {
       const key = commandKey(version.globalPoiDuplicate.duplicateTripId, version.version, 'confirm-global-duplicate');
       const previous = await application.get(GeoDatabase).transaction(client => client.query(
         'SELECT FROM geo.poi_duplicate_decisions WHERE (actor_user_id, idempotency_key) = ($1, $2)', [moderatorId, key],

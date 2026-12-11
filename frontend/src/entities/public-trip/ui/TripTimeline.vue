@@ -141,6 +141,11 @@ function toggle(position: number) {
       <ul class="trip-places">
         <li v-for="poi in trip.pois" :key="poi.poi_id">
           <button :aria-pressed="segment === poi.poi_id" type="button" @click="segment = poi.poi_id">{{ poi.name }}</button>
+          <NuxtLink
+            v-if="segment === poi.poi_id"
+            class="tk-text-link trip-place-card-link"
+            :to="`/pois/${poi.poi_id}`"
+          >{{ t('publication.openPoiCard') }}</NuxtLink>
         </li>
       </ul>
     </template>
@@ -168,5 +173,6 @@ function toggle(position: number) {
 .trip-places { border-inline-start: 2px solid var(--tk-line); margin: 0 0 .5rem .35rem; padding-inline-start: .4rem; }
 .trip-places button { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 44px; border: 0; border-radius: .4rem; padding: .25rem .4rem; background: transparent; color: var(--tk-ink); text-align: start; font: 500 .8125rem/1.3 Inter, sans-serif; cursor: pointer; }
 .trip-places button:is(:hover, [aria-pressed=true]) { color: var(--tk-accent); background: var(--tk-selected); }
+.trip-place-card-link { display: inline-flex; align-items: center; min-block-size: var(--tk-target); margin-inline-start: var(--tk-space-2); font-size: .8125rem; }
 @media (prefers-reduced-motion: reduce) { .trip-day-scheme { transition: none; } }
 </style>

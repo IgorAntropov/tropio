@@ -67,6 +67,7 @@ import routeElevationVersion from '../../fixtures/demo/0050-route-elevation.json
 import routeDayCopyVersion from '../../fixtures/demo/0051-route-day-copy.json' with { type: 'json' };
 import tripCopyVersion from '../../fixtures/demo/0052-trip-copy.json' with { type: 'json' };
 import poiDuplicatesVersion from '../../fixtures/demo/0053-global-poi-duplicates.json' with { type: 'json' };
+import poiModerationQueueVersion from '../../fixtures/demo/0054-global-poi-duplicates.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -3010,6 +3011,90 @@ it.each([
   }
 }, 120_000);
 
+it('adds a pending global duplicate case and preserves a manual decision when replaying the demo', async () => {
+  const filename = '0054-global-poi-duplicates.json';
+  const fixture = poiModerationQueueVersion;
+  const { duplicateTripId, primaryTripId, reportReason } = fixture.globalPoiDuplicate;
+  const former = await read(`/catalog/trips/${poiDuplicatesVersion.globalPoiDuplicate.duplicateTripId}`);
+  const tripPaths = [duplicateTripId, primaryTripId].map(id => `/catalog/trips/${id}`);
+  expect((await fetch(base + tripPaths[0])).status).toBe(404);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await app.get(IdentityService).canModeratePois(fixture.poiModerator.id)).toBe(false);
+
+  type PublicPoi = { poi_id: string; name: string; position: { lon: number; lat: number } };
+  const cards = await Promise.all(tripPaths.map(path => read<Card & { pois: PublicPoi[] }>(path)));
+  const poiIds = cards.map(card => card.pois[0]!.poi_id);
+  expect(new Set(poiIds).size).toBe(2);
+  const query = new URLSearchParams({ q: 'Вход в музей истории Томска', scope: 'global' });
+  const searchPath = `/pois/search?${query}`;
+  expect((await read<{ items: { poi: PublicPoi }[] }>(searchPath)).items.map(item => item.poi.poi_id).sort())
+    .toEqual([...poiIds].sort());
+
+  const queuePath = '/poi-duplicate-cases?state=pending';
+  expect((await fetch(base + queuePath, { headers: auth })).status).toBe(404);
+  const reviewer = {
+    id: randomUUID(),
+    email: 'demo-queue-reviewer@tropio.test',
+    displayName: 'Дежурный модератор POI',
+    password: account.password,
+  };
+  await ensureLocalDemoAccount(databases.identityUrl, reviewer);
+  const identity = app.get(IdentityDatabase);
+  await identity.transaction(client => client.query(`INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, 'poi_moderator')`, [reviewer.id]));
+  try {
+    const reviewerAuth = await session(reviewer);
+    const queue = await read<{ items: { case_id: string; state: string }[] }>(queuePath, reviewerAuth);
+    expect(queue.items).toHaveLength(1);
+    expect(queue.items[0]?.state).toBe('pending');
+    const casePath = `/poi-duplicate-cases/${queue.items[0]!.case_id}`;
+    const pending = await read<{
+      case_revision_id: string;
+      pois: (PublicPoi & { poi_revision_id: string })[];
+      reports: { report_id: string; reason: string }[];
+    }>(casePath, reviewerAuth);
+    expect(pending.pois.map(poi => poi.poi_id).sort()).toEqual([...poiIds].sort());
+    expect(pending.pois[0]?.position).not.toEqual(pending.pois[1]?.position);
+    expect(pending.reports).toEqual([expect.objectContaining({ reason: reportReason })]);
+    const statusPath = `/poi-duplicate-reports/${pending.reports[0]!.report_id}`;
+    expect(await read(statusPath, auth)).toMatchObject({ state: 'pending' });
+    const decision = await fetch(`${base}${casePath}/decisions`, {
+      method: 'POST',
+      headers: {
+        ...reviewerAuth,
+        origin,
+        'content-type': 'application/json',
+        'idempotency-key': randomUUID(),
+      },
+      body: JSON.stringify({
+        action: 'confirm',
+        case_revision_id: pending.case_revision_id,
+        poi_revisions: pending.pois.map(({ poi_id, poi_revision_id }) => ({ poi_id, poi_revision_id })),
+        primary_poi_id: poiIds[0],
+        reason: 'Основная карточка находится со стороны входа по результатам проверки на месте.',
+      }),
+    });
+    expect(decision.status).toBe(201);
+    const confirmed = await read(casePath, reviewerAuth);
+    expect(confirmed).toMatchObject({ state: 'confirmed', current_decision: { primary_poi_id: poiIds[0] } });
+
+    await applyTravelDemoVersion({ ...databases, travelerId: account.id, startedAt: new Date() }, {
+      ...fixture,
+      globalPoiDuplicate: { ...fixture.globalPoiDuplicate, state: 'pending' },
+    });
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await read(casePath, reviewerAuth)).toEqual(confirmed);
+    expect(await read(statusPath, auth)).toMatchObject({ state: 'confirmed' });
+    expect(await read(`/pois/${poiIds[1]}`)).toMatchObject({ poi_id: poiIds[1], primary_poi_id: poiIds[0] });
+    expect(await Promise.all(tripPaths.map(path => read(path)))).toEqual(cards);
+    expect(await read(`/catalog/trips/${poiDuplicatesVersion.globalPoiDuplicate.duplicateTripId}`)).toEqual(former);
+    expect(await app.get(IdentityService).canModeratePois(fixture.poiModerator.id)).toBe(false);
+  }
+  finally {
+    await identity.transaction(client => client.query(`DELETE FROM identity.user_roles WHERE (user_id, role_code) = ($1, 'poi_moderator')`, [reviewer.id]));
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3019,7 +3104,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiDuplicatesVersion.version + 1;
+  const version = poiModerationQueueVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3083,7 +3168,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiDuplicatesVersion.version + 2;
+  const version = poiModerationQueueVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

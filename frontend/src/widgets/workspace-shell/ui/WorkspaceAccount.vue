@@ -7,11 +7,13 @@ import {
   organizationsApi,
   useIdentityAction,
 } from '@fsd/shared/api';
+import { poiDuplicatesApi } from '@fsd/shared/api/poi-duplicates';
 import {
   guestHome,
   workspaceMemberKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import { UiAvatar } from '@fsd/shared/ui/kit';
 import WorkspaceAccountRating from './WorkspaceAccountRating.vue';
 
@@ -23,6 +25,7 @@ const menu = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const expanded = ref(false);
 const hasOrganization = ref(false);
+const canModeratePois = ref(false);
 const confirmingLogout = ref(false);
 const { pending, message, reset, run } = useIdentityAction();
 
@@ -82,6 +85,7 @@ watch(() => route.path, () => {
 onMounted(() => {
   watch([expanded, () => member.value?.id], ([isOpen, viewer], _, cleanup) => {
     hasOrganization.value = false;
+    canModeratePois.value = false;
     if (!isOpen || !viewer) {
       return;
     }
@@ -90,6 +94,11 @@ onMounted(() => {
     void organizationsApi.memberships(request.signal).then(({ items }) => {
       if (!request.signal.aborted) {
         hasOrganization.value = items.length > 0;
+      }
+    }).catch(() => undefined);
+    void poiDuplicatesApi.listCases({ limit: 1 }, request.signal).then(() => {
+      if (!request.signal.aborted) {
+        canModeratePois.value = true;
       }
     }).catch(() => undefined);
   }, { flush: 'sync' });
@@ -155,6 +164,16 @@ onBeforeUnmount(() => {
       >
         <PhBuildings aria-hidden="true" />
         {{ t('workspace.organizationCabinet') }}
+      </NuxtLink>
+      <NuxtLink
+        v-if="canModeratePois"
+        class="workspace-account-action"
+        no-prefetch
+        to="/moderation/poi-duplicates"
+        @click="expanded = false"
+      >
+        <UiIcon name="shieldCheck" />
+        {{ t('workspace.poiModeration') }}
       </NuxtLink>
       <button
         aria-haspopup="dialog"

@@ -4,6 +4,11 @@ import {
   ref,
 } from 'vue';
 import {
+  PoiDuplicateReportAction,
+  usePrimaryPoi,
+} from '@fsd/features/report-poi-duplicate';
+import { editorApi } from '@fsd/shared/api/editor';
+import {
   UiButton,
   UiDialog,
 } from '@fsd/shared/ui/kit';
@@ -13,8 +18,9 @@ import { useEditorCopy } from './presentation';
 const props = defineProps<{ poi: EditorPoi; canReplace?: boolean }>();
 const emit = defineEmits<{ close: []; replace: [id: string] }>();
 const { t } = useEditorCopy();
+const { displayed, showingPrimary, loading, issue, openPrimary, returnToOriginal } = usePrimaryPoi(() => props.poi, editorApi.getPoi);
 const selected = ref<number | null>(null);
-const media = computed(() => props.poi.media ?? []);
+const media = computed(() => displayed.value?.media ?? []);
 const photo = computed(() => selected.value === null ? null : media.value[selected.value]);
 let touchX = 0;
 
@@ -47,10 +53,11 @@ function onTouchEnd(event: TouchEvent) {
 
 <template>
   <UiDialog
+    v-if="displayed"
     :key="photo ? 'photo' : 'poi'"
     class="editor-dialog"
     :model-value="true"
-    :title="photo ? t('photoCount', { current: (selected ?? 0) + 1, total: media.length }) : poi.name"
+    :title="photo ? t('photoCount', { current: (selected ?? 0) + 1, total: media.length }) : displayed.name"
     @keydown.left="step(-1)"
     @keydown.right="step(1)"
     @update:model-value="!$event && hidePhoto()"
@@ -79,7 +86,19 @@ function onTouchEnd(event: TouchEvent) {
       </div>
     </template>
     <template v-else>
-      <p v-if="poi.description" class="editor-poi-description">{{ poi.description }}</p>
+      <div v-if="showingPrimary || displayed.primary_poi_id" class="editor-poi-primary">
+        <UiButton v-if="showingPrimary" variant="ghost" @click="returnToOriginal">К исходному месту</UiButton>
+        <UiButton
+          v-else
+          :loading="loading"
+          variant="ghost"
+          @click="openPrimary"
+        >Открыть основное место</UiButton>
+        <p v-if="issue" class="tk-field-error" role="alert">
+          {{ issue === 'unavailable' ? 'Основное место сейчас недоступно.' : 'Не удалось открыть основное место. Повтори попытку.' }}
+        </p>
+      </div>
+      <p v-if="displayed.description" class="editor-poi-description">{{ displayed.description }}</p>
       <div v-if="media.length" :aria-label="t('media')" class="editor-poi-media">
         <button
           v-for="(item, index) in media"
@@ -91,8 +110,9 @@ function onTouchEnd(event: TouchEvent) {
           <img alt="" loading="lazy" :src="item.href">
         </button>
       </div>
-      <div v-if="canReplace && poi.poi_id" class="editor-poi-details-actions">
-        <UiButton variant="secondary" @click="emit('replace', poi.poi_id)">Заменить в этой поездке</UiButton>
+      <div class="editor-poi-details-actions">
+        <UiButton v-if="canReplace && !showingPrimary" variant="secondary" @click="emit('replace', poi.poi_id)">Заменить в этой поездке</UiButton>
+        <PoiDuplicateReportAction :key="displayed.poi_id" :poi="displayed" :public-card="showingPrimary" />
       </div>
     </template>
   </UiDialog>
@@ -101,6 +121,14 @@ function onTouchEnd(event: TouchEvent) {
 <style scoped>
 .editor-poi-details-actions {
   display: flex;
-  margin-block-start: var(--tk-space-2);
+  flex-wrap: wrap;
+  gap: var(--tk-space-2);
 }
+.editor-poi-details-actions:empty { display: none; }
+.editor-poi-primary {
+  display: grid;
+  justify-items: start;
+  gap: var(--tk-space-1);
+}
+.editor-poi-primary p { margin: 0; }
 </style>
