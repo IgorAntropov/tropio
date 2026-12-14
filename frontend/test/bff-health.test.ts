@@ -47,6 +47,7 @@ const friendInvitationManagement = `/api/v1/trips/${routeId}/friend-invitations`
 const friendInvitationRead = `/api/v1/trip-friend-invitations/${invitationId}`;
 const applicationEmailPath = '/api/v1/notifications/email/preferences';
 const chatEmailPath = '/api/v1/notifications/chat-email/preferences';
+const poiActivityPreferencesPath = '/api/v1/notifications/poi-activity/preferences';
 const aiPreviewPath = '/api/v1/ai/preview';
 const aiRoadTripPath = '/api/v1/ai/preview/road-trip';
 const aiConfirmPath = '/api/v1/ai/preview/confirm';
@@ -408,6 +409,10 @@ const upstream = createServer(async (request, response) => {
     else if (request.url === chatEmailPath) {
       response.writeHead(200, { 'content-type': 'application/json' })
         .end(JSON.stringify({ available: true, enabled: request.method === 'PUT' }));
+    }
+    else if (request.url === poiActivityPreferencesPath) {
+      response.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ enabled: request.method === 'GET' }));
     }
     else if (request.url === chatPushPath) {
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ conversation_id: dayId }));
@@ -2465,7 +2470,7 @@ it('proxies scoped chat attachments with a protected filename and private downlo
 });
 
 it('proxies notification reads and read commands without exposing adjacent routes', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_poi_activity=true';
   const list = `/api/v1/notifications?${kinds}&unread_only=true&limit=20`;
   const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
   const read = await fetch(list, { headers });
@@ -2491,6 +2496,29 @@ it('proxies notification reads and read commands without exposing adjacent route
   }
   expect((await fetch('/api/v1/notifications/other')).status).toBe(404);
   expect((await fetch('/api/v1/notifications/read', { method: 'PUT' })).status).toBe(404);
+});
+
+it('proxies private POI activity preferences with credentials only for the allowed methods', async () => {
+  const headers = { 'cookie': 'tropio_registration=pending; tropio_session=workspace-active', 'origin': 'https://trulala.test', 'x-csrf-token': 'workspace-csrf-fixture' };
+  for (const method of ['GET', 'PUT']) {
+    const body = method === 'PUT' ? '{"enabled":false}' : undefined;
+    const response = await fetch(poiActivityPreferencesPath, {
+      method,
+      headers: body ? { ...headers, 'content-type': 'application/json' } : headers,
+      body,
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(await response.json()).toEqual({ enabled: method === 'GET' });
+    expect(forwardedRouteView).toBe(poiActivityPreferencesPath);
+    expect(forwarded.cookie).toBe('tropio_session=workspace-active');
+    expect(forwarded['x-csrf-token']).toBe(body ? headers['x-csrf-token'] : undefined);
+    expect(forwarded.origin).toBe(body ? headers.origin : undefined);
+    expect(forwardedBody).toBe(body ?? '');
+  }
+  expect((await fetch(poiActivityPreferencesPath, { method: 'PATCH' })).status).toBe(404);
+  expect((await fetch(poiActivityPreferencesPath + '/history')).status).toBe(404);
 });
 
 it('proxies device push configuration, subscription, and unsubscribe with private caching and session credentials', async () => {

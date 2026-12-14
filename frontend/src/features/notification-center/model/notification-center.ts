@@ -291,6 +291,19 @@ function createNotificationCenter() {
       await navigateTo(`/trip-friend-invitations/${invitationId}?notificationId=${notificationId}`);
       return;
     }
+    if ('poi_id' in item) {
+      if (!isResourceId(item.poi_id) || (item.kind === 'poi_comment' && !isResourceId(item.comment_id))) {
+        return;
+      }
+      if (await markRead(item) && active && viewer.value === userId) {
+        const path = `/pois/${item.poi_id.toLowerCase()}`;
+        await navigateTo(item.kind === 'poi_comment'
+          ? { path, query: { comment: item.comment_id.toLowerCase() } }
+          : path);
+        return true;
+      }
+      return;
+    }
     if (isResourceId(item.trip_id) && await markRead(item) && active && viewer.value === userId) {
       const tripId = item.trip_id.toLowerCase();
       const currentTripId = route.params.tripId;

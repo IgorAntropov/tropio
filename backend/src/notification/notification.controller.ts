@@ -33,6 +33,7 @@ import {
 } from './notification-input.js';
 import { NotificationPush } from './notification-push.js';
 import { Notifications } from './notifications.js';
+import { PoiActivityInbox } from './poi-activity-inbox.js';
 import { pushSubscriptionInput } from './web-push.js';
 
 @Controller('notifications')
@@ -45,6 +46,7 @@ export class NotificationController {
     @Inject(ApplicationEmails) private readonly email: ApplicationEmails,
     @Inject(ChatEmails) private readonly chatEmail: ChatEmails,
     @Inject(ChatPush) private readonly chatPush: ChatPush,
+    @Inject(PoiActivityInbox) private readonly poiActivity: PoiActivityInbox,
   ) {}
 
   @Get()
@@ -56,6 +58,30 @@ export class NotificationController {
     const list = await this.notifications.list(viewer_id, notificationPageInput(query));
     await this.identity.authenticate(token);
     return { viewer_id, ...list };
+  }
+
+  @Get('poi-activity/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async poiActivityPreferences(@Req() request: NodeRequest) {
+    const token = requireSession(request);
+    const userId = await this.identity.authenticate(token);
+    const preferences = await this.poiActivity.preferences(userId);
+    await this.identity.authenticate(token);
+    return preferences;
+  }
+
+  @Put('poi-activity/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async updatePoiActivityPreferences(@Req() request: NodeRequest, @Body() body: unknown) {
+    const token = mutationSession(request, this.settings.browserOrigin);
+    const userId = await this.identity.authenticate(token);
+    const { enabled } = fields(body, ['enabled']);
+    if (typeof enabled !== 'boolean') {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return this.poiActivity.updatePreferences(userId, enabled, () => this.identity.authenticate(token));
   }
 
   @Get('email/preferences')

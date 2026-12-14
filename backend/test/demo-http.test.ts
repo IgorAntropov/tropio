@@ -75,6 +75,7 @@ import poiSaveVersion from '../../fixtures/demo/0058-standalone-poi-publications
 import poiSaveCountVersion from '../../fixtures/demo/0059-standalone-poi-publications.json' with { type: 'json' };
 import poiTripUseCountVersion from '../../fixtures/demo/0060-standalone-poi-publications.json' with { type: 'json' };
 import poiViewsVersion from '../../fixtures/demo/0061-standalone-poi-publications.json' with { type: 'json' };
+import poiNotificationsVersion from '../../fixtures/demo/0062-standalone-poi-publications.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -3401,6 +3402,26 @@ it('adds a place for measuring views and preserves the author total on demo repl
   expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
 }, 120_000);
 
+it('adds an approved place for notifications without generating historical notifications', async () => {
+  const filename = '0062-standalone-poi-publications.json';
+  const catalogBefore = await read('/catalog/trips?limit=100');
+  const personalBefore = await read('/me/trips?collection=created&limit=100', auth);
+  const notificationsPath = '/notifications?include_poi_activity=true';
+  const previous = await read(notificationsPath, auth);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  for (let replay = 0; replay < 2; replay++) {
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    const [fixture] = poiNotificationsVersion.standalonePoiPublications;
+    const places = await read<{ items: { name: string; poi_id: string }[] }>(`/poi-publications/author/${account.id}?limit=100`);
+    const place = places.items.find(item => item.name === fixture!.name);
+    expect(place).toBeDefined();
+    expect(await read(`/pois/${place!.poi_id}`)).toMatchObject({ name: fixture!.name });
+    expect(await read(notificationsPath, auth)).toEqual(previous);
+    expect(await read('/catalog/trips?limit=100')).toEqual(catalogBefore);
+    expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3410,7 +3431,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiViewsVersion.version + 1;
+  const version = poiNotificationsVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3474,7 +3495,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiViewsVersion.version + 2;
+  const version = poiNotificationsVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

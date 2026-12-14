@@ -62,7 +62,8 @@ export class AppModule {
       pushSender: notification.pushSender,
       emailSender: notification.emailSender ?? configuredApplicationEmailSender(identity.browserOrigin),
       chatEmailSender: notification.chatEmailSender ?? configuredChatEmailSender(identity.browserOrigin),
-    }, Boolean(messagingDatabaseUrl) && notification.worker !== false);
+    }, Boolean(messagingDatabaseUrl) && notification.worker !== false, geoModule, socialModule,
+    refreshPoiSaveCounts && hasTravelDatabase && notification.worker !== false);
     return {
       module: AppModule,
       imports: [

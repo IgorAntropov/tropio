@@ -1319,6 +1319,9 @@ export interface components {
         UpdateChatEmailPreferences: {
             enabled: boolean;
         };
+        PoiActivityPreferences: {
+            enabled: boolean;
+        };
         ChatPushDestination: {
             conversation_id: components["schemas"]["Uuid"];
             media_kind?: components["schemas"]["ConversationMediaKind"];
@@ -1337,7 +1340,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -1388,6 +1391,23 @@ export interface components {
             trip_id: components["schemas"]["Uuid"];
             trip_title: string;
             organizer_name: string | null;
+            created_at: string;
+            read_at: string | null;
+        };
+        PoiCommentNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "poi_comment";
+            poi_id: components["schemas"]["Uuid"];
+            poi_name: string;
+            comment_id: components["schemas"]["Uuid"];
+            created_at: string;
+            read_at: string | null;
+        };
+        PoiActivitySummaryNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "poi_likes" | "poi_trip_additions";
+            poi_id: components["schemas"]["Uuid"];
+            poi_name: string;
             created_at: string;
             read_at: string | null;
         };
@@ -3418,6 +3438,7 @@ export interface components {
         IncludeApplicationDeclines: boolean;
         IncludeParticipationRemovals: boolean;
         IncludeFriendInvitations: boolean;
+        IncludePoiActivity: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -6296,6 +6317,7 @@ export interface operations {
                 include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
+                include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -6328,6 +6350,7 @@ export interface operations {
                 include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
+                include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 expected_invitation_id?: components["schemas"]["Uuid"];
             };
             header: {
@@ -6361,6 +6384,7 @@ export interface operations {
                 include_declines?: components["parameters"]["IncludeApplicationDeclines"];
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
+                include_poi_activity?: components["parameters"]["IncludePoiActivity"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
@@ -6474,6 +6498,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatEmailPreferences"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getPoiActivityPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiActivityPreferences"];
+                };
+            };
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    updatePoiActivityPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiActivityPreferences"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiActivityPreferences"];
                 };
             };
             400: components["responses"]["IdentityInvalidRequest"];

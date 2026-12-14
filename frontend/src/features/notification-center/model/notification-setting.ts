@@ -6,14 +6,15 @@ import {
 } from 'vue';
 import { browserSession } from '@fsd/shared/api';
 
-type EmailPreferenceApi<Preference> = {
+type NotificationPreferenceApi<Preference> = {
   preferences: (signal: AbortSignal) => Promise<Preference>;
   update: (enabled: boolean, csrf: string, signal: AbortSignal) => Promise<Preference>;
 };
 
-export function useEmailSetting<Preference extends { available: boolean }>(
-  api: EmailPreferenceApi<Preference>,
+export function useNotificationSetting<Preference>(
+  api: NotificationPreferenceApi<Preference>,
   isEnabled: (preferences: Preference) => boolean,
+  isAvailable: (preferences: Preference) => boolean = () => true,
 ) {
   const preferences = shallowRef<Preference>();
   const loadError = ref(false);
@@ -28,7 +29,7 @@ export function useEmailSetting<Preference extends { available: boolean }>(
       return 'loading';
     }
     const enabled = isEnabled(preferences.value);
-    if (!preferences.value.available) {
+    if (!isAvailable(preferences.value)) {
       return enabled ? 'unavailableOn' : 'unavailable';
     }
     return enabled ? 'on' : 'off';
@@ -73,7 +74,7 @@ export function useEmailSetting<Preference extends { available: boolean }>(
     }
     else if (preferences.value) {
       const enabled = isEnabled(preferences.value);
-      if (preferences.value.available || enabled) {
+      if (isAvailable(preferences.value) || enabled) {
         await loadOrUpdate(!enabled);
       }
     }

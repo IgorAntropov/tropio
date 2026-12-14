@@ -1,0 +1,24 @@
+{
+  "version": 62,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "5217c137-5ef5-467f-a789-02449537255b",
+    "email": "camp-garden-activity-moderator@tropio.test",
+    "displayName": "Модератор мест у Лагерного сада"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "a829a126-3cbf-42ca-ab53-c0d707a7d915",
+      "name": "Смотровая у Лагерного сада",
+      "description": "Открытая площадка над Томью. Здесь удобно остановиться по дороге вдоль берега.",
+      "category": "viewpoint",
+      "position": { "lon": 84.94372, "lat": 56.45698 },
+      "state": "approved"
+    }
+  ]
+}

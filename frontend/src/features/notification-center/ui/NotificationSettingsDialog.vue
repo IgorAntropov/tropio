@@ -2,6 +2,7 @@
 import { UiDialog } from '@fsd/shared/ui/kit';
 import { useMeetingPush } from '../model/meeting-push';
 import EmailNotificationSetting from './EmailNotificationSetting.vue';
+import PoiActivityNotificationSetting from './PoiActivityNotificationSetting.vue';
 import PushNotificationSetting from './PushNotificationSetting.vue';
 
 const open = defineModel<boolean>({ required: true });
@@ -32,6 +33,7 @@ watch([open, () => props.emailTarget, rows], async ([showing, target, element]) 
     @keydown.esc.stop
   >
     <div ref="rows" class="notification-settings-rows">
+      <PoiActivityNotificationSetting />
       <PushNotificationSetting
         :error="writeErrors.reminders"
         :loading="pending === 'reminders' || refreshing"
@@ -58,6 +60,7 @@ watch([open, () => props.emailTarget, rows], async ([showing, target, element]) 
 
 <style scoped>
 .notification-settings-dialog {
+  block-size: min(27.5rem, var(--tk-dialog-max-height));
   overflow: hidden;
 }
 
@@ -65,6 +68,7 @@ watch([open, () => props.emailTarget, rows], async ([showing, target, element]) 
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  block-size: 100%;
   max-block-size: calc(var(--tk-dialog-max-height) - 2px);
 }
 
@@ -77,15 +81,5 @@ watch([open, () => props.emailTarget, rows], async ([showing, target, element]) 
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-}
-
-@media (max-width: 639px) {
-  .notification-settings-dialog {
-    block-size: min(27.5rem, var(--tk-dialog-max-height));
-  }
-
-  .notification-settings-dialog :deep(.tk-dialog-inner) {
-    block-size: 100%;
-  }
 }
 </style>

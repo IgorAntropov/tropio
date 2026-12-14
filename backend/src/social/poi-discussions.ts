@@ -7,6 +7,12 @@ import { BffProblem } from '../http/bff-problem.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
 import { feedFingerprint } from './feed-content-input.js';
 import { timestamp } from './feed-queries.js';
+import {
+  cancelPendingPoiLike,
+  lockPoiDiscussionLike,
+  recordPoiDiscussionActivity,
+} from './poi-discussion-activity.js';
+import type { PoiActivityDiscussionScope } from './poi-discussion-activity.js';
 import { SocialDatabase } from './profile-social.js';
 
 export type PoiDiscussionScope = { poiId: string; positionRevisionId: string };
@@ -73,19 +79,23 @@ export class PoiDiscussions {
     return this.database.transaction(client => commentById(client, scope, id));
   }
 
-  like(scope: PoiDiscussionScope, actorId: string, liked: boolean, confirmSession: () => Promise<void>, identities: PoiPublicAuthors) {
+  like(scope: PoiActivityDiscussionScope, actorId: string, liked: boolean, confirmSession: () => Promise<void>, identities: PoiPublicAuthors) {
     return this.database.transaction(async (client) => {
       const authors = await visibleAuthors(client, scope, identities);
+      await lockPoiDiscussionLike(client, scope, actorId);
       await confirmSession();
-      await client.query(liked
+      const { rowCount } = await client.query(liked
         ? 'INSERT INTO social.poi_likes (poi_id,position_revision_id,user_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING'
         : `DELETE FROM social.poi_likes WHERE ${inDiscussion} AND user_id = $3`,
       [...scopeValues(scope), actorId]);
+      if (rowCount) {
+        await (liked ? recordPoiDiscussionActivity(client, scope, actorId) : cancelPendingPoiLike(client, scope, actorId));
+      }
       return metrics(client, scope, actorId, [...authors.keys()]);
     });
   }
 
-  create(scope: PoiDiscussionScope, actorId: string, key: string, text: string, confirmSession: () => Promise<void>) {
+  create(scope: PoiActivityDiscussionScope, actorId: string, key: string, text: string, confirmSession: () => Promise<void>) {
     return this.database.transaction(async (client) => {
       const fingerprint = feedFingerprint([...scopeValues(scope), text]);
       await confirmSession();
@@ -95,6 +105,7 @@ export class PoiDiscussions {
         [...scopeValues(scope), actorId, text, key, fingerprint],
       );
       if (inserted) {
+        await recordPoiDiscussionActivity(client, scope, actorId, inserted.id);
         return inserted;
       }
       const { rows: [prior] } = await client.query<{ id: string; request_fingerprint: string }>(

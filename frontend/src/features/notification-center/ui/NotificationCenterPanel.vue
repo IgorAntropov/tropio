@@ -16,8 +16,11 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import {
+  PhChatCircle,
   PhCheckCircle,
   PhEnvelopeSimple,
+  PhHeart,
+  PhMapPinPlus,
   PhUserMinus,
   PhUserPlus,
   PhXCircle,
@@ -48,6 +51,9 @@ const notificationPresentation = {
   trip_application_declined: { title: 'notificationCenter.applicationDeclined', icon: PhXCircle },
   trip_participant_removed: { title: 'notificationCenter.participationRemoved', icon: PhUserMinus },
   trip_friend_invitation: { title: 'tripFriendInvitation.title', icon: PhEnvelopeSimple },
+  poi_comment: { title: 'notificationCenter.poiActivity.comment', icon: PhChatCircle },
+  poi_likes: { title: 'notificationCenter.poiActivity.likes', icon: PhHeart },
+  poi_trip_additions: { title: 'notificationCenter.poiActivity.tripAdditions', icon: PhMapPinPlus },
 } as const;
 const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
 const tabs = computed(() => [
@@ -66,8 +72,7 @@ function restoreSettingsFocus() {
 }
 
 async function openNotification(item: NotificationItem) {
-  const staysOnTrip = await open(item);
-  if (staysOnTrip) {
+  if (await open(item)) {
     emit('close');
   }
 }
@@ -195,8 +200,12 @@ onBeforeUnmount(deactivate);
               />
             </span>
             <div class="notifications-item-copy">
-              <strong :id="item.id + '-title'">{{ item.kind === 'trip_meeting_reminder' ? item.trip_title : t(notificationPresentation[item.kind].title) }}</strong>
-              <span :id="item.id + '-kind'" class="notifications-item-kind">
+              <strong :id="item.id + '-title'">
+                <template v-if="item.kind === 'trip_meeting_reminder'">{{ item.trip_title }}</template>
+                <template v-else-if="'poi_name' in item">{{ t(notificationPresentation[item.kind].title, { place: item.poi_name }) }}</template>
+                <template v-else>{{ t(notificationPresentation[item.kind].title) }}</template>
+              </strong>
+              <span v-if="'trip_title' in item" :id="item.id + '-kind'" class="notifications-item-kind">
                 <template v-if="item.kind === 'trip_meeting_reminder'">{{ t(`notificationCenter.lead${item.lead_hours}`) }}</template>
                 <template v-else-if="item.kind === 'trip_application_created' && item.applicant_name">{{ t('notificationCenter.applicationDescription', { name: item.applicant_name, trip: item.trip_title }) }}</template>
                 <template v-else-if="item.kind === 'trip_friend_invitation' && item.organizer_name">{{ t('notificationCenter.friendInvitationDescription', { name: item.organizer_name, trip: item.trip_title }) }}</template>
@@ -209,7 +218,7 @@ onBeforeUnmount(deactivate);
             <span v-if="!item.read_at" :id="item.id + '-unread'" class="tk-sr-only">{{ t('notificationCenter.unreadItem') }}</span>
             <button
               :aria-disabled="writing || undefined"
-              :aria-labelledby="`${item.id}-title ${item.id}-kind${item.read_at ? '' : ' ' + item.id + '-unread'}`"
+              :aria-labelledby="item.id + '-title' + ('trip_title' in item ? ` ${item.id}-kind` : '') + (item.read_at ? '' : ` ${item.id}-unread`)"
               class="notifications-item-open"
               type="button"
               @click="openNotification(item)"

@@ -26,6 +26,7 @@ import {
   listPoiRows,
   listPublicPoiDetailRows,
   listPublicPoiEpochs,
+  listPublicPoiPublicationSources,
   lockPoiRows,
   lockTripPoiLayer,
   nearbyPoiRows,
@@ -35,6 +36,7 @@ import {
   storePosition,
   visibilityView,
 } from './poi-data.js';
+import type { PublicPoiPublicationSource } from './poi-data.js';
 import { assertNewPoiLinks } from './poi-duplicate-policy.js';
 import type {
   NearbyPoiRow,
@@ -344,6 +346,13 @@ export class PoiService {
     }));
   }
 
+  withPublicDiscussionActivityContext<T>(poiId: string, operation: (source: PublicPoiPublicationSource | undefined) => Promise<T>) {
+    return this.database.transaction(async (client) => {
+      await lockPoiRows(client, [poiId]);
+      return operation((await listPublicPoiPublicationSources(client, [poiId])).get(poiId));
+    });
+  }
+
   withPublicPoiAccess<T>(poiId: string, operation: (authorId: string) => Promise<T>) {
     return this.withPublicPoi(poiId, (row) => {
       if (!row) {
@@ -376,6 +385,13 @@ export class PoiService {
 
   publicEpochs(ids: readonly string[]) {
     return this.database.transaction(client => listPublicPoiEpochs(client, ids));
+  }
+
+  publicNotificationTargets(ids: readonly string[]) {
+    if (!ids.length) {
+      return Promise.resolve(new Map<string, PublicPoiPublicationSource>());
+    }
+    return this.database.transaction(client => listPublicPoiPublicationSources(client, ids));
   }
 
   withPublicEpoch<T>(poiId: string, operation: (epoch: string) => Promise<T>) {

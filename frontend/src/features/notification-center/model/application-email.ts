@@ -1,9 +1,9 @@
 import { applicationEmailApi } from '@fsd/shared/api';
-import { useEmailSetting } from './email-setting';
+import { useNotificationSetting } from './notification-setting';
 
 export function useApplicationEmailSetting() {
-  return useEmailSetting({
+  return useNotificationSetting({
     preferences: applicationEmailApi.preferences,
     update: (enabled, csrf, signal) => applicationEmailApi.update({ application_requests: enabled }, csrf, signal),
-  }, preferences => preferences.application_requests);
+  }, preferences => preferences.application_requests, preferences => preferences.available);
 }

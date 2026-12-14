@@ -17,6 +17,7 @@ import type { TravelOptions } from './travel/travel.config.js';
 const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
+const poiActivityPreferencesPath = /^\/api\/v1\/notifications\/poi-activity\/preferences\/?$/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
 const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(?:\/|\?|$)/u;
 const poiPublicationPath = /^\/api\/v1\/(?:poi-publications(?=\?|$)|pois\/[^/]+\/publication(?:\/|\?|$))/u;
@@ -97,7 +98,7 @@ export async function createApplication(
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
       || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path)
       || poiPublicationPath.test(request.path) || poiDiscussionPath.test(request.path) || poiSavesPath.test(request.path)
-      || poiViewsPath.test(request.path) || routeFilePath.test(request.path)) {
+      || poiViewsPath.test(request.path) || poiActivityPreferencesPath.test(request.path) || routeFilePath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }

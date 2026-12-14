@@ -7,6 +7,7 @@ import { FeedMediaRetention } from './feed-media-retention.js';
 import { SocialFriendships } from './friendships.js';
 import { OrganizationAchievements } from './organization-achievements.js';
 import { PoiCommentReports } from './poi-comment-reports.js';
+import { PoiDiscussionActivity } from './poi-discussion-activity.js';
 import { PoiDiscussions } from './poi-discussions.js';
 import { PoiSaveCounts } from './poi-save-counts.js';
 import { PoiSaves } from './poi-saves.js';
@@ -26,8 +27,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
     };
   }
 }

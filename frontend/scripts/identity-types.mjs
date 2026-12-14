@@ -126,6 +126,8 @@ const editorOperations = [
   'updateApplicationEmailPreferences',
   'getChatEmailPreferences',
   'updateChatEmailPreferences',
+  'getPoiActivityPreferences',
+  'updatePoiActivityPreferences',
   'getNotificationPushConfiguration',
   'getNotificationPushSubscription',
   'enableNotificationPushSubscription',

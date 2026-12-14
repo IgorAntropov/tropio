@@ -189,22 +189,22 @@ export async function listPublicPoiDetailRows(client: PoolClient, ids: readonly 
   return rows;
 }
 
-export async function listPublicPoiEpochs(client: PoolClient, ids: readonly string[]) {
-  const { rows } = await client.query<{ poi_id: string; public_epoch: string }>(
-    `SELECT p.id AS poi_id, epoch.id AS public_epoch
+export type PublicPoiPublicationSource = { publicEpoch: string; authorId: string; name: string; positionRevisionId: string };
+
+export async function listPublicPoiPublicationSources(client: PoolClient, ids: readonly string[]): Promise<Map<string, PublicPoiPublicationSource>> {
+  const { rows } = await client.query<Omit<PublicPoiPublicationSource, 'publicEpoch'> & { poi_id: string; publicEpoch: string | null }>(
+    `SELECT p.id AS poi_id, geo.poi_publication_epoch(p.id, r.version) AS "publicEpoch",
+       p.author_user_id AS "authorId", r.name, r.position_revision_id AS "positionRevisionId"
      FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
-     LEFT JOIN LATERAL (
-       SELECT previous_revision.version
-       FROM geo.poi_revisions previous_revision
-       WHERE previous_revision.poi_id = p.id AND previous_revision.version < r.version
-         AND ${globalPoiRevisionSql('previous_revision')} IS NOT TRUE
-       ORDER BY previous_revision.version DESC LIMIT 1
-     ) previous_epoch ON true
-     JOIN geo.poi_revisions epoch ON epoch.poi_id = p.id AND epoch.version = COALESCE(previous_epoch.version + 1, 1)
      WHERE p.id = ANY($1::uuid[]) AND ${publiclyReadable}`,
     [ids],
   );
-  return new Map(rows.map(({ poi_id, public_epoch }) => [poi_id, public_epoch]));
+  return new Map(rows.flatMap(({ poi_id, publicEpoch, ...source }) => publicEpoch ? [[poi_id, { ...source, publicEpoch }]] : []));
+}
+
+export async function listPublicPoiEpochs(client: PoolClient, ids: readonly string[]) {
+  const sources = await listPublicPoiPublicationSources(client, ids);
+  return new Map([...sources].map(([id, source]) => [id, source.publicEpoch]));
 }
 
 export async function listOwnedPoiPublicationHistory(client: PoolClient, authorId: string, ids: readonly string[]) {

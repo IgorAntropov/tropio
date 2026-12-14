@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.57.0
+  version: 0.58.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2071,13 +2071,14 @@ paths:
       summary: Открыть центр уведомлений
       description: |
         По умолчанию список и число непрочитанных учитывают напоминания о сборе. Параметры include_applications, include_confirmations, include_declines и include_removals независимо добавляют доступные заявки организатора, подтверждения участия, отклонения заявок и исключения из поездок.
-        Параметр include_friend_invitations добавляет доступные адресные приглашения текущего получателя. Доступ проверяется до подсчёта и пагинации и повторно перед ответом. Для всех включённых видов действуют общий фильтр unread_only и порядок от новых к старым по времени создания и UUID. Число непрочитанных учитывает все доступные страницы.
+        Параметр include_friend_invitations добавляет доступные адресные приглашения текущего получателя. Параметр include_poi_activity добавляет уведомления о комментариях и суточные сводки по собственным опубликованным местам. Доступ проверяется до подсчёта и пагинации и повторно перед ответом. Для всех включённых видов действуют общий фильтр unread_only и порядок от новых к старым по времени создания и UUID. Число непрочитанных учитывает все доступные страницы.
       parameters:
         - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
         - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
         - $ref: '#/components/parameters/IncludeFriendInvitations'
+        - $ref: '#/components/parameters/IncludePoiActivity'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -2111,6 +2112,7 @@ paths:
         - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
         - $ref: '#/components/parameters/IncludeFriendInvitations'
+        - $ref: '#/components/parameters/IncludePoiActivity'
         - in: query
           name: expected_invitation_id
           description: UUID приглашения для одиночной отметки доступной записи вида trip_friend_invitation.
@@ -2140,6 +2142,7 @@ paths:
         - $ref: '#/components/parameters/IncludeApplicationDeclines'
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
         - $ref: '#/components/parameters/IncludeFriendInvitations'
+        - $ref: '#/components/parameters/IncludePoiActivity'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -2222,6 +2225,52 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ChatEmailPreferences'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/poi-activity/preferences:
+    get:
+      operationId: getPoiActivityPreferences
+      tags: [Notifications]
+      summary: Получить настройку уведомлений об активности собственных мест
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Настройка аккаунта. По умолчанию категория включена.
+          headers:
+            Cache-Control: {schema: {const: 'private, no-store'}}
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiActivityPreferences'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: updatePoiActivityPreferences
+      tags: [Notifications]
+      summary: Изменить настройку уведомлений об активности собственных мест
+      description: Выключение прекращает новые и ожидающие уведомления в центре. Уже выданные записи доступны при действующих правах. Повторное включение применяется к новым действиям.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiActivityPreferences'}
+      responses:
+        '200':
+          description: Сохранённая настройка.
+          headers:
+            Cache-Control: {schema: {const: 'private, no-store'}}
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiActivityPreferences'}
         '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
@@ -7510,6 +7559,11 @@ components:
       in: query
       description: Включает адресные приглашения получателя в список, счётчик и операции прочтения при действующем доступе к приглашению.
       schema: {type: boolean, default: false}
+    IncludePoiActivity:
+      name: include_poi_activity
+      in: query
+      description: Включает активность собственных опубликованных мест получателя в список, счётчик и операции прочтения. Для комментария проверяется его видимость.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -11305,6 +11359,12 @@ components:
       required: [enabled]
       properties:
         enabled: {type: boolean}
+    PoiActivityPreferences:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
     ChatPushDestination:
       type: object
       additionalProperties: false
@@ -11350,6 +11410,8 @@ components:
         - $ref: '#/components/schemas/TripApplicationDeclineNotificationItem'
         - $ref: '#/components/schemas/TripParticipationRemovalNotificationItem'
         - $ref: '#/components/schemas/TripFriendInvitationNotificationItem'
+        - $ref: '#/components/schemas/PoiCommentNotificationItem'
+        - $ref: '#/components/schemas/PoiActivitySummaryNotificationItem'
     MeetingReminderNotificationItem:
       type: object
       additionalProperties: false
@@ -11420,6 +11482,29 @@ components:
         trip_title: {type: string}
         organizer_name: {type: [string, 'null'], description: Доступное имя организатора.}
         created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    PoiCommentNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, poi_id, poi_name, comment_id, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: poi_comment}
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        poi_name: {type: string}
+        comment_id: {$ref: '#/components/schemas/Uuid'}
+        created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    PoiActivitySummaryNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, poi_id, poi_name, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {type: string, enum: [poi_likes, poi_trip_additions]}
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        poi_name: {type: string}
+        created_at: {type: string, format: date-time, description: Момент выпуска сводки по завершённым суткам UTC.}
         read_at: {type: [string, 'null'], format: date-time}
     NotificationPage:
       type: object

@@ -3,10 +3,20 @@ import type { components } from './openapi';
 
 export type NotificationItem = components['schemas']['NotificationItem'];
 export type NotificationPage = components['schemas']['NotificationPage'];
+type PoiActivityPreferences = components['schemas']['PoiActivityPreferences'];
 
-const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true';
+const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true';
+const poiActivityPreferencesPath = '/notifications/poi-activity/preferences';
 
 export const notificationsApi = {
+  poiActivityPreferences: (signal: AbortSignal) => identityRequest<PoiActivityPreferences>(poiActivityPreferencesPath, { signal }),
+  updatePoiActivityPreferences: (enabled: boolean, csrf: string, signal: AbortSignal) =>
+    identityRequest<PoiActivityPreferences>(poiActivityPreferencesPath, {
+      method: 'PUT',
+      body: { enabled },
+      csrf,
+      signal,
+    }),
   list({ unreadOnly, cursor, limit }: { unreadOnly?: boolean; cursor?: string; limit?: number }, signal: AbortSignal) {
     const query = new URLSearchParams(notificationKindQuery);
     if (unreadOnly) {

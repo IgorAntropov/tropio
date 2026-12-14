@@ -28,6 +28,7 @@ import { IdentityService } from '../identity/identity.service.js';
 import type { PublicOrganizer } from '../identity/identity.service.js';
 import { feedText } from '../social/feed-content-input.js';
 import { PoiCommentReports } from '../social/poi-comment-reports.js';
+import type { PoiActivityDiscussionScope } from '../social/poi-discussion-activity.js';
 import { PoiDiscussions } from '../social/poi-discussions.js';
 import type {
   PoiCommentRow,
@@ -77,6 +78,21 @@ export class PoiDiscussionsController {
         throw new BffProblem('NOT_FOUND');
       }
       return operation({ poiId, positionRevisionId: source.positionRevisionId });
+    });
+  }
+
+  private inDiscussionActivity<T>(rawId: string, expectedPosition: string, operation: (scope: PoiActivityDiscussionScope) => Promise<T>) {
+    const poiId = travelUuid(rawId);
+    return this.pois.withPublicDiscussionActivityContext(poiId, async (source) => {
+      if (!source || expectedPosition !== source.positionRevisionId) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return operation({
+        poiId,
+        positionRevisionId: source.positionRevisionId,
+        recipientId: source.authorId,
+        publicEpoch: source.publicEpoch,
+      });
     });
   }
 
@@ -136,7 +152,7 @@ export class PoiDiscussionsController {
 
   private async setReaction(rawId: string, query: unknown, request: NodeRequest, liked: boolean) {
     const actor = await travelActor(request, this.identity, this.settings.browserOrigin);
-    return this.inDiscussion(rawId, positionInput(query), async (scope) => {
+    return this.inDiscussionActivity(rawId, positionInput(query), async (scope) => {
       const result = await this.discussions.like(scope, actor.userId, liked, actor.confirmSession, ids => this.identity.publicOrganizers(ids));
       await actor.confirmSession();
       return result;
@@ -162,7 +178,7 @@ export class PoiDiscussionsController {
     requireJson(request);
     const key = travelUuid(request.headers['idempotency-key']);
     const text = feedText(fields(body, ['text']).text, 500, false);
-    return this.inDiscussion(rawId, positionInput(query), async (scope) => {
+    return this.inDiscussionActivity(rawId, positionInput(query), async (scope) => {
       const author = await this.author(actor.userId);
       const row = await this.discussions.create(scope, actor.userId, key, text, actor.confirmSession);
       await actor.confirmSession();

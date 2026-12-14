@@ -90,8 +90,31 @@ const invitation = {
   created_at: '2026-12-01T11:15:00Z',
   read_at: null,
 } satisfies NotificationItem;
+const place = {
+  poi_id: '0e5fadfb-e907-4f34-9919-84452a74cd37',
+  poi_name: 'Терраса над Ушайкой',
+  created_at: '2026-12-01T11:30:00Z',
+  read_at: null,
+};
+const poiComment = {
+  ...place,
+  id: '36a5f540-3e98-423a-b9ae-c6f89d19e412',
+  kind: 'poi_comment',
+  comment_id: 'fcad0059-d93c-49f2-adb3-27bb9137878f',
+} satisfies NotificationItem;
+const poiLikes = {
+  ...place,
+  id: '3d6b3b26-eef8-4d7a-90a0-958654e9c32e',
+  kind: 'poi_likes',
+} satisfies NotificationItem;
+const poiTripAdditions = {
+  ...place,
+  id: '25db52a3-dab5-4e51-95ed-88481a4cdf2e',
+  kind: 'poi_trip_additions',
+} satisfies NotificationItem;
+const poiNotifications = [poiComment, poiLikes, poiTripAdditions];
 const decisions = [confirmation, decline, removal];
-const mixedInbox = [removal, decline, confirmation, application, reminder];
+const mixedInbox = [...poiNotifications, removal, decline, confirmation, application, reminder];
 
 const renderer = createRenderer<object, object>({
   createElement: () => ({}),
@@ -172,7 +195,7 @@ afterEach(() => {
 });
 
 it('requests the mixed notification contract for list, read and read all', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true';
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ items: [invitation, ...mixedInbox] }))
     .mockResolvedValue(new Response(null, { status: 204 }));
@@ -202,6 +225,7 @@ it('sends both notification and invitation UUIDs for the paired read', async () 
   const { pathname, searchParams } = new URL(String(address), 'https://tropio.invalid');
   expect(pathname).toBe(`/api/v1/notifications/${invitation.id}/read`);
   expect(searchParams.get('include_friend_invitations')).toBe('true');
+  expect(searchParams.has('include_poi_activity')).toBe(false);
   expect(searchParams.getAll('expected_invitation_id')).toEqual([invitation.invitation_id]);
   expect(options).toMatchObject({
     method: 'PATCH',
@@ -210,6 +234,27 @@ it('sends both notification and invitation UUIDs for the paired read', async () 
     credentials: 'same-origin',
   });
   expect(new Headers(options?.headers).get('x-csrf-token')).toBe(viewer.csrf_token);
+});
+
+it('reads and saves the place activity preference with the current session', async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true }))
+    .mockResolvedValueOnce(Response.json({ enabled: false }));
+  vi.stubGlobal('fetch', request);
+  const path = '/api/v1/notifications/poi-activity/preferences';
+  const { signal } = new AbortController();
+
+  await expect(notificationsApi.poiActivityPreferences(signal)).resolves.toEqual({ enabled: true });
+  await expect(notificationsApi.updatePoiActivityPreferences(false, viewer.csrf_token, signal)).resolves.toEqual({ enabled: false });
+
+  expect(request).toHaveBeenNthCalledWith(1, path, expect.objectContaining({ method: 'GET', signal }));
+  expect(request).toHaveBeenNthCalledWith(2, path, expect.objectContaining({
+    method: 'PUT',
+    body: '{"enabled":false}',
+    credentials: 'same-origin',
+    signal,
+  }));
+  expect(new Headers(request.mock.lastCall?.[1]?.headers).get('x-csrf-token')).toBe(viewer.csrf_token);
 });
 
 it.each([null, '2026-12-01T11:30:00Z'])('opens a friend invitation for paired validation without marking it read in the center (%s)', async (read_at) => {
@@ -254,7 +299,7 @@ it.each(['id', 'invitation_id'] as const)('rejects a friend invitation with an i
   expect(center.count.value).toBe(2);
 });
 
-it.each([application, ...decisions])('rechecks access when opening a previously read $kind', async (item) => {
+it.each([application, ...decisions, ...poiNotifications])('rechecks access when opening a previously read $kind', async (item) => {
   const readItem = { ...item, read_at: item.created_at };
   const { center, navigate, write } = await setup([readItem, reminder]);
   write.mockResolvedValueOnce(Response.json({ code: 'NOT_FOUND' }, { status: 404 }));
@@ -269,6 +314,9 @@ it.each([application, ...decisions])('rechecks access when opening a previously 
 const destinations = [
   { item: application, target: { path: '/trips/' + application.trip_id, hash: '#requests' } },
   ...decisions.map(item => ({ item, target: '/catalog/' + item.trip_id })),
+  { item: poiComment, target: { path: '/pois/' + place.poi_id, query: { comment: poiComment.comment_id } } },
+  { item: poiLikes, target: '/pois/' + place.poi_id },
+  { item: poiTripAdditions, target: '/pois/' + place.poi_id },
 ];
 
 it.each(destinations)('opens the destination only after marking $item.kind read in a mixed inbox', async ({ item, target }) => {
@@ -283,12 +331,12 @@ it.each(destinations)('opens the destination only after marking $item.kind read 
 
   await vi.waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(item.id));
   expect(navigate).not.toHaveBeenCalled();
-  expect(center.count.value).toBe(5);
+  expect(center.count.value).toBe(mixedInbox.length);
 
   pending.resolve(undefined);
   await opening;
   expect(navigate).toHaveBeenCalledExactlyOnceWith(target);
-  expect(center.count.value).toBe(4);
+  expect(center.count.value).toBe(mixedInbox.length - 1);
   expect(center.items.value).toEqual(mixedInbox.map(row => row.id === item.id ? { ...row, read_at: expect.any(String) } : row));
 });
 
@@ -368,7 +416,7 @@ it.each(destinations)('keeps the unread reminder count when reopening an already
   expect(center.count.value).toBe(1);
 });
 
-it.each([application, ...decisions])('ignores a late response to $kind opened by the previous account', async (item) => {
+it.each([application, ...decisions, poiComment])('ignores a late response to $kind opened by the previous account', async (item) => {
   const { center, navigate, write } = await setup([item]);
   const pending = Promise.withResolvers<Response>();
   write.mockReturnValueOnce(pending.promise);

@@ -24,6 +24,11 @@ import {
 } from './notification-push.js';
 import { NotificationController } from './notification.controller.js';
 import { Notifications } from './notifications.js';
+import { PoiActivityInbox } from './poi-activity-inbox.js';
+import {
+  POI_ACTIVITY_WORKER_ENABLED,
+  PoiActivityIntake,
+} from './poi-activity-intake.js';
 import {
   CHAT_NOTIFICATIONS_WORKER_ENABLED,
   REMINDER_WORKER_ENABLED,
@@ -46,15 +51,19 @@ export interface NotificationOptions {
 
 @Module({})
 export class NotificationModule {
-  static configure(identity: DynamicModule, travel: DynamicModule, publication: DynamicModule, messaging: DynamicModule, options: NotificationOptions, chatWorker: boolean): DynamicModule {
+  static configure(
+    identity: DynamicModule, travel: DynamicModule, publication: DynamicModule, messaging: DynamicModule,
+    options: NotificationOptions, chatWorker: boolean, geo: DynamicModule, social: DynamicModule, poiActivityWorker: boolean,
+  ): DynamicModule {
     return {
       module: NotificationModule,
-      imports: [identity, travel, publication, messaging],
+      imports: [identity, travel, publication, messaging, geo, social],
       controllers: [NotificationController],
       providers: [
         { provide: NOTIFICATION_DATABASE_URL, useValue: options.databaseUrl },
         { provide: REMINDER_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && options.worker !== false },
         { provide: CHAT_NOTIFICATIONS_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && chatWorker },
+        { provide: POI_ACTIVITY_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && poiActivityWorker },
         { provide: WEB_PUSH_CONFIGURATION, useValue: pushConfiguration(options.push) },
         { provide: WEB_PUSH_SENDER, useValue: options.pushSender },
         { provide: APPLICATION_EMAIL_SENDER, useValue: options.emailSender },
@@ -67,6 +76,8 @@ export class NotificationModule {
         NotificationDatabase,
         NotificationPush,
         Notifications,
+        PoiActivityInbox,
+        PoiActivityIntake,
         ReminderWorker,
       ],
     };
