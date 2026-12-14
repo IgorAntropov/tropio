@@ -1786,6 +1786,9 @@ export interface components {
                 resolved: number;
             };
         };
+        PoiSaveStatus: {
+            saved: boolean;
+        };
         PoiDiscussionMetrics: {
             likes: number;
             comments: number;
@@ -2417,6 +2420,16 @@ export interface components {
         };
     };
     responses: {
+        PoiSaveStatus: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiSaveStatus"];
+            };
+        };
         ConversationInvalidRequest: {
             headers: {
                 "Cache-Control": components["headers"]["ConversationCacheControl"];
@@ -8976,6 +8989,76 @@ export interface operations {
                     "application/json": components["schemas"]["PoiCategories"];
                 };
             };
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiSaves: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiSave: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PoiSaveStatus"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    setPoiSave: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiSaveStatus"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PoiSaveStatus"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

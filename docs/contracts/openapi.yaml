@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.53.0
+  version: 0.54.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5877,6 +5877,77 @@ paths:
           $ref: '#/components/responses/GeoPoiConflict'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /me/saved-pois:
+    get:
+      operationId: listPoiSaves
+      tags: [Social]
+      summary: Получить сохранённые места текущего пользователя
+      description: Актуальные одобренные глобальные места от новых сохранений к старым. Курсор действует только для текущего аккаунта.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiPage'}
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '401':
+          $ref: '#/components/responses/IdentitySessionRequired'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /me/saved-pois/{poiId}:
+    parameters:
+      - $ref: '#/components/parameters/PoiId'
+    get:
+      operationId: getPoiSave
+      tags: [Social]
+      summary: Проверить личное сохранение опубликованного места
+      description: Доступно для актуального одобренного глобального места.
+      responses:
+        '200':
+          $ref: '#/components/responses/PoiSaveStatus'
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '401':
+          $ref: '#/components/responses/IdentitySessionRequired'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+    put:
+      operationId: setPoiSave
+      tags: [Social]
+      summary: Сохранить место или убрать его из личных сохранений
+      description: Сохранение требует актуального публичного доступа. Удаление собственной закладки действует и после снятия публикации. Повтор состояния даёт один эффект.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiSaveStatus'}
+      responses:
+        '200':
+          $ref: '#/components/responses/PoiSaveStatus'
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '401':
+          $ref: '#/components/responses/IdentitySessionRequired'
+        '403':
+          $ref: '#/components/responses/IdentityCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
   /pois/{poiId}/discussion:
     parameters:
       - {$ref: '#/components/parameters/PoiId'}
@@ -7467,6 +7538,14 @@ components:
         maximum: 100
         default: 30
   responses:
+    PoiSaveStatus:
+      description: Текущее состояние сохранения.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiSaveStatus'}
     ConversationInvalidRequest:
       description: Недопустимый формат запроса.
       headers:
@@ -11909,6 +11988,12 @@ components:
           properties:
             pending: {type: integer, minimum: 0}
             resolved: {type: integer, minimum: 0}
+    PoiSaveStatus:
+      type: object
+      additionalProperties: false
+      required: [saved]
+      properties:
+        saved: {type: boolean}
     PoiDiscussionMetrics:
       type: object
       required: [likes, comments, liked]

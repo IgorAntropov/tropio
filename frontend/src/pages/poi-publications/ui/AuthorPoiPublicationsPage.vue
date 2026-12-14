@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhBookmarkSimple } from '@phosphor-icons/vue';
 import {
   computed,
   nextTick,
@@ -22,22 +23,33 @@ import type {
 } from '@fsd/shared/api';
 import { poiPublicationsApi } from '@fsd/shared/api/poi-publications';
 import type { PoiPublication } from '@fsd/shared/api/poi-publications';
-import { RouteMap } from '@fsd/shared/map';
+import {
+  normalizeMapBounds,
+  RouteMap,
+} from '@fsd/shared/map';
 import type {
   MapFocus,
   MapSelection,
 } from '@fsd/shared/map';
+import {
+  savedPoisPath,
+  workspaceConfirmedKey,
+  workspaceMemberKey,
+} from '@fsd/shared/session';
+import type { WorkspaceMember } from '@fsd/shared/session';
 import '@fsd/shared/styles/workspace-page.css';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
 import {
   UiBackLink,
   UiButton,
+  UiScrollPagination,
   UiSegmented,
   UiSkeleton,
   UiStatus,
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import '@fsd/shared/ui/kit/kit.css';
+import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import {
   parsePoiPosition,
   publicationStatus,
@@ -47,13 +59,18 @@ import {
   readPoiTripSource,
 } from '../model/poi-trip-source';
 import type { TripSourceStatus } from '../model/poi-trip-source';
+import { useSavedPois } from '../model/use-saved-pois';
 import AuthorPoiEditor from './AuthorPoiEditor.vue';
 
 const route = useRoute();
 const router = useRouter();
 const { public: { routeMapStyle } } = useRuntimeConfig();
 
-const sections = [{ value: 'mine', label: 'Мои места' }, { value: 'global', label: 'Общая карта' }] as const;
+const sections = [
+  { value: 'mine', label: 'Мои места' },
+  { value: 'global', label: 'Общая карта' },
+  { value: 'saved', label: 'Сохранённые' },
+] as const;
 const views = [{ value: 'list', label: 'Список' }, { value: 'map', label: 'Карта' }] as const;
 const hasTripSource = computed(() => route.query.trip !== undefined || route.query.day !== undefined || route.query.point !== undefined);
 const tripSource = computed(() => parsePoiTripSource(route.query));
@@ -64,7 +81,7 @@ const tripSourceReturn = computed(() => {
 const startId = !hasTripSource.value && isResourceId(route.query.edit) ? route.query.edit.toLowerCase() : undefined;
 const selectedId = ref<string | undefined>(startId);
 const editing = ref(hasTripSource.value || !!startId || route.query.new === '1');
-const layer = ref<'mine' | 'global'>('mine');
+const layer = ref<'mine' | 'global' | 'saved'>(!editing.value && route.query.section === 'saved' ? 'saved' : 'mine');
 const view = ref('list');
 const position = ref<Position>();
 const picking = ref(!hasTripSource.value && route.query.new === '1');
@@ -79,6 +96,22 @@ const mapFocus = shallowRef<MapFocus>();
 const selectedPublic = shallowRef<Poi>();
 const sectionTitle = useTemplateRef<HTMLElement>('sectionTitle');
 const mapTitle = useTemplateRef<HTMLElement>('mapTitle');
+const switches = useTemplateRef<HTMLElement>('switches');
+const scrollPanel = useTemplateRef<HTMLElement>('scrollPanel');
+const savedList = useTemplateRef<HTMLElement>('savedList');
+const map = useTemplateRef<InstanceType<typeof RouteMap>>('map');
+const announcement = ref('');
+const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
+const confirmed = useState<boolean | null>(workspaceConfirmedKey, () => null);
+const viewer = computed(() => {
+  const profile = browserSession?.profile.value;
+  return profile === undefined ? (confirmed.value ? member.value?.id ?? null : null) : profile?.id ?? null;
+});
+const savedSection = computed(() => layer.value === 'saved' && !editing.value && !hasTripSource.value);
+const {
+  rows: savedRows, cursor: savedCursor, loading: savedLoading, issue: savedIssue,
+  removing, removalIssue, load: loadSavedRows, remove: removeSaved,
+} = useSavedPois(() => savedSection.value, () => viewer.value, () => route.fullPath);
 
 const categories = shallowRef<{ value: string; label: string }[]>([]);
 const categoriesPending = ref(true);
@@ -98,12 +131,24 @@ const authorMarkers = computed(() => authorRows.value.map(item => ({
   label: item.draft.name,
   position: item.draft.position,
 })));
-const publicMarkers = computed(() => publicRows.value.map(item => ({
+const visiblePublicRows = computed(() => layer.value === 'saved' ? savedRows.value : publicRows.value);
+const publicMarkers = computed(() => visiblePublicRows.value.map(item => ({
   id: item.poi_id,
   label: item.name,
   position: item.position,
 })));
 const markers = computed(() => editing.value ? [] : layer.value === 'mine' ? authorMarkers.value : publicMarkers.value);
+const savedMapBounds = computed(() => {
+  const first = savedRows.value[0]?.position;
+  if (!savedSection.value || !first) {
+    return;
+  }
+  const positions = savedRows.value.map(item => item.position);
+  const latitudes = positions.map(point => point.lat);
+  const longitudes = positions.map(point => first.lon + ((point.lon - first.lon + 540) % 360) - 180);
+  return normalizeMapBounds([Math.min(...longitudes), Math.min(...latitudes), Math.max(...longitudes), Math.max(...latitudes)]);
+});
+const savedMapStatus = computed(() => !savedRows.value.length || savedIssue.value !== undefined);
 const markerPlace = computed(() => {
   const point = picking.value ? draftPosition.value : position.value;
   return editing.value && point ? { position: point, label: 'Точка места' } : undefined;
@@ -111,7 +156,14 @@ const markerPlace = computed(() => {
 const layerValue = computed({
   get: () => layer.value,
   set: (value: string) => {
-    if (value === 'mine' || value === 'global') {
+    if (value === 'mine' || value === 'global' || value === 'saved') {
+      const section = value === 'saved' ? value : undefined;
+      if (section !== route.query.section) {
+        void router.replace({ query: { ...route.query, section } });
+        if (value === 'saved') {
+          return;
+        }
+      }
       layer.value = value;
     }
   },
@@ -151,8 +203,11 @@ async function loadCategories() {
 
 async function loadRows(append = false) {
   listRequest?.abort();
-  const request = new AbortController();
   const scope = layer.value;
+  if (scope === 'saved') {
+    return;
+  }
+  const request = new AbortController();
   listRequest = request;
   loading.value = true;
   failed.value = false;
@@ -230,7 +285,7 @@ async function loadTripSource() {
 }
 
 function createPlace() {
-  layer.value = 'mine';
+  layerValue.value = 'mine';
   selectedId.value = undefined;
   position.value = undefined;
   editing.value = true;
@@ -308,15 +363,65 @@ function pickMarker(selection: MapSelection) {
     }
     return;
   }
-  const row = publicRows.value.find(item => item.poi_id === selection.id);
+  const row = visiblePublicRows.value.find(item => item.poi_id === selection.id);
   if (row) {
     selectedPublic.value = row;
     openAt(row.position);
   }
 }
 
+function publicPlaceLink(item: Poi) {
+  return {
+    path: `/pois/${item.poi_id}`,
+    query: layer.value === 'saved' ? { returnTo: savedPoisPath } : {},
+  };
+}
+
+async function removeSavedPlace(item: Poi, event: MouseEvent, fromMap = false) {
+  const index = savedRows.value.indexOf(item);
+  const trigger = event.currentTarget;
+  const restoreFocus = document.activeElement === trigger;
+  if (!await removeSaved(item.poi_id) || !savedSection.value) {
+    return;
+  }
+  if (selectedPublic.value?.poi_id === item.poi_id) {
+    selectedPublic.value = undefined;
+    mapFocus.value = undefined;
+  }
+  announcement.value = `Место «${item.name}» убрано из сохранённых`;
+  await nextTick();
+  if (!restoreFocus || (document.activeElement !== document.body && document.activeElement !== trigger)) {
+    return;
+  }
+  if (fromMap) {
+    map.value?.focusCanvas();
+    return;
+  }
+  const links = savedList.value?.querySelectorAll<HTMLAnchorElement>('a');
+  (links?.[index] ?? links?.[index - 1] ?? sectionTitle.value)?.focus();
+}
+
+async function showGlobalPlaces() {
+  layerValue.value = 'global';
+  await nextTick();
+  switches.value?.querySelector<HTMLInputElement>('input[value="global"]')?.focus();
+}
+
+watch(() => route.query.section, (section) => {
+  if (!editing.value) {
+    if (section === 'saved') {
+      layer.value = 'saved';
+    }
+    else if (layer.value === 'saved') {
+      layer.value = 'mine';
+    }
+  }
+});
+
 watch(layer, () => {
   selectedPublic.value = undefined;
+  announcement.value = '';
+  mapFocus.value = undefined;
   if (!hasTripSource.value) {
     void loadRows();
   }
@@ -355,10 +460,11 @@ onMounted(() => {
     void loadRows();
   }
   void loadCategories();
-  watch(() => browserSession?.profile.value?.id, (viewer, previous) => {
-    if (previous && viewer !== previous) {
+  watch(viewer, (viewerId, previous) => {
+    if (previous && viewerId !== previous) {
       listRequest?.abort();
       selectedPublic.value = undefined;
+      announcement.value = '';
       editing.value = hasTripSource.value;
       picking.value = false;
       clearTripSource();
@@ -366,7 +472,7 @@ onMounted(() => {
       selectedId.value = undefined;
       authorRows.value = [];
       publicRows.value = [];
-      if (viewer && !hasTripSource.value) {
+      if (viewerId && !hasTripSource.value) {
         void loadRows();
       }
     }
@@ -381,17 +487,22 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="workspace-page places-author">
-    <div class="workspace-page-panel places-author__panel">
+  <main class="workspace-page places-author" :data-scroll-pending="savedSection && savedLoading || undefined">
+    <div ref="scrollPanel" class="workspace-page-panel places-author__panel" data-scroll-region="manage-pois-panel">
       <div class="workspace-page-body places-author__body" :data-picking="picking || undefined">
         <header class="places-author__header">
-          <UiBackLink v-if="tripSourceReturn" class="tk-text-link" :to="tripSourceReturn">К редактору маршрута</UiBackLink>
-          <UiBackLink v-else to="/map">К карте маршрутов</UiBackLink>
+          <UiBackLink v-if="tripSourceReturn" class="tk-text-link places-author__back" :to="tripSourceReturn">К редактору маршрута</UiBackLink>
+          <UiBackLink v-else class="tk-text-link places-author__back" to="/map">К карте маршрутов</UiBackLink>
           <h1 ref="sectionTitle" class="workspace-page-title" tabindex="-1">Места</h1>
-          <UiButton v-if="!editing" variant="primary" @click="createPlace">Добавить место</UiButton>
+          <UiButton
+            v-if="!editing"
+            class="places-author__add"
+            variant="primary"
+            @click="createPlace"
+          >Добавить место</UiButton>
         </header>
 
-        <div v-if="!editing" class="places-author__switches">
+        <div v-if="!editing" ref="switches" class="places-author__switches">
           <UiSegmented
             v-model="layerValue"
             label="Область мест"
@@ -409,7 +520,9 @@ onBeforeUnmount(() => {
         <div
           class="places-author__layout"
           :data-editing="editing || undefined"
+          :data-map-status="savedMapStatus || undefined"
           :data-picking="picking || undefined"
+          :data-saved="savedSection || undefined"
           :data-view="view"
         >
           <section aria-label="Карточки мест" class="places-author__content">
@@ -430,6 +543,61 @@ onBeforeUnmount(() => {
               @retry-source="loadTripSource"
               @saved="saved"
             />
+
+            <template v-else-if="savedSection">
+              <div v-if="savedLoading && !savedRows.length" class="places-author__skeletons" role="status">
+                <span class="tk-sr-only">Загружаем сохранённые места</span>
+                <UiSkeleton v-for="line in 3" :key="line" />
+              </div>
+              <ul
+                v-if="savedRows.length"
+                ref="savedList"
+                aria-label="Сохранённые места"
+                class="places-author__list places-author__saved-list"
+              >
+                <li v-for="item in savedRows" :key="item.poi_id" :data-scroll-anchor="item.poi_id">
+                  <div class="places-author__saved-row">
+                    <NuxtLink class="places-author__public-link tk-text-link" :to="publicPlaceLink(item)">{{ item.name }}</NuxtLink>
+                    <UiButton
+                      :aria-label="`Убрать из сохранённых «${item.name}»`"
+                      :disabled="savedLoading || Boolean(removing)"
+                      icon-only
+                      :loading="removing === item.poi_id"
+                      :title="`Убрать из сохранённых «${item.name}»`"
+                      variant="ghost"
+                      @click="removeSavedPlace(item, $event)"
+                    ><PhBookmarkSimple aria-hidden="true" size="20" weight="fill" /></UiButton>
+                  </div>
+                  <p v-if="removalIssue === item.poi_id" class="tk-field-error" role="alert">Не удалось убрать место. Повтори попытку.</p>
+                </li>
+              </ul>
+              <UiEmptyState
+                v-if="!savedLoading && savedIssue === undefined && !savedRows.length && !savedCursor"
+                description="Сохрани понравившееся место, чтобы вернуться к нему позже."
+                illustration="records"
+                size="compact"
+                title="Пока нет сохранённых мест"
+              >
+                <UiButton @click="showGlobalPlaces">Открыть общую карту</UiButton>
+              </UiEmptyState>
+              <SystemErrorState
+                v-if="savedIssue !== undefined"
+                compact
+                :status-code="savedIssue"
+                title="Не удалось загрузить сохранённые места"
+              >
+                <UiButton :disabled="Boolean(removing)" @click="loadSavedRows(Boolean(savedCursor))">Повторить</UiButton>
+              </SystemErrorState>
+              <UiScrollPagination
+                v-else-if="savedCursor"
+                class="places-author__saved-pagination"
+                :cursor="savedCursor"
+                :loading="savedLoading"
+                :paused="Boolean(removing)"
+                :root="scrollPanel"
+                @more="loadSavedRows(true)"
+              />
+            </template>
 
             <template v-else>
               <div v-if="loading && !authorRows.length && !publicRows.length" class="places-author__skeletons" role="status">
@@ -501,6 +669,8 @@ onBeforeUnmount(() => {
             <div class="places-author__map-frame">
               <RouteMap
                 :key="editorRevision"
+                ref="map"
+                :bounds="savedMapBounds"
                 :focus="mapFocus"
                 :keep-camera="true"
                 kit-zoom
@@ -508,6 +678,7 @@ onBeforeUnmount(() => {
                 :mode="picking ? 'poi' : 'view'"
                 :place="markerPlace"
                 :pois="markers"
+                :route-key="savedSection ? 'saved-places' : undefined"
                 :style-url="routeMapStyle || undefined"
                 @coordinate="tapPosition"
                 @select="pickMarker"
@@ -515,11 +686,32 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="selectedPublic && !editing" class="places-author__selected">
-              <NuxtLink class="tk-text-link" :to="`/pois/${selectedPublic.poi_id}`">{{ selectedPublic.name }}</NuxtLink>
-              <UiButton size="sm" variant="ghost" @click="selectedPublic = undefined">Закрыть</UiButton>
+              <NuxtLink class="tk-text-link" :to="publicPlaceLink(selectedPublic)">{{ selectedPublic.name }}</NuxtLink>
+              <div class="places-author__map-actions">
+                <UiButton
+                  v-if="savedSection"
+                  :aria-label="`Убрать из сохранённых «${selectedPublic.name}»`"
+                  :disabled="savedLoading || Boolean(removing)"
+                  icon-only
+                  :loading="removing === selectedPublic.poi_id"
+                  :title="`Убрать из сохранённых «${selectedPublic.name}»`"
+                  variant="ghost"
+                  @click="removeSavedPlace(selectedPublic, $event, true)"
+                ><PhBookmarkSimple aria-hidden="true" size="20" weight="fill" /></UiButton>
+                <UiButton size="sm" variant="ghost" @click="selectedPublic = undefined">Закрыть</UiButton>
+              </div>
+              <p v-if="removalIssue === selectedPublic.poi_id" class="tk-field-error" role="alert">Не удалось убрать место. Повтори попытку.</p>
             </div>
+            <UiButton
+              v-if="savedSection && savedCursor && savedIssue === undefined"
+              class="places-author__map-more"
+              :disabled="Boolean(removing)"
+              :loading="savedLoading"
+              @click="loadSavedRows(true)"
+            >Загрузить ещё места</UiButton>
           </section>
         </div>
+        <p v-if="savedSection" class="tk-sr-only" role="status">{{ announcement }}</p>
       </div>
     </div>
   </main>
@@ -539,15 +731,17 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.places-author__header :deep(.tk-back-link) { grid-column: 1 / -1; justify-self: start; }
-.places-author__header .tk-text-link {
+.places-author__back {
   display: inline-flex;
   align-items: center;
+  grid-column: 1 / -1;
   justify-self: start;
   min-block-size: var(--tk-target);
 }
+.places-author__add { inline-size: auto; justify-self: end; }
 
 .places-author__layout { grid-template-columns: minmax(17rem, 26rem) minmax(0, 1fr); align-items: start; }
+.places-author__layout[data-saved] { grid-template-columns: minmax(14rem, min(38%, 26rem)) minmax(0, 1fr); }
 
 .places-author__content, .places-author__map-tools, .places-author__selected {
   padding: var(--tk-space-4);
@@ -568,31 +762,38 @@ onBeforeUnmount(() => {
 .places-author__map-frame > * { position: absolute; inset: 0; }
 .places-author__map-coordinates { display: grid; gap: var(--tk-space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .places-author__map-actions, .places-author__selected { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tk-space-2); }
-.places-author__map-tools p { margin: 0; }
+.places-author__map-tools p, .places-author__saved-list p, .places-author__selected p { margin: 0; }
+.places-author__selected p { flex-basis: 100%; }
 
-.places-author__view-switch { display: none; }
+.places-author__view-switch, .places-author__map-more { display: none; }
 .places-author__skeletons .tk-skeleton { block-size: 3.5rem; }
 .places-author__list { display: grid; gap: var(--tk-space-2); margin: 0; padding: 0; list-style: none; }
 .places-author__list li { min-inline-size: 0; }
 .places-author__row { inline-size: 100%; color: var(--tk-ink); text-align: start; }
 .places-author__row :deep(.tk-ui-button-content) { display: flex; inline-size: 100%; flex-wrap: wrap; justify-content: space-between; }
 .places-author__row :deep(.tk-ui-button-content > span:first-child) { overflow-wrap: anywhere; }
+.places-author__saved-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.places-author__saved-row button, .places-author__selected [data-icon-only] { color: var(--tk-accent); }
 .places-author__public-link { display: flex; align-items: center; min-block-size: var(--tk-target); padding-inline: var(--tk-space-2); }
 .places-author .tk-text-link { color: var(--tk-accent); overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
-  .places-author__layout { grid-template-columns: minmax(0, 1fr); }
+  .places-author__layout, .places-author__layout[data-saved] { grid-template-columns: minmax(0, 1fr); }
   .places-author__map { position: static; }
-  .places-author__view-switch { display: block; }
+  .places-author__view-switch { display: inline-flex; justify-self: start; }
   .places-author__layout[data-view="list"]:not([data-picking]) .places-author__map,
-  .places-author__layout[data-view="map"]:not([data-editing]) .places-author__content,
+  .places-author__layout[data-view="map"]:not([data-editing], [data-map-status][data-saved]) .places-author__content,
   .places-author__layout[data-picking] .places-author__content,
   .places-author__layout[data-editing]:not([data-picking]) .places-author__map { display: none; }
+  .places-author__layout[data-view="map"][data-saved] .places-author__content { grid-row: 2; }
+  .places-author__layout[data-view="map"] :is(.places-author__saved-list, .places-author__saved-pagination) { display: none; }
+  .places-author__layout[data-view="map"] .places-author__map-more { display: inline-flex; justify-self: center; }
   .places-author__map-frame { min-block-size: clamp(15rem, 48dvh, 36rem); }
 }
 
 @media (max-width: 390px) {
   .places-author__content, .places-author__map-tools { padding: var(--tk-space-3); }
   .places-author__header { column-gap: var(--tk-space-2); }
+  .places-author__switches :deep(.tk-segmented-tabs) { gap: var(--tk-space-3); }
 }
 </style>

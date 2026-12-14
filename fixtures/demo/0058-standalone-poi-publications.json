@@ -1,0 +1,24 @@
+{
+  "version": 58,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "b597c60d-b3e7-49b2-bd1f-f8472fc02a23",
+    "email": "white-lake-place-moderator@tropio.test",
+    "displayName": "Модератор мест у Белого озера"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "7eb4a985-05e8-47d1-92e1-f4b9d1c5e0b5",
+      "name": "Сквер у Белого озера",
+      "description": "Небольшой сквер у воды. С южного берега видно Белое озеро и деревянные дома на Воскресенской горе.",
+      "category": "viewpoint",
+      "position": { "lon": 84.96632, "lat": 56.49678 },
+      "state": "approved"
+    }
+  ]
+}

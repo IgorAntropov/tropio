@@ -71,6 +71,7 @@ import poiModerationQueueVersion from '../../fixtures/demo/0054-global-poi-dupli
 import standalonePoisVersion from '../../fixtures/demo/0055-standalone-poi-publications.json' with { type: 'json' };
 import poiRouteProposalVersion from '../../fixtures/demo/0056-poi-route-proposal.json' with { type: 'json' };
 import poiDiscussionVersion from '../../fixtures/demo/0057-standalone-poi-publications.json' with { type: 'json' };
+import poiSaveVersion from '../../fixtures/demo/0058-standalone-poi-publications.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -3221,6 +3222,37 @@ it('adds an approved place for discussion and preserves its new activity on demo
   expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
 }, 120_000);
 
+it('adds an approved place to save and preserves a personal bookmark on demo replay', async () => {
+  const filename = '0058-standalone-poi-publications.json';
+  const catalogBefore = await read('/catalog/trips?limit=100');
+  const personalBefore = await read('/me/trips?collection=created&limit=100', auth);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const [fixture] = poiSaveVersion.standalonePoiPublications;
+  const places = await read<{ items: { name: string; poi_id: string }[] }>(`/poi-publications/author/${account.id}?limit=100`);
+  const place = places.items.find(item => item.name === fixture!.name);
+  expect(place).toBeDefined();
+  const bookmarkPath = `/me/saved-pois/${place!.poi_id}`;
+  expect(await read(bookmarkPath, auth)).toEqual({ saved: false });
+  const saved = await fetch(`${base}${bookmarkPath}`, {
+    method: 'PUT',
+    headers: { ...auth, origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ saved: true }),
+  });
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ saved: true });
+
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await read(bookmarkPath, auth)).toEqual({ saved: true });
+  expect(await read('/me/saved-pois', auth)).toMatchObject({
+    items: [{ poi_id: place!.poi_id, name: fixture!.name, position: fixture!.position }],
+    next_cursor: null,
+  });
+  expect(await read('/catalog/trips?limit=100')).toEqual(catalogBefore);
+  expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3230,7 +3262,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiDiscussionVersion.version + 1;
+  const version = poiSaveVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3294,7 +3326,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiDiscussionVersion.version + 2;
+  const version = poiSaveVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

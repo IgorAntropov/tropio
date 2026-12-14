@@ -84,6 +84,8 @@ const duplicateModerationRequests = new Map([
 const publicationPath = `/api/v1/pois/${dayId}/publication`;
 const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
+const poiSavesPath = '/api/v1/me/saved-pois';
+const poiSavePath = `${poiSavesPath}/${dayId}`;
 const poiDiscussionPath = `/api/v1/pois/${dayId}/discussion?limit=2`;
 const poiCommentPath = `/api/v1/pois/${dayId}/comments/${routeId}`;
 const poiDiscussionRevision = `?position_revision_id=${revision}`;
@@ -150,6 +152,23 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if ([`${poiSavesPath}?limit=2`, poiSavePath].includes(request.url ?? '')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (!request.headers.cookie) {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end(JSON.stringify({
+        type: 'about:blank',
+        title: 'Session required',
+        status: 401,
+        code: 'SESSION_REQUIRED',
+        request_id: request.headers['x-request-id'],
+      }));
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
   const discussionStatus = poiDiscussionRequests.get(`${request.method} ${request.url}`);
   if (discussionStatus) {
     forwarded = request.headers;
@@ -2066,6 +2085,43 @@ it('keeps public discussion, authenticated mutations and the POI report queue pr
   }
   expect((await fetch(`${poiCommentPath}/like${poiDiscussionRevision}`, { method: 'PUT', headers: { cookie } })).status).toBe(404);
   expect(forwardedRouteView).toBe(`${poiReportPath}/decision`);
+});
+
+it('keeps POI bookmarks private while forwarding session and write proof', async () => {
+  const cookie = `tropio_session=${ownerProof}`;
+  const guest = await fetch(`${poiSavesPath}?limit=2`);
+  expect(guest.status).toBe(401);
+  expect(guest.headers.get('cache-control')).toBe('private, no-store');
+  expect(guest.headers.get('vary')).toContain('Cookie');
+  for (const path of [`${poiSavesPath}?limit=2`, poiSavePath]) {
+    const response = await fetch(path, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toContain('Cookie');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe(cookie);
+  }
+  const origin = 'http://localhost:3000';
+  const body = JSON.stringify({ saved: true });
+  const response = await fetch(poiSavePath, {
+    method: 'PUT',
+    headers: {
+      'cookie': cookie,
+      'origin': origin,
+      'content-type': 'application/json',
+      'x-csrf-token': 'csrf',
+    },
+    body,
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toContain('Cookie');
+  expect(forwardedRouteView).toBe(poiSavePath);
+  expect(forwarded.cookie).toBe(cookie);
+  expect(forwarded.origin).toBe(origin);
+  expect(forwarded['x-csrf-token']).toBe('csrf');
+  expect(forwardedBody).toBe(body);
+  expect((await fetch(poiSavePath, { method: 'DELETE', headers: { cookie } })).status).toBe(404);
 });
 
 it('keeps all five addressed invitation operations private through the BFF proxy', async () => {

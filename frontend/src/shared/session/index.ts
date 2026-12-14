@@ -27,6 +27,7 @@ const sessionCookie = /(?:^|;\s*)tropio_session=[^;\s]+/;
 
 export const guestHome = '/catalog';
 export const workspaceHome = '/feed';
+export const savedPoisPath = '/pois/manage?section=saved';
 export const workspaceConfirmedKey = 'workspace-session-confirmed';
 export const workspaceReloadNoticeKey = 'workspace-reload-notice';
 export const workspaceMemberKey = 'workspace-member';

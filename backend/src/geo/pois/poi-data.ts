@@ -181,6 +181,14 @@ export async function getPoiDetailRow(client: PoolClient, poiId: string) {
   return row;
 }
 
+export async function listPublicPoiDetailRows(client: PoolClient, ids: readonly string[]) {
+  const { rows } = await client.query<PoiRow & { primary_poi_id: string | null }>(
+    `SELECT ${poiFields}, ${duplicatePrimarySql} AS primary_poi_id ${poiRevisions} ${duplicatePrimaryJoins}
+     WHERE p.id = ANY($1::uuid[]) AND ${publiclyReadable}`, [ids],
+  );
+  return rows;
+}
+
 export async function lockPoiRows(client: PoolClient, ids: readonly string[]): Promise<void> {
   if (ids.length) {
     await client.query('SELECT id FROM geo.pois WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);

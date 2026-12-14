@@ -23,6 +23,7 @@ import {
   insertRevision,
   isPublicPoi,
   listPoiRows,
+  listPublicPoiDetailRows,
   lockTripPoiLayer,
   nearbyPoiRows,
   poiView,
@@ -58,7 +59,7 @@ import {
 
 export type PoiPublicDiscussionSource = { positionRevisionId: string; name: string; description: string | null };
 
-type PoiView = ReturnType<typeof poiView>;
+export type PoiView = ReturnType<typeof poiView>;
 type VisibilityView = ReturnType<typeof visibilityView>;
 type MutatingOperation = 'create' | 'edit' | 'visibility' | 'remove' | 'attach' | 'moderate';
 type ReceiptResponse = PoiView | VisibilityView | null;
@@ -333,16 +334,36 @@ export class PoiService {
   }
 
   withPublicDiscussionContext<T>(poiId: string, operation: (source: PoiPublicDiscussionSource | undefined) => Promise<T>) {
+    return this.withPublicPoi(poiId, row => operation(row && {
+      positionRevisionId: row.position_revision_id,
+      name: row.name,
+      description: row.description,
+    }));
+  }
+
+  withPublicPoiAccess<T>(poiId: string, operation: () => Promise<T>) {
+    return this.withPublicPoi(poiId, (row) => {
+      if (!row) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return operation();
+    });
+  }
+
+  async listPublicByIds(ids: readonly string[]) {
+    if (!ids.length) {
+      return new Map<string, PoiView>();
+    }
+    return this.database.transaction(async (client) => {
+      const rows = await listPublicPoiDetailRows(client, ids);
+      return new Map(rows.map(row => [row.poi_id, poiView(row, false, row.primary_poi_id)]));
+    });
+  }
+
+  private withPublicPoi<T>(poiId: string, operation: (row: PoiRow | undefined) => Promise<T>) {
     return this.database.transaction(async (client) => {
       const row = await getPoiRow(client, poiId, 'share');
-      if (!row || !isPublicPoi(row)) {
-        return operation(undefined);
-      }
-      return operation({
-        positionRevisionId: row.position_revision_id,
-        name: row.name,
-        description: row.description,
-      });
+      return operation(row && isPublicPoi(row) ? row : undefined);
     });
   }
 

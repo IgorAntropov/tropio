@@ -10,7 +10,10 @@ import {
 import type { PublicIdentityProfile } from '@fsd/shared/api';
 import { editorApi } from '@fsd/shared/api/editor';
 import type { Poi } from '@fsd/shared/api/editor';
-import { organizerReturnPath } from '@fsd/shared/session';
+import {
+  organizerReturnPath,
+  savedPoisPath,
+} from '@fsd/shared/session';
 import {
   UiBackLink,
   UiButton,
@@ -20,10 +23,13 @@ import {
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
 import PoiDiscussion from './PoiDiscussion.vue';
+import PoiSaveAction from './PoiSaveAction.vue';
 
 const props = defineProps<{ poi?: Poi; pending: boolean; status?: number }>();
 const emit = defineEmits<{ retry: [] }>();
-const { displayed, showingPrimary, loading, issue, openPrimary, returnToOriginal } = usePrimaryPoi(() => props.poi, editorApi.getPoi);
+const { displayed: source, showingPrimary, loading, issue, openPrimary, returnToOriginal } = usePrimaryPoi(() => props.poi, editorApi.getPoi);
+const unavailableSource = shallowRef<Poi>();
+const displayed = computed(() => source.value === unavailableSource.value ? undefined : source.value);
 const media = computed(() => displayed.value?.media.map((item, index) => ({
   id: item.media_id,
   src: item.href,
@@ -34,6 +40,7 @@ const photoIndex = ref(0);
 const ready = ref(false);
 const route = useRoute();
 const profileOrigin = computed(() => organizerReturnPath(route.query.returnTo));
+const savedOrigin = computed(() => route.query.returnTo === savedPoisPath ? savedPoisPath : undefined);
 const commentId = computed(() => !showingPrimary.value && isResourceId(route.query.comment) ? route.query.comment.toLowerCase() : undefined);
 const author = shallowRef<PublicIdentityProfile>();
 const authorPending = ref(true);
@@ -43,6 +50,13 @@ function refreshUnavailableDiscussion() {
     returnToOriginal();
   }
   emit('retry');
+}
+
+function refreshUnavailablePlace() {
+  if (!showingPrimary.value) {
+    unavailableSource.value = source.value;
+  }
+  refreshUnavailableDiscussion();
 }
 
 onMounted(() => {
@@ -81,7 +95,9 @@ onMounted(() => {
 <template>
   <WorkspacePage>
     <div class="poi-page">
-      <UiBackLink class="tk-text-link poi-page-return" :to="profileOrigin ?? '/catalog'">{{ profileOrigin ? 'К профилю' : 'К каталогу' }}</UiBackLink>
+      <UiBackLink class="tk-text-link poi-page-return" :to="savedOrigin ?? profileOrigin ?? '/catalog'">
+        {{ savedOrigin ? 'К сохранённым местам' : profileOrigin ? 'К профилю' : 'К каталогу' }}
+      </UiBackLink>
       <article v-if="displayed" class="poi-page-card">
         <h1>{{ displayed.name }}</h1>
         <div v-if="showingPrimary || displayed.primary_poi_id" class="poi-page-primary">
@@ -108,6 +124,12 @@ onMounted(() => {
         <div v-else-if="displayed.author_user_id && authorPending" class="poi-page-author">
           <UiSkeleton class="poi-page-author-skeleton" />
         </div>
+        <PoiSaveAction
+          :key="displayed.poi_id"
+          :poi-id="displayed.poi_id"
+          :return-to-saved="Boolean(savedOrigin)"
+          @unavailable="refreshUnavailablePlace"
+        />
         <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">
           <UiButton
             v-for="(photo, index) in media"
