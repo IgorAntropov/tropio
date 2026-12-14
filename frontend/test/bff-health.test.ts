@@ -89,6 +89,15 @@ const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
 const poiViewsPath = `/api/v1/pois/${dayId}/views`;
 const poiOwnViewCountsPath = `/api/v1/me/poi-view-counts?poi_ids=${dayId},${revision}`;
+const poiOwnStatisticsPath = `/api/v1/me/pois/${dayId}/statistics`;
+const poiOwnStatistics = {
+  poi_id: dayId,
+  views: 3,
+  likes: 1,
+  comments: 2,
+  saves: 7,
+  trip_use_count_floor: null,
+};
 const poiCountCases = [
   { route: 'save-count', body: { saved_count_floor: 10 } },
   { route: 'trip-use-count', body: { trip_use_count_floor: 25 } },
@@ -159,6 +168,16 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if (request.url === poiOwnStatisticsPath) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    if (!request.headers.cookie?.includes('tropio_session=')) {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end(JSON.stringify({ code: 'SESSION_REQUIRED' }));
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(poiOwnStatistics));
+    return;
+  }
   if ([poiViewsPath, poiOwnViewCountsPath].includes(request.url ?? '')) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
@@ -2213,6 +2232,33 @@ it('keeps POI view recording and author statistics private through Nitro', async
   expect(forwardedRouteView).toBe(poiOwnViewCountsPath);
   expect(forwarded.cookie).toBe(headers.cookie);
   expect((await fetch(poiViewsPath, { headers })).status).toBe(404);
+});
+
+it('proxies exact POI statistics only on the private owner read route', async () => {
+  const guest = await fetch(poiOwnStatisticsPath);
+  expect(guest.status).toBe(401);
+  expect(guest.headers.get('cache-control')).toBe('private, no-store');
+  expect(guest.headers.get('vary')).toBe('Cookie');
+
+  const cookie = `tropio_registration=ignored; tropio_session=${ownerProof}`;
+  const response = await fetch(poiOwnStatisticsPath, {
+    headers: {
+      'cookie': cookie,
+      'origin': 'https://trulala.test',
+      'x-csrf-token': 'workspace-csrf-fixture',
+    },
+  });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(await response.json()).toEqual(poiOwnStatistics);
+  expect(forwardedRouteView).toBe(poiOwnStatisticsPath);
+  expect(forwarded.cookie).toBe(`tropio_session=${ownerProof}`);
+  expect(forwarded.origin).toBeUndefined();
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+  expect((await fetch(poiOwnStatisticsPath, { method: 'PUT', headers: { cookie } })).status).toBe(404);
+  expect((await fetch(`${poiOwnStatisticsPath}/extra`, { headers: { cookie } })).status).toBe(404);
 });
 
 it('keeps all five addressed invitation operations private through the BFF proxy', async () => {

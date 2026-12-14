@@ -1,0 +1,74 @@
+{
+  "version": 63,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "4f94ddd5-0bcd-4a2e-9582-7c1602e0b989",
+    "email": "blue-cliff-statistics-moderator@tropio.test",
+    "displayName": "Модератор мест у Синего Утёса"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "00668a57-ab57-4de3-9818-99a612cc168e",
+      "name": "Смотровая у Синего Утёса",
+      "description": "Площадка над Томью, где можно остановиться на прогулке и посмотреть на реку.",
+      "category": "viewpoint",
+      "position": {
+        "lon": 84.96895,
+        "lat": 56.36379
+      },
+      "state": "approved",
+      "savedBy": [
+        "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+        "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+        "408ebed2-9c44-557a-a019-e227cb9f0d47",
+        "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+        "5404f57d-84bc-548f-8180-63b4652f7788",
+        "20109672-90c0-4fda-a883-82d0f26e1655",
+        "b0450d76-a895-4540-a03d-9b2c38f38c36"
+      ],
+      "usedInTrips": [
+        {
+          "ownerId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+          "tripId": "2f9075b8-2825-4ef7-af87-78c178fa9c99"
+        },
+        {
+          "ownerId": "408ebed2-9c44-557a-a019-e227cb9f0d47",
+          "tripId": "6d4db22f-9032-4c93-9a50-fec636511745"
+        },
+        {
+          "ownerId": "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+          "tripId": "15ba44e2-d6d0-4cec-8afa-d70672b50c87"
+        },
+        {
+          "ownerId": "5404f57d-84bc-548f-8180-63b4652f7788",
+          "tripId": "c894cb08-c376-4588-b428-76f21332caaf"
+        },
+        {
+          "ownerId": "20109672-90c0-4fda-a883-82d0f26e1655",
+          "tripId": "58fc619f-f16f-4608-8bb5-cc0384c0fa5b"
+        },
+        {
+          "ownerId": "b0450d76-a895-4540-a03d-9b2c38f38c36",
+          "tripId": "1b2c02f1-01ff-47e2-bb43-891c97ff63c6"
+        },
+        {
+          "ownerId": "f59c2e9e-983c-4769-ac9b-0c55cc7774ad",
+          "tripId": "45361b05-96ad-489f-a50d-ca09f8a5b019"
+        },
+        {
+          "ownerId": "4a52fdb1-f3c0-4216-8471-ef2345f751ce",
+          "tripId": "64f57081-af21-4f38-85dc-d9db114618bc"
+        },
+        {
+          "ownerId": "cb0dbf71-a53d-43c7-b4de-c1602baaf102",
+          "tripId": "bdfdd0e1-37ac-4453-ae87-bd0207d4a67e"
+        }
+      ]
+    }
+  ]
+}

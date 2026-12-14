@@ -1818,6 +1818,14 @@ export interface components {
                 views: number | null;
             }[];
         };
+        OwnPoiStatistics: {
+            poi_id: components["schemas"]["Uuid"];
+            views: number | null;
+            likes: number | null;
+            comments: number | null;
+            saves: number | null;
+            trip_use_count_floor: 10 | 25 | 50 | 100 | 250 | 500 | 1000 | null;
+        };
         PoiTripUseCount: {
             trip_use_count_floor: 10 | 25 | 50 | 100 | 250 | 500 | 1000 | null;
         };
@@ -9249,6 +9257,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnPoiViewCounts"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getOwnPoiStatistics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnPoiStatistics"];
                 };
             };
             400: components["responses"]["IdentityInvalidRequest"];

@@ -61,6 +61,15 @@ async function commentById(client: PoolClient, scope: PoiDiscussionScope, id: st
 export class PoiDiscussions {
   constructor(@Inject(SocialDatabase) private readonly database: SocialDatabase) {}
 
+  statistics(scope: PoiDiscussionScope, identities: PoiPublicAuthors) {
+    return this.database.transaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const authors = await visibleAuthors(client, scope, identities);
+      const { likes, comments } = await metrics(client, scope, null, [...authors.keys()]);
+      return { likes, comments };
+    });
+  }
+
   list(scope: PoiDiscussionScope, viewerId: string | null, after: PoiCommentPosition | null, limit: number, identities: PoiPublicAuthors) {
     return this.database.transaction(async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');

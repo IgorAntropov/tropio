@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.58.0
+  version: 0.59.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -6032,6 +6032,29 @@ paths:
           $ref: '#/components/responses/GeoNotFound'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /me/pois/{poiId}/statistics:
+    get:
+      operationId: getOwnPoiStatistics
+      tags: [Social]
+      summary: Получить статистику собственного места
+      description: Автор получает накопленные просмотры, действующие лайки и видимые комментарии текущего одобренного положения, точные сохранения и общий порог добавлений по суточным снимкам UTC. После отзыва доступны накопленные просмотры. Для места без истории публикации все значения равны null. При действующем одобрении отсутствие снимка означает null, а ноль обозначает вычисленное число для точных показателей.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/PoiId'
+      responses:
+        '200':
+          description: Статистика для текущего автора места.
+          headers:
+            Cache-Control: {schema: {const: 'private, no-store'}}
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnPoiStatistics'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /pois/{poiId}/views:
     parameters:
       - $ref: '#/components/parameters/PoiId'
@@ -12214,6 +12237,20 @@ components:
             properties:
               poi_id: {$ref: '#/components/schemas/Uuid'}
               views: {type: [integer, 'null'], minimum: 0}
+    OwnPoiStatistics:
+      type: object
+      additionalProperties: false
+      required: [poi_id, views, likes, comments, saves, trip_use_count_floor]
+      properties:
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        views: {type: [integer, 'null'], minimum: 0, description: Накопленные просмотры после входа по исходному UUID места.}
+        likes: {type: [integer, 'null'], minimum: 0, description: Аккаунты с действующим лайком текущего одобренного положения.}
+        comments: {type: [integer, 'null'], minimum: 0, description: Видимые комментарии текущего одобренного положения.}
+        saves: {type: [integer, 'null'], minimum: 0, description: Точное число аккаунтов с закладкой по суточному снимку текущей публикации.}
+        trip_use_count_floor:
+          type: [integer, 'null']
+          enum: [10, 25, 50, 100, 250, 500, 1000, null]
+          description: Общий суточный порог аккаунтов с действующей привязкой к путешествию. Null означает число ниже порога или отсутствие актуального снимка.
     PoiTripUseCount:
       type: object
       additionalProperties: false

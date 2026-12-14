@@ -13,6 +13,7 @@ import { PoiSaveCounts } from '../social/poi-save-counts.js';
 
 export const POI_SAVE_COUNT_REFRESH_ENABLED = Symbol('poi save count refresh enabled');
 const refreshInterval = 60_000;
+const placePageSize = 128;
 
 @Injectable()
 export class PoiSaveCountRefreshWorker implements OnApplicationBootstrap, OnModuleDestroy {
@@ -40,7 +41,18 @@ export class PoiSaveCountRefreshWorker implements OnApplicationBootstrap, OnModu
   }
 
   refresh(day?: string) {
-    return this.counts.refresh(ids => this.pois.publicEpochs(ids), day);
+    return this.counts.refresh(() => this.evidence(), day);
+  }
+
+  private async* evidence() {
+    let cursor: string | null = null;
+    do {
+      const page = await this.pois.publicEpochPage(cursor, placePageSize);
+      if (page.items.length) {
+        yield page.items;
+      }
+      cursor = page.nextPoiId;
+    } while (cursor);
   }
 
   private tick() {

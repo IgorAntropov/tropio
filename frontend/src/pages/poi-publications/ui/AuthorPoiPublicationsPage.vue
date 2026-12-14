@@ -550,6 +550,7 @@ onBeforeUnmount(() => {
               :poi-id="selectedId"
               :return-to-route="Boolean(tripSourceReturn)"
               :trip-source-status="tripSourceStatus"
+              :viewer-id="viewer"
               @back="closeEditor"
               @position="choosePosition"
               @retry-categories="loadCategories"

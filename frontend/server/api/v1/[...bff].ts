@@ -99,6 +99,7 @@ const poiDiscussionPath = /^(?:GET pois\/[^/]+\/discussion|(?:PUT|DELETE) pois\/
 const poiSavesPath = /^(?:GET me\/saved-pois(?:\/[^/]+)?|PUT me\/saved-pois\/[^/]+)$/u;
 const publicPoiCountPath = /^GET pois\/[^/]+\/(?:save-count|trip-use-count)$/u;
 const poiViewsPath = /^(?:GET me\/poi-view-counts|POST pois\/[^/]+\/views)$/u;
+const poiStatisticsPath = /^GET me\/pois\/[^/]+\/statistics$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
@@ -213,6 +214,7 @@ const editorPaths = [
   poiSavesPath,
   publicPoiCountPath,
   poiViewsPath,
+  poiStatisticsPath,
   poiPublicationPath,
   publicPoiAuthorPath,
   placeSearchPath,
@@ -411,15 +413,16 @@ export default defineEventHandler(async (event) => {
   const organizationDepartures = /^organizations\/[^/]+\/templates\/[^/]+\/departures(?:\/|$)/u.test(path);
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
+  const poiStatistics = poiStatisticsPath.test(methodPath);
   const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiSavesPath.test(methodPath) || poiViewsPath.test(methodPath) || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
+  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiSavesPath.test(methodPath) || poiViewsPath.test(methodPath) || poiStatistics || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
   if (privateResponse) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
   if (participation || privateResponse) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (ai || checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || partnerVerification) {
+  if (ai || checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || poiStatistics || partnerVerification) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
@@ -447,7 +450,7 @@ export default defineEventHandler(async (event) => {
   const recordingTypes = ['audio/mp4', 'video/mp4'];
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
-  const allowedHeaders = publicRead || participation || placeSearchRead || routeFileRead
+  const allowedHeaders = publicRead || participation || placeSearchRead || routeFileRead || poiStatistics
     || ((invitation || notifications || conversations || poiDuplicateModeration || poiPublicationPath.test(methodPath)) && method === 'GET')
     ? []
     : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];

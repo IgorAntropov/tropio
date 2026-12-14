@@ -25,6 +25,7 @@ import {
 } from './poi-save-count-refresh-worker.js';
 import { PoiSaveCountsController } from './poi-save-counts.controller.js';
 import { PoiSavesController } from './poi-saves.controller.js';
+import { PoiStatisticsController } from './poi-statistics.controller.js';
 import {
   POI_TRIP_USE_COUNT_REFRESH_ENABLED,
   PoiTripUseCountRefreshWorker,
@@ -44,7 +45,7 @@ export class ProfileModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController, PoiTripUseCountsController, PoiViewsController],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController, PoiStatisticsController, PoiTripUseCountsController, PoiViewsController],
       providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow,
         { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: countRefresh.saves }, PoiSaveCountRefreshWorker,
         { provide: POI_TRIP_USE_COUNT_REFRESH_ENABLED, useValue: countRefresh.tripUse }, PoiTripUseCountRefreshWorker],

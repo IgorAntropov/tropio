@@ -25,6 +25,7 @@ import {
   listOwnedPoiPublicationHistory,
   listPoiRows,
   listPublicPoiDetailRows,
+  listPublicPoiEpochPage,
   listPublicPoiEpochs,
   listPublicPoiPublicationSources,
   lockPoiRows,
@@ -63,6 +64,10 @@ import {
 } from './poi-match.js';
 
 export type PoiPublicDiscussionSource = { positionRevisionId: string; name: string; description: string | null };
+type OwnedPoiStatisticsSource = {
+  wasPublic: boolean;
+  publication?: Pick<PublicPoiPublicationSource, 'publicEpoch' | 'positionRevisionId'>;
+};
 
 export type PoiView = ReturnType<typeof poiView>;
 type VisibilityView = ReturnType<typeof visibilityView>;
@@ -362,14 +367,26 @@ export class PoiService {
     });
   }
 
+  private async ownedPoiPublicationHistory(client: PoolClient, authorId: string, ids: readonly string[]) {
+    await lockPoiRows(client, ids);
+    const history = await listOwnedPoiPublicationHistory(client, authorId, ids);
+    if (history.size !== ids.length) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    return history;
+  }
+
   withOwnedPoiPublicationHistory<T>(authorId: string, ids: readonly string[], operation: (history: ReadonlyMap<string, boolean>) => Promise<T>) {
+    return this.database.transaction(async client => operation(await this.ownedPoiPublicationHistory(client, authorId, ids)));
+  }
+
+  withOwnedPoiStatistics<T>(authorId: string, poiId: string, operation: (source: OwnedPoiStatisticsSource) => Promise<T>) {
+    const ids = [poiId];
     return this.database.transaction(async (client) => {
-      await lockPoiRows(client, ids);
-      const history = await listOwnedPoiPublicationHistory(client, authorId, ids);
-      if (history.size !== ids.length) {
-        throw new BffProblem('NOT_FOUND');
-      }
-      return operation(history);
+      const history = await this.ownedPoiPublicationHistory(client, authorId, ids);
+      const wasPublic = history.get(poiId)!;
+      const publication = wasPublic ? (await listPublicPoiPublicationSources(client, ids)).get(poiId) : undefined;
+      return operation({ wasPublic, publication });
     });
   }
 
@@ -383,8 +400,8 @@ export class PoiService {
     });
   }
 
-  publicEpochs(ids: readonly string[]) {
-    return this.database.transaction(client => listPublicPoiEpochs(client, ids));
+  publicEpochPage(after: string | null, limit: number) {
+    return this.database.transaction(client => listPublicPoiEpochPage(client, after, limit));
   }
 
   publicNotificationTargets(ids: readonly string[]) {

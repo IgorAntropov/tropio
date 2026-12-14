@@ -26,6 +26,7 @@ import {
 import { publicationStatus } from '../model/author-publication';
 import type { TripSourceStatus } from '../model/poi-trip-source';
 import { useAuthorPoiForm } from '../model/use-author-poi-form';
+import AuthorPoiStatistics from './AuthorPoiStatistics.vue';
 
 const props = defineProps<{
   poiId?: string;
@@ -35,6 +36,7 @@ const props = defineProps<{
   tripSourceStatus?: TripSourceStatus;
   initialName?: string;
   returnToRoute?: boolean;
+  viewerId: string | null;
 }>();
 const emit = defineEmits<{
   back: [];
@@ -182,7 +184,16 @@ function excludePhoto(mediaId: string) {
         @click="emit('back')"
       >К моим местам</UiButton>
       <h2 class="tk-section-title">{{ props.poiId ? 'Карточка места' : id ? 'Карточка места' : 'Новое место' }}</h2>
-      <UiStatus v-if="status" :tone="status.tone">{{ status.text }}</UiStatus>
+      <div v-if="record && status" class="poi-author-editor__status">
+        <UiStatus :tone="status.tone">{{ status.text }}</UiStatus>
+        <AuthorPoiStatistics
+          v-if="viewerId"
+          :place-name="record.draft.name"
+          :poi-id="record.poi_id"
+          :publication-revision="record.workflow_revision_id"
+          :viewer-id="viewerId"
+        />
+      </div>
     </div>
 
     <div v-if="pending || tripSourceStatus === 'loading'" aria-busy="true" class="poi-author-editor__loading">
@@ -468,6 +479,7 @@ function excludePhoto(mediaId: string) {
 .poi-author-editor__heading .tk-ui-button,
 .poi-author-editor__heading .tk-status,
 .poi-author-editor__photos > .tk-ui-button { justify-self: start; }
+.poi-author-editor__status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-3); }
 
 .poi-author-editor__form { gap: var(--tk-space-4); }
 .poi-author-editor__position { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--tk-space-2); }

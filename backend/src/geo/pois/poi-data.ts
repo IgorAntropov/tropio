@@ -64,6 +64,7 @@ const candidate = `SELECT ${poiFields} ${poiRevisions}`;
 
 const publiclyReadable = globalPoiRevisionSql('r');
 const globallyDiscoverable = `(${publiclyReadable} AND ${noActiveDuplicateLinkSql})`;
+const publicEpoch = 'geo.poi_publication_epoch(p.id, r.version)';
 
 export function visibleTripPoiSql(trip: string, poi = 'p.id') {
   return `NOT EXISTS (SELECT FROM geo.trip_poi_hides h WHERE (h.trip_id, h.poi_id) = (${trip}, ${poi}))`;
@@ -193,7 +194,7 @@ export type PublicPoiPublicationSource = { publicEpoch: string; authorId: string
 
 export async function listPublicPoiPublicationSources(client: PoolClient, ids: readonly string[]): Promise<Map<string, PublicPoiPublicationSource>> {
   const { rows } = await client.query<Omit<PublicPoiPublicationSource, 'publicEpoch'> & { poi_id: string; publicEpoch: string | null }>(
-    `SELECT p.id AS poi_id, geo.poi_publication_epoch(p.id, r.version) AS "publicEpoch",
+    `SELECT p.id AS poi_id, ${publicEpoch} AS "publicEpoch",
        p.author_user_id AS "authorId", r.name, r.position_revision_id AS "positionRevisionId"
      FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
      WHERE p.id = ANY($1::uuid[]) AND ${publiclyReadable}`,
@@ -205,6 +206,20 @@ export async function listPublicPoiPublicationSources(client: PoolClient, ids: r
 export async function listPublicPoiEpochs(client: PoolClient, ids: readonly string[]) {
   const sources = await listPublicPoiPublicationSources(client, ids);
   return new Map([...sources].map(([id, source]) => [id, source.publicEpoch]));
+}
+
+export async function listPublicPoiEpochPage(client: PoolClient, after: string | null, limit: number) {
+  const { rows } = await client.query<{ poiId: string; publicEpoch: string | null }>(
+    `SELECT p.id AS "poiId", ${publicEpoch} AS "publicEpoch"
+     FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
+     WHERE ($1::uuid IS NULL OR p.id > $1) AND ${publiclyReadable}
+     ORDER BY p.id LIMIT $2`,
+    [after, limit],
+  );
+  return {
+    items: rows.flatMap(({ poiId, publicEpoch }) => publicEpoch ? [{ poiId, publicEpoch }] : []),
+    nextPoiId: rows.length === limit ? rows.at(-1)!.poiId : null,
+  };
 }
 
 export async function listOwnedPoiPublicationHistory(client: PoolClient, authorId: string, ids: readonly string[]) {
