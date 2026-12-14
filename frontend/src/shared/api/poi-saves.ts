@@ -5,13 +5,21 @@ import {
 import type { operations } from './openapi';
 import { browserSession } from './session-store';
 
-type Output<Name extends 'listPoiSaves' | 'getPoiSave' | 'setPoiSave'>
+type Output<Name extends 'listPoiSaves' | 'getPoiSave' | 'setPoiSave' | 'getPoiSaveCount'>
   = operations[Name]['responses'][200]['content']['application/json'];
 
 const collection = '/me/saved-pois';
 const place = (id: string) => `${collection}/${encodeURIComponent(id)}`;
 
 export const poiSavesApi = {
+  publicCount(id: string, signal: AbortSignal) {
+    return $fetch<Output<'getPoiSaveCount'>>(`/api/v1/pois/${encodeURIComponent(id)}/save-count`, {
+      cache: 'no-store',
+      credentials: 'omit',
+      retry: 0,
+      signal,
+    });
+  },
   list(signal: AbortSignal, cursor?: string, limit?: number) {
     const query = new URLSearchParams();
     if (cursor) {

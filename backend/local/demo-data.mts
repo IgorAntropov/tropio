@@ -336,6 +336,8 @@ function readDemoVersions(directory: string) {
         && typeof place.name === 'string' && place.name.trim() && typeof place.description === 'string'
         && typeof place.category === 'string' && place.category.trim()
         && (place.state === 'pending' || place.state === 'approved')
+        && (place.savedBy === undefined || (place.state === 'approved' && Array.isArray(place.savedBy)
+          && new Set(place.savedBy).size === place.savedBy.length && place.savedBy.every(id => users.has(id))))
         && Number.isFinite(place.position?.lon) && Number.isFinite(place.position?.lat)))) {
       throw new Error(`Некорректные демонстрационные публикации POI: ${filename}`);
     }

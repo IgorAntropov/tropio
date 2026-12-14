@@ -19,6 +19,11 @@ import { FeedTimeline } from './feed-timeline.js';
 import { FeedController } from './feed.controller.js';
 import { FriendshipsController } from './friendships.controller.js';
 import { PoiDiscussionsController } from './poi-discussions.controller.js';
+import {
+  POI_SAVE_COUNT_REFRESH_ENABLED,
+  PoiSaveCountRefreshWorker,
+} from './poi-save-count-refresh-worker.js';
+import { PoiSaveCountsController } from './poi-save-counts.controller.js';
 import { PoiSavesController } from './poi-saves.controller.js';
 import { ProfileController } from './profile.controller.js';
 import { TripReviewDiscussionsController } from './trip-review-discussions.controller.js';
@@ -26,12 +31,13 @@ import { TripReviewsController } from './trip-reviews.controller.js';
 
 @Module({})
 export class ProfileModule {
-  static configure(identity: DynamicModule, travel: DynamicModule, geo: DynamicModule, publication: DynamicModule, social: DynamicModule): DynamicModule {
+  static configure(identity: DynamicModule, travel: DynamicModule, geo: DynamicModule, publication: DynamicModule, social: DynamicModule, refreshPoiSaveCounts: boolean): DynamicModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController],
-      providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController],
+      providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow,
+        { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: refreshPoiSaveCounts }, PoiSaveCountRefreshWorker],
     };
   }
 }

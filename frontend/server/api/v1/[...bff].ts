@@ -95,6 +95,7 @@ const poiPublicationPath = /^(?:GET poi-publications|(?:GET|PUT) pois\/[^/]+\/pu
 const poiPublicationPhoto = /^GET pois\/[^/]+\/publication\/draft-media\/[^/]+$/u;
 const poiDiscussionPath = /^(?:GET pois\/[^/]+\/discussion|(?:PUT|DELETE) pois\/[^/]+\/like|POST pois\/[^/]+\/comments|(?:GET|PATCH|DELETE) pois\/[^/]+\/comments\/[^/]+|POST pois\/[^/]+\/comments\/[^/]+\/reports)$/u;
 const poiSavesPath = /^(?:GET me\/saved-pois(?:\/[^/]+)?|PUT me\/saved-pois\/[^/]+)$/u;
+const publicPoiSaveCountPath = /^GET pois\/[^/]+\/save-count$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
@@ -207,6 +208,7 @@ const editorPaths = [
   poiDuplicateModerationPath,
   poiDiscussionPath,
   poiSavesPath,
+  publicPoiSaveCountPath,
   poiPublicationPath,
   publicPoiAuthorPath,
   placeSearchPath,
@@ -421,7 +423,7 @@ export default defineEventHandler(async (event) => {
   const publicOrganization = /^GET organizations\/[^/]+\/profile$/u.test(methodPath);
   const identity = identityRoutes.has(methodPath) || !!oauthRedirect || avatarImage || publicProfile;
   const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath) || publicOrganization;
-  const publicRead = catalog || avatarImage || publicProfile || publicPoiAuthorPath.test(methodPath) || methodPath === 'GET auth/registration-documents';
+  const publicRead = catalog || avatarImage || publicProfile || publicPoiAuthorPath.test(methodPath) || publicPoiSaveCountPath.test(methodPath) || methodPath === 'GET auth/registration-documents';
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
     return problem(event, requestId, 404, 'NOT_FOUND', 'Not found');
   }

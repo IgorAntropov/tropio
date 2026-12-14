@@ -86,6 +86,8 @@ const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
 const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
+const poiSaveCountPath = `/api/v1/pois/${dayId}/save-count`;
+const poiMissingSaveCountPath = `/api/v1/pois/${revision}/save-count`;
 const poiDiscussionPath = `/api/v1/pois/${dayId}/discussion?limit=2`;
 const poiCommentPath = `/api/v1/pois/${dayId}/comments/${routeId}`;
 const poiDiscussionRevision = `?position_revision_id=${revision}`;
@@ -152,6 +154,23 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if ([poiSaveCountPath, poiMissingSaveCountPath].includes(request.url ?? '')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    if (request.url === poiSaveCountPath) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{"saved_count_floor":10}');
+    }
+    else {
+      response.writeHead(404, { 'content-type': 'application/problem+json' }).end(JSON.stringify({
+        type: 'about:blank',
+        title: 'Not found',
+        status: 404,
+        code: 'NOT_FOUND',
+        request_id: request.headers['x-request-id'],
+      }));
+    }
+    return;
+  }
   if ([`${poiSavesPath}?limit=2`, poiSavePath].includes(request.url ?? '')) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
@@ -2085,6 +2104,28 @@ it('keeps public discussion, authenticated mutations and the POI report queue pr
   }
   expect((await fetch(`${poiCommentPath}/like${poiDiscussionRevision}`, { method: 'PUT', headers: { cookie } })).status).toBe(404);
   expect(forwardedRouteView).toBe(`${poiReportPath}/decision`);
+});
+
+it('serves POI bookmark thresholds without forwarding session state or caching the value', async () => {
+  const headers = {
+    'cookie': `tropio_session=${ownerProof}`,
+    'x-csrf-token': 'csrf',
+    'origin': 'http://localhost:3000',
+  };
+  const response = await fetch(poiSaveCountPath, { headers });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(response.headers.get('vary') ?? '').not.toMatch(/\bCookie\b/i);
+  expect(await response.json()).toEqual({ saved_count_floor: 10 });
+  expect(forwardedRouteView).toBe(poiSaveCountPath);
+  for (const name of ['cookie', 'origin', 'x-csrf-token']) {
+    expect(forwarded[name]).toBeUndefined();
+  }
+  const revoked = await fetch(poiMissingSaveCountPath, { headers });
+  expect(revoked.status).toBe(404);
+  expect(revoked.headers.get('cache-control')).toBe('no-store');
+  expect(await revoked.json()).toMatchObject({ code: 'NOT_FOUND' });
+  expect((await fetch(poiSaveCountPath, { method: 'PUT', headers })).status).toBe(404);
 });
 
 it('keeps POI bookmarks private while forwarding session and write proof', async () => {

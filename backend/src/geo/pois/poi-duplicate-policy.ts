@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
 
-export function globalPoiRevisionSql(revision: 'r' | 'primary_revision') {
+export function globalPoiRevisionSql(revision: 'r' | 'primary_revision' | 'previous_revision') {
   return `(${revision}.deleted_at IS NULL AND ${revision}.visibility = 'global' AND ${revision}.moderation_status = 'approved'
     AND ${revision}.approved_position_revision_id = ${revision}.position_revision_id)`;
 }

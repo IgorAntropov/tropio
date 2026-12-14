@@ -24,6 +24,8 @@ import {
   isPublicPoi,
   listPoiRows,
   listPublicPoiDetailRows,
+  listPublicPoiEpochs,
+  lockPoiRows,
   lockTripPoiLayer,
   nearbyPoiRows,
   poiView,
@@ -357,6 +359,21 @@ export class PoiService {
     return this.database.transaction(async (client) => {
       const rows = await listPublicPoiDetailRows(client, ids);
       return new Map(rows.map(row => [row.poi_id, poiView(row, false, row.primary_poi_id)]));
+    });
+  }
+
+  publicEpochs(ids: readonly string[]) {
+    return this.database.transaction(client => listPublicPoiEpochs(client, ids));
+  }
+
+  withPublicEpoch<T>(poiId: string, operation: (epoch: string) => Promise<T>) {
+    return this.database.transaction(async (client) => {
+      await lockPoiRows(client, [poiId]);
+      const epoch = (await listPublicPoiEpochs(client, [poiId])).get(poiId);
+      if (epoch === undefined) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return operation(epoch);
     });
   }
 

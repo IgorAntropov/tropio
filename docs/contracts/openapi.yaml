@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.54.0
+  version: 0.55.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5944,6 +5944,29 @@ paths:
           $ref: '#/components/responses/IdentitySessionRequired'
         '403':
           $ref: '#/components/responses/IdentityCsrfRejected'
+        '404':
+          $ref: '#/components/responses/GeoNotFound'
+        '503':
+          $ref: '#/components/responses/GeoUnavailable'
+  /pois/{poiId}/save-count:
+    parameters:
+      - $ref: '#/components/parameters/PoiId'
+    get:
+      operationId: getPoiSaveCount
+      tags: [Social]
+      summary: Получить публичный порог числа сохранений места
+      description: Одинаков для всех зрителей. Возвращает порог из последнего суточного пересчёта для действующего периода публичности места. Личная закладка доступна отдельной операцией.
+      security: []
+      responses:
+        '200':
+          description: Опубликованный порог или пустое значение.
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiSaveCount'}
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
         '404':
           $ref: '#/components/responses/GeoNotFound'
         '503':
@@ -11994,6 +12017,15 @@ components:
       required: [saved]
       properties:
         saved: {type: boolean}
+    PoiSaveCount:
+      type: object
+      additionalProperties: false
+      required: [saved_count_floor]
+      properties:
+        saved_count_floor:
+          type: [integer, 'null']
+          enum: [10, 25, 50, 100, 250, 500, 1000, null]
+          description: Нижняя граница опубликованного значения. При численности ниже первого порога или без снимка текущего периода возвращается null.
     PoiDiscussionMetrics:
       type: object
       required: [likes, comments, liked]

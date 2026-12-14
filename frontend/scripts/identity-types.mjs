@@ -205,6 +205,7 @@ const editorOperations = [
   'listPoiSaves',
   'getPoiSave',
   'setPoiSave',
+  'getPoiSaveCount',
   'getPoiDiscussion',
   'likePoi',
   'unlikePoi',

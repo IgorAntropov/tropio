@@ -1789,6 +1789,9 @@ export interface components {
         PoiSaveStatus: {
             saved: boolean;
         };
+        PoiSaveCount: {
+            saved_count_floor: 10 | 25 | 50 | 100 | 250 | 500 | 1000 | null;
+        };
         PoiDiscussionMetrics: {
             likes: number;
             comments: number;
@@ -9058,6 +9061,31 @@ export interface operations {
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiSaveCount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiSaveCount"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
             404: components["responses"]["GeoNotFound"];
             503: components["responses"]["GeoUnavailable"];
         };

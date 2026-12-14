@@ -45,6 +45,7 @@ export class AppModule {
     const travelModule = TravelModule.configure(travel, identityModule, commerceModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
     const socialModule = SocialModule.configure(socialUrl);
+    const refreshPoiSaveCounts = Boolean(socialUrl && (geo.databaseUrl ?? process.env.TROPIO_GEO_DATABASE_URL));
     const hasTravelDatabase = Boolean(travelDatabaseUrl(travel));
     const workerEnabled = hasTravelDatabase && travel.publicationWorker !== false;
     const intakeEnabled = hasTravelDatabase && Boolean(messagingDatabaseUrl) && tripConversationIntakeWorker;
@@ -67,7 +68,7 @@ export class AppModule {
       imports: [
         commerceModule,
         ...AiPreviewModule.configured(identityModule, geoModule, travelModule),
-        ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule),
+        ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule, refreshPoiSaveCounts),
         notifications,
         messaging,
       ],

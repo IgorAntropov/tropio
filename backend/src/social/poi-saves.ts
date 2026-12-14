@@ -31,6 +31,23 @@ export class PoiSaves {
     });
   }
 
+  seedForDemo(seedId: string, poiId: string, userIds: readonly string[]) {
+    return this.database.transaction(async (client) => {
+      const { rowCount } = await client.query(
+        'INSERT INTO social.local_demo_poi_save_seeds (seed_id) VALUES ($1) ON CONFLICT DO NOTHING',
+        [seedId],
+      );
+      if (rowCount) {
+        await client.query(
+          `INSERT INTO social.poi_saves (user_id, poi_id)
+           SELECT user_id, $1 FROM unnest($2::uuid[]) AS users(user_id)
+           ON CONFLICT (user_id, poi_id) DO NOTHING`,
+          [poiId, userIds],
+        );
+      }
+    });
+  }
+
   set(actor: PoiSaveActor, poiId: string, saved: boolean) {
     return this.database.transaction(async (client) => {
       await client.query(saved

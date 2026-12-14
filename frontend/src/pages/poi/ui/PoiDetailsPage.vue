@@ -59,6 +59,12 @@ function refreshUnavailablePlace() {
   refreshUnavailableDiscussion();
 }
 
+function refreshUnavailableCount(poiId: string) {
+  if (displayed.value?.poi_id === poiId) {
+    refreshUnavailableDiscussion();
+  }
+}
+
 onMounted(() => {
   ready.value = true;
   watch(() => displayed.value?.author_user_id, async (id, _, cleanup) => {
@@ -128,6 +134,7 @@ onMounted(() => {
           :key="displayed.poi_id"
           :poi-id="displayed.poi_id"
           :return-to-saved="Boolean(savedOrigin)"
+          @count-unavailable="refreshUnavailableCount"
           @unavailable="refreshUnavailablePlace"
         />
         <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">

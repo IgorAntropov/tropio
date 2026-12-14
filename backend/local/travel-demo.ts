@@ -29,6 +29,7 @@ import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
 import { SocialFriendships } from '../src/social/friendships.js';
+import { PoiSaves } from '../src/social/poi-saves.js';
 import { ProfileSocial } from '../src/social/profile-social.js';
 import { TripReviewDiscussions } from '../src/social/trip-review-discussions.js';
 import { TripReviewReports } from '../src/social/trip-review-reports.js';
@@ -109,6 +110,7 @@ interface TravelVersion {
     category: string;
     position: { lon: number; lat: number };
     state: 'pending' | 'approved';
+    savedBy?: string[];
   }[];
   globalPoiDuplicate?: {
     duplicateTripId: string;
@@ -890,9 +892,23 @@ async function seedStandalonePoiPublications(
   const service = application.get(PoiService);
   const publications = application.get(PoiPublicationsService);
   const database = application.get(GeoDatabase);
+  const saves = application.get(PoiSaves);
   const categories = new Map((await service.categories()).items.map(category => [category.code, category.category_id]));
   for (const place of version.standalonePoiPublications ?? []) {
     const key = (step: string) => commandKey(place.id, version.version, step);
+    const savedBy = place.savedBy ?? [];
+    const seedSaves = async (poiId: string) => {
+      if (savedBy.length) {
+        try {
+          await service.withPublicPoiAccess(poiId, () => saves.seedForDemo(key('bookmarks'), poiId, savedBy));
+        }
+        catch (error) {
+          if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
+            throw error;
+          }
+        }
+      }
+    };
     const categoryId = categories.get(place.category);
     if (!categoryId) {
       throw new Error('В демоданных не найдена категория места.');
@@ -905,19 +921,25 @@ async function seedStandalonePoiPublications(
       visibility: 'private' as const,
     };
     const { rows: [receipt] } = await database.transaction(client => client.query<{
-      poi_id: string; untouched: boolean; workflow_revision_id: string | null; saved_revision: string | null; submitted_revision: string | null;
+      poi_id: string; untouched: boolean; workflow_revision_id: string | null; saved_revision: string | null; submitted_revision: string | null; decided_revision: string | null;
     }>(
       `SELECT p.id AS poi_id, p.head_revision_id = started.result_revision_id AS untouched,
          w.revision_id AS workflow_revision_id,
          saved.response->>'workflow_revision_id' AS saved_revision,
-         submitted.response->>'workflow_revision_id' AS submitted_revision
+         submitted.response->>'workflow_revision_id' AS submitted_revision,
+         decided.response->>'workflow_revision_id' AS decided_revision
        FROM geo.poi_commands started JOIN geo.pois p ON p.id = started.poi_id
        LEFT JOIN geo.poi_publications w ON w.poi_id = p.id
        LEFT JOIN geo.poi_publication_commands saved ON (saved.actor_id,saved.operation,saved.poi_id,saved.idempotency_key) = ($1,'save',p.id,$3)
        LEFT JOIN geo.poi_publication_commands submitted ON (submitted.actor_id,submitted.operation,submitted.poi_id,submitted.idempotency_key) = ($1,'submit',p.id,$4)
+       LEFT JOIN geo.poi_publication_commands decided ON (decided.actor_id,decided.operation,decided.poi_id,decided.idempotency_key) = ($5,'decide',p.id,$6)
        WHERE (started.actor_id,started.operation,started.idempotency_key) = ($1,'create',$2)`,
-      [actorId, key('create'), key('save'), key('submit')],
+      [actorId, key('create'), key('save'), key('submit'), moderatorId, key('decide')],
     ));
+    if (receipt?.decided_revision && receipt.workflow_revision_id === receipt.decided_revision) {
+      await seedSaves(receipt.poi_id);
+      continue;
+    }
     if (receipt && (receipt.workflow_revision_id
       ? ![receipt.saved_revision, receipt.submitted_revision].includes(receipt.workflow_revision_id)
       : !receipt.untouched)) {
@@ -955,6 +977,7 @@ async function seedStandalonePoiPublications(
         decision: 'approved',
         reason: 'Название и положение места подтверждены.',
       });
+      await seedSaves(poiId);
     }
   }
 }
