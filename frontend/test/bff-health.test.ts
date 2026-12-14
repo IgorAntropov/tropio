@@ -86,8 +86,10 @@ const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
 const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
-const poiSaveCountPath = `/api/v1/pois/${dayId}/save-count`;
-const poiMissingSaveCountPath = `/api/v1/pois/${revision}/save-count`;
+const poiCountCases = [
+  { route: 'save-count', body: { saved_count_floor: 10 } },
+  { route: 'trip-use-count', body: { trip_use_count_floor: 25 } },
+].map(item => ({ ...item, path: `/api/v1/pois/${dayId}/${item.route}`, missingPath: `/api/v1/pois/${revision}/${item.route}` }));
 const poiDiscussionPath = `/api/v1/pois/${dayId}/discussion?limit=2`;
 const poiCommentPath = `/api/v1/pois/${dayId}/comments/${routeId}`;
 const poiDiscussionRevision = `?position_revision_id=${revision}`;
@@ -154,11 +156,12 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
-  if ([poiSaveCountPath, poiMissingSaveCountPath].includes(request.url ?? '')) {
+  const poiCount = poiCountCases.find(item => request.url === item.path || request.url === item.missingPath);
+  if (poiCount) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
-    if (request.url === poiSaveCountPath) {
-      response.writeHead(200, { 'content-type': 'application/json' }).end('{"saved_count_floor":10}');
+    if (request.url === poiCount.path) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(poiCount.body));
     }
     else {
       response.writeHead(404, { 'content-type': 'application/problem+json' }).end(JSON.stringify({
@@ -2106,26 +2109,26 @@ it('keeps public discussion, authenticated mutations and the POI report queue pr
   expect(forwardedRouteView).toBe(`${poiReportPath}/decision`);
 });
 
-it('serves POI bookmark thresholds without forwarding session state or caching the value', async () => {
+it.each(poiCountCases)('serves POI $route thresholds without forwarding session state or caching the value', async ({ path, missingPath, body }) => {
   const headers = {
     'cookie': `tropio_session=${ownerProof}`,
     'x-csrf-token': 'csrf',
     'origin': 'http://localhost:3000',
   };
-  const response = await fetch(poiSaveCountPath, { headers });
+  const response = await fetch(path, { headers });
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(response.headers.get('vary') ?? '').not.toMatch(/\bCookie\b/i);
-  expect(await response.json()).toEqual({ saved_count_floor: 10 });
-  expect(forwardedRouteView).toBe(poiSaveCountPath);
+  expect(await response.json()).toEqual(body);
+  expect(forwardedRouteView).toBe(path);
   for (const name of ['cookie', 'origin', 'x-csrf-token']) {
     expect(forwarded[name]).toBeUndefined();
   }
-  const revoked = await fetch(poiMissingSaveCountPath, { headers });
+  const revoked = await fetch(missingPath, { headers });
   expect(revoked.status).toBe(404);
   expect(revoked.headers.get('cache-control')).toBe('no-store');
   expect(await revoked.json()).toMatchObject({ code: 'NOT_FOUND' });
-  expect((await fetch(poiSaveCountPath, { method: 'PUT', headers })).status).toBe(404);
+  expect((await fetch(path, { method: 'PUT', headers })).status).toBe(404);
 });
 
 it('keeps POI bookmarks private while forwarding session and write proof', async () => {

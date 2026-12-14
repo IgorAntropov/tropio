@@ -4,6 +4,7 @@ import {
   browserSession,
   readFailureStatus,
 } from '@fsd/shared/api';
+import { poiPublicCountsApi } from '@fsd/shared/api/poi-public-counts';
 import { poiSavesApi } from '@fsd/shared/api/poi-saves';
 import {
   savedPoisPath,
@@ -22,7 +23,12 @@ const viewer = computed(() => {
   return profile === undefined ? (confirmed.value ? member.value?.id ?? null : null) : profile?.id ?? null;
 });
 const saved = ref<boolean>();
-const publicCount = ref<number | null>(null);
+const publicSaveCount = ref<number | null>(null);
+const publicTripUseCount = ref<number | null>(null);
+const counters = [
+  { value: publicSaveCount, read: poiPublicCountsApi.saves },
+  { value: publicTripUseCount, read: poiPublicCountsApi.tripUses },
+];
 const pending = ref(false);
 const issue = ref<'read' | 'write'>();
 const numberFormat = new Intl.NumberFormat('ru-RU');
@@ -70,20 +76,27 @@ async function update(next?: boolean) {
 }
 
 onMounted(() => {
-  watch(() => props.poiId, async (id, _, cleanup) => {
-    publicCount.value = null;
+  watch(() => props.poiId, (id, _, cleanup) => {
     const controller = new AbortController();
     cleanup(() => controller.abort());
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
-    try {
-      const { saved_count_floor } = await poiSavesApi.publicCount(id, signal);
-      signal.throwIfAborted();
-      publicCount.value = saved_count_floor;
-    }
-    catch (error) {
-      if (!signal.aborted && readFailureStatus(error) === 404) {
-        emit('countUnavailable', id);
+    let revalidating = false;
+    async function load({ value, read }: typeof counters[number]) {
+      value.value = null;
+      try {
+        const count = await read(id, signal);
+        signal.throwIfAborted();
+        value.value = count;
       }
+      catch (error) {
+        if (!revalidating && !signal.aborted && readFailureStatus(error) === 404) {
+          revalidating = true;
+          emit('countUnavailable', id);
+        }
+      }
+    }
+    for (const counter of counters) {
+      void load(counter);
     }
   }, { immediate: true, flush: 'sync' });
   watch([() => props.poiId, viewer], () => {
@@ -119,8 +132,9 @@ onBeforeUnmount(() => request?.abort());
         <template #leading><PhBookmarkSimple aria-hidden="true" size="20" :weight="saved ? 'fill' : 'regular'" /></template>
         {{ issue === 'read' ? 'Проверить сохранение' : saved ? 'Сохранено' : 'Сохранить место' }}
       </UiButton>
-      <span v-if="publicCount !== null" class="tk-muted">{{ numberFormat.format(publicCount) }}+ сохранений</span>
+      <span v-if="publicSaveCount !== null" class="tk-muted">{{ numberFormat.format(publicSaveCount) }}+ сохранений</span>
     </div>
+    <span v-if="publicTripUseCount !== null" class="tk-muted">{{ numberFormat.format(publicTripUseCount) }}+ человек добавили в поездки</span>
     <p v-if="issue" class="tk-field-error" role="alert">
       {{ issue === 'read' ? 'Не удалось проверить сохранение.' : 'Не удалось изменить сохранение. Повтори попытку.' }}
     </p>

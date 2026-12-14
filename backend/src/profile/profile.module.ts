@@ -25,19 +25,28 @@ import {
 } from './poi-save-count-refresh-worker.js';
 import { PoiSaveCountsController } from './poi-save-counts.controller.js';
 import { PoiSavesController } from './poi-saves.controller.js';
+import {
+  POI_TRIP_USE_COUNT_REFRESH_ENABLED,
+  PoiTripUseCountRefreshWorker,
+} from './poi-trip-use-count-refresh-worker.js';
+import { PoiTripUseCountsController } from './poi-trip-use-counts.controller.js';
 import { ProfileController } from './profile.controller.js';
 import { TripReviewDiscussionsController } from './trip-review-discussions.controller.js';
 import { TripReviewsController } from './trip-reviews.controller.js';
 
 @Module({})
 export class ProfileModule {
-  static configure(identity: DynamicModule, travel: DynamicModule, geo: DynamicModule, publication: DynamicModule, social: DynamicModule, refreshPoiSaveCounts: boolean): DynamicModule {
+  static configure(
+    identity: DynamicModule, travel: DynamicModule, geo: DynamicModule, publication: DynamicModule,
+    social: DynamicModule, countRefresh: { saves: boolean; tripUse: boolean },
+  ): DynamicModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController, PoiTripUseCountsController],
       providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow,
-        { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: refreshPoiSaveCounts }, PoiSaveCountRefreshWorker],
+        { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: countRefresh.saves }, PoiSaveCountRefreshWorker,
+        { provide: POI_TRIP_USE_COUNT_REFRESH_ENABLED, useValue: countRefresh.tripUse }, PoiTripUseCountRefreshWorker],
     };
   }
 }

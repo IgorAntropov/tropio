@@ -341,6 +341,22 @@ function readDemoVersions(directory: string) {
         && Number.isFinite(place.position?.lon) && Number.isFinite(place.position?.lat)))) {
       throw new Error(`Некорректные демонстрационные публикации POI: ${filename}`);
     }
+    if ('standalonePoiPublications' in data) {
+      for (const place of data.standalonePoiPublications ?? []) {
+        if (place.usedInTrips === undefined) {
+          continue;
+        }
+        if (place.state !== 'approved' || !Array.isArray(place.usedInTrips)
+          || !place.usedInTrips.length || place.usedInTrips.some(item => !item || !canonicalDemoUuid(item.tripId) || !users.has(item.ownerId))
+          || new Set(place.usedInTrips.map(item => item.tripId)).size !== place.usedInTrips.length
+          || place.usedInTrips.some(item => ids.has(item.tripId))) {
+          throw new Error(`Некорректные демонстрационные связи POI с путешествиями: ${filename}`);
+        }
+        for (const { tripId } of place.usedInTrips) {
+          ids.add(tripId);
+        }
+      }
+    }
     if ('organizations' in data) {
       for (const org of data.organizations) {
         if (organizationIds.has(org.id) || !users.has(org.ownerId) || !users.has(org.editorId)) {

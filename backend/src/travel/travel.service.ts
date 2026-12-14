@@ -304,6 +304,16 @@ export class TravelService {
     @Inject(PAID_DEPARTURE_PUBLICATION_ENABLED) private readonly paidDeparturePublication: boolean,
   ) {}
 
+  readyTripIds(tripIds: readonly string[]): Promise<Set<string>> {
+    return this.database.transaction(async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        'SELECT id FROM travel.trips WHERE id = ANY($1::uuid[]) AND departure_series_ready',
+        [tripIds],
+      );
+      return new Set(rows.map(({ id }) => id));
+    });
+  }
+
   private async withDraftAccess<T>(
     actorId: string, target: AccessTarget, run: (scope: TripScope) => Promise<T>, includeArchived = false,
   ): Promise<T> {

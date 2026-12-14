@@ -99,79 +99,95 @@ onMounted(() => {
 </script>
 
 <template>
-  <WorkspacePage>
+  <WorkspacePage class="poi-workspace">
     <div class="poi-page">
       <UiBackLink class="tk-text-link poi-page-return" :to="savedOrigin ?? profileOrigin ?? '/catalog'">
         {{ savedOrigin ? 'К сохранённым местам' : profileOrigin ? 'К профилю' : 'К каталогу' }}
       </UiBackLink>
       <article v-if="displayed" class="poi-page-card">
-        <h1>{{ displayed.name }}</h1>
-        <div v-if="showingPrimary || displayed.primary_poi_id" class="poi-page-primary">
-          <UiButton v-if="showingPrimary" variant="ghost" @click="returnToOriginal">К исходному месту</UiButton>
-          <UiButton
-            v-else
-            :disabled="!ready"
-            :loading="loading"
-            variant="ghost"
-            @click="openPrimary"
-          >Открыть основное место</UiButton>
-          <p v-if="issue" class="tk-field-error" role="alert">
-            {{ issue === 'unavailable' ? 'Основное место сейчас недоступно.' : 'Не удалось открыть основное место. Повтори попытку.' }}
+        <div class="poi-page-details poi-page-surface">
+          <h1>{{ displayed.name }}</h1>
+          <div v-if="showingPrimary || displayed.primary_poi_id" class="poi-page-primary">
+            <UiButton v-if="showingPrimary" variant="ghost" @click="returnToOriginal">К исходному месту</UiButton>
+            <UiButton
+              v-else
+              :disabled="!ready"
+              :loading="loading"
+              variant="ghost"
+              @click="openPrimary"
+            >Открыть основное место</UiButton>
+            <p v-if="issue" class="tk-field-error" role="alert">
+              {{ issue === 'unavailable' ? 'Основное место сейчас недоступно.' : 'Не удалось открыть основное место. Повтори попытку.' }}
+            </p>
+          </div>
+          <p v-if="displayed.description" class="poi-page-description">{{ displayed.description }}</p>
+          <p v-if="author" class="poi-page-author">
+            <span>Автор места</span>
+            <NuxtLink
+              class="tk-text-link"
+              :to="{ path: '/organizers/' + author.id, query: { returnTo: '/pois/' + displayed.poi_id } }"
+            >{{ author.display_name }}</NuxtLink>
           </p>
-        </div>
-        <p v-if="displayed.description" class="poi-page-description">{{ displayed.description }}</p>
-        <p v-if="author" class="poi-page-author">
-          <span>Автор места</span>
-          <NuxtLink
-            class="tk-text-link"
-            :to="{ path: '/organizers/' + author.id, query: { returnTo: '/pois/' + displayed.poi_id } }"
-          >{{ author.display_name }}</NuxtLink>
-        </p>
-        <div v-else-if="displayed.author_user_id && authorPending" class="poi-page-author">
-          <UiSkeleton class="poi-page-author-skeleton" />
-        </div>
-        <PoiSaveAction
-          :key="displayed.poi_id"
-          :poi-id="displayed.poi_id"
-          :return-to-saved="Boolean(savedOrigin)"
-          @count-unavailable="refreshUnavailableCount"
-          @unavailable="refreshUnavailablePlace"
-        />
-        <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">
-          <UiButton
-            v-for="(photo, index) in media"
-            :key="photo.id"
-            :aria-label="`Открыть фото ${index + 1}`"
-            variant="ghost"
-            @click="viewer?.open($event.currentTarget as HTMLElement, index)"
-          ><img :alt="photo.alt" loading="lazy" :src="photo.src"></UiButton>
-          <UiPhotoViewer
+          <div v-else-if="displayed.author_user_id && authorPending" class="poi-page-author">
+            <UiSkeleton class="poi-page-author-skeleton" />
+          </div>
+          <PoiSaveAction
             :key="displayed.poi_id"
-            ref="viewer"
-            v-model:index="photoIndex"
-            :images="media"
-            label="Фотографии места"
+            :poi-id="displayed.poi_id"
+            :return-to-saved="Boolean(savedOrigin)"
+            @count-unavailable="refreshUnavailableCount"
+            @unavailable="refreshUnavailablePlace"
           />
-        </div>
-        <div class="poi-page-actions">
-          <PoiDuplicateReportAction :key="displayed.poi_id" :poi="displayed" public-card />
+          <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">
+            <UiButton
+              v-for="(photo, index) in media"
+              :key="photo.id"
+              :aria-label="`Открыть фото ${index + 1}`"
+              variant="ghost"
+              @click="viewer?.open($event.currentTarget as HTMLElement, index)"
+            ><img :alt="photo.alt" loading="lazy" :src="photo.src"></UiButton>
+            <UiPhotoViewer
+              :key="displayed.poi_id"
+              ref="viewer"
+              v-model:index="photoIndex"
+              :images="media"
+              label="Фотографии места"
+            />
+          </div>
+          <div class="poi-page-actions">
+            <PoiDuplicateReportAction :key="displayed.poi_id" :poi="displayed" public-card />
+          </div>
         </div>
         <PoiDiscussion
           :key="displayed.poi_id"
+          class="poi-page-surface"
           :comment-id="commentId"
           :poi-id="displayed.poi_id"
           @unavailable="refreshUnavailableDiscussion"
         />
       </article>
-      <section v-else-if="pending" class="poi-page-card" role="status">
-        <h1>Место</h1>
-        <span class="tk-sr-only">Загружаем карточку места</span>
-        <UiSkeleton class="poi-page-skeleton-title" />
-        <UiSkeleton />
-        <UiSkeleton />
+      <section
+        v-else-if="pending"
+        class="poi-page-card"
+        data-scroll-pending="true"
+        role="status"
+      >
+        <div class="poi-page-details poi-page-surface">
+          <h1>Место</h1>
+          <span class="tk-sr-only">Загружаем карточку места</span>
+          <UiSkeleton class="poi-page-skeleton-title" />
+          <UiSkeleton />
+          <UiSkeleton />
+        </div>
+        <div aria-hidden="true" class="poi-page-discussion-skeleton poi-page-surface">
+          <UiSkeleton class="poi-page-skeleton-title" />
+          <UiSkeleton class="poi-page-skeleton-action" />
+          <UiSkeleton class="poi-page-skeleton-comments" />
+        </div>
       </section>
       <SystemErrorState
         v-else
+        class="poi-page-error"
         compact
         heading="h1"
         :status-code="status"
@@ -184,6 +200,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.poi-workspace { container: poi-workspace / inline-size; }
 .poi-page {
   display: grid;
   align-content: start;
@@ -204,6 +221,8 @@ onMounted(() => {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+.poi-page-details { display: grid; align-content: start; gap: var(--tk-space-3); min-inline-size: 0; }
+.poi-page-discussion-skeleton { display: none; }
 .poi-page-card h1,
 .poi-page-card p { margin: 0; }
 .poi-page-skeleton-title { inline-size: 58%; }
@@ -239,5 +258,33 @@ onMounted(() => {
   inline-size: 100%;
   aspect-ratio: 1;
   object-fit: cover;
+}
+@container poi-workspace (min-width: 56rem) {
+  .poi-workspace :deep(.workspace-page-panel) {
+    border-color: transparent;
+    background: var(--tk-canvas);
+    color: var(--tk-ink);
+  }
+  .poi-page { box-sizing: border-box; max-inline-size: 72rem; margin-inline: auto; padding: var(--tk-space-5); }
+  .poi-page-card {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+    align-items: start;
+    gap: var(--tk-space-6);
+    inline-size: 100%;
+  }
+  .poi-page-card > .poi-page-surface {
+    padding: var(--tk-space-5);
+    border: 1px solid var(--tk-line);
+    border-radius: var(--tk-radius-panel);
+    background: var(--tk-surface);
+  }
+  .poi-page-actions > :deep(.tk-ui-button) { inline-size: auto; }
+  .poi-page-discussion-skeleton { display: grid; gap: var(--tk-space-4); }
+  .poi-page-skeleton-action { inline-size: 45%; block-size: var(--tk-target); }
+  .poi-page-skeleton-comments { block-size: calc(2 * var(--tk-target)); }
+  .poi-page-error { justify-self: center; }
+}
+@media (min-width: 56rem) {
+  :global(body:has(.poi-workspace):not(:has(.workspace-shell))) { margin: 0; background: var(--tk-canvas); }
 }
 </style>

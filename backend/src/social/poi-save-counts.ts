@@ -2,10 +2,13 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import {
+  claimPoiCountSnapshotDay,
+  poiCountThresholds,
+} from './poi-count-snapshot.js';
+import type { PoiCountFloor } from './poi-count-snapshot.js';
 import { SocialDatabase } from './profile-social.js';
 
-const thresholds = [10, 25, 50, 100, 250, 500, 1000] as const;
-type SaveCountFloor = (typeof thresholds)[number];
 type ReadPublicEpochs = (ids: readonly string[]) => Promise<ReadonlyMap<string, string>>;
 
 @Injectable()
@@ -14,7 +17,7 @@ export class PoiSaveCounts {
 
   read(poiId: string, publicEpoch: string) {
     return this.database.transaction(async (client) => {
-      const { rows: [snapshot] } = await client.query<{ saved_count_floor: SaveCountFloor }>(
+      const { rows: [snapshot] } = await client.query<{ saved_count_floor: PoiCountFloor }>(
         'SELECT saved_count_floor FROM social.poi_save_count_snapshots WHERE poi_id = $1 AND public_epoch = $2',
         [poiId, publicEpoch],
       );
@@ -24,21 +27,13 @@ export class PoiSaveCounts {
 
   refresh(readPublicEpochs: ReadPublicEpochs, day?: string) {
     return this.database.transaction(async (client) => {
-      await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-      const claim = await client.query(
-        `INSERT INTO social.poi_save_count_refresh AS previous (snapshot_day)
-         VALUES (COALESCE($1::date, (statement_timestamp() AT TIME ZONE 'UTC')::date))
-         ON CONFLICT (singleton) DO UPDATE SET snapshot_day = excluded.snapshot_day
-         WHERE previous.snapshot_day < excluded.snapshot_day`,
-        [day ?? null],
-      );
-      if (!claim.rowCount) {
+      if (!await claimPoiCountSnapshotDay(client, 'saves', day)) {
         return false;
       }
 
       const { rows } = await client.query<{ poi_id: string }>(
         'SELECT poi_id FROM social.poi_saves GROUP BY poi_id HAVING count(*) >= $1::integer',
-        [thresholds[0]],
+        [poiCountThresholds[0]],
       );
       const publicEpochs = rows.length ? await readPublicEpochs(rows.map(({ poi_id }) => poi_id)) : new Map<string, string>();
       await client.query('DELETE FROM social.poi_save_count_snapshots');
@@ -56,7 +51,7 @@ export class PoiSaveCounts {
              SELECT max(value) AS floor FROM unnest($3::smallint[]) AS levels(value) WHERE value <= totals.saves
            ) threshold
            WHERE threshold.floor IS NOT NULL`,
-          [[...publicEpochs.keys()], [...publicEpochs.values()], thresholds],
+          [[...publicEpochs.keys()], [...publicEpochs.values()], poiCountThresholds],
         );
       }
       return true;

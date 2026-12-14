@@ -68,7 +68,10 @@ export class AppModule {
       imports: [
         commerceModule,
         ...AiPreviewModule.configured(identityModule, geoModule, travelModule),
-        ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule, refreshPoiSaveCounts),
+        ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule, {
+          saves: refreshPoiSaveCounts,
+          tripUse: refreshPoiSaveCounts && hasTravelDatabase,
+        }),
         notifications,
         messaging,
       ],

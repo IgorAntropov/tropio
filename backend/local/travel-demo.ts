@@ -111,6 +111,7 @@ interface TravelVersion {
     position: { lon: number; lat: number };
     state: 'pending' | 'approved';
     savedBy?: string[];
+    usedInTrips?: { ownerId: string; tripId: string }[];
   }[];
   globalPoiDuplicate?: {
     duplicateTripId: string;
@@ -893,19 +894,25 @@ async function seedStandalonePoiPublications(
   const publications = application.get(PoiPublicationsService);
   const database = application.get(GeoDatabase);
   const saves = application.get(PoiSaves);
+  const travel = application.get(TravelService);
   const categories = new Map((await service.categories()).items.map(category => [category.code, category.category_id]));
   for (const place of version.standalonePoiPublications ?? []) {
     const key = (step: string) => commandKey(place.id, version.version, step);
     const savedBy = place.savedBy ?? [];
-    const seedSaves = async (poiId: string) => {
-      if (savedBy.length) {
-        try {
+    const usedInTrips = place.usedInTrips ?? [];
+    const seedActivity = async (poiId: string) => {
+      try {
+        if (savedBy.length) {
           await service.withPublicPoiAccess(poiId, () => saves.seedForDemo(key('bookmarks'), poiId, savedBy));
         }
-        catch (error) {
-          if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
-            throw error;
-          }
+        if (usedInTrips.length) {
+          await service.get(null, poiId);
+          await seedPoiDemoTrips(travel, service, place.name, poiId, usedInTrips, key);
+        }
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
+          throw error;
         }
       }
     };
@@ -937,7 +944,7 @@ async function seedStandalonePoiPublications(
       [actorId, key('create'), key('save'), key('submit'), moderatorId, key('decide')],
     ));
     if (receipt?.decided_revision && receipt.workflow_revision_id === receipt.decided_revision) {
-      await seedSaves(receipt.poi_id);
+      await seedActivity(receipt.poi_id);
       continue;
     }
     if (receipt && (receipt.workflow_revision_id
@@ -977,7 +984,27 @@ async function seedStandalonePoiPublications(
         decision: 'approved',
         reason: 'Название и положение места подтверждены.',
       });
-      await seedSaves(poiId);
+      await seedActivity(poiId);
+    }
+  }
+}
+
+async function seedPoiDemoTrips(
+  travel: TravelService, pois: PoiService, title: string, poiId: string,
+  trips: { ownerId: string; tripId: string }[], key: (step: string) => string,
+) {
+  const existing = await travel.readyTripIds(trips.map(trip => trip.tripId));
+  for (const { ownerId, tripId } of trips) {
+    if (!existing.has(tripId)) {
+      await travel.createTrip({ userId: ownerId, confirmSession: async () => {} }, key(`trip/${tripId}`), { title }, tripId);
+    }
+    try {
+      await pois.attach(ownerId, tripId, poiId, key(`attach/${tripId}`));
+    }
+    catch (error) {
+      if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
+        throw error;
+      }
     }
   }
 }
