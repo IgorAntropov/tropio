@@ -24,6 +24,7 @@ import {
   UiTextField,
 } from '@fsd/shared/ui/kit';
 import { publicationStatus } from '../model/author-publication';
+import type { TripSourceStatus } from '../model/poi-trip-source';
 import { useAuthorPoiForm } from '../model/use-author-poi-form';
 
 const props = defineProps<{
@@ -31,12 +32,16 @@ const props = defineProps<{
   categories: { value: string; label: string }[];
   categoriesPending: boolean;
   categoriesFailed: boolean;
+  tripSourceStatus?: TripSourceStatus;
+  initialName?: string;
+  returnToRoute?: boolean;
 }>();
 const emit = defineEmits<{
   back: [];
   position: [];
   saved: [item: PoiPublication];
   retryCategories: [];
+  retrySource: [];
 }>();
 const position = defineModel<Position>('position');
 const {
@@ -98,6 +103,12 @@ watch(review, () => {
   reason.value = '';
   reasonTouched.value = false;
 });
+
+watch(() => props.initialName, (initialName) => {
+  if (initialName !== undefined) {
+    name.value = initialName;
+  }
+}, { immediate: true });
 
 onMounted(() => {
   if (props.poiId) {
@@ -164,15 +175,27 @@ function excludePhoto(mediaId: string) {
 <template>
   <div class="poi-author-editor">
     <div class="poi-author-editor__heading">
-      <UiButton :disabled="busy" variant="ghost" @click="emit('back')">К моим местам</UiButton>
+      <UiButton
+        v-if="!returnToRoute"
+        :disabled="busy"
+        variant="ghost"
+        @click="emit('back')"
+      >К моим местам</UiButton>
       <h2 class="tk-section-title">{{ props.poiId ? 'Карточка места' : id ? 'Карточка места' : 'Новое место' }}</h2>
       <UiStatus v-if="status" :tone="status.tone">{{ status.text }}</UiStatus>
     </div>
 
-    <div v-if="pending" aria-busy="true" class="poi-author-editor__loading">
-      <span class="tk-sr-only" role="status">Загружаем карточку</span>
+    <div v-if="pending || tripSourceStatus === 'loading'" aria-busy="true" class="poi-author-editor__loading">
+      <span class="tk-sr-only" role="status">{{ pending ? 'Загружаем карточку' : 'Загружаем остановку' }}</span>
       <UiSkeleton v-for="line in 4" :key="line" />
     </div>
+
+    <template v-else-if="tripSourceStatus === 'unavailable' || tripSourceStatus === 'failed'">
+      <p class="tk-field-error" role="alert">
+        {{ tripSourceStatus === 'unavailable' ? 'Остановка недоступна.' : 'Не удалось загрузить остановку.' }}
+      </p>
+      <UiButton v-if="tripSourceStatus === 'failed'" @click="emit('retrySource')">Повторить</UiButton>
+    </template>
 
     <template v-else-if="props.poiId && !record">
       <p class="tk-field-error" role="alert">{{ issue || 'Не удалось открыть карточку.' }}</p>
@@ -196,11 +219,7 @@ function excludePhoto(mediaId: string) {
         required
         @blur="nameTouched = true"
       />
-      <div v-if="categoriesPending" aria-busy="true" class="poi-author-editor__loading">
-        <span class="tk-sr-only" role="status">Загружаем типы мест</span>
-        <UiSkeleton />
-      </div>
-      <div v-else-if="categoriesFailed" class="poi-author-editor__feedback">
+      <div v-if="categoriesFailed" class="poi-author-editor__feedback">
         <p class="tk-field-error" role="alert">Не удалось загрузить типы мест.</p>
         <UiButton :disabled="locked" @click="emit('retryCategories')">Повторить</UiButton>
       </div>
@@ -211,6 +230,7 @@ function excludePhoto(mediaId: string) {
         label="Тип места"
         :model-value="category"
         :options="categories"
+        :pending="categoriesPending"
         placeholder="Выбери тип"
         @update:model-value="categoryId = $event[0] ?? ''"
       >

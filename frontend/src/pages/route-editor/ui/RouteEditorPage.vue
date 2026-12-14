@@ -15,6 +15,7 @@ import type {
   EditorDraft,
   EditorMode,
   EditorPoiMatch,
+  EditorPointPoiState,
   EditorPoiSearchModel,
   EditorTrackMerge,
   EditorTrackMergeChange,
@@ -115,6 +116,8 @@ const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
 const activePoi = shallowRef<Poi | null>(null);
+const pointPoiState = ref<EditorPointPoiState>();
+const pointAccessIssue = ref('');
 const locatedPoi = shallowRef<MapPoi | null>(null);
 const locatedPlace = shallowRef<MapPlace | null>(null);
 const duplicateOnMap = shallowRef<EditorPoiMatch | null>(null);
@@ -141,6 +144,7 @@ const center: Position = { lon: 84.9565, lat: 56.4805 };
 let poiAttachment: { poiId: string; key: string } | undefined;
 let focusRequest = 0;
 let poiRequest: AbortController | null = null;
+let pointPoiRequest: AbortController | undefined;
 let poiListRequest = 0;
 let deletionRequest: AbortController | undefined;
 let deletionInvoker: HTMLElement | undefined;
@@ -341,6 +345,22 @@ const shownDraft = computed(() => overview.value
     }
   : draft.value);
 const shownSelection = computed(() => overview.value ? viewSelection.value : selection.value);
+const savedOpenPoint = computed(() => {
+  const saved = editor.confirmedRoute.value;
+  const current = selection.value;
+  if (!editing.value || current?.type !== 'point' || !photoSource.value || !saved) {
+    return;
+  }
+  return saved.points.find(point => point.point_id === current.id);
+});
+const canProposePointPoi = computed(() => Boolean(routeAvailable.value && csrf.value
+  && loaded.value?.trip_id === props.tripId && !loaded.value.organization_id && day.value?.day_id === props.dayId
+  && canEdit.value && !changed.value && savedOpenPoint.value && !savedOpenPoint.value.poi_id));
+watch([
+  () => savedOpenPoint.value?.point_id,
+  () => savedOpenPoint.value?.poi_id,
+  () => photoSource.value?.revisionId,
+], () => void checkPointPoi());
 const canReplacePoi = computed(() => routeAvailable.value && map.value?.ready === true && !readOnly.value && !!csrf.value
   && !preparing.value && !poiBusy.value && !poiReplacement.busy.value && !poiReplacement.sourceId.value && !reordering.value
   && !pendingPoi.value && !measurement.value && !preview.value && !trackMerge.value && !gapConnection.value
@@ -704,6 +724,7 @@ function resetDay() {
   }
   selectionToRestore.value = undefined;
   request.abort();
+  pointPoiRequest?.abort();
   request = new AbortController();
   routeFiles.reset();
   routeCopy.close();
@@ -725,6 +746,7 @@ function resetDay() {
   locatedPlace.value = null;
   duplicateOnMap.value = null;
   poiAttachment = undefined;
+  pointAccessIssue.value = '';
   poiIssue.value = '';
   poiBusy.value = false;
   confirmingClear.value = false;
@@ -1331,6 +1353,84 @@ function closePoi() {
   activePoi.value = null;
 }
 
+function proposePointPoi(id: string) {
+  if (!canProposePointPoi.value || savedOpenPoint.value?.point_id !== id) {
+    return;
+  }
+  void router.push({ path: '/pois/manage', query: { trip: props.tripId, day: props.dayId, point: id } }).catch(() => undefined);
+}
+
+async function checkLinkedPointRoute(source: { routeId: string; revisionId: string }, signal: AbortSignal) {
+  const view = await editorApi.getRouteView(source.routeId, signal);
+  signal.throwIfAborted();
+  const head = view.mode === 'complete' ? view.draft : view;
+  if (head.route_id !== source.routeId) {
+    throw new EditorResponseError(503, { code: 'DEPENDENCY_UNAVAILABLE' });
+  }
+  if (view.mode === 'complete' && view.draft.availability === 'geometry_restricted') {
+    hidePoiData();
+    markerFocus.value = null;
+    editor.resetDraft(view.draft);
+    pointAccessIssue.value = ['Место недоступно.', issue.value].filter(Boolean).join(' ');
+    return false;
+  }
+  if (head.route_revision_id !== source.revisionId) {
+    reloadChangedRoute();
+    return false;
+  }
+  return true;
+}
+
+function showLinkedPointRouteError(error: unknown) {
+  viewport.clear();
+  editor.resetDraft(null);
+  showViewportError(error);
+}
+
+async function checkPointPoi(open = false) {
+  pointPoiRequest?.abort();
+  const point = savedOpenPoint.value;
+  const source = photoSource.value;
+  if (!point?.poi_id || !source) {
+    pointPoiState.value = undefined;
+    return;
+  }
+  const attempt = new AbortController();
+  const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(20_000)]);
+  pointPoiRequest = attempt;
+  pointPoiState.value = open ? 'opening' : 'checking';
+  const result = await editorApi.getPoi(point.poi_id, signal).then(
+    poi => ({ state: 'ready' as const, poi }),
+    error => ({ state: canRetryRead(readFailureStatus(error)) ? 'error' as const : 'unavailable' as const }),
+  );
+  if (attempt.signal.aborted) {
+    return;
+  }
+  if (result.state === 'unavailable') {
+    discardPoiMarker(point.poi_id);
+  }
+  try {
+    if (!await checkLinkedPointRoute(source, signal)) {
+      return;
+    }
+    if (open && result.state === 'ready') {
+      activePoi.value = result.poi;
+    }
+    pointPoiState.value = result.state;
+  }
+  catch (error) {
+    if (attempt.signal.aborted) {
+      return;
+    }
+    if (result.state !== 'unavailable' && canRetryRead(readFailureStatus(error))) {
+      pointPoiState.value = 'error';
+    }
+    else {
+      showLinkedPointRouteError(error);
+    }
+  }
+}
+
 function editableTrack(track: Track): MapTrack {
   return {
     id: track.track_id,
@@ -1715,6 +1815,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', guardUnsaved);
   request.abort();
+  pointPoiRequest?.abort();
   closeTrackDeletion(false);
   closeGap(false);
   reorder.close();
@@ -1742,6 +1843,7 @@ onBeforeUnmount(() => {
     :can-measure="canMeasure"
     :can-merge-track="canMergeTrack"
     :can-move-point="canMoveMapPoint"
+    :can-propose-point-poi="canProposePointPoi"
     :can-redo="canRedo"
     :can-remove-track="canRemoveTrack"
     :can-reorder-points="canReorderPoints"
@@ -1764,7 +1866,7 @@ onBeforeUnmount(() => {
     :first-day="activeDay?.position === 1"
     :geometry-locked="geometryLocked"
     :has-local-version="Boolean(localVersion)"
-    :issue="issue || poiIssue || viewIssue"
+    :issue="pointAccessIssue || issue || poiIssue || viewIssue"
     :loading="loading"
     :loading-scheme="Boolean(overview && !scheme)"
     :measurement="measurementSummary"
@@ -1781,6 +1883,7 @@ onBeforeUnmount(() => {
     :poi-replacement-result="poiReplacement.result.value"
     :poi-replacement-source-id="poiReplacement.sourceId.value"
     :poi-search="poiSearch.model.value"
+    :point-poi-state="pointPoiState"
     :point-reorder="reorder.model.value"
     :preparing-edit="preparing"
     :preview="preview"
@@ -1834,8 +1937,10 @@ onBeforeUnmount(() => {
     @open-day-elevation="dayElevation.open"
     @open-poi-replacement="openPoiReplacement"
     @open-poi-search="openPoiSearch"
+    @open-point-poi="checkPointPoi(true)"
     @open-point-reorder="openPointReorder"
     @open-track-merge="openTrackMerge"
+    @propose-point-poi="proposePointPoi"
     @redo="editWorking(editor.redo)"
     @reload-day-elevation-route="reloadDayElevationRoute"
     @remove-point="editWorking(() => editor.dropPoint($event))"
@@ -1852,6 +1957,7 @@ onBeforeUnmount(() => {
     @retry-photo="editor.retry"
     @retry-poi-replacement="poiReplacement.retry"
     @retry-poi-search="poiSearch.retry"
+    @retry-point-poi="checkPointPoi()"
     @return-to-poi-duplicates="closePoiDuplicateMap"
     @return-to-poi-replacement="returnToPoiReplacement"
     @scheme-visible="schemeVisible = $event"

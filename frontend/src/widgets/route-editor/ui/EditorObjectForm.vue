@@ -22,6 +22,7 @@ import type {
   EditorBuildMode,
   EditorObject,
   EditorPointChange,
+  EditorPointPoiState,
   EditorTrackChange,
 } from '../types';
 import EditorElevation from './EditorElevation.vue';
@@ -40,6 +41,7 @@ const props = defineProps<{
   disabled?: boolean;
   canRemove?: boolean;
   canRemoveTrack?: boolean;
+  canProposePoi?: boolean;
   canReplacePoi?: boolean;
   canEdit?: boolean;
   canEditTrackAttributes?: boolean;
@@ -51,6 +53,7 @@ const props = defineProps<{
   photoSource?: { routeId: string; revisionId: string };
   canAddPhoto?: boolean;
   canRetryPhoto?: boolean;
+  pointPoiState?: EditorPointPoiState;
 }>();
 
 const emit = defineEmits<{
@@ -61,6 +64,9 @@ const emit = defineEmits<{
   requestTrackRemoval: [id: string];
   upload: [ImageUpload];
   retryPhoto: [];
+  openPoi: [];
+  proposePoi: [id: string];
+  retryPoi: [];
   replacePoi: [id: string];
 }>();
 
@@ -189,6 +195,7 @@ const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value
 const hasUnsavedPointFields = computed(() => props.object.type === 'point'
   && (name.value.trim() !== (props.object.point.name?.trim() ?? '')
     || description.value.trim() !== (props.object.point.description?.trim() ?? '')
+    || (editingPosition.value && (latitude.value !== initialPosition?.lat || longitude.value !== initialPosition?.lon))
     || showSchedule.value !== Boolean(savedSchedule)
     || (showSchedule.value && ((scheduleDate.value || null) !== (savedSchedule?.local_date ?? null)
       || parsedTime.value !== normalizedSavedLocalTime
@@ -371,12 +378,34 @@ function submit(rebuildPreservedGeometry = false) {
             @blur="touch('longitude')"
           />
         </div>
-        <div v-if="canReplacePoi && object.point.poi_id" class="editor-linked-poi">
+        <div v-if="object.point.poi_id && (pointPoiState || canReplacePoi)" class="editor-linked-poi">
+          <p v-if="pointPoiState === 'checking'" class="editor-support" role="status">Проверяем доступ к месту…</p>
+          <p v-else-if="pointPoiState === 'unavailable'" class="editor-support" role="status">Место недоступно.</p>
+          <template v-else-if="pointPoiState === 'error'">
+            <p class="editor-support" role="status">Не удалось проверить доступ к месту.</p>
+            <UiButton :disabled="disabled" variant="secondary" @click="emit('retryPoi')">Повторить проверку</UiButton>
+          </template>
           <UiButton
+            v-if="pointPoiState === 'ready' || pointPoiState === 'opening'"
+            :disabled="disabled || hasUnsavedPointFields || canRetryPhoto"
+            :loading="pointPoiState === 'opening'"
+            variant="secondary"
+            @click="emit('openPoi')"
+          >Открыть карточку места</UiButton>
+          <UiButton
+            v-if="canReplacePoi && (!pointPoiState || pointPoiState === 'ready')"
             :disabled="disabled || hasUnsavedPointFields || canRetryPhoto"
             variant="secondary"
             @click="emit('replacePoi', object.point.poi_id)"
           >Заменить в этой поездке</UiButton>
+          <p v-if="pointPoiState === 'ready' && hasUnsavedPointFields" class="editor-support">Сначала сохрани правки остановки.</p>
+        </div>
+        <div v-else-if="canProposePoi && !object.point.poi_id" class="editor-linked-poi">
+          <UiButton
+            :disabled="disabled || hasUnsavedPointFields || canRetryPhoto"
+            variant="secondary"
+            @click="emit('proposePoi', object.point.point_id)"
+          >Предложить место к публикации</UiButton>
           <p v-if="hasUnsavedPointFields" class="editor-support">Сначала сохрани правки остановки.</p>
         </div>
         <div v-if="(meetingPoint && canEdit) || showSchedule" class="editor-meeting">

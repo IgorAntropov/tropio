@@ -121,6 +121,9 @@ const emit = defineEmits<{
   'return-to-poi-duplicates': [];
   'create-distinct-poi': [reason: string];
   'edit-poi-fields': [];
+  'propose-point-poi': [id: string];
+  'open-point-poi': [];
+  'retry-point-poi': [];
   'open-poi-replacement': [sourcePoiId: string];
   'select-poi-replacement': [match: EditorPoiMatch];
   'select-poi-replacement-day': [routeId: string];
@@ -1225,25 +1228,30 @@ watch(() => props.routeFilePreview, (shown) => {
       :can-add-photo="canAddPhoto"
       :can-edit="!readOnly"
       :can-edit-track-attributes="canEditTrackAttributes"
+      :can-propose-poi="canProposePointPoi"
       :can-remove="!geometryLocked && draft.points.length > 1"
       :can-remove-track="canRemoveTrack"
       :can-replace-poi="canReplacePointPoi"
       :can-retry-photo="canRetryPhoto"
       :day-date="dayDate"
-      :disabled="blocked"
+      :disabled="blocked || pointPoiState === 'checking' || pointPoiState === 'opening'"
       :geometry-locked="geometryLocked"
       :issue="issue"
       :meeting-point="firstDay && object.type === 'point' && object.point.point_id === draft.points[0]?.point_id"
       :object="object"
       :photo-source="photoSource"
+      :point-poi-state="pointPoiState"
       :sign-in-required="signInRequired"
       :subtitle="objectSubtitle"
       @close="closeObjectForm"
+      @open-poi="emit('open-point-poi')"
       @point="emit('update-point', $event)"
+      @propose-poi="emit('propose-point-poi', $event)"
       @remove="emit('remove-point', $event)"
       @replace-poi="openPoiReplacement"
       @request-track-removal="emit('remove-track', $event)"
       @retry-photo="emit('retry-photo')"
+      @retry-poi="emit('retry-point-poi')"
       @track="emit('update-track', $event)"
       @upload="emit('add-photo', $event)"
     />

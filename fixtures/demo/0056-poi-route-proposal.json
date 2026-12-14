@@ -1,0 +1,39 @@
+{
+  "version": 56,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "trips": [
+    {
+      "id": "932a3b78-ae82-4b28-a42b-da7b1ee3ac43",
+      "slug": "tomsk-riverside-walk",
+      "owner": "traveler",
+      "status": "draft",
+      "title": "Прогулка вдоль Томи",
+      "summary": "От тихой аллеи до береговой площадки.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 2,
+      "admissionMode": "request",
+      "routePhotos": [
+        { "point": 0, "asset": "places/grove.webp" }
+      ],
+      "pois": [
+        { "name": "Терраса над берегом", "category": "viewpoint", "description": "Открытый вид на изгиб Томи.", "lon": 84.9438, "lat": 56.4564 }
+      ],
+      "days": [
+        {
+          "description": "Пешком от аллеи до берега.",
+          "stops": [
+            { "name": "Тихая аллея", "lon": 84.9487, "lat": 56.4567 },
+            { "name": "Береговая площадка", "lon": 84.9438, "lat": 56.4564, "poi": 0 }
+          ]
+        }
+      ]
+    }
+  ]
+}

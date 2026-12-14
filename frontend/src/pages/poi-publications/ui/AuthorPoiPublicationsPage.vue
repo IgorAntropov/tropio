@@ -11,8 +11,10 @@ import {
 } from 'vue';
 import {
   browserSession,
+  canRetryRead,
   editorApi,
   isResourceId,
+  readFailureStatus,
 } from '@fsd/shared/api';
 import type {
   Poi,
@@ -40,6 +42,11 @@ import {
   parsePoiPosition,
   publicationStatus,
 } from '../model/author-publication';
+import {
+  parsePoiTripSource,
+  readPoiTripSource,
+} from '../model/poi-trip-source';
+import type { TripSourceStatus } from '../model/poi-trip-source';
 import AuthorPoiEditor from './AuthorPoiEditor.vue';
 
 const route = useRoute();
@@ -48,13 +55,22 @@ const { public: { routeMapStyle } } = useRuntimeConfig();
 
 const sections = [{ value: 'mine', label: 'Мои места' }, { value: 'global', label: 'Общая карта' }] as const;
 const views = [{ value: 'list', label: 'Список' }, { value: 'map', label: 'Карта' }] as const;
-const startId = isResourceId(route.query.edit) ? route.query.edit.toLowerCase() : undefined;
+const hasTripSource = computed(() => route.query.trip !== undefined || route.query.day !== undefined || route.query.point !== undefined);
+const tripSource = computed(() => parsePoiTripSource(route.query));
+const tripSourceReturn = computed(() => {
+  const source = tripSource.value;
+  return source ? `/trips/${source.trip}/days/${source.day}/route` : undefined;
+});
+const startId = !hasTripSource.value && isResourceId(route.query.edit) ? route.query.edit.toLowerCase() : undefined;
 const selectedId = ref<string | undefined>(startId);
-const editing = ref(!!startId || route.query.new === '1');
+const editing = ref(hasTripSource.value || !!startId || route.query.new === '1');
 const layer = ref<'mine' | 'global'>('mine');
 const view = ref('list');
 const position = ref<Position>();
-const picking = ref(route.query.new === '1');
+const picking = ref(!hasTripSource.value && route.query.new === '1');
+const tripSourceStatus = ref<TripSourceStatus | undefined>(hasTripSource.value ? 'loading' : undefined);
+const initialName = ref<string>();
+const editorRevision = ref(0);
 const latitude = ref('');
 const longitude = ref('');
 const coordinatesTouched = ref(false);
@@ -74,6 +90,7 @@ const failed = ref(false);
 const cursor = ref<string | null>(null);
 let listRequest: AbortController | undefined;
 let categoriesRequest: AbortController | undefined;
+let tripSourceRequest: AbortController | undefined;
 let focusRequest = 0;
 
 const authorMarkers = computed(() => authorRows.value.map(item => ({
@@ -176,6 +193,42 @@ function syncCoordinates(point?: Position) {
   coordinatesTouched.value = false;
 }
 
+function clearTripSource() {
+  tripSourceRequest?.abort();
+  initialName.value = undefined;
+  position.value = undefined;
+  mapFocus.value = undefined;
+  syncCoordinates();
+  editorRevision.value++;
+}
+
+async function loadTripSource() {
+  tripSourceRequest?.abort();
+  const source = tripSource.value;
+  if (!source) {
+    tripSourceStatus.value = 'unavailable';
+    return;
+  }
+  const request = new AbortController();
+  tripSourceRequest = request;
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]);
+  tripSourceStatus.value = 'loading';
+  try {
+    const point = await readPoiTripSource(source, signal);
+    signal.throwIfAborted();
+    if (point) {
+      initialName.value = point.name;
+      position.value = point.position;
+    }
+    tripSourceStatus.value = point ? 'ready' : 'unavailable';
+  }
+  catch (error) {
+    if (!request.signal.aborted) {
+      tripSourceStatus.value = canRetryRead(readFailureStatus(error)) ? 'failed' : 'unavailable';
+    }
+  }
+}
+
 function createPlace() {
   layer.value = 'mine';
   selectedId.value = undefined;
@@ -194,15 +247,18 @@ async function editPlace(item: PoiPublication) {
 }
 
 async function closeEditor() {
+  const closingTripSource = hasTripSource.value;
   editing.value = false;
   picking.value = false;
   position.value = undefined;
   selectedId.value = undefined;
   view.value = 'list';
-  if (route.query.new || route.query.edit) {
+  if (route.query.new || route.query.edit || closingTripSource) {
     await router.replace({ path: route.path });
   }
-  void loadRows();
+  if (!closingTripSource) {
+    void loadRows();
+  }
   await nextTick();
   sectionTitle.value?.focus();
 }
@@ -261,7 +317,9 @@ function pickMarker(selection: MapSelection) {
 
 watch(layer, () => {
   selectedPublic.value = undefined;
-  void loadRows();
+  if (!hasTripSource.value) {
+    void loadRows();
+  }
 });
 watch(position, (point) => {
   if (point && editing.value && !picking.value) {
@@ -269,20 +327,46 @@ watch(position, (point) => {
   }
 });
 
+watch([() => route.query.trip, () => route.query.day, () => route.query.point], () => {
+  clearTripSource();
+  selectedId.value = undefined;
+  editing.value = hasTripSource.value;
+  picking.value = false;
+  if (hasTripSource.value) {
+    layer.value = 'mine';
+    void loadTripSource();
+  }
+  else {
+    tripSourceStatus.value = undefined;
+    selectedId.value = isResourceId(route.query.edit) ? route.query.edit.toLowerCase() : undefined;
+    picking.value = route.query.new === '1';
+    editing.value = !!selectedId.value || picking.value;
+    if (!editing.value) {
+      void loadRows();
+    }
+  }
+});
+
 onMounted(() => {
-  void loadRows();
+  if (hasTripSource.value) {
+    void loadTripSource();
+  }
+  else {
+    void loadRows();
+  }
   void loadCategories();
   watch(() => browserSession?.profile.value?.id, (viewer, previous) => {
     if (previous && viewer !== previous) {
       listRequest?.abort();
       selectedPublic.value = undefined;
-      editing.value = false;
+      editing.value = hasTripSource.value;
       picking.value = false;
-      position.value = undefined;
+      clearTripSource();
+      tripSourceStatus.value = hasTripSource.value ? 'unavailable' : undefined;
       selectedId.value = undefined;
       authorRows.value = [];
       publicRows.value = [];
-      if (viewer) {
+      if (viewer && !hasTripSource.value) {
         void loadRows();
       }
     }
@@ -292,6 +376,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   listRequest?.abort();
   categoriesRequest?.abort();
+  tripSourceRequest?.abort();
 });
 </script>
 
@@ -300,7 +385,8 @@ onBeforeUnmount(() => {
     <div class="workspace-page-panel places-author__panel">
       <div class="workspace-page-body places-author__body" :data-picking="picking || undefined">
         <header class="places-author__header">
-          <UiBackLink to="/map">К карте маршрутов</UiBackLink>
+          <UiBackLink v-if="tripSourceReturn" class="tk-text-link" :to="tripSourceReturn">К редактору маршрута</UiBackLink>
+          <UiBackLink v-else to="/map">К карте маршрутов</UiBackLink>
           <h1 ref="sectionTitle" class="workspace-page-title" tabindex="-1">Места</h1>
           <UiButton v-if="!editing" variant="primary" @click="createPlace">Добавить место</UiButton>
         </header>
@@ -329,15 +415,19 @@ onBeforeUnmount(() => {
           <section aria-label="Карточки мест" class="places-author__content">
             <AuthorPoiEditor
               v-if="editing"
-              :key="selectedId ?? 'new'"
+              :key="selectedId ?? editorRevision"
               v-model:position="position"
               :categories="categories"
               :categories-failed="categoriesFailed"
               :categories-pending="categoriesPending"
+              :initial-name="initialName"
               :poi-id="selectedId"
+              :return-to-route="Boolean(tripSourceReturn)"
+              :trip-source-status="tripSourceStatus"
               @back="closeEditor"
               @position="choosePosition"
               @retry-categories="loadCategories"
+              @retry-source="loadTripSource"
               @saved="saved"
             />
 
@@ -410,6 +500,7 @@ onBeforeUnmount(() => {
 
             <div class="places-author__map-frame">
               <RouteMap
+                :key="editorRevision"
                 :focus="mapFocus"
                 :keep-camera="true"
                 kit-zoom
@@ -449,6 +540,12 @@ onBeforeUnmount(() => {
   align-items: center;
 }
 .places-author__header :deep(.tk-back-link) { grid-column: 1 / -1; justify-self: start; }
+.places-author__header .tk-text-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-block-size: var(--tk-target);
+}
 
 .places-author__layout { grid-template-columns: minmax(17rem, 26rem) minmax(0, 1fr); align-items: start; }
 

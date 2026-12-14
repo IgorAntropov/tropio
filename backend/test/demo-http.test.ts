@@ -69,6 +69,7 @@ import tripCopyVersion from '../../fixtures/demo/0052-trip-copy.json' with { typ
 import poiDuplicatesVersion from '../../fixtures/demo/0053-global-poi-duplicates.json' with { type: 'json' };
 import poiModerationQueueVersion from '../../fixtures/demo/0054-global-poi-duplicates.json' with { type: 'json' };
 import standalonePoisVersion from '../../fixtures/demo/0055-standalone-poi-publications.json' with { type: 'json' };
+import poiRouteProposalVersion from '../../fixtures/demo/0056-poi-route-proposal.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -3140,6 +3141,45 @@ it('adds standalone places to the author and public listings without replacing m
   expect(await read('/catalog/trips?limit=100')).toEqual(catalogBefore);
 }, 120_000);
 
+it('adds a private trip with an independent stop and a linked place for POI proposals', async () => {
+  const filename = '0056-poi-route-proposal.json';
+  const [fixture] = poiRouteProposalVersion.trips;
+  const catalogBefore = await read('/catalog/trips?limit=100');
+  const personalPath = '/me/trips?collection=created&status=draft&limit=100';
+  const personalBefore = await read<{ items: Trip[] }>(personalPath, auth);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const draftPath = `/trips/${fixture!.id}/draft`;
+  const draft = await read<Trip & { days: { route_id: string }[] }>(draftPath, auth);
+  const routePath = `/routes/${draft.days[0]!.route_id}`;
+  const route = await read<{ points: { name: string; poi_id?: string }[] }>(routePath, auth);
+  expect(route.points.map(point => point.name)).toEqual(fixture!.days[0]!.stops.map(stop => stop.name));
+  expect(route.points[0]?.poi_id).toBeUndefined();
+  const linkedId = route.points[1]?.poi_id;
+  expect(linkedId).toBeTruthy();
+  expect(await read(`/pois/${linkedId}`, auth)).toMatchObject({ name: fixture!.pois[0]!.name, visibility: 'trip' });
+  expect((await fetch(`${base}/pois/${linkedId}`)).status).toBe(404);
+
+  const updated = await fetch(`${base}/trips/${fixture!.id}`, {
+    method: 'PATCH',
+    headers: {
+      ...auth,
+      origin,
+      'content-type': 'application/json',
+      'idempotency-key': randomUUID(),
+    },
+    body: JSON.stringify({ trip_revision_id: draft.trip_revision_id, title: 'Вечерняя прогулка вдоль Томи' }),
+  });
+  expect(updated.status).toBe(200);
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await read(draftPath, auth)).toMatchObject({ title: 'Вечерняя прогулка вдоль Томи' });
+  expect(await read(routePath, auth)).toEqual(route);
+  expect(await read('/catalog/trips?limit=100')).toEqual(catalogBefore);
+  expect((await read<{ items: Trip[] }>(personalPath, auth)).items.map(item => item.trip_id).sort())
+    .toEqual([...personalBefore.items.map(item => item.trip_id), fixture!.id].sort());
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3149,7 +3189,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = standalonePoisVersion.version + 1;
+  const version = poiRouteProposalVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3213,7 +3253,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = standalonePoisVersion.version + 2;
+  const version = poiRouteProposalVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

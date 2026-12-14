@@ -199,6 +199,7 @@ export type EditorPoiReplacementResult = {
 };
 
 export type EditorObject = { type: 'point'; point: EditorPoint } | { type: 'track'; track: EditorTrack };
+export type EditorPointPoiState = 'checking' | 'ready' | 'opening' | 'unavailable' | 'error';
 
 export type EditorProps = {
   title: string;
@@ -260,6 +261,8 @@ export type EditorProps = {
   poiDuplicateOnMap?: boolean;
   canReplaceActivePoi?: boolean;
   canReplacePointPoi?: boolean;
+  canProposePointPoi?: boolean;
+  pointPoiState?: EditorPointPoiState;
   poiReplacementSourceId?: string;
   poiReplacement?: EditorPoiReplacementModel | null;
   poiReplacementOnMap?: boolean;

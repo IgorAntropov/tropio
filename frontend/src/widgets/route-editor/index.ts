@@ -16,6 +16,7 @@ export type {
   EditorMode,
   EditorPoint,
   EditorPointChange,
+  EditorPointPoiState,
   EditorPoi,
   EditorPoiChange,
   EditorPoiDuplicates,
