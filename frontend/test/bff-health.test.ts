@@ -86,6 +86,8 @@ const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
 const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
+const poiViewsPath = `/api/v1/pois/${dayId}/views`;
+const poiOwnViewCountsPath = `/api/v1/me/poi-view-counts?poi_ids=${dayId},${revision}`;
 const poiCountCases = [
   { route: 'save-count', body: { saved_count_floor: 10 } },
   { route: 'trip-use-count', body: { trip_use_count_floor: 25 } },
@@ -156,6 +158,20 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if ([poiViewsPath, poiOwnViewCountsPath].includes(request.url ?? '')) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (request.method === 'POST') {
+      response.writeHead(204).end();
+    }
+    else {
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        items: [{ poi_id: dayId, views: 1 }, { poi_id: revision, views: null }],
+      }));
+    }
+    return;
+  }
   const poiCount = poiCountCases.find(item => request.url === item.path || request.url === item.missingPath);
   if (poiCount) {
     forwarded = request.headers;
@@ -2166,6 +2182,32 @@ it('keeps POI bookmarks private while forwarding session and write proof', async
   expect(forwarded['x-csrf-token']).toBe('csrf');
   expect(forwardedBody).toBe(body);
   expect((await fetch(poiSavePath, { method: 'DELETE', headers: { cookie } })).status).toBe(404);
+});
+
+it('keeps POI view recording and author statistics private through Nitro', async () => {
+  const headers = {
+    'cookie': `tropio_session=${ownerProof}`,
+    'origin': 'http://localhost:3000',
+    'x-csrf-token': 'csrf',
+  };
+  const recorded = await fetch(poiViewsPath, { method: 'POST', headers });
+  expect(recorded.status).toBe(204);
+  expect(recorded.headers.get('cache-control')).toBe('private, no-store');
+  expect(recorded.headers.get('vary')).toContain('Cookie');
+  expect(forwardedRouteView).toBe(poiViewsPath);
+  expect(forwarded.cookie).toBe(headers.cookie);
+  expect(forwarded.origin).toBe(headers.origin);
+  expect(forwarded['x-csrf-token']).toBe(headers['x-csrf-token']);
+  expect(forwardedBody).toBe('');
+
+  const counts = await fetch(poiOwnViewCountsPath, { headers: { cookie: headers.cookie } });
+  expect(counts.status).toBe(200);
+  expect(counts.headers.get('cache-control')).toBe('private, no-store');
+  expect(counts.headers.get('vary')).toContain('Cookie');
+  expect(await counts.json()).toEqual({ items: [{ poi_id: dayId, views: 1 }, { poi_id: revision, views: null }] });
+  expect(forwardedRouteView).toBe(poiOwnViewCountsPath);
+  expect(forwarded.cookie).toBe(headers.cookie);
+  expect((await fetch(poiViewsPath, { headers })).status).toBe(404);
 });
 
 it('keeps all five addressed invitation operations private through the BFF proxy', async () => {

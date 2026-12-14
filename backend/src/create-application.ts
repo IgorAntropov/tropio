@@ -22,6 +22,7 @@ const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(
 const poiPublicationPath = /^\/api\/v1\/(?:poi-publications(?=\?|$)|pois\/[^/]+\/publication(?:\/|\?|$))/u;
 const poiDiscussionPath = /^\/api\/v1\/(?:admin\/poi-comment-reports|pois\/[^/]+\/(?:discussion|like|comments))(?:\/|\?|$)/u;
 const poiSavesPath = /^\/api\/v1\/me\/saved-pois(?:\/|\?|$)/u;
+const poiViewsPath = /^\/api\/v1\/(?:me\/poi-view-counts|pois\/[^/]+\/views)(?:\/|\?|$)/u;
 const poiDraftPhotoPath = /^\/api\/v1\/pois\/[^/]+\/publication\/draft-media$/u;
 const routeFilePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-(?:import|export))\/?$/u;
 const routeFileWritePath = /^\/api\/v1\/(?:route-files\/preview|routes\/[^/]+\/file-import)$/u;
@@ -96,7 +97,7 @@ export async function createApplication(
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
       || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path)
       || poiPublicationPath.test(request.path) || poiDiscussionPath.test(request.path) || poiSavesPath.test(request.path)
-      || routeFilePath.test(request.path)) {
+      || poiViewsPath.test(request.path) || routeFilePath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }

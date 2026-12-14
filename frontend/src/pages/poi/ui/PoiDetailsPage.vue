@@ -4,6 +4,7 @@ import {
   usePrimaryPoi,
 } from '@fsd/features/report-poi-duplicate';
 import {
+  browserSession,
   canRetryRead,
   isResourceId,
 } from '@fsd/shared/api';
@@ -13,7 +14,10 @@ import type { Poi } from '@fsd/shared/api/editor';
 import {
   organizerReturnPath,
   savedPoisPath,
+  workspaceConfirmedKey,
+  workspaceMemberKey,
 } from '@fsd/shared/session';
+import type { WorkspaceMember } from '@fsd/shared/session';
 import {
   UiBackLink,
   UiButton,
@@ -22,6 +26,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import { useRecordPoiView } from '../model/use-record-poi-view';
 import PoiDiscussion from './PoiDiscussion.vue';
 import PoiSaveAction from './PoiSaveAction.vue';
 
@@ -44,6 +49,15 @@ const savedOrigin = computed(() => route.query.returnTo === savedPoisPath ? save
 const commentId = computed(() => !showingPrimary.value && isResourceId(route.query.comment) ? route.query.comment.toLowerCase() : undefined);
 const author = shallowRef<PublicIdentityProfile>();
 const authorPending = ref(true);
+const title = useTemplateRef<HTMLElement>('title');
+const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
+const confirmed = useState<boolean | null>(workspaceConfirmedKey, () => null);
+const viewerId = computed(() => {
+  const profile = browserSession?.profile.value;
+  return profile === undefined ? (confirmed.value ? member.value?.id ?? null : null) : profile?.id ?? null;
+});
+
+useRecordPoiView(() => title.value, () => displayed.value?.poi_id, () => displayed.value?.author_user_id, () => viewerId.value);
 
 function refreshUnavailableDiscussion() {
   if (showingPrimary.value) {
@@ -106,7 +120,7 @@ onMounted(() => {
       </UiBackLink>
       <article v-if="displayed" class="poi-page-card">
         <div class="poi-page-details poi-page-surface">
-          <h1>{{ displayed.name }}</h1>
+          <h1 ref="title">{{ displayed.name }}</h1>
           <div v-if="showingPrimary || displayed.primary_poi_id" class="poi-page-primary">
             <UiButton v-if="showingPrimary" variant="ghost" @click="returnToOriginal">К исходному месту</UiButton>
             <UiButton

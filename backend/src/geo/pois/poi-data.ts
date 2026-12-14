@@ -207,6 +207,20 @@ export async function listPublicPoiEpochs(client: PoolClient, ids: readonly stri
   return new Map(rows.map(({ poi_id, public_epoch }) => [poi_id, public_epoch]));
 }
 
+export async function listOwnedPoiPublicationHistory(client: PoolClient, authorId: string, ids: readonly string[]) {
+  const { rows } = await client.query<{ poi_id: string; was_public: boolean }>(
+    `SELECT p.id AS poi_id, EXISTS (
+       SELECT FROM geo.poi_revisions previous_revision
+       WHERE previous_revision.poi_id = p.id AND ${globalPoiRevisionSql('previous_revision')}
+     ) AS was_public
+     FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
+     WHERE p.author_user_id = $1 AND p.id = ANY($2::uuid[])
+       AND r.deleted_at IS NULL AND r.visibility IN ('global', 'private')`,
+    [authorId, ids],
+  );
+  return new Map(rows.map(({ poi_id, was_public }) => [poi_id, was_public]));
+}
+
 export async function lockPoiRows(client: PoolClient, ids: readonly string[]): Promise<void> {
   if (ids.length) {
     await client.query('SELECT id FROM geo.pois WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);

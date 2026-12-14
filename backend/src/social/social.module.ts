@@ -11,6 +11,8 @@ import { PoiDiscussions } from './poi-discussions.js';
 import { PoiSaveCounts } from './poi-save-counts.js';
 import { PoiSaves } from './poi-saves.js';
 import { PoiTripUseCounts } from './poi-trip-use-counts.js';
+import { PoiViewRetention } from './poi-view-retention.js';
+import { PoiViews } from './poi-views.js';
 import {
   SOCIAL_DATABASE_URL,
   SocialDatabase,
@@ -24,8 +26,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiSaves, PoiSaveCounts, PoiTripUseCounts],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiSaves, PoiSaveCounts, PoiTripUseCounts],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
     };
   }
 }

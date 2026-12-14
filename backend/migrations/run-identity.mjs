@@ -85,6 +85,7 @@ async function testService(service) {
       'poi-saves': 'social',
       'poi-save-count': 'social',
       'poi-trip-use-count': 'social',
+      'poi-views': 'social',
     };
     const serviceForRoles = companionOwners[service] ?? service;
     const required = services.includes(serviceForRoles) ? services.slice(0, services.indexOf(serviceForRoles) + 1) : services;
@@ -268,6 +269,7 @@ const testCommands = {
   'test-poi-saves': 'poi-saves',
   'test-poi-save-count': 'poi-save-count',
   'test-poi-trip-use-count': 'poi-trip-use-count',
+  'test-poi-views': 'poi-views',
   'test-ai-import': 'ai-import',
   'test-publication': 'publication',
   'test-feed-moderation': 'feed-moderation',
@@ -307,7 +309,7 @@ else if (command === 'events') {
 else if (Object.hasOwn(testCommands, command)) {
   const service = testCommands[command];
   const companionSuites = {
-    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion', 'poi-saves', 'poi-save-count', 'poi-trip-use-count'],
+    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion', 'poi-saves', 'poi-save-count', 'poi-trip-use-count', 'poi-views'],
     publication: ['feed-actions', 'feed-rank', 'feed-progress', 'completion-progress-shadow'],
   };
   const suites = [service, ...(companionSuites[service] ?? [])];

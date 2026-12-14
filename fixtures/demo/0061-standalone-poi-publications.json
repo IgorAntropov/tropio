@@ -1,0 +1,24 @@
+{
+  "version": 61,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "8b72a6c1-1852-4c36-abbb-4a05f72424ef",
+    "email": "ushayka-terrace-moderator@tropio.test",
+    "displayName": "Модератор мест в долине Ушайки"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "10446287-2a14-4dca-b5f1-b152931a9271",
+      "name": "Терраса над Ушайкой",
+      "description": "Площадка для короткой остановки во время прогулки. Отсюда можно посмотреть на реку и продолжить путь вдоль берега.",
+      "category": "viewpoint",
+      "position": { "lon": 84.96511, "lat": 56.48093 },
+      "state": "approved"
+    }
+  ]
+}

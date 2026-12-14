@@ -22,6 +22,7 @@ import {
   hasVisibleTripPoiLink,
   insertRevision,
   isPublicPoi,
+  listOwnedPoiPublicationHistory,
   listPoiRows,
   listPublicPoiDetailRows,
   listPublicPoiEpochs,
@@ -343,12 +344,23 @@ export class PoiService {
     }));
   }
 
-  withPublicPoiAccess<T>(poiId: string, operation: () => Promise<T>) {
+  withPublicPoiAccess<T>(poiId: string, operation: (authorId: string) => Promise<T>) {
     return this.withPublicPoi(poiId, (row) => {
       if (!row) {
         throw new BffProblem('NOT_FOUND');
       }
-      return operation();
+      return operation(row.author_user_id);
+    });
+  }
+
+  withOwnedPoiPublicationHistory<T>(authorId: string, ids: readonly string[], operation: (history: ReadonlyMap<string, boolean>) => Promise<T>) {
+    return this.database.transaction(async (client) => {
+      await lockPoiRows(client, ids);
+      const history = await listOwnedPoiPublicationHistory(client, authorId, ids);
+      if (history.size !== ids.length) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return operation(history);
     });
   }
 

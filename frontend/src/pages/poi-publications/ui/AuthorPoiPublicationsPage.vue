@@ -59,6 +59,7 @@ import {
   readPoiTripSource,
 } from '../model/poi-trip-source';
 import type { TripSourceStatus } from '../model/poi-trip-source';
+import { useOwnPoiViewCounts } from '../model/use-own-poi-view-counts';
 import { useSavedPois } from '../model/use-saved-pois';
 import AuthorPoiEditor from './AuthorPoiEditor.vue';
 
@@ -117,6 +118,10 @@ const categories = shallowRef<{ value: string; label: string }[]>([]);
 const categoriesPending = ref(true);
 const categoriesFailed = ref(false);
 const authorRows = shallowRef<PoiPublication[]>([]);
+const authorIds = computed(() => authorRows.value.map(item => item.poi_id));
+const {
+  counts: viewCounts, loading: viewCountsLoading, issue: viewCountsIssue, retry: retryViewCounts,
+} = useOwnPoiViewCounts(() => authorIds.value, () => layer.value === 'mine' && !editing.value, () => viewer.value);
 const publicRows = shallowRef<Poi[]>([]);
 const loading = ref(true);
 const failed = ref(false);
@@ -240,6 +245,14 @@ async function loadRows(append = false) {
       loading.value = false;
     }
   }
+}
+
+function retryPlaceStatistics() {
+  if (viewCountsIssue.value === 404) {
+    void loadRows();
+    return;
+  }
+  retryViewCounts();
 }
 
 function syncCoordinates(point?: Position) {
@@ -612,11 +625,27 @@ onBeforeUnmount(() => {
               >
                 <li v-for="item in authorRows" :key="item.poi_id">
                   <UiButton class="places-author__row" variant="ghost" @click="editPlace(item)">
-                    <span>{{ item.draft.name }}</span>
+                    <span class="places-author__row-label">
+                      <span>{{ item.draft.name }}</span>
+                      <span v-if="typeof viewCounts.get(item.poi_id) === 'number'" class="places-author__view-count tk-muted">
+                        Просмотры после входа: {{ viewCounts.get(item.poi_id) }}
+                      </span>
+                      <UiSkeleton
+                        v-else-if="item.has_publication && viewCountsLoading && !viewCounts.has(item.poi_id)"
+                        class="places-author__view-count-skeleton"
+                      />
+                    </span>
                     <UiStatus :tone="publicationStatus(item).tone">{{ publicationStatus(item).text }}</UiStatus>
                   </UiButton>
                 </li>
               </ul>
+              <UiButton
+                v-if="layer === 'mine' && authorRows.length && viewCountsIssue !== undefined"
+                :disabled="loading"
+                size="sm"
+                variant="ghost"
+                @click="retryPlaceStatistics"
+              >Повторить загрузку просмотров</UiButton>
               <ul
                 v-if="layer === 'global' && publicRows.length"
                 aria-label="Опубликованные места"
@@ -770,14 +799,18 @@ onBeforeUnmount(() => {
 .places-author__list { display: grid; gap: var(--tk-space-2); margin: 0; padding: 0; list-style: none; }
 .places-author__list li { min-inline-size: 0; }
 .places-author__row { inline-size: 100%; color: var(--tk-ink); text-align: start; }
-.places-author__row :deep(.tk-ui-button-content) { display: flex; inline-size: 100%; flex-wrap: wrap; justify-content: space-between; }
+.places-author__row :deep(.tk-ui-button-content) { display: grid; inline-size: 100%; grid-template-columns: minmax(0, 1fr) auto; }
 .places-author__row :deep(.tk-ui-button-content > span:first-child) { overflow-wrap: anywhere; }
+.places-author__row-label { display: grid; min-inline-size: 0; gap: var(--tk-space-1); }
+.places-author__view-count { font-size: var(--tk-text-sm); font-weight: 400; }
+.places-author__view-count-skeleton { inline-size: min(100%, 10rem); block-size: var(--tk-text-sm); }
 .places-author__saved-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .places-author__saved-row button, .places-author__selected [data-icon-only] { color: var(--tk-accent); }
 .places-author__public-link { display: flex; align-items: center; min-block-size: var(--tk-target); padding-inline: var(--tk-space-2); }
 .places-author .tk-text-link { color: var(--tk-accent); overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
+  .places-author__row :deep(.tk-ui-button-content) { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .places-author__layout, .places-author__layout[data-saved] { grid-template-columns: minmax(0, 1fr); }
   .places-author__map { position: static; }
   .places-author__view-switch { display: inline-flex; justify-self: start; }

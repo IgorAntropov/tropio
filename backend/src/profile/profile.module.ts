@@ -30,6 +30,7 @@ import {
   PoiTripUseCountRefreshWorker,
 } from './poi-trip-use-count-refresh-worker.js';
 import { PoiTripUseCountsController } from './poi-trip-use-counts.controller.js';
+import { PoiViewsController } from './poi-views.controller.js';
 import { ProfileController } from './profile.controller.js';
 import { TripReviewDiscussionsController } from './trip-review-discussions.controller.js';
 import { TripReviewsController } from './trip-reviews.controller.js';
@@ -43,7 +44,7 @@ export class ProfileModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController, PoiTripUseCountsController],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiSavesController, PoiSaveCountsController, PoiTripUseCountsController, PoiViewsController],
       providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow,
         { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: countRefresh.saves }, PoiSaveCountRefreshWorker,
         { provide: POI_TRIP_USE_COUNT_REFRESH_ENABLED, useValue: countRefresh.tripUse }, PoiTripUseCountRefreshWorker],

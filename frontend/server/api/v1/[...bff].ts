@@ -96,6 +96,7 @@ const poiPublicationPhoto = /^GET pois\/[^/]+\/publication\/draft-media\/[^/]+$/
 const poiDiscussionPath = /^(?:GET pois\/[^/]+\/discussion|(?:PUT|DELETE) pois\/[^/]+\/like|POST pois\/[^/]+\/comments|(?:GET|PATCH|DELETE) pois\/[^/]+\/comments\/[^/]+|POST pois\/[^/]+\/comments\/[^/]+\/reports)$/u;
 const poiSavesPath = /^(?:GET me\/saved-pois(?:\/[^/]+)?|PUT me\/saved-pois\/[^/]+)$/u;
 const publicPoiCountPath = /^GET pois\/[^/]+\/(?:save-count|trip-use-count)$/u;
+const poiViewsPath = /^(?:GET me\/poi-view-counts|POST pois\/[^/]+\/views)$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
@@ -209,6 +210,7 @@ const editorPaths = [
   poiDiscussionPath,
   poiSavesPath,
   publicPoiCountPath,
+  poiViewsPath,
   poiPublicationPath,
   publicPoiAuthorPath,
   placeSearchPath,
@@ -408,7 +410,7 @@ export default defineEventHandler(async (event) => {
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
   const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiSavesPath.test(methodPath) || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
+  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiSavesPath.test(methodPath) || poiViewsPath.test(methodPath) || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
   if (privateResponse) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }

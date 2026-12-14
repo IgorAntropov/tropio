@@ -74,6 +74,7 @@ import poiDiscussionVersion from '../../fixtures/demo/0057-standalone-poi-public
 import poiSaveVersion from '../../fixtures/demo/0058-standalone-poi-publications.json' with { type: 'json' };
 import poiSaveCountVersion from '../../fixtures/demo/0059-standalone-poi-publications.json' with { type: 'json' };
 import poiTripUseCountVersion from '../../fixtures/demo/0060-standalone-poi-publications.json' with { type: 'json' };
+import poiViewsVersion from '../../fixtures/demo/0061-standalone-poi-publications.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -3364,6 +3365,42 @@ it('adds distinct private trip uses and preserves manual draft edits on demo rep
   expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
 }, 120_000);
 
+it('adds a place for measuring views and preserves the author total on demo replay', async () => {
+  const filename = '0061-standalone-poi-publications.json';
+  const catalogBefore = await read('/catalog/trips?limit=100');
+  const personalBefore = await read('/me/trips?collection=created&limit=100', auth);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const [fixture] = poiViewsVersion.standalonePoiPublications;
+  const places = await read<{ items: { name: string; poi_id: string }[] }>(`/poi-publications/author/${account.id}?limit=100`);
+  const place = places.items.find(item => item.name === fixture!.name);
+  expect(place).toBeDefined();
+  const poiId = place!.poi_id;
+  const statsPath = `/me/poi-view-counts?poi_ids=${poiId}`;
+  expect(await read(statsPath, auth)).toEqual({ items: [{ poi_id: poiId, views: 0 }] });
+
+  const viewer = {
+    id: randomUUID(),
+    email: 'terrace-viewer@tropio.test',
+    displayName: 'Гость террасы',
+    password: account.password,
+  };
+  await ensureLocalDemoAccount(databases.identityUrl, viewer);
+  const viewerAuth = await session(viewer);
+  const recorded = await fetch(`${base}/pois/${poiId}/views`, {
+    method: 'POST',
+    headers: { ...viewerAuth, origin },
+  });
+  expect(recorded.status).toBe(204);
+  expect(await read(statsPath, auth)).toEqual({ items: [{ poi_id: poiId, views: 1 }] });
+
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await read(statsPath, auth)).toEqual({ items: [{ poi_id: poiId, views: 1 }] });
+  expect(await read('/catalog/trips?limit=100')).toEqual(catalogBefore);
+  expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3373,7 +3410,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiTripUseCountVersion.version + 1;
+  const version = poiViewsVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3437,7 +3474,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiTripUseCountVersion.version + 2;
+  const version = poiViewsVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;
