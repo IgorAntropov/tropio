@@ -19,6 +19,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import PoiDiscussion from './PoiDiscussion.vue';
 
 const props = defineProps<{ poi?: Poi; pending: boolean; status?: number }>();
 const emit = defineEmits<{ retry: [] }>();
@@ -33,12 +34,22 @@ const photoIndex = ref(0);
 const ready = ref(false);
 const route = useRoute();
 const profileOrigin = computed(() => organizerReturnPath(route.query.returnTo));
+const commentId = computed(() => !showingPrimary.value && isResourceId(route.query.comment) ? route.query.comment.toLowerCase() : undefined);
 const author = shallowRef<PublicIdentityProfile>();
+const authorPending = ref(true);
+
+function refreshUnavailableDiscussion() {
+  if (showingPrimary.value) {
+    returnToOriginal();
+  }
+  emit('retry');
+}
 
 onMounted(() => {
   ready.value = true;
   watch(() => displayed.value?.author_user_id, async (id, _, cleanup) => {
     author.value = undefined;
+    authorPending.value = isResourceId(id);
     if (!isResourceId(id)) {
       return;
     }
@@ -57,6 +68,11 @@ onMounted(() => {
     }
     catch {
       return;
+    }
+    finally {
+      if (!request.signal.aborted) {
+        authorPending.value = false;
+      }
     }
   }, { immediate: true, flush: 'sync' });
 });
@@ -89,6 +105,9 @@ onMounted(() => {
             :to="{ path: '/organizers/' + author.id, query: { returnTo: '/pois/' + displayed.poi_id } }"
           >{{ author.display_name }}</NuxtLink>
         </p>
+        <div v-else-if="displayed.author_user_id && authorPending" class="poi-page-author">
+          <UiSkeleton class="poi-page-author-skeleton" />
+        </div>
         <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">
           <UiButton
             v-for="(photo, index) in media"
@@ -108,6 +127,12 @@ onMounted(() => {
         <div class="poi-page-actions">
           <PoiDuplicateReportAction :key="displayed.poi_id" :poi="displayed" public-card />
         </div>
+        <PoiDiscussion
+          :key="displayed.poi_id"
+          :comment-id="commentId"
+          :poi-id="displayed.poi_id"
+          @unavailable="refreshUnavailableDiscussion"
+        />
       </article>
       <section v-else-if="pending" class="poi-page-card" role="status">
         <h1>Место</h1>
@@ -154,8 +179,9 @@ onMounted(() => {
 .poi-page-card p { margin: 0; }
 .poi-page-skeleton-title { inline-size: 58%; }
 .poi-page-description { white-space: pre-wrap; }
-.poi-page-author { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); color: var(--tk-muted); }
+.poi-page-author { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2); min-block-size: var(--tk-target); color: var(--tk-muted); }
 .poi-page-author .tk-text-link { display: inline-flex; align-items: center; min-block-size: var(--tk-target); color: var(--tk-accent); }
+.poi-page-author-skeleton { inline-size: min(100%, 14rem); block-size: 1rem; }
 .poi-page-primary {
   display: grid;
   justify-items: start;
@@ -164,6 +190,7 @@ onMounted(() => {
 .poi-page-actions {
   display: flex;
   flex-wrap: wrap;
+  min-block-size: var(--tk-target);
 }
 .poi-page-media {
   display: grid;

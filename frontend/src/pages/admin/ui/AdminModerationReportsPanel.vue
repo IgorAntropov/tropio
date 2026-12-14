@@ -12,6 +12,7 @@ import type {
 import {
   entryModerationApi,
   moderationApi,
+  poiModerationApi,
   reviewModerationApi,
 } from '@fsd/shared/api/moderation';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
@@ -29,6 +30,38 @@ const { t, locale } = useI18n();
 const search = ref('');
 const list = ref('pending');
 const kind = ref('entry');
+const queueDefinition = computed(() => {
+  switch (kind.value) {
+    case 'poi':
+      return {
+        api: poiModerationApi,
+        search: 'poiSearch',
+        searchHelp: 'poiSearchHelp',
+        column: 'poiColumn',
+      };
+    case 'review':
+      return {
+        api: reviewModerationApi,
+        search: 'reviewSearch',
+        searchHelp: 'reviewSearchHelp',
+        column: 'reviewColumn',
+      };
+    case 'entry':
+      return {
+        api: entryModerationApi,
+        search: 'search',
+        searchHelp: 'searchHelp',
+        column: 'entryColumn',
+      };
+    default:
+      return {
+        api: moderationApi,
+        search: 'search',
+        searchHelp: 'searchHelp',
+        column: 'entry',
+      };
+  }
+});
 const query = computed(() => search.value.trim());
 const status = computed<AdminFeedReportStatus>(() => list.value === 'resolved' ? 'resolved' : 'pending');
 const counts = shallowRef<Record<AdminFeedReportStatus, number>>();
@@ -38,6 +71,7 @@ function tabLabel(label: string, value: AdminFeedReportStatus) {
 const kinds = computed(() => [
   { value: 'entry', label: t('admin.moderation.entries') },
   { value: 'comment', label: t('admin.moderation.comments') },
+  { value: 'poi', label: t('admin.moderation.poiComments') },
   { value: 'review', label: t('admin.moderation.reviews') },
 ]);
 const options = computed(() => [
@@ -70,7 +104,7 @@ function reportTitle(report: AdminModerationReportSummary) {
   if ('review_state' in report) {
     return report.trip_title ?? t('admin.moderation.tripUnavailable');
   }
-  return report.entry_title ?? t('admin.moderation.entryUnavailable');
+  return report.entry_title ?? t(report.entry_kind === 'poi' ? 'admin.moderation.poiUnavailable' : 'admin.moderation.entryUnavailable');
 }
 
 function authorLabel(report: AdminModerationReportSummary) {
@@ -130,8 +164,7 @@ async function load(next?: string) {
   failed.value = false;
   moreFailed.value = false;
   try {
-    const api = kind.value === 'review' ? reviewModerationApi : kind.value === 'entry' ? entryModerationApi : moderationApi;
-    const response = await api.list({ status: status.value, q: query.value, cursor: next }, request.signal);
+    const response = await queueDefinition.value.api.list({ status: status.value, q: query.value, cursor: next }, request.signal);
     if (!request.signal.aborted && browserSession?.revision() === revision) {
       const reports = new Map((next ? items.value : []).map(report => [report.id, report]));
       for (const report of response.items) {
@@ -254,7 +287,7 @@ onUnmounted(() => {
       <UiSearchField
         ref="searchField"
         v-model="search"
-        :label="t(kind === 'review' ? 'admin.moderation.reviewSearch' : 'admin.moderation.search')"
+        :label="t(`admin.moderation.${queueDefinition.search}`)"
         :maxlength="120"
         name="report-search"
       />
@@ -279,7 +312,7 @@ onUnmounted(() => {
       <UiEmptyState
         v-else-if="!items.length"
         class="panel"
-        :description="query ? t(kind === 'review' ? 'admin.moderation.reviewSearchHelp' : 'admin.moderation.searchHelp') : undefined"
+        :description="query ? t(`admin.moderation.${queueDefinition.searchHelp}`) : undefined"
         heading="h2"
         :illustration="query ? 'search' : 'records'"
         size="compact"
@@ -287,7 +320,7 @@ onUnmounted(() => {
       />
       <div v-else class="panel report-panel">
         <div aria-hidden="true" class="report-columns">
-          <span>{{ t(kind === 'review' ? 'admin.moderation.reviewColumn' : kind === 'entry' ? 'admin.moderation.entryColumn' : 'admin.moderation.entry') }}</span><span>{{ t('admin.moderation.received') }}</span><span>{{ t('admin.moderation.status') }}</span>
+          <span>{{ t(`admin.moderation.${queueDefinition.column}`) }}</span><span>{{ t('admin.moderation.received') }}</span><span>{{ t('admin.moderation.status') }}</span>
         </div>
         <ul :aria-label="t('admin.moderation.title')" class="queue-rows">
           <li v-for="report in items" :key="report.id" class="report-row">

@@ -84,6 +84,23 @@ const duplicateModerationRequests = new Map([
 const publicationPath = `/api/v1/pois/${dayId}/publication`;
 const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
+const poiDiscussionPath = `/api/v1/pois/${dayId}/discussion?limit=2`;
+const poiCommentPath = `/api/v1/pois/${dayId}/comments/${routeId}`;
+const poiDiscussionRevision = `?position_revision_id=${revision}`;
+const poiReportPath = `/api/v1/admin/poi-comment-reports/${routeId}`;
+const poiDiscussionRequests = new Map([
+  [`GET ${poiDiscussionPath}`, 200],
+  [`GET ${poiCommentPath}`, 200],
+  [`PUT /api/v1/pois/${dayId}/like${poiDiscussionRevision}`, 200],
+  [`DELETE /api/v1/pois/${dayId}/like${poiDiscussionRevision}`, 200],
+  [`POST /api/v1/pois/${dayId}/comments${poiDiscussionRevision}`, 201],
+  [`PATCH ${poiCommentPath}${poiDiscussionRevision}`, 200],
+  [`DELETE ${poiCommentPath}${poiDiscussionRevision}`, 204],
+  [`POST ${poiCommentPath}/reports${poiDiscussionRevision}`, 201],
+  ['GET /api/v1/admin/poi-comment-reports?status=pending', 200],
+  [`GET ${poiReportPath}`, 200],
+  [`POST ${poiReportPath}/decision`, 200],
+]);
 const routeFilePreviewPath = '/api/v1/route-files/preview';
 const routeFileImportPath = `/api/v1/routes/${routeId}/file-import`;
 const routeFileExportPath = `/api/v1/routes/${routeId}/file-export?format=gpx&route_revision_id=${revision}`;
@@ -133,6 +150,14 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  const discussionStatus = poiDiscussionRequests.get(`${request.method} ${request.url}`);
+  if (discussionStatus) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url!;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    response.writeHead(discussionStatus, { 'content-type': 'application/json' }).end(discussionStatus === 204 ? undefined : '{}');
+    return;
+  }
   if ([publicationPhotoPath, publicationPath, publicAuthorPoisPath].includes(request.url ?? '')) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
@@ -2002,6 +2027,45 @@ it.each([
     expect(forwarded[name]).toBeUndefined();
   }
   expect(forwardedBody).toBe('');
+});
+
+it('keeps public discussion, authenticated mutations and the POI report queue private through the BFF proxy', async () => {
+  const guest = await fetch(poiDiscussionPath);
+  expect(guest.status).toBe(200);
+  expect(forwarded.cookie).toBeUndefined();
+  expect(guest.headers.get('cache-control')).toBe('private, no-store');
+
+  const cookie = `tropio_session=${ownerProof}`;
+  for (const [command, status] of poiDiscussionRequests) {
+    const [method, path] = command.split(' ') as [string, string];
+    const json = method === 'POST' || method === 'PATCH';
+    const body = json ? JSON.stringify({ text: 'Комментарий к месту' }) : undefined;
+    const response = await fetch(path, {
+      method,
+      headers: method === 'GET'
+        ? { cookie }
+        : {
+            'cookie': cookie,
+            'origin': 'http://localhost:3000',
+            'x-csrf-token': 'csrf',
+            'idempotency-key': revision,
+            ...(json ? { 'content-type': 'application/json' } : {}),
+          },
+      body,
+    });
+    expect(response.status, command).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toContain('Cookie');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe(cookie);
+    if (method !== 'GET') {
+      expect(forwarded['x-csrf-token']).toBe('csrf');
+      expect(forwarded['idempotency-key']).toBe(revision);
+      expect(forwardedBody).toBe(body ?? '');
+    }
+  }
+  expect((await fetch(`${poiCommentPath}/like${poiDiscussionRevision}`, { method: 'PUT', headers: { cookie } })).status).toBe(404);
+  expect(forwardedRouteView).toBe(`${poiReportPath}/decision`);
 });
 
 it('keeps all five addressed invitation operations private through the BFF proxy', async () => {

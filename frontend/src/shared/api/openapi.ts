@@ -1786,6 +1786,53 @@ export interface components {
                 resolved: number;
             };
         };
+        PoiDiscussionMetrics: {
+            likes: number;
+            comments: number;
+            liked: boolean;
+        };
+        PoiDiscussionComment: {
+            id: components["schemas"]["Uuid"];
+            text: string;
+            author: components["schemas"]["PublicOrganizer"];
+            created_at: string;
+            edited_at: string | null;
+            can_edit: boolean;
+            can_report: boolean;
+        };
+        PoiDiscussionPage: {
+            items: components["schemas"]["PoiDiscussionComment"][];
+            next_cursor: string | null;
+            metrics: components["schemas"]["PoiDiscussionMetrics"];
+            position_revision_id: components["schemas"]["Uuid"];
+        };
+        PoiCommentReportReceipt: {
+            report_id: components["schemas"]["Uuid"];
+        };
+        AdminPoiCommentReportSummary: {
+            id: components["schemas"]["Uuid"];
+            entry_kind: "poi";
+            entry_id: components["schemas"]["Uuid"];
+            comment_id: components["schemas"]["Uuid"];
+            author_name: string | null;
+            entry_title: string | null;
+            reported_at: string;
+            comment_state: "visible" | "edited" | "unavailable" | "hidden";
+            decision: components["schemas"]["AdminFeedCommentReportDecision"] | null;
+        };
+        AdminPoiCommentReportDetail: components["schemas"]["AdminPoiCommentReportSummary"] & {
+            reason: string;
+            comment_text: string;
+            entry_context: string | null;
+        };
+        AdminPoiCommentReportPage: {
+            items: components["schemas"]["AdminPoiCommentReportSummary"][];
+            next_cursor: string | null;
+            counts: {
+                pending: number;
+                resolved: number;
+            };
+        };
         AdminFeedEntryReportSummary: {
             id: components["schemas"]["Uuid"];
             entry_kind: components["schemas"]["FeedEntryKind"];
@@ -2502,6 +2549,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 403;
                     code?: "CSRF_REJECTED";
+                };
+            };
+        };
+        PoiCommentStateChanged: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "FEED_COMMENT_STATE_CHANGED";
                 };
             };
         };
@@ -5207,6 +5265,98 @@ export interface operations {
                 };
             };
             503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    listAdminPoiCommentReports: {
+        parameters: {
+            query?: {
+                status?: "pending" | "resolved";
+                q?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPoiCommentReportPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getAdminPoiCommentReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPoiCommentReportDetail"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    decideAdminPoiCommentReport: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminFeedCommentReportDecisionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPoiCommentReportDetail"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["PoiCommentStateChanged"];
+            503: components["responses"]["GeoUnavailable"];
         };
     };
     listAdminFeedEntryReports: {
@@ -8826,6 +8976,275 @@ export interface operations {
                     "application/json": components["schemas"]["PoiCategories"];
                 };
             };
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiDiscussion: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDiscussionPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    likePoi: {
+        parameters: {
+            query: {
+                position_revision_id: components["schemas"]["Uuid"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDiscussionMetrics"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    unlikePoi: {
+        parameters: {
+            query: {
+                position_revision_id: components["schemas"]["Uuid"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDiscussionMetrics"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    createPoiComment: {
+        parameters: {
+            query: {
+                position_revision_id: components["schemas"]["Uuid"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedCommentEdit"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDiscussionComment"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["TravelKeyReused"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiComment: {
+        parameters: {
+            query?: {
+                position_revision_id?: components["schemas"]["Uuid"];
+            };
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+                commentId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDiscussionComment"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    updatePoiComment: {
+        parameters: {
+            query: {
+                position_revision_id: components["schemas"]["Uuid"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+                commentId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedCommentEdit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiDiscussionComment"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    deletePoiComment: {
+        parameters: {
+            query: {
+                position_revision_id: components["schemas"]["Uuid"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+                commentId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    reportPoiComment: {
+        parameters: {
+            query: {
+                position_revision_id: components["schemas"]["Uuid"];
+            };
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+                commentId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedCommentReportInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiCommentReportReceipt"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["TravelKeyReused"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

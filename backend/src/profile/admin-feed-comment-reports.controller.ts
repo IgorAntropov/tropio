@@ -44,13 +44,13 @@ import {
 const reportTime = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{6}Z$/;
 const searchBatchSize = 50;
 
-function privateReports() {
+export function privateReports() {
   return applyDecorators(
     Header('Cache-Control', 'private, no-store'), Header('Vary', 'Cookie'), Header('Referrer-Policy', 'no-referrer'),
   );
 }
 
-function decisionInput(body: unknown) {
+export function commentReportDecisionInput(body: unknown) {
   const { action, basis } = fields(body, ['action', 'basis']);
   if (action !== 'hide' && action !== 'reject' && action !== 'close') {
     throw new BffProblem('INVALID_REQUEST');
@@ -58,13 +58,13 @@ function decisionInput(body: unknown) {
   return { action, basis: feedText(basis, 500, false) } as const;
 }
 
-function listInput(query: unknown, ownerId: string) {
+export function commentReportListInput(query: unknown, ownerId: string, context = 'feed-comment-reports') {
   const { status = 'pending', q = '', limit = '25', cursor } = fields(query, ['status', 'q', 'limit', 'cursor']);
   if ((status !== 'pending' && status !== 'resolved') || typeof limit !== 'string' || !/^(?:[1-9]|[1-4]\d|50)$/.test(limit)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const search = feedText(q, 120, true).toLocaleLowerCase('ru');
-  const scope = feedFingerprint(['feed-comment-reports', ownerId, status, search]);
+  const scope = feedFingerprint([context, ownerId, status, search]);
   const encode = ({ id, reported_at }: FeedCommentReportPosition) =>
     Buffer.from([scope, id, reported_at].join('|')).toString('base64url');
   let after: FeedCommentReportPosition | null = null;
@@ -198,7 +198,7 @@ export class AdminFeedCommentReportsController {
   @privateReports()
   async list(@Req() request: NodeRequest, @Query() query: unknown) {
     const actor = await this.owner(requireSession(request));
-    const { resolved, search, limit, encode, after: cursor } = listInput(query, actor.id);
+    const { resolved, search, limit, encode, after: cursor } = commentReportListInput(query, actor.id);
     const counts = await this.reports.counts();
     const batchSize = search ? Math.max(searchBatchSize, limit + 1) : limit + 1;
     const items: ReturnType<typeof present>[] = [];
@@ -234,7 +234,7 @@ export class AdminFeedCommentReportsController {
   async resolve(@Req() request: NodeRequest, @Param('reportId') id: string, @Body() body: unknown) {
     const actor = await this.owner(mutationSession(request, this.settings.browserOrigin));
     requireJson(request);
-    const report = await this.reports.resolve(travelUuid(id), decisionInput(body), actor.id, actor.confirm);
+    const report = await this.reports.resolve(travelUuid(id), commentReportDecisionInput(body), actor.id, actor.confirm);
     const view = await this.detailView(actor.id, report);
     await actor.confirm();
     return view;

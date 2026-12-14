@@ -45,6 +45,7 @@ const editorRoutes = new Set([
   'GET feed/people',
   'GET admin/feed-comment-reports',
   'GET admin/feed-entry-reports',
+  'GET admin/poi-comment-reports',
   'GET admin/trip-review-reports',
   'POST feed/posts',
   'POST feed/media',
@@ -92,6 +93,7 @@ const poiDuplicateModerationPath = /^(?:GET poi-duplicate-(?:reports\/[^/]+|case
 const publicPoiAuthorPath = /^GET poi-publications\/author\/[^/]+$/u;
 const poiPublicationPath = /^(?:GET poi-publications|(?:GET|PUT) pois\/[^/]+\/publication|POST pois\/[^/]+\/publication\/(?:duplicate-check|submit|decide|withdraw|cancel|draft-media)|(?:GET|DELETE) pois\/[^/]+\/publication\/draft-media\/[^/]+)$/u;
 const poiPublicationPhoto = /^GET pois\/[^/]+\/publication\/draft-media\/[^/]+$/u;
+const poiDiscussionPath = /^(?:GET pois\/[^/]+\/discussion|(?:PUT|DELETE) pois\/[^/]+\/like|POST pois\/[^/]+\/comments|(?:GET|PATCH|DELETE) pois\/[^/]+\/comments\/[^/]+|POST pois\/[^/]+\/comments\/[^/]+\/reports)$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
@@ -157,8 +159,8 @@ const editorPaths = [
   /^(PATCH|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+$/,
   /^(PUT|DELETE) feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/like$/,
   /^POST feed\/entries\/(?:post|trip|progress)\/[^/]+\/comments\/[^/]+\/reports$/,
-  /^GET admin\/(?:feed-(?:comment|entry)|trip-review)-reports\/[^/]+$/,
-  /^POST admin\/(?:feed-(?:comment|entry)|trip-review)-reports\/[^/]+\/decision$/,
+  /^GET admin\/(?:feed-(?:comment|entry)|poi-comment|trip-review)-reports\/[^/]+$/,
+  /^POST admin\/(?:feed-(?:comment|entry)|poi-comment|trip-review)-reports\/[^/]+\/decision$/,
   /^(GET|POST) routes\/[^/]+\/media$/,
   /^GET routes\/[^/]+\/media\/[^/]+$/,
   /^POST trips\/[^/]+\/complete$/,
@@ -202,6 +204,7 @@ const editorPaths = [
   routeFileExportPath,
   poiReplacementPath,
   poiDuplicateModerationPath,
+  poiDiscussionPath,
   poiPublicationPath,
   publicPoiAuthorPath,
   placeSearchPath,
@@ -387,7 +390,7 @@ export default defineEventHandler(async (event) => {
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
   const poiDuplicateModeration = poiDuplicateModerationPath.test(methodPath);
-  const moderation = poiDuplicateModeration || poiPublicationPath.test(methodPath) || /^admin\/(?:feed-(?:comment|entry)|trip-review)-reports(?:\/|$)/.test(path);
+  const moderation = poiDuplicateModeration || poiPublicationPath.test(methodPath) || /^admin\/(?:feed-(?:comment|entry)|poi-comment|trip-review)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
   const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
@@ -401,7 +404,7 @@ export default defineEventHandler(async (event) => {
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
   const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  const privateResponse = account || draftRouteRead || adminUsers || moderation || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
+  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
   if (privateResponse) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }

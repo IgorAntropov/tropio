@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.52.0
+  version: 0.53.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -600,6 +600,82 @@ paths:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /admin/poi-comment-reports:
+    get:
+      operationId: listAdminPoiCommentReports
+      tags: [Social]
+      summary: Получить очередь жалоб на комментарии к местам
+      description: Доступно владельцу платформы.
+      parameters:
+        - {in: query, name: status, schema: {type: string, enum: [pending, resolved], default: pending}}
+        - {in: query, name: q, schema: {type: string, maxLength: 120}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminPoiCommentReportPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /admin/poi-comment-reports/{reportId}:
+    parameters:
+      - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getAdminPoiCommentReport
+      tags: [Social]
+      summary: Получить жалобу на комментарий к месту
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminPoiCommentReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /admin/poi-comment-reports/{reportId}/decision:
+    parameters:
+      - {in: path, name: reportId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: decideAdminPoiCommentReport
+      tags: [Social]
+      summary: Зафиксировать решение по жалобе на комментарий к месту
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AdminFeedCommentReportDecisionInput'}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminPoiCommentReportDetail'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/PoiCommentStateChanged'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /admin/feed-entry-reports:
     get:
       operationId: listAdminFeedEntryReports
@@ -5801,6 +5877,229 @@ paths:
           $ref: '#/components/responses/GeoPoiConflict'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /pois/{poiId}/discussion:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    get:
+      operationId: getPoiDiscussion
+      tags: [Social]
+      summary: Прочитать обсуждение опубликованного места
+      description: Доступно для одобренного глобального места. Счётчик комментариев учитывает видимые комментарии текущего положения.
+      security:
+        - {}
+        - session: []
+      parameters:
+        - {in: query, name: cursor, schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDiscussionPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /pois/{poiId}/like:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    put:
+      operationId: likePoi
+      tags: [Social]
+      summary: Поставить собственный лайк опубликованному месту
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {in: query, name: position_revision_id, required: true, description: UUID одобренной ревизии положения места., schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDiscussionMetrics'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    delete:
+      operationId: unlikePoi
+      tags: [Social]
+      summary: Снять собственный лайк с опубликованного места
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {in: query, name: position_revision_id, required: true, description: UUID одобренной ревизии положения места., schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDiscussionMetrics'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /pois/{poiId}/comments:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: createPoiComment
+      tags: [Social]
+      summary: Оставить текстовый комментарий к опубликованному месту
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {in: query, name: position_revision_id, required: true, description: UUID одобренной ревизии положения места., schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedCommentEdit'}
+      responses:
+        '201':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDiscussionComment'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/TravelKeyReused'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /pois/{poiId}/comments/{commentId}:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+      - {in: path, name: commentId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getPoiComment
+      tags: [Social]
+      summary: Прочитать видимый комментарий опубликованного места
+      security:
+        - {}
+        - session: []
+      parameters:
+        - {in: query, name: position_revision_id, description: Сверяет ревизию положения с уже открытым обсуждением., schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDiscussionComment'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    patch:
+      operationId: updatePoiComment
+      tags: [Social]
+      summary: Отредактировать свой комментарий
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {in: query, name: position_revision_id, required: true, description: UUID одобренной ревизии положения места., schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedCommentEdit'}
+      responses:
+        '200':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiDiscussionComment'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    delete:
+      operationId: deletePoiComment
+      tags: [Social]
+      summary: Удалить свой комментарий
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {in: query, name: position_revision_id, required: true, description: UUID одобренной ревизии положения места., schema: {$ref: '#/components/schemas/Uuid'}}
+      responses:
+        '204':
+          description: Комментарий удалён.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /pois/{poiId}/comments/{commentId}/reports:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+      - {in: path, name: commentId, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: reportPoiComment
+      tags: [Social]
+      summary: Пожаловаться на чужой видимый комментарий
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+        - {in: query, name: position_revision_id, required: true, description: UUID одобренной ревизии положения места., schema: {$ref: '#/components/schemas/Uuid'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeedCommentReportInput'}
+      responses:
+        '201':
+          description: Операция выполнена.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiCommentReportReceipt'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/TravelKeyReused'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /pois/{poiId}/visibility:
     parameters:
       - $ref: '#/components/parameters/PoiId'
@@ -7319,6 +7618,17 @@ components:
                 properties:
                   status: {const: 403}
                   code: {const: CSRF_REJECTED}
+    PoiCommentStateChanged:
+      description: Действие несовместимо с текущим состоянием комментария к месту.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: FEED_COMMENT_STATE_CHANGED}
     GeoNotFound:
       description: Объект отсутствует или недоступен.
       content:
@@ -11595,6 +11905,74 @@ components:
         counts:
           type: object
           description: Число жалоб по вкладкам до применения поиска.
+          required: [pending, resolved]
+          properties:
+            pending: {type: integer, minimum: 0}
+            resolved: {type: integer, minimum: 0}
+    PoiDiscussionMetrics:
+      type: object
+      required: [likes, comments, liked]
+      properties:
+        likes: {type: integer, minimum: 0}
+        comments: {type: integer, minimum: 0}
+        liked: {type: boolean}
+    PoiDiscussionComment:
+      type: object
+      required: [id, text, author, created_at, edited_at, can_edit, can_report]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        text: {type: string}
+        author: {$ref: '#/components/schemas/PublicOrganizer'}
+        created_at: {type: string, format: date-time}
+        edited_at: {type: [string, 'null'], format: date-time}
+        can_edit: {type: boolean}
+        can_report: {type: boolean}
+    PoiDiscussionPage:
+      type: object
+      required: [items, next_cursor, metrics, position_revision_id]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PoiDiscussionComment'}}
+        next_cursor: {type: [string, 'null']}
+        metrics: {$ref: '#/components/schemas/PoiDiscussionMetrics'}
+        position_revision_id: {$ref: '#/components/schemas/Uuid'}
+    PoiCommentReportReceipt:
+      type: object
+      required: [report_id]
+      properties:
+        report_id: {$ref: '#/components/schemas/Uuid'}
+    AdminPoiCommentReportSummary:
+      type: object
+      required: [id, entry_kind, entry_id, comment_id, author_name, entry_title, reported_at, comment_state, decision]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        entry_kind: {type: string, const: poi}
+        entry_id: {$ref: '#/components/schemas/Uuid'}
+        comment_id: {$ref: '#/components/schemas/Uuid'}
+        author_name: {type: [string, 'null']}
+        entry_title: {type: [string, 'null']}
+        reported_at: {type: string, format: date-time}
+        comment_state: {type: string, enum: [visible, edited, unavailable, hidden]}
+        decision:
+          oneOf:
+            - {$ref: '#/components/schemas/AdminFeedCommentReportDecision'}
+            - {type: 'null'}
+    AdminPoiCommentReportDetail:
+      allOf:
+        - {$ref: '#/components/schemas/AdminPoiCommentReportSummary'}
+        - type: object
+          required: [reason, comment_text, entry_context]
+          properties:
+            reason: {type: string}
+            comment_text: {type: string}
+            entry_context: {type: [string, 'null']}
+    AdminPoiCommentReportPage:
+      type: object
+      required: [items, next_cursor, counts]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminPoiCommentReportSummary'}}
+        next_cursor: {type: [string, 'null']}
+        counts:
+          type: object
           required: [pending, resolved]
           properties:
             pending: {type: integer, minimum: 0}

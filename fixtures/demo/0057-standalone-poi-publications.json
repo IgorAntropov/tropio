@@ -1,0 +1,24 @@
+{
+  "version": 57,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "198ef225-6e77-4bd7-a513-d06dbe2cf889",
+    "email": "riverside-place-moderator@tropio.test",
+    "displayName": "Модератор мест у набережной"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "ad48d53a-2dde-42c5-929d-e242ec84fbec",
+      "name": "Тихая набережная Ушайки",
+      "description": "Ориентир для пешей прогулки вдоль реки. Здесь удобно остановиться и посмотреть на старый город.",
+      "category": "viewpoint",
+      "position": { "lon": 84.9558, "lat": 56.4891 },
+      "state": "approved"
+    }
+  ]
+}

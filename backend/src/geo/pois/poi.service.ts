@@ -21,6 +21,7 @@ import {
   getPoiRow,
   hasVisibleTripPoiLink,
   insertRevision,
+  isPublicPoi,
   listPoiRows,
   lockTripPoiLayer,
   nearbyPoiRows,
@@ -54,6 +55,8 @@ import {
   normalizePoiName,
   poiMatchKind,
 } from './poi-match.js';
+
+export type PoiPublicDiscussionSource = { positionRevisionId: string; name: string; description: string | null };
 
 type PoiView = ReturnType<typeof poiView>;
 type VisibilityView = ReturnType<typeof visibilityView>;
@@ -326,6 +329,20 @@ export class PoiService {
         throw new BffProblem('NOT_FOUND');
       }
       return poiView(row, row.author_user_id === actorId, row.primary_poi_id);
+    });
+  }
+
+  withPublicDiscussionContext<T>(poiId: string, operation: (source: PoiPublicDiscussionSource | undefined) => Promise<T>) {
+    return this.database.transaction(async (client) => {
+      const row = await getPoiRow(client, poiId, 'share');
+      if (!row || !isPublicPoi(row)) {
+        return operation(undefined);
+      }
+      return operation({
+        positionRevisionId: row.position_revision_id,
+        name: row.name,
+        description: row.description,
+      });
     });
   }
 

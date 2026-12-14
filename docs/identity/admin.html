@@ -11,8 +11,8 @@
   <main>
     <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Публичные страницы и администрирование</nav>
     <h1>Административная панель и пользователи</h1>
-    <p>Владелец Тру-ла-ла открывает административную панель из приложения, читает список учётных записей Identity и разбирает жалобы на записи и комментарии ленты и на отзывы о путешествиях. <a href="../../.agents/docs/tropio_tz_v1.1.md#22-административная-панель">ТЗ, § 22</a></p>
-    <p class="document-note"><strong>Доступные операции.</strong> Вкладка «Пользователи» работает в режиме чтения. В разделе «Модерация» доступны жалобы на записи, комментарии, отзывы и ответы на отзывы. Рабочие экраны очереди и карточки жалобы на запись, отзыв или ответ визуально приняты 3 декабря 2026 года. Разделы в разработке показывают сообщение «Этот раздел пока недоступен» и ссылку на «Пользователей». В локальном режиме разработки <code>/admin</code> открывает демонстрационную панель. <a href="../../frontend/nuxt.config.ts">Маршрут Nuxt</a></p>
+    <p>Владелец Тру-ла-ла открывает административную панель из приложения, читает список учётных записей Identity и разбирает жалобы на записи, комментарии ленты, отзывы о путешествиях и комментарии к опубликованным местам. <a href="../../.agents/docs/tropio_tz_v1.1.md#22-административная-панель">ТЗ, § 22</a></p>
+    <p class="document-note"><strong>Доступные операции.</strong> Вкладка «Пользователи» работает в режиме чтения. В разделе «Модерация» появились жалобы на комментарии к POI во вкладке «Места». Очередь POI-02 и карточка жалобы визуально приняты Игорем 14 декабря 2026 года. Рабочие экраны очереди и карточки жалобы на запись, отзыв или ответ визуально приняты 3 декабря 2026 года. Разделы в разработке показывают сообщение «Этот раздел пока недоступен» и ссылку на «Пользователей». В локальном режиме разработки <code>/admin</code> открывает демонстрационную панель. <a href="../../frontend/nuxt.config.ts">Маршрут Nuxt</a></p>
 
     <nav class="document-links" aria-label="На этой странице">
       <ul>
@@ -20,6 +20,7 @@
         <li><a href="#users">Список пользователей</a></li>
         <li><a href="#api">Контракт и ошибки</a></li>
         <li><a href="#comment-moderation">Модерация комментариев</a></li>
+        <li><a href="#poi-comment-moderation">Жалобы на комментарии к POI</a></li>
         <li><a href="#entry-moderation">Модерация записей</a></li>
         <li><a href="#trip-review-moderation">Модерация отзывов</a></li>
         <li><a href="#trip-completion-revocation">Служебный отзыв завершения</a></li>
@@ -37,6 +38,29 @@
       </ol>
       <p>Владелец платформы также управляет правом проверки турфирм через закрытую операцию Commerce. <a href="../travel/partner-verification.html#decision">Проверка турфирмы</a></p>
       <p><a href="account.html#session">Сессия аккаунта</a> · <a href="../../frontend/src/widgets/workspace-shell/ui/WorkspaceShell.vue">Основная навигация</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#3-роли-и-права">ТЗ, § 3</a></p>
+    </section>
+
+    <section aria-labelledby="poi-comment-moderation">
+      <h2 id="poi-comment-moderation">Жалобы на комментарии к POI</h2>
+      <p class="document-note"><strong>Визуально принято Игорем 14 декабря 2026 года.</strong> Владелец платформы с действующей сессией открывает «Модерация» → «Места». Очередь показывает жалобы на комментарии к опубликованным местам. Карточка жалобы открывается поверх очереди. При временной ошибке чтение можно повторить. <a href="../route-editor/poi-authorship.html#discussion">Публичное обсуждение и права автора</a> · <a href="../../frontend/src/pages/admin/ui/AdminModerationReportsPanel.vue">Панель модерации</a></p>
+      <ol>
+        <li>В очереди выбери вкладку «Новые» или «Обработанные», найди жалобу поиском и открой карточку. В деталях доступны причина, снимок текста на момент жалобы, текущая видимость комментария и разрешённые сведения о POI.</li>
+        <li>Если комментарий виден, выбери «Скрыть комментарий» или «Отклонить жалобу». Если он уже скрыт или недоступен, закрой жалобу. Для любого решения требуется основание длиной 1–500 символов. Social сохраняет действие и запись аудита. Повтор возвращает первое сохранённое решение.</li>
+        <li>При конфликте состояния перечитай карточку и выбери действие по текущей видимости. Скрытый комментарий исчезает из публичного списка и счётчика. Исходная копия доступна в карточке жалобы.</li>
+      </ol>
+      <p>Операции входят в OpenAPI <code>0.53.0</code> и требуют cookie <code>tropio_session</code>. Запись дополнительно требует <code>Origin</code> и <code>X-CSRF-Token</code> из <code>GET /api/v1/me</code>. Для ответов действуют заголовки <code>Cache-Control: private, no-store</code>, <code>Vary: Cookie</code>. <a href="../contracts/openapi.yaml">Контракт BFF</a> · <a href="../../backend/src/profile/admin-poi-comment-reports.controller.ts">Контроллер BFF</a></p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Операции жалоб на комментарии POI">
+        <table>
+          <thead><tr><th scope="col">Метод, путь и operationId</th><th scope="col">Вход и результат</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>GET /api/v1/admin/poi-comment-reports</code><br><code>listAdminPoiCommentReports</code></th><td><code>status=pending|resolved</code> (по умолчанию <code>pending</code>), <code>q</code> до 120 символов, <code>limit</code> 1–50 (по умолчанию 25) и <code>cursor</code>. Ответ <code>200</code> содержит записи, следующий курсор и счётчики.</td></tr>
+            <tr><th scope="row"><code>GET /api/v1/admin/poi-comment-reports/{reportId}</code><br><code>getAdminPoiCommentReport</code></th><td>UUID жалобы. Ответ <code>200</code> содержит причину, снимок комментария, его текущее состояние и доступный контекст места.</td></tr>
+            <tr><th scope="row"><code>POST /api/v1/admin/poi-comment-reports/{reportId}/decision</code><br><code>decideAdminPoiCommentReport</code></th><td>JSON, например <code>{"action":"hide","basis":"Оскорбительное содержание"}</code>. Допустимые действия — <code>hide</code>, <code>reject</code> и <code>close</code>. Основание занимает от 1 до 500 символов. Ответ <code>200</code> содержит сохранённое решение.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><code>400 INVALID_REQUEST</code> означает ошибку в UUID, фильтре или решении. <code>401 SESSION_REQUIRED</code> требует входа в аккаунт. <code>403 CSRF_REJECTED</code> требует обновить защищённую сессию. <code>404 NOT_FOUND</code> закрывает очередь или карточку при потере доступа. <code>409 FEED_COMMENT_STATE_CHANGED</code> предлагает перечитать карточку после изменения комментария. <code>503 DEPENDENCY_UNAVAILABLE</code> предлагает повторить чтение или сохранение решения. <a href="../contracts/bff-errors.html">Формат ошибок BFF</a></p>
+      <p>При приёмке проверь границы ролей AT-54, вывод текста без исполнения разметки по AT-62, исчезновение скрытого комментария из списка и счётчика, сохранение копии жалобы, повтор решения, конфликт состояния, пустую очередь, сбой чтения и восстановление. <a href="../../.agents/docs/tropio_tz_v1.1.md#291-приёмочные-сценарии">Сценарии AT-35/36/54/62</a> · <a href="../../backend/test/poi-discussion-http.test.ts">HTTP-проверки обсуждений POI</a></p>
     </section>
 
     <section aria-labelledby="users">

@@ -77,7 +77,13 @@ async function testService(service) {
     if (service === 'messaging') {
       args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts', 'test/messaging-search-http.test.ts', 'test/messaging-media-http.test.ts', 'test/messaging-attachments-http.test.ts');
     }
-    const serviceForRoles = ['ai-import', 'poi-duplicates', 'poi-publications'].includes(service) ? 'geo' : service;
+    const companionOwners = {
+      'ai-import': 'geo',
+      'poi-duplicates': 'geo',
+      'poi-publications': 'geo',
+      'poi-discussion': 'social',
+    };
+    const serviceForRoles = companionOwners[service] ?? service;
     const required = services.includes(serviceForRoles) ? services.slice(0, services.indexOf(serviceForRoles) + 1) : services;
     return await withDatabaseRoles(database, required, true, async (env) => {
       if (service === 'notifications' || service === 'messaging') {
@@ -255,6 +261,7 @@ const testCommands = {
   'test-geo': 'geo',
   'test-poi-duplicates': 'poi-duplicates',
   'test-poi-publications': 'poi-publications',
+  'test-poi-discussion': 'poi-discussion',
   'test-ai-import': 'ai-import',
   'test-publication': 'publication',
   'test-feed-moderation': 'feed-moderation',
@@ -294,7 +301,7 @@ else if (command === 'events') {
 else if (Object.hasOwn(testCommands, command)) {
   const service = testCommands[command];
   const companionSuites = {
-    geo: ['poi-duplicates', 'poi-publications'],
+    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion'],
     publication: ['feed-actions', 'feed-rank', 'feed-progress', 'completion-progress-shadow'],
   };
   const suites = [service, ...(companionSuites[service] ?? [])];

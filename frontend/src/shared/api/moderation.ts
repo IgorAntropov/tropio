@@ -21,8 +21,10 @@ export type AdminFeedReportDetail = AdminFeedCommentReportDetail | AdminFeedEntr
 export type AdminTripReviewReportSummary = Schemas['AdminTripReviewReportSummary'];
 export type AdminTripReviewReportDetail = Schemas['AdminTripReviewReportDetail'];
 export type AdminTripReviewReportDecisionInput = Schemas['AdminTripReviewReportDecisionInput'];
-export type AdminModerationReportSummary = AdminFeedReportSummary | AdminTripReviewReportSummary;
-export type AdminModerationReportDetail = AdminFeedReportDetail | AdminTripReviewReportDetail;
+export type AdminPoiCommentReportSummary = Schemas['AdminPoiCommentReportSummary'];
+export type AdminPoiCommentReportDetail = Schemas['AdminPoiCommentReportDetail'];
+export type AdminModerationReportSummary = AdminFeedReportSummary | AdminTripReviewReportSummary | AdminPoiCommentReportSummary;
+export type AdminModerationReportDetail = AdminFeedReportDetail | AdminTripReviewReportDetail | AdminPoiCommentReportDetail;
 
 function reportApi<Page, Detail, Decision extends AdminFeedCommentReportDecisionInput = AdminFeedCommentReportDecisionInput>(queue: string) {
   const detail = (id: string) => `${queue}/${encodeURIComponent(id)}`;
@@ -63,3 +65,4 @@ function reportApi<Page, Detail, Decision extends AdminFeedCommentReportDecision
 export const moderationApi = reportApi<Schemas['AdminFeedCommentReportPage'], AdminFeedCommentReportDetail>('/admin/feed-comment-reports');
 export const entryModerationApi = reportApi<Schemas['AdminFeedEntryReportPage'], AdminFeedEntryReportDetail>('/admin/feed-entry-reports');
 export const reviewModerationApi = reportApi<Schemas['AdminTripReviewReportPage'], AdminTripReviewReportDetail, AdminTripReviewReportDecisionInput>('/admin/trip-review-reports');
+export const poiModerationApi = reportApi<Schemas['AdminPoiCommentReportPage'], AdminPoiCommentReportDetail>('/admin/poi-comment-reports');

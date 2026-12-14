@@ -11,6 +11,7 @@ import type {
 import {
   entryModerationApi,
   moderationApi,
+  poiModerationApi,
   reviewModerationApi,
 } from '@fsd/shared/api/moderation';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
@@ -30,12 +31,15 @@ const emit = defineEmits<{ closed: []; decided: [report: AdminModerationReportDe
 const { t, locale } = useI18n();
 const isEntry = computed(() => 'entry_state' in props.report);
 const isReview = computed(() => 'review_state' in props.report);
+const isPoi = computed(() => 'entry_kind' in props.report && props.report.entry_kind === 'poi');
 const isReply = computed(() => 'review_state' in props.report && Boolean(props.report.reply_id));
 const reviewSubject = computed(() => isReply.value ? 'reply' : 'review');
-const api = computed(() => isReview.value ? reviewModerationApi : isEntry.value ? entryModerationApi : moderationApi);
+const api = computed(() => isReview.value
+  ? reviewModerationApi
+  : isEntry.value ? entryModerationApi : isPoi.value ? poiModerationApi : moderationApi);
 const detailTitle = computed(() => t(isReview.value
   ? `admin.moderation.${reviewSubject.value}DetailTitle`
-  : isEntry.value ? 'admin.moderation.entryDetailTitle' : 'admin.moderation.detailTitle'));
+  : isEntry.value ? 'admin.moderation.entryDetailTitle' : isPoi.value ? 'admin.moderation.poiDetailTitle' : 'admin.moderation.detailTitle'));
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const date = computed(() => dateFormat.value.format(new Date(props.report.reported_at)));
 const detail = shallowRef<AdminModerationReportDetail>();
@@ -319,8 +323,8 @@ onBeforeUnmount(() => {
               </blockquote>
             </section>
             <section aria-labelledby="report-context-title" class="report-detail">
-              <h3 id="report-context-title">{{ t('admin.moderation.context') }}</h3>
-              <strong>{{ commentDetail.entry_title ?? t('admin.moderation.entryUnavailable') }}</strong>
+              <h3 id="report-context-title">{{ t(isPoi ? 'admin.moderation.poiContext' : 'admin.moderation.context') }}</h3>
+              <strong>{{ commentDetail.entry_title ?? t(isPoi ? 'admin.moderation.poiUnavailable' : 'admin.moderation.entryUnavailable') }}</strong>
               <p v-if="commentDetail.entry_context && commentDetail.entry_context !== commentDetail.entry_title" class="tk-muted">{{ commentDetail.entry_context }}</p>
             </section>
           </template>
