@@ -6,6 +6,7 @@ import { FeedEntryReports } from './feed-entry-reports.js';
 import { FeedMediaRetention } from './feed-media-retention.js';
 import { SocialFriendships } from './friendships.js';
 import { OrganizationAchievements } from './organization-achievements.js';
+import { PoiCollections } from './poi-collections.js';
 import { PoiCommentReports } from './poi-comment-reports.js';
 import { PoiDiscussionActivity } from './poi-discussion-activity.js';
 import { PoiDiscussions } from './poi-discussions.js';
@@ -28,8 +29,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiCollections, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiCollections, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
     };
   }
 }

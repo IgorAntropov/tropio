@@ -87,6 +87,20 @@ const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
 const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
+const poiCollectionsPath = '/api/v1/me/poi-collections';
+const poiCollectionPath = `${poiCollectionsPath}/${revision}`;
+const poiCollectionPlacesPath = `${poiCollectionPath}/places`;
+const poiCollectionPlacePath = `${poiCollectionPlacesPath}/${dayId}`;
+const poiCollectionRoutes = new Map([
+  [`GET ${poiCollectionsPath}?limit=2`, 200],
+  [`POST ${poiCollectionsPath}`, 201],
+  [`PATCH ${poiCollectionPath}`, 200],
+  [`DELETE ${poiCollectionPath}`, 204],
+  [`GET ${poiCollectionPlacesPath}?cursor=next`, 200],
+  [`PUT ${poiCollectionPlacePath}`, 204],
+  [`DELETE ${poiCollectionPlacePath}`, 204],
+]);
+const poiSaveConfirmation = { code: 'POI_SAVE_COLLECTIONS_CHANGED', collection_count: 2, removal_confirmation: 'a'.repeat(64) };
 const poiRatingPath = `/api/v1/pois/${dayId}/rating`;
 const tripPoiRatingPath = `/api/v1/trips/${routeId}/pois/${dayId}/rating`;
 const poiViewsPath = `/api/v1/pois/${dayId}/views`;
@@ -226,7 +240,24 @@ const upstream = createServer(async (request, response) => {
       }));
       return;
     }
+    if (forwardedBody === '{"saved":false}') {
+      response.writeHead(409, { 'content-type': 'application/problem+json' }).end(JSON.stringify(poiSaveConfirmation));
+      return;
+    }
     response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
+  const poiCollectionStatus = poiCollectionRoutes.get(`${request.method} ${request.url}`);
+  if (poiCollectionStatus && request.url) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (poiCollectionStatus === 204) {
+      response.writeHead(poiCollectionStatus).end();
+    }
+    else {
+      response.writeHead(poiCollectionStatus, { 'content-type': 'application/json' }).end('{}');
+    }
     return;
   }
   if (request.url === poiRatingPath || request.url === tripPoiRatingPath) {
@@ -2278,6 +2309,36 @@ it('keeps POI bookmarks private while forwarding session and write proof', async
   expect(forwarded['x-csrf-token']).toBe('csrf');
   expect(forwardedBody).toBe(body);
   expect((await fetch(poiSavePath, { method: 'DELETE', headers: { cookie } })).status).toBe(404);
+});
+
+it('proxies all personal POI collection routes and forwards the bookmark removal warning', async () => {
+  const headers = {
+    'content-type': 'application/json',
+    'cookie': 'tropio_session=active; unrelated=ignored',
+    'origin': 'https://tropio.test',
+    'x-csrf-token': 'verify',
+    'idempotency-key': requestId,
+    'x-request-id': requestId,
+  };
+  for (const [route, status] of poiCollectionRoutes) {
+    const [method, path] = route.split(' ');
+    const body = method === 'POST' || method === 'PATCH' ? '{"name":"Places"}' : undefined;
+    const response = await fetch(path, { method, headers, body });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(response.headers.get('x-request-id')).toBe(requestId);
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe('tropio_session=active');
+    expect(forwardedBody).toBe(body ?? '');
+    expect(forwarded.origin).toBe(method === 'GET' ? undefined : headers.origin);
+    expect(forwarded['x-csrf-token']).toBe(method === 'GET' ? undefined : headers['x-csrf-token']);
+    expect(forwarded['idempotency-key']).toBe(method === 'GET' ? undefined : requestId);
+  }
+  const changed = await fetch(poiSavePath, { method: 'PUT', headers, body: '{"saved":false}' });
+  expect(changed.status).toBe(409);
+  expect(changed.headers.get('cache-control')).toBe('private, no-store');
+  expect(await changed.json()).toEqual(poiSaveConfirmation);
 });
 
 it('keeps POI view recording and author statistics private through Nitro', async () => {

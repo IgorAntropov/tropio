@@ -49,6 +49,11 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('poiCollections' in data) {
+    return filename.endsWith('-poi-collections.json')
+      && Object.keys(data).every(key => ['version', 'poiCollections'].includes(key))
+      && Array.isArray(data.poiCollections) && data.poiCollections.length > 0;
+  }
   if ('poiRatings' in data) {
     const item = data.poiRatings;
     return filename.endsWith('-poi-ratings.json')
@@ -297,6 +302,7 @@ function readDemoVersions(directory: string) {
   const slugs = new Set<string>();
   const users = new Set([demoAccount.id]);
   const publishedPlaces = new Map<number, Map<string, Map<string, string>>>();
+  const savedDemoPlaces = new Map<number, Set<string>>();
   const requestIds = new Set<string>();
   const periodIds = new Set<string>();
   const friendPairs = new Set<string>();
@@ -371,6 +377,24 @@ function readDemoVersions(directory: string) {
         approved.set(place.id, new Map(place.usedInTrips.map(({ tripId, ownerId }) => [tripId, ownerId])));
       }
       publishedPlaces.set(version, approved);
+      savedDemoPlaces.set(version, new Set(data.standalonePoiPublications
+        ?.filter(place => place.savedBy?.includes(demoAccount.id)).map(place => place.id)));
+    }
+    if ('poiCollections' in data) {
+      const collections = data.poiCollections;
+      const valid = collections.every(collection => collection
+        && Object.keys(collection).every(key => ['id', 'name', 'places'].includes(key))
+        && canonicalDemoUuid(collection.id)
+        && typeof collection.name === 'string' && collection.name.trim() === collection.name
+        && [...collection.name].length >= 1 && [...collection.name].length <= 80
+        && !/[\0\uD800-\uDFFF]/u.test(collection.name)
+        && Array.isArray(collection.places) && collection.places.length > 0
+        && collection.places.every(place => place && Object.keys(place).every(key => ['publicationVersion', 'placeId'].includes(key))
+          && savedDemoPlaces.get(place.publicationVersion)?.has(place.placeId))
+        && new Set(collection.places.map(place => place.placeId)).size === collection.places.length);
+      if (!valid || new Set(collections.map(collection => collection.id)).size !== collections.length) {
+        throw new Error(`Некорректные демонстрационные коллекции POI: ${filename}`);
+      }
     }
     if ('poiRatings' in data) {
       const { publicationVersion, placeId, votes } = data.poiRatings;

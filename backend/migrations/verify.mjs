@@ -108,7 +108,8 @@ const poiIntegrityMigrations = [
 const poiRatingMigrations = [
   '0043_poi_rating_access.sql', '0020_poi_rating_context.sql', '0029_poi_ratings.sql', '0008_poi_rating_access.sql',
 ];
-const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations];
+const poiCollectionMigration = '0030_poi_collections.sql';
+const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -836,7 +837,10 @@ function checkPoiRatingUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-rating-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiRatingMigrations.includes(basename(entry)) });
+      cpSync(migrationDirectory, prior, {
+        recursive: true,
+        filter: entry => ![...poiRatingMigrations, poiCollectionMigration].includes(basename(entry)),
+      });
       applyMigrations({ database, directory: prior });
       sql(`
 DO $fixture$
@@ -900,11 +904,93 @@ COPY (SELECT count(*) FROM geo.lock_poi_rating_context(
   });
 }
 
+function checkPoiCollectionUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-collection-upgrade-'));
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiCollectionMigration });
+      applyMigrations({ database, directory: prior });
+      sql(`
+SET LOCAL ROLE tropio_social_runtime;
+INSERT INTO social.poi_saves (user_id, poi_id, saved_at)
+VALUES ('92000000-0000-4000-8000-000000000001', '92000000-0000-4000-8000-000000000003', '2027-01-03 UTC'),
+       ('92000000-0000-4000-8000-000000000002', '92000000-0000-4000-8000-000000000004', '2027-01-04 UTC');
+`);
+      const bookmarks = 'COPY (SELECT user_id, poi_id, saved_at FROM social.poi_saves ORDER BY user_id) TO STDOUT;';
+      const before = sql(bookmarks);
+      assert(before);
+      applyMigrations({ database });
+      assert.equal(sql(bookmarks), before);
+      sql(`
+SET LOCAL ROLE tropio_social_runtime;
+DO $fixture$
+DECLARE
+    owner uuid := '92000000-0000-4000-8000-000000000001';
+    other_owner uuid := '92000000-0000-4000-8000-000000000002';
+    place uuid := '92000000-0000-4000-8000-000000000003';
+    other_place uuid := '92000000-0000-4000-8000-000000000004';
+    collection uuid;
+    other_collection uuid;
+    prior_revision uuid;
+BEGIN
+    IF EXISTS (SELECT FROM social.poi_collections) OR EXISTS (SELECT FROM social.poi_collection_places) THEN
+        RAISE EXCEPTION 'Existing bookmarks were added to collections during upgrade';
+    END IF;
+    SELECT removal_revision_id INTO STRICT prior_revision FROM social.poi_saves WHERE user_id = owner AND poi_id = place;
+    INSERT INTO social.poi_collections (owner_user_id, name) VALUES (owner, 'Weekend') RETURNING collection_id INTO collection;
+    INSERT INTO social.poi_collections (owner_user_id, name) VALUES (other_owner, 'Weekend') RETURNING collection_id INTO other_collection;
+    BEGIN
+        INSERT INTO social.poi_collection_places (owner_user_id, collection_id, poi_id) VALUES (owner, other_collection, place);
+        RAISE EXCEPTION 'Membership accepts a foreign collection';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    BEGIN
+        INSERT INTO social.poi_collection_places (owner_user_id, collection_id, poi_id) VALUES (owner, collection, other_place);
+        RAISE EXCEPTION 'Membership accepts a foreign bookmark';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+    INSERT INTO social.poi_collection_places (owner_user_id, collection_id, poi_id) VALUES (owner, collection, place);
+    DELETE FROM social.poi_collections WHERE collection_id = collection;
+    IF NOT EXISTS (SELECT FROM social.poi_saves WHERE user_id = owner AND poi_id = place) OR
+        EXISTS (SELECT FROM social.poi_collection_places WHERE collection_id = collection) THEN
+        RAISE EXCEPTION 'Collection deletion failed to preserve the bookmark and remove only its membership';
+    END IF;
+    INSERT INTO social.poi_collections (owner_user_id, name) VALUES (owner, 'Walks') RETURNING collection_id INTO collection;
+    INSERT INTO social.poi_collection_places (owner_user_id, collection_id, poi_id) VALUES (owner, collection, place);
+    DELETE FROM social.poi_saves WHERE user_id = owner AND poi_id = place;
+    IF NOT EXISTS (SELECT FROM social.poi_collections WHERE collection_id = collection) OR
+        EXISTS (SELECT FROM social.poi_collection_places WHERE collection_id = collection) THEN
+        RAISE EXCEPTION 'Bookmark deletion failed to preserve the collection and remove only its membership';
+    END IF;
+    INSERT INTO social.poi_saves (user_id, poi_id, saved_at) VALUES (owner, place, '2027-01-03 UTC');
+    IF (SELECT removal_revision_id FROM social.poi_saves WHERE user_id = owner AND poi_id = place) = prior_revision THEN
+        RAISE EXCEPTION 'Recreated bookmark shares an old confirmation revision';
+    END IF;
+END;
+$fixture$;
+`);
+      assert.equal(applyMigrations({ database }), '');
+      checkHistory(sql, migrationCount);
+      log('OD-19 сохраняет закладки при обновлении. Составные FK, каскады, смена ревизии и повтор миграции проверены.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
+if (process.argv.includes('--poi-collections')) {
+  checkPoiCollectionUpgrade();
+  process.exit(0);
+}
 checkPoiIntegrityUpgrade();
 if (process.argv.includes('--poi-integrity')) {
   process.exit(0);
 }
 checkPoiRatingUpgrade();
+checkPoiCollectionUpgrade();
 
 inTestDatabase((database, sql) => {
   applyMigrations({ database });

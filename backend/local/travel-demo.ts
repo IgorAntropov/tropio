@@ -29,6 +29,7 @@ import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
 import { SocialFriendships } from '../src/social/friendships.js';
+import { PoiCollections } from '../src/social/poi-collections.js';
 import { PoiRatings } from '../src/social/poi-ratings.js';
 import { PoiSaves } from '../src/social/poi-saves.js';
 import { ProfileSocial } from '../src/social/profile-social.js';
@@ -283,9 +284,18 @@ interface PoiRatingVersion {
   };
 }
 
+interface PoiCollectionVersion {
+  version: number;
+  poiCollections: {
+    id: string;
+    name: string;
+    places: { publicationVersion: number; placeId: string }[];
+  }[];
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
-  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion;
+  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -1065,6 +1075,47 @@ async function seedPoiRatings(application: INestApplicationContext, version: Poi
   }
 }
 
+async function seedPoiCollections(application: INestApplicationContext, version: PoiCollectionVersion, travelerId: string) {
+  const collections = application.get(PoiCollections);
+  const identity = application.get(IdentityService);
+  const database = application.get(GeoDatabase);
+  const pois = application.get(PoiService);
+  const actor = {
+    userId: travelerId,
+    confirmSession: async () => {
+      await identity.getPublicProfile(travelerId);
+    },
+  };
+  for (const draft of version.poiCollections) {
+    const collection = await collections.create(actor, commandKey(draft.id, version.version, 'collection'), draft.name).catch((error: unknown) => {
+      if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
+        throw error;
+      }
+    });
+    if (!collection) {
+      continue;
+    }
+    for (const { publicationVersion, placeId } of draft.places) {
+      const { rows: [source] } = await database.transaction(client => client.query<{ poi_id: string }>(
+        `SELECT poi_id FROM geo.poi_commands WHERE (actor_id, operation, idempotency_key) = ($1, 'create', $2)`,
+        [travelerId, commandKey(placeId, publicationVersion, 'create')],
+      ));
+      if (!source) {
+        continue;
+      }
+      try {
+        const key = commandKey(draft.id, version.version, `collection-place/${publicationVersion}/${placeId}`);
+        await pois.withPublicPoiAccess(source.poi_id, () => collections.seedPlaceForDemo(actor, key, collection.collection_id, source.poi_id));
+      }
+      catch (error) {
+        if (!(error instanceof BffProblem) || error.code !== 'NOT_FOUND') {
+          throw error;
+        }
+      }
+    }
+  }
+}
+
 export async function applyTravelDemoVersion(context: DemoContext, version: Exclude<DemoVersion, TravelersVersion>) {
   const application = await NestFactory.createApplicationContext(AppModule.configure(
     { databaseUrl: context.identityUrl },
@@ -1082,6 +1133,10 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     const identity = application.get(IdentityService);
     if ('poiRatings' in version) {
       await seedPoiRatings(application, version, context.travelerId);
+      return;
+    }
+    if ('poiCollections' in version) {
+      await seedPoiCollections(application, version, context.travelerId);
       return;
     }
     if ('standalonePoiPublications' in version && moderatorId) {

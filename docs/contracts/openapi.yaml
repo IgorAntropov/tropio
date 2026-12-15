@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.60.0
+  version: 0.61.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5973,7 +5973,7 @@ paths:
       operationId: setPoiSave
       tags: [Social]
       summary: Сохранить место или убрать его из личных сохранений
-      description: Сохранение требует актуального публичного доступа. Удаление собственной закладки действует и после снятия публикации. Повтор состояния даёт один эффект.
+      description: Сохранение требует актуального публичного доступа. Удаление собственной закладки действует и после снятия публикации. Если закладка входит в коллекции, для удаления требуется актуальное подтверждение состава. Повтор удаления отсутствующей закладки возвращает saved false.
       security:
         - session: []
           csrf: []
@@ -5983,7 +5983,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/PoiSaveStatus'}
+            schema: {$ref: '#/components/schemas/PoiSaveUpdate'}
       responses:
         '200':
           $ref: '#/components/responses/PoiSaveStatus'
@@ -5995,8 +5995,162 @@ paths:
           $ref: '#/components/responses/IdentityCsrfRejected'
         '404':
           $ref: '#/components/responses/GeoNotFound'
+        '409':
+          $ref: '#/components/responses/PoiSaveCollectionsChanged'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /me/poi-collections:
+    get:
+      operationId: listPoiCollections
+      tags: [Social]
+      summary: Получить собственные коллекции мест
+      description: Коллекции упорядочены от новых к старым. Курсор действует только для текущего аккаунта. Ответы коллекций приватные и исключены из кеша.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Страница коллекций текущего владельца.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiCollectionPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    post:
+      operationId: createPoiCollection
+      tags: [Social]
+      summary: Создать личную коллекцию мест
+      description: Повтор с прежним ключом и тем же нормализованным названием возвращает текущее состояние созданной коллекции. Если её уже удалили, повтор возвращает 404.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiCollectionName'}
+      responses:
+        '201': {$ref: '#/components/responses/PoiCollectionResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/PoiCollectionKeyConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /me/poi-collections/{collectionId}:
+    parameters:
+      - $ref: '#/components/parameters/PoiCollectionId'
+    patch:
+      operationId: renamePoiCollection
+      tags: [Social]
+      summary: Переименовать свою коллекцию мест
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiCollectionName'}
+      responses:
+        '200': {$ref: '#/components/responses/PoiCollectionResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    delete:
+      operationId: deletePoiCollection
+      tags: [Social]
+      summary: Удалить личную коллекцию мест
+      description: Закладки и их связи с другими коллекциями сохраняются.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204': {$ref: '#/components/responses/PoiCollectionMutation'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /me/poi-collections/{collectionId}/places:
+    parameters:
+      - $ref: '#/components/parameters/PoiCollectionId'
+    get:
+      operationId: listPoiCollectionPlaces
+      tags: [Social]
+      summary: Получить видимые места своей коллекции
+      description: Общая страница для списка и карты по времени добавления от новых к старым. Доступность и координаты определяются по текущим данным Geo. Курсор связан с владельцем и коллекцией.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Коллекция и страница доступных мест.
+          headers:
+            Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+            Vary: {schema: {type: string, const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiCollectionPlacesPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /me/poi-collections/{collectionId}/places/{poiId}:
+    parameters:
+      - $ref: '#/components/parameters/PoiCollectionId'
+      - $ref: '#/components/parameters/PoiId'
+    put:
+      operationId: addPoiCollectionPlace
+      tags: [Social]
+      summary: Добавить свою закладку в коллекцию
+      description: Требуется собственная закладка и текущее одобрение места. Повтор сохраняет одну связь.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204': {$ref: '#/components/responses/PoiCollectionMutation'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    delete:
+      operationId: removePoiCollectionPlace
+      tags: [Social]
+      summary: Убрать место из своей коллекции
+      description: Закладка сохраняется. Повторное удаление отсутствующей связи из существующей коллекции возвращает 204.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      responses:
+        '204': {$ref: '#/components/responses/PoiCollectionMutation'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /me/poi-view-counts:
     get:
       operationId: listOwnPoiViewCounts
@@ -7629,6 +7783,11 @@ components:
       name: tropio_registration
       description: HttpOnly cookie браузера, в котором началась регистрация.
   parameters:
+    PoiCollectionId:
+      in: path
+      name: collectionId
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
     ConversationId:
       name: conversationId
       in: path
@@ -7807,6 +7966,47 @@ components:
         maximum: 100
         default: 30
   responses:
+    PoiCollectionResult:
+      description: Личная коллекция текущего владельца.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiCollection'}
+    PoiCollectionMutation:
+      description: Изменение личной коллекции выполнено.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+    PoiCollectionKeyConflict:
+      description: Ключ создания использован с другим нормализованным названием.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {const: IDEMPOTENCY_KEY_REUSED}
+    PoiSaveCollectionsChanged:
+      description: Требуется подтверждение снятия закладки для актуального состава коллекций. До подтверждения закладка и связи сохранены.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                required: [collection_count, removal_confirmation]
+                properties:
+                  status: {const: 409}
+                  code: {const: POI_SAVE_COLLECTIONS_CHANGED}
+                  collection_count: {type: integer, minimum: 0}
+                  removal_confirmation: {$ref: '#/components/schemas/PoiSaveRemovalConfirmation'}
     PoiRatingResult:
       description: Оценка для текущего контекста и сессии.
       headers:
@@ -12324,6 +12524,55 @@ components:
           properties:
             pending: {type: integer, minimum: 0}
             resolved: {type: integer, minimum: 0}
+    PoiCollection:
+      type: object
+      additionalProperties: false
+      required: [collection_id, name]
+      properties:
+        collection_id: {$ref: '#/components/schemas/Uuid'}
+        name: {type: string, minLength: 1, maxLength: 80}
+    PoiCollectionName:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, description: От 1 до 80 символов после удаления пробелов по краям.}
+    PoiCollectionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PoiCollection'}
+        next_cursor: {type: [string, 'null']}
+    PoiCollectionPlacesPage:
+      type: object
+      additionalProperties: false
+      required: [collection, items, next_cursor]
+      properties:
+        collection: {$ref: '#/components/schemas/PoiCollection'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Poi'}
+        next_cursor: {type: [string, 'null']}
+    PoiSaveRemovalConfirmation:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Непрозрачный токен актуальности состава коллекций закладки.
+    PoiSaveUpdate:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [saved]
+          properties:
+            saved: {type: boolean, const: true}
+        - type: object
+          additionalProperties: false
+          required: [saved]
+          properties:
+            saved: {type: boolean, const: false}
+            removal_confirmation: {$ref: '#/components/schemas/PoiSaveRemovalConfirmation'}
     PoiSaveStatus:
       type: object
       additionalProperties: false
@@ -13597,6 +13846,8 @@ components:
           items: {type: string, minLength: 1, maxLength: 162}
           description: Проверенные варианты при неоднозначном названии города.
         route_connection: {$ref: '#/components/schemas/RouteConnectionProblemDetails'}
+        collection_count: {type: integer, minimum: 0}
+        removal_confirmation: {$ref: '#/components/schemas/PoiSaveRemovalConfirmation'}
     RouteConnectionProblemDetails:
       description: Пара точек, для которой Geo не смог сохранить новое соединение.
       type: object

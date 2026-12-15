@@ -1,0 +1,20 @@
+{
+  "version": 66,
+  "poiCollections": [
+    {
+      "id": "597a7dd9-c92a-4bf1-a775-3d51ff684ace",
+      "name": "Видовые точки Томска",
+      "places": [
+        { "publicationVersion": 63, "placeId": "00668a57-ab57-4de3-9818-99a612cc168e" },
+        { "publicationVersion": 64, "placeId": "e5e60daa-7fca-4553-854c-ecf35a368c11" }
+      ]
+    },
+    {
+      "id": "86291ab1-7709-407a-a1a6-861802777c6c",
+      "name": "На выходные",
+      "places": [
+        { "publicationVersion": 64, "placeId": "e5e60daa-7fca-4553-854c-ecf35a368c11" }
+      ]
+    }
+  ]
+}

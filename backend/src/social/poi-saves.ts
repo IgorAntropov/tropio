@@ -2,11 +2,39 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import type { PoolClient } from 'pg';
+import { BffProblem } from '../http/bff-problem.js';
+import { feedFingerprint } from './feed-content-input.js';
 import { timestamp } from './feed-queries.js';
+import { lockPoiBookmarkOwner } from './poi-collection-lock.js';
+import type { PoiBookmarkActor } from './poi-collection-lock.js';
 import { SocialDatabase } from './profile-social.js';
 
 export type PoiSavePosition = { poi_id: string; saved_at: string };
-type PoiSaveActor = { userId: string; confirmSession: () => Promise<void> };
+
+async function removeBookmark(client: PoolClient, actor: PoiBookmarkActor, poiId: string, confirmation?: string) {
+  const { rows: [bookmark] } = await client.query<{ saved_at: string; removal_revision_id: string; collections: string[] }>(
+    `SELECT ${timestamp('s.saved_at')} AS saved_at, s.removal_revision_id,
+       ARRAY(SELECT collection_id FROM social.poi_collection_places
+             WHERE (owner_user_id, poi_id) = (s.user_id, s.poi_id) ORDER BY collection_id) AS collections
+     FROM social.poi_saves s WHERE (s.user_id, s.poi_id) = ($1, $2)`,
+    [actor.userId, poiId],
+  );
+  if (!bookmark) {
+    return;
+  }
+  const collectionCount = bookmark.collections.length;
+  if (collectionCount || confirmation !== undefined) {
+    const removalConfirmation = feedFingerprint([
+      actor.userId, poiId, bookmark.saved_at, bookmark.removal_revision_id, bookmark.collections,
+    ]);
+    if (confirmation !== removalConfirmation) {
+      await actor.confirmSession();
+      throw new BffProblem('POI_SAVE_COLLECTIONS_CHANGED', { collectionCount, removalConfirmation });
+    }
+  }
+  await client.query('DELETE FROM social.poi_saves WHERE user_id = $1 AND poi_id = $2', [actor.userId, poiId]);
+}
 
 @Injectable()
 export class PoiSaves {
@@ -48,12 +76,18 @@ export class PoiSaves {
     });
   }
 
-  set(actor: PoiSaveActor, poiId: string, saved: boolean) {
+  set(actor: PoiBookmarkActor, poiId: string, saved: boolean, removalConfirmation?: string) {
     return this.database.transaction(async (client) => {
-      await client.query(saved
-        ? 'INSERT INTO social.poi_saves (user_id, poi_id) VALUES ($1, $2) ON CONFLICT (user_id, poi_id) DO NOTHING'
-        : 'DELETE FROM social.poi_saves WHERE user_id = $1 AND poi_id = $2',
-      [actor.userId, poiId]);
+      await lockPoiBookmarkOwner(client, actor.userId);
+      if (saved) {
+        await client.query(
+          'INSERT INTO social.poi_saves (user_id, poi_id) VALUES ($1, $2) ON CONFLICT (user_id, poi_id) DO NOTHING',
+          [actor.userId, poiId],
+        );
+      }
+      else {
+        await removeBookmark(client, actor, poiId, removalConfirmation);
+      }
       await actor.confirmSession();
       return { saved };
     });

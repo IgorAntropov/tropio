@@ -50,6 +50,7 @@ const problems = {
   POI_REVISION_CONFLICT: [409, 'POI revision conflict'],
   POI_RATING_CONTEXT_CHANGED: [409, 'Place rating context changed'],
   POI_RATING_STATE_CHANGED: [409, 'Place rating state changed'],
+  POI_SAVE_COLLECTIONS_CHANGED: [409, 'Bookmark removal confirmation required'],
   POI_DUPLICATE_CONFIRMATION_REQUIRED: [409, 'POI duplicate confirmation required'],
   POI_DUPLICATE_CASE_CONFLICT: [409, 'POI duplicate case conflict'],
   POI_MERGED: [409, 'POI is a merged duplicate'],
@@ -97,6 +98,8 @@ export class BffProblem extends Error {
       currentTripRevisionId?: string;
       currentRouteRevisionId?: string | null;
       currentPoiRevisionId?: string;
+      collectionCount?: number;
+      removalConfirmation?: string;
       primaryPoiId?: string;
       blockedDayNumber?: number;
       routeConnection?: {
@@ -161,6 +164,9 @@ export class BffProblemFilter implements ExceptionFilter {
         : {}),
       ...(code === 'POI_REVISION_CONFLICT' && details?.currentPoiRevisionId
         ? { current_poi_revision_id: details.currentPoiRevisionId }
+        : {}),
+      ...(code === 'POI_SAVE_COLLECTIONS_CHANGED' && details?.collectionCount !== undefined && details.removalConfirmation !== undefined
+        ? { collection_count: details.collectionCount, removal_confirmation: details.removalConfirmation }
         : {}),
       ...(code === 'POI_MERGED' && details?.primaryPoiId
         ? { primary_poi_id: details.primaryPoiId }

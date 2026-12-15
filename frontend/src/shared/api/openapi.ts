@@ -1806,6 +1806,29 @@ export interface components {
                 resolved: number;
             };
         };
+        PoiCollection: {
+            collection_id: components["schemas"]["Uuid"];
+            name: string;
+        };
+        PoiCollectionName: {
+            name: string;
+        };
+        PoiCollectionPage: {
+            items: components["schemas"]["PoiCollection"][];
+            next_cursor: string | null;
+        };
+        PoiCollectionPlacesPage: {
+            collection: components["schemas"]["PoiCollection"];
+            items: components["schemas"]["Poi"][];
+            next_cursor: string | null;
+        };
+        PoiSaveRemovalConfirmation: string;
+        PoiSaveUpdate: {
+            saved: true;
+        } | {
+            saved: false;
+            removal_confirmation?: components["schemas"]["PoiSaveRemovalConfirmation"];
+        };
         PoiSaveStatus: {
             saved: boolean;
         };
@@ -2481,6 +2504,8 @@ export interface components {
             blocked_day_number?: number;
             destination_options?: string[];
             route_connection?: components["schemas"]["RouteConnectionProblemDetails"];
+            collection_count?: number;
+            removal_confirmation?: components["schemas"]["PoiSaveRemovalConfirmation"];
         };
         RouteConnectionProblemDetails: {
             start_point_id: components["schemas"]["Uuid"];
@@ -2489,6 +2514,50 @@ export interface components {
         };
     };
     responses: {
+        PoiCollectionResult: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiCollection"];
+            };
+        };
+        PoiCollectionMutation: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+        PoiCollectionKeyConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        PoiSaveCollectionsChanged: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_SAVE_COLLECTIONS_CHANGED";
+                    collection_count: number;
+                    removal_confirmation: components["schemas"]["PoiSaveRemovalConfirmation"];
+                };
+            };
+        };
         PoiRatingResult: {
             headers: {
                 "Cache-Control"?: "private, no-store";
@@ -3504,6 +3573,7 @@ export interface components {
         };
     };
     parameters: {
+        PoiCollectionId: components["schemas"]["Uuid"];
         ConversationId: components["schemas"]["Uuid"];
         ConversationCursor: string;
         IncludeApplicationNotifications: boolean;
@@ -9213,11 +9283,184 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PoiSaveStatus"];
+                "application/json": components["schemas"]["PoiSaveUpdate"];
             };
         };
         responses: {
             200: components["responses"]["PoiSaveStatus"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["PoiSaveCollectionsChanged"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiCollections: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiCollectionPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    createPoiCollection: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiCollectionName"];
+            };
+        };
+        responses: {
+            201: components["responses"]["PoiCollectionResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["PoiCollectionKeyConflict"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    renamePoiCollection: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                collectionId: components["parameters"]["PoiCollectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiCollectionName"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PoiCollectionResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    deletePoiCollection: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                collectionId: components["parameters"]["PoiCollectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["PoiCollectionMutation"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiCollectionPlaces: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                collectionId: components["parameters"]["PoiCollectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiCollectionPlacesPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    addPoiCollectionPlace: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                collectionId: components["parameters"]["PoiCollectionId"];
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["PoiCollectionMutation"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    removePoiCollectionPlace: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                collectionId: components["parameters"]["PoiCollectionId"];
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: components["responses"]["PoiCollectionMutation"];
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             403: components["responses"]["IdentityCsrfRejected"];
