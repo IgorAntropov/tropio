@@ -70,8 +70,13 @@ interface PoiNotification extends NotificationPosition {
   read_at: string | null;
 }
 
+interface PoiAuthorNotification extends Omit<PoiNotification, 'kind' | 'comment_id'> {
+  kind: 'poi_author_first_publication';
+  author_user_id: string;
+}
+
 type InboxNotification = MeetingNotification | ApplicationNotification | ParticipationConfirmationNotification | ApplicationDeclineNotification
-  | ParticipantRemovalNotification | FriendInvitationNotification | PoiNotification;
+  | ParticipantRemovalNotification | FriendInvitationNotification | PoiNotification | PoiAuthorNotification;
 type ReminderTrip = Awaited<ReturnType<CatalogService['meetingReminderTrips']>>[number];
 type ApplicationTarget = Awaited<ReturnType<TripApplications['applicationNotificationAccess']>>[number];
 type ParticipationTarget = Awaited<ReturnType<CatalogService['participationConfirmationTrips']>>[number];
@@ -142,7 +147,7 @@ const accessibleNotifications = `
   ) ON (n.invitation_id, n.trip_id, n.organizer_user_id) = (invitation.invitation_id, invitation.trip_id, invitation.organizer_user_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_friend_invitation'
   UNION ALL
-  SELECT n.id, n.kind, NULL, NULL, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, n.poi_id, activity.poi_name, n.comment_id
+  SELECT n.id, n.kind, NULL, NULL, n.created_at, n.read_at, NULL, NULL, NULL, NULL, n.author_user_id, n.poi_id, activity.poi_name, n.comment_id
   FROM notification.poi_notifications n JOIN jsonb_to_recordset($8::jsonb) AS activity(id uuid, poi_name text) USING (id)
   WHERE n.recipient_user_id = $1`;
 
@@ -264,7 +269,9 @@ export class Notifications {
         [recipient, id, scope.includeApplications, scope.includeConfirmations, scope.includeDeclines, scope.includeRemovals,
           scope.includeFriendInvitations, expectedInvitationId],
       )).rows[0]!),
-      scope.includePoiActivity && expectedInvitationId === null ? this.poiActivity.targets(recipient, id) : [],
+      (scope.includePoiActivity || scope.includePoiAuthorSubscriptions) && expectedInvitationId === null
+        ? this.poiActivity.targets(recipient, id, scope.includePoiActivity, scope.includePoiAuthorSubscriptions)
+        : [],
     ]);
     return { ...travel, poiActivity };
   }
@@ -316,6 +323,9 @@ export class Notifications {
       if (item.kind === 'trip_application_created') {
         return [item.applicant_user_id];
       }
+      if (item.kind === 'poi_author_first_publication') {
+        return [item.author_user_id];
+      }
       return item.kind === 'trip_friend_invitation' ? [item.organizer_user_id] : [];
     }));
     const profiles = ids.size ? await this.identity.publicOrganizers([...ids]) : undefined;
@@ -328,12 +338,16 @@ export class Notifications {
         const { organizer_user_id, ...invitation } = item;
         return { ...invitation, organizer_name: profiles?.get(organizer_user_id)?.display_name ?? null };
       }
+      if (item.kind === 'poi_author_first_publication') {
+        const { author_user_id, ...notification } = item;
+        return { ...notification, author_name: profiles?.get(author_user_id)?.display_name ?? null };
+      }
       return item;
     });
   }
 
   private async readPage(recipient: string, input: ReturnType<typeof notificationPageInput>, access: NotificationAccess) {
-    const { after, unreadOnly, limit, includePoiActivity } = input;
+    const { after, unreadOnly, limit, includePoiActivity, includePoiAuthorSubscriptions } = input;
     const { items, unread_count } = await this.database.transaction(async (client) => {
       const { rows: [page] } = await client.query<{ items: InboxNotification[]; unread_count: number }>(
         `WITH accessible AS MATERIALIZED (${accessibleNotifications})
@@ -343,7 +357,9 @@ export class Notifications {
                  'created_at', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
                  'read_at', to_char(read_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) ||
                  CASE WHEN poi_id IS NOT NULL THEN jsonb_build_object('poi_id', poi_id, 'poi_name', poi_name) ||
-                   CASE WHEN comment_id IS NOT NULL THEN jsonb_build_object('comment_id', comment_id) ELSE '{}'::jsonb END
+                   CASE WHEN comment_id IS NOT NULL THEN jsonb_build_object('comment_id', comment_id)
+                     WHEN kind = 'poi_author_first_publication' THEN jsonb_build_object('author_user_id', organizer_user_id)
+                     ELSE '{}'::jsonb END
                  ELSE jsonb_build_object('trip_id', trip_id, 'trip_title', trip_title) ||
                    CASE kind WHEN 'trip_meeting_reminder' THEN jsonb_build_object('lead_hours', lead_hours, 'meeting', meeting)
                      WHEN 'trip_application_created' THEN jsonb_build_object('applicant_user_id', applicant_user_id)
@@ -360,7 +376,7 @@ export class Notifications {
       return page!;
     });
     const page = items.slice(0, limit);
-    return { items: page, unread_count, next_cursor: items.length > limit ? notificationCursor(page.at(-1)!, includePoiActivity) : null };
+    return { items: page, unread_count, next_cursor: items.length > limit ? notificationCursor(page.at(-1)!, includePoiActivity, includePoiAuthorSubscriptions) : null };
   }
 
   async markRead(recipient: string, id: string | null, scope: ReturnType<typeof notificationReadInput>, confirmSession: () => Promise<unknown>) {
@@ -377,6 +393,7 @@ export class Notifications {
          ), poi_updates AS (
            UPDATE notification.poi_notifications n SET read_at = COALESCE(n.read_at, greatest(n.created_at, statement_timestamp()))
            FROM accessible WHERE n.id = accessible.id AND accessible.poi_id IS NOT NULL
+             AND (n.author_user_id IS NULL OR notification.lock_poi_author_notification_target(n.poi_id, n.author_user_id, n.public_epoch))
              AND (($9::uuid IS NULL AND n.read_at IS NULL) OR n.id = $9::uuid) RETURNING n.id
          )
          SELECT EXISTS (SELECT FROM travel_updates) OR EXISTS (SELECT FROM poi_updates) AS updated`,

@@ -1,0 +1,27 @@
+{
+  "version": 67,
+  "poiModerator": {
+    "id": "e9ed6c20-fb45-43b7-b228-864c7b9d4743",
+    "email": "basandayka-place-moderator@tropio.test",
+    "displayName": "Модератор мест на Басандайке"
+  },
+  "poiAuthorSubscription": {
+    "authorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+    "previousPlace": {
+      "id": "bdb551cf-a6c9-44cc-996c-dea117598a94",
+      "name": "Тихий берег Томи",
+      "description": "Место для короткой остановки и вида на реку.",
+      "category": "viewpoint",
+      "position": { "lon": 84.90913, "lat": 56.50567 },
+      "state": "approved"
+    },
+    "newPlace": {
+      "id": "6699f1ea-a962-4c79-ab38-d9750f1b3f86",
+      "name": "Смотровая у изгиба Басандайки",
+      "description": "Открытый участок берега, откуда виден изгиб реки.",
+      "category": "viewpoint",
+      "position": { "lon": 84.97482, "lat": 56.41691 },
+      "state": "approved"
+    }
+  }
+}

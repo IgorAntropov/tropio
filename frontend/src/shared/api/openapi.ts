@@ -1322,6 +1322,9 @@ export interface components {
         PoiActivityPreferences: {
             enabled: boolean;
         };
+        PoiAuthorSubscriptionPreferences: {
+            enabled: boolean;
+        };
         ChatPushDestination: {
             conversation_id: components["schemas"]["Uuid"];
             media_kind?: components["schemas"]["ConversationMediaKind"];
@@ -1340,7 +1343,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"] | components["schemas"]["PoiAuthorPublicationNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -1408,6 +1411,15 @@ export interface components {
             kind: "poi_likes" | "poi_trip_additions";
             poi_id: components["schemas"]["Uuid"];
             poi_name: string;
+            created_at: string;
+            read_at: string | null;
+        };
+        PoiAuthorPublicationNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "poi_author_first_publication";
+            poi_id: components["schemas"]["Uuid"];
+            poi_name: string;
+            author_name: string | null;
             created_at: string;
             read_at: string | null;
         };
@@ -1805,6 +1817,16 @@ export interface components {
                 pending: number;
                 resolved: number;
             };
+        };
+        PoiAuthorSubscriptionStatus: {
+            subscribed: boolean;
+        };
+        PoiAuthorSubscriptionPage: {
+            items: {
+                author_id: components["schemas"]["Uuid"];
+                author: components["schemas"]["PublicOrganizer"] | null;
+            }[];
+            next_cursor: string | null;
         };
         PoiCollection: {
             collection_id: components["schemas"]["Uuid"];
@@ -2514,6 +2536,26 @@ export interface components {
         };
     };
     responses: {
+        PoiAuthorSubscriptionStatusResult: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiAuthorSubscriptionStatus"];
+            };
+        };
+        PoiAuthorSubscriptionPreferencesResult: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiAuthorSubscriptionPreferences"];
+            };
+        };
         PoiCollectionResult: {
             headers: {
                 "Cache-Control"?: "private, no-store";
@@ -3582,6 +3624,7 @@ export interface components {
         IncludeParticipationRemovals: boolean;
         IncludeFriendInvitations: boolean;
         IncludePoiActivity: boolean;
+        IncludePoiAuthorSubscriptions: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -6461,6 +6504,7 @@ export interface operations {
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
+                include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -6494,6 +6538,7 @@ export interface operations {
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
+                include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
                 expected_invitation_id?: components["schemas"]["Uuid"];
             };
             header: {
@@ -6528,6 +6573,7 @@ export interface operations {
                 include_removals?: components["parameters"]["IncludeParticipationRemovals"];
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
+                include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];
@@ -6697,6 +6743,43 @@ export interface operations {
                     "application/json": components["schemas"]["PoiActivityPreferences"];
                 };
             };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getPoiAuthorSubscriptionPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PoiAuthorSubscriptionPreferencesResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    updatePoiAuthorSubscriptionPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiAuthorSubscriptionPreferences"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PoiAuthorSubscriptionPreferencesResult"];
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             403: components["responses"]["IdentityCsrfRejected"];
@@ -9466,6 +9549,76 @@ export interface operations {
             403: components["responses"]["IdentityCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
             503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiAuthorSubscriptions: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiAuthorSubscriptionPage"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    getPoiAuthorSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authorId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PoiAuthorSubscriptionStatusResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["IdentityNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    setPoiAuthorSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                authorId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoiAuthorSubscriptionStatus"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PoiAuthorSubscriptionStatusResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["IdentityNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
         };
     };
     getPoiSaveCount: {

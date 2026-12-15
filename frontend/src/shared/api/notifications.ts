@@ -1,8 +1,8 @@
 import { identityRequest } from './identity';
 import type { components } from './openapi';
 
-export type NotificationItem = components['schemas']['NotificationItem'];
-export type NotificationPage = components['schemas']['NotificationPage'];
+export type NotificationItem = Exclude<components['schemas']['NotificationItem'], { kind: 'poi_author_first_publication' }>;
+export type NotificationPage = Omit<components['schemas']['NotificationPage'], 'items'> & { items: NotificationItem[] };
 type PoiActivityPreferences = components['schemas']['PoiActivityPreferences'];
 
 const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true';

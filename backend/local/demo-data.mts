@@ -49,6 +49,11 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('poiAuthorSubscription' in data) {
+    return filename.endsWith('-poi-author-subscription.json')
+      && Object.keys(data).every(key => ['version', 'poiModerator', 'poiAuthorSubscription'].includes(key))
+      && Boolean(data.poiModerator && data.poiAuthorSubscription);
+  }
   if ('poiCollections' in data) {
     return filename.endsWith('-poi-collections.json')
       && Object.keys(data).every(key => ['version', 'poiCollections'].includes(key))
@@ -379,6 +384,21 @@ function readDemoVersions(directory: string) {
       publishedPlaces.set(version, approved);
       savedDemoPlaces.set(version, new Set(data.standalonePoiPublications
         ?.filter(place => place.savedBy?.includes(demoAccount.id)).map(place => place.id)));
+    }
+    if ('poiAuthorSubscription' in data) {
+      const { authorId, previousPlace, newPlace } = data.poiAuthorSubscription;
+      if (!moderator || !canonicalDemoUuid(authorId) || !users.has(authorId)
+        || authorId === demoAccount.id || authorId === moderator.id
+        || ![previousPlace, newPlace].every(place => place && canonicalDemoUuid(place.id)
+          && Object.keys(place).every(key => ['id', 'name', 'description', 'category', 'position', 'state'].includes(key))
+          && !ids.has(place.id) && place.state === 'approved' && typeof place.name === 'string' && place.name.trim()
+          && typeof place.description === 'string' && typeof place.category === 'string' && place.category.trim()
+          && Number.isFinite(place.position?.lon) && Number.isFinite(place.position?.lat))
+        || previousPlace.id === newPlace.id) {
+        throw new Error(`Некорректная демонстрационная подписка на автора мест: ${filename}`);
+      }
+      ids.add(previousPlace.id);
+      ids.add(newPlace.id);
     }
     if ('poiCollections' in data) {
       const collections = data.poiCollections;

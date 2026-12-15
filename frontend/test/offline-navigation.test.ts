@@ -393,7 +393,9 @@ it('recovers only the exact public style and illustrations requested with their 
 
 it('leaves APIs, other applications, downloads, and submitted forms to the browser', () => {
   const { network, match, request } = worker();
-  for (const path of ['api/v1/me', '%61pi/v1/trips', 'route-map/tomsk.geojson', '_nuxt/app.js', 'trips/file?download', '/outside', 'https://other.test/']) {
+  for (const path of ['api/v1/me', 'api/v1/me/poi-author-subscriptions', 'api/v1/notifications?include_poi_author_subscriptions=true',
+    'api/v1/notifications/poi-author-subscriptions/preferences', '%61pi/v1/trips', 'route-map/tomsk.geojson', '_nuxt/app.js',
+    'trips/file?download', '/outside', 'https://other.test/']) {
     expect(request(path)).toBeUndefined();
   }
   expect(request('register', { method: 'POST' })).toBeUndefined();

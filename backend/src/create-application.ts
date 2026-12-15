@@ -17,13 +17,13 @@ import type { TravelOptions } from './travel/travel.config.js';
 const friendInvitationPath = /^\/api\/v1\/(?:trips\/[^/]+\/(?:friend-invitation-candidates|friend-invitations(?:\/[^/]+)?)|trip-friend-invitations\/[^/]+(?:\/response)?)\/?$/u;
 const checkoutPath = /^\/api\/v1\/(?:trips\/[^/]+\/orders?|orders)(?:\/|\?|$)/u;
 const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
-const poiActivityPreferencesPath = /^\/api\/v1\/notifications\/poi-activity\/preferences\/?$/u;
+const notificationPath = /^\/api\/v1\/notifications(?:\/|\?|$)/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
 const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(?:\/|\?|$)/u;
 const poiPublicationPath = /^\/api\/v1\/(?:poi-publications(?=\?|$)|pois\/[^/]+\/publication(?:\/|\?|$))/u;
 const poiDiscussionPath = /^\/api\/v1\/(?:admin\/poi-comment-reports|pois\/[^/]+\/(?:discussion|like|comments))(?:\/|\?|$)/u;
 const poiRatingPath = /^\/api\/v1\/(?:trips\/[^/]+\/)?pois\/[^/]+\/rating\/?$/iu;
-const poiSavesPath = /^\/api\/v1\/me\/(?:saved-pois|poi-collections)(?:\/|\?|$)/iu;
+const privatePoiListsPath = /^\/api\/v1\/me\/(?:saved-pois|poi-collections|poi-author-subscriptions)(?:\/|\?|$)/iu;
 const poiViewsPath = /^\/api\/v1\/(?:me\/poi-view-counts|pois\/[^/]+\/views)(?:\/|\?|$)/u;
 const poiStatisticsPath = /^\/api\/v1\/me\/pois\/[^/]+\/statistics\/?$/iu;
 const poiDraftPhotoPath = /^\/api\/v1\/pois\/[^/]+\/publication\/draft-media$/u;
@@ -99,9 +99,9 @@ export async function createApplication(
     response.setHeader('x-request-id', randomUUID());
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
       || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path)
-      || poiPublicationPath.test(request.path) || poiDiscussionPath.test(request.path) || poiSavesPath.test(request.path)
+      || poiPublicationPath.test(request.path) || poiDiscussionPath.test(request.path) || privatePoiListsPath.test(request.path)
       || poiRatingPath.test(request.path) || poiViewsPath.test(request.path) || poiStatisticsPath.test(request.path)
-      || poiActivityPreferencesPath.test(request.path) || routeFilePath.test(request.path)) {
+      || notificationPath.test(request.path) || routeFilePath.test(request.path)) {
       response.setHeader('cache-control', 'private, no-store');
       response.setHeader('vary', 'Cookie');
     }

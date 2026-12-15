@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.61.0
+  version: 0.62.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2071,7 +2071,7 @@ paths:
       summary: Открыть центр уведомлений
       description: |
         По умолчанию список и число непрочитанных учитывают напоминания о сборе. Параметры include_applications, include_confirmations, include_declines и include_removals независимо добавляют доступные заявки организатора, подтверждения участия, отклонения заявок и исключения из поездок.
-        Параметр include_friend_invitations добавляет доступные адресные приглашения текущего получателя. Параметр include_poi_activity добавляет уведомления о комментариях и суточные сводки по собственным опубликованным местам. Доступ проверяется до подсчёта и пагинации и повторно перед ответом. Для всех включённых видов действуют общий фильтр unread_only и порядок от новых к старым по времени создания и UUID. Число непрочитанных учитывает все доступные страницы.
+        Параметр include_friend_invitations добавляет доступные адресные приглашения текущего получателя. Параметр include_poi_activity добавляет уведомления о комментариях и суточные сводки по собственным опубликованным местам. Параметр include_poi_author_subscriptions добавляет уведомления о новых местах авторов. Доступ проверяется до подсчёта и пагинации и повторно перед ответом. Для всех включённых видов действуют общий фильтр unread_only и порядок от новых к старым по времени создания и UUID. Число непрочитанных учитывает все доступные страницы.
       parameters:
         - $ref: '#/components/parameters/IncludeApplicationNotifications'
         - $ref: '#/components/parameters/IncludeParticipationConfirmations'
@@ -2079,6 +2079,7 @@ paths:
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
         - $ref: '#/components/parameters/IncludeFriendInvitations'
         - $ref: '#/components/parameters/IncludePoiActivity'
+        - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -2113,6 +2114,7 @@ paths:
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
         - $ref: '#/components/parameters/IncludeFriendInvitations'
         - $ref: '#/components/parameters/IncludePoiActivity'
+        - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
         - in: query
           name: expected_invitation_id
           description: UUID приглашения для одиночной отметки доступной записи вида trip_friend_invitation.
@@ -2143,6 +2145,7 @@ paths:
         - $ref: '#/components/parameters/IncludeParticipationRemovals'
         - $ref: '#/components/parameters/IncludeFriendInvitations'
         - $ref: '#/components/parameters/IncludePoiActivity'
+        - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -2271,6 +2274,39 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PoiActivityPreferences'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /notifications/poi-author-subscriptions/preferences:
+    get:
+      operationId: getPoiAuthorSubscriptionPreferences
+      tags: [Notifications]
+      summary: Получить настройку уведомлений о новых местах авторов
+      security:
+        - session: []
+      responses:
+        '200': {$ref: '#/components/responses/PoiAuthorSubscriptionPreferencesResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: updatePoiAuthorSubscriptionPreferences
+      tags: [Notifications]
+      summary: Изменить настройку уведомлений о новых местах авторов
+      description: Выключение прекращает новые и ожидающие уведомления. Подписки и история актуальных публикаций сохраняются. Повторное включение применяется к будущим публикациям.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiAuthorSubscriptionPreferences'}
+      responses:
+        '200': {$ref: '#/components/responses/PoiAuthorSubscriptionPreferencesResult'}
         '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
         '401': {$ref: '#/components/responses/IdentitySessionRequired'}
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
@@ -6151,6 +6187,66 @@ paths:
         '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
         '404': {$ref: '#/components/responses/GeoNotFound'}
         '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /me/poi-author-subscriptions:
+    get:
+      operationId: listPoiAuthorSubscriptions
+      tags: [Social]
+      summary: Получить список авторов, на места которых подписан текущий аккаунт
+      description: Список упорядочен от новых подписок к старым. Курсор действует только для текущего аккаунта. Подтверждённо недоступный профиль остаётся в выдаче с полем author null и возможностью отписаться.
+      security:
+        - session: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Страница личных подписок.
+          headers:
+            Cache-Control: {schema: {const: 'private, no-store'}}
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiAuthorSubscriptionPage'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+  /me/poi-author-subscriptions/{authorId}:
+    parameters:
+      - {name: authorId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: getPoiAuthorSubscription
+      tags: [Social]
+      summary: Получить собственное состояние подписки на публичного автора мест
+      security:
+        - session: []
+      responses:
+        '200': {$ref: '#/components/responses/PoiAuthorSubscriptionStatusResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/IdentityNotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
+    put:
+      operationId: setPoiAuthorSubscription
+      tags: [Social]
+      summary: Задать собственное состояние подписки на автора мест
+      description: Повтор команды сохраняет текущий период. Отписка действует и для недоступного профиля и прекращает ожидающие уведомления. Уже выданная история доступна при действующем исходном публичном периоде.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoiAuthorSubscriptionStatus'}
+      responses:
+        '200': {$ref: '#/components/responses/PoiAuthorSubscriptionStatusResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/IdentityCsrfRejected'}
+        '404': {$ref: '#/components/responses/IdentityNotFound'}
+        '503': {$ref: '#/components/responses/IdentityUnavailable'}
   /me/poi-view-counts:
     get:
       operationId: listOwnPoiViewCounts
@@ -7828,6 +7924,11 @@ components:
       in: query
       description: Включает активность собственных опубликованных мест получателя в список, счётчик и операции прочтения. Для комментария проверяется его видимость.
       schema: {type: boolean, default: false}
+    IncludePoiAuthorSubscriptions:
+      name: include_poi_author_subscriptions
+      in: query
+      description: Включает новые места авторов из личных подписок в список, счётчик и операции прочтения. Действующий доступ проверяется по исходному публичному периоду места.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -7966,6 +8067,22 @@ components:
         maximum: 100
         default: 30
   responses:
+    PoiAuthorSubscriptionStatusResult:
+      description: Собственное состояние подписки.
+      headers:
+        Cache-Control: {schema: {const: 'private, no-store'}}
+        Vary: {schema: {const: Cookie}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiAuthorSubscriptionStatus'}
+    PoiAuthorSubscriptionPreferencesResult:
+      description: Собственная настройка категории. По умолчанию категория включена.
+      headers:
+        Cache-Control: {schema: {const: 'private, no-store'}}
+        Vary: {schema: {const: Cookie}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiAuthorSubscriptionPreferences'}
     PoiCollectionResult:
       description: Личная коллекция текущего владельца.
       headers:
@@ -11706,6 +11823,12 @@ components:
       required: [enabled]
       properties:
         enabled: {type: boolean}
+    PoiAuthorSubscriptionPreferences:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
     ChatPushDestination:
       type: object
       additionalProperties: false
@@ -11753,6 +11876,7 @@ components:
         - $ref: '#/components/schemas/TripFriendInvitationNotificationItem'
         - $ref: '#/components/schemas/PoiCommentNotificationItem'
         - $ref: '#/components/schemas/PoiActivitySummaryNotificationItem'
+        - $ref: '#/components/schemas/PoiAuthorPublicationNotificationItem'
     MeetingReminderNotificationItem:
       type: object
       additionalProperties: false
@@ -11846,6 +11970,18 @@ components:
         poi_id: {$ref: '#/components/schemas/Uuid'}
         poi_name: {type: string}
         created_at: {type: string, format: date-time, description: Момент выпуска сводки по завершённым суткам UTC.}
+        read_at: {type: [string, 'null'], format: date-time}
+    PoiAuthorPublicationNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, poi_id, poi_name, author_name, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: poi_author_first_publication}
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        poi_name: {type: string}
+        author_name: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
         read_at: {type: [string, 'null'], format: date-time}
     NotificationPage:
       type: object
@@ -12524,6 +12660,30 @@ components:
           properties:
             pending: {type: integer, minimum: 0}
             resolved: {type: integer, minimum: 0}
+    PoiAuthorSubscriptionStatus:
+      type: object
+      additionalProperties: false
+      required: [subscribed]
+      properties:
+        subscribed: {type: boolean}
+    PoiAuthorSubscriptionPage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [author_id, author]
+            properties:
+              author_id: {$ref: '#/components/schemas/Uuid'}
+              author:
+                oneOf:
+                  - $ref: '#/components/schemas/PublicOrganizer'
+                  - {type: 'null'}
+        next_cursor: {type: [string, 'null']}
     PoiCollection:
       type: object
       additionalProperties: false

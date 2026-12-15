@@ -8,17 +8,25 @@ export interface NotificationPosition {
   id: string;
 }
 
-export function notificationCursor({ created_at, id }: NotificationPosition, includePoiActivity = false): string {
-  return Buffer.from(JSON.stringify(includePoiActivity ? [created_at, id, true] : [created_at, id])).toString('base64url');
+function cursorScope(includePoiActivity: boolean, includePoiAuthorSubscriptions: boolean) {
+  if (includePoiAuthorSubscriptions) {
+    return [includePoiActivity, true];
+  }
+  return includePoiActivity ? [true] : [];
 }
 
-function parseCursor(value: unknown, includePoiActivity: boolean): NotificationPosition {
+export function notificationCursor({ created_at, id }: NotificationPosition, includePoiActivity = false, includePoiAuthorSubscriptions = false): string {
+  return Buffer.from(JSON.stringify([created_at, id, ...cursorScope(includePoiActivity, includePoiAuthorSubscriptions)])).toString('base64url');
+}
+
+function parseCursor(value: unknown, scope: NotificationScope): NotificationPosition {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(value)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   try {
     const decoded: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
-    if (Array.isArray(decoded) && (includePoiActivity ? decoded.length === 3 && decoded[2] === true : decoded.length === 2)) {
+    const flags = cursorScope(scope.includePoiActivity, scope.includePoiAuthorSubscriptions);
+    if (Array.isArray(decoded) && decoded.length === 2 + flags.length && flags.every((flag, index) => decoded[index + 2] === flag)) {
       const [created_at, rawId] = decoded as [unknown, unknown];
       if (typeof created_at === 'string' && /^\d{4}-/.test(created_at) && !created_at.startsWith('0000-')
         && new Date(created_at).toISOString() === created_at) {
@@ -46,11 +54,12 @@ export interface NotificationScope {
   includeRemovals: boolean;
   includeFriendInvitations: boolean;
   includePoiActivity: boolean;
+  includePoiAuthorSubscriptions: boolean;
 }
 
-const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines', 'include_removals', 'include_friend_invitations', 'include_poi_activity'];
+const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines', 'include_removals', 'include_friend_invitations', 'include_poi_activity', 'include_poi_author_subscriptions'];
 
-function notificationScope({ include_applications, include_confirmations, include_declines, include_removals, include_friend_invitations, include_poi_activity }: Record<string, unknown>): NotificationScope {
+function notificationScope({ include_applications, include_confirmations, include_declines, include_removals, include_friend_invitations, include_poi_activity, include_poi_author_subscriptions }: Record<string, unknown>): NotificationScope {
   return {
     includeApplications: queryFlag(include_applications),
     includeConfirmations: queryFlag(include_confirmations),
@@ -58,6 +67,7 @@ function notificationScope({ include_applications, include_confirmations, includ
     includeRemovals: queryFlag(include_removals),
     includeFriendInvitations: queryFlag(include_friend_invitations),
     includePoiActivity: queryFlag(include_poi_activity),
+    includePoiAuthorSubscriptions: queryFlag(include_poi_author_subscriptions),
   };
 }
 
@@ -71,7 +81,7 @@ export function notificationPageInput(raw: unknown) {
   return {
     unreadOnly: queryFlag(unread_only),
     limit: limit === undefined ? 20 : Number(limit),
-    after: cursor === undefined ? null : parseCursor(cursor, scope.includePoiActivity),
+    after: cursor === undefined ? null : parseCursor(cursor, scope),
     ...scope,
   };
 }

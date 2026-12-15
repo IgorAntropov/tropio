@@ -18,6 +18,7 @@ import { FeedPeopleController } from './feed-people.controller.js';
 import { FeedTimeline } from './feed-timeline.js';
 import { FeedController } from './feed.controller.js';
 import { FriendshipsController } from './friendships.controller.js';
+import { PoiAuthorSubscriptionsController } from './poi-author-subscriptions.controller.js';
 import { PoiCollectionsController } from './poi-collections.controller.js';
 import { PoiDiscussionsController } from './poi-discussions.controller.js';
 import { PoiRatingsController } from './poi-ratings.controller.js';
@@ -47,7 +48,7 @@ export class ProfileModule {
     return {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
-      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiCollectionsController, PoiRatingsController, PoiSavesController, PoiSaveCountsController, PoiStatisticsController, PoiTripUseCountsController, PoiViewsController],
+      controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiAuthorSubscriptionsController, PoiCollectionsController, PoiRatingsController, PoiSavesController, PoiSaveCountsController, PoiStatisticsController, PoiTripUseCountsController, PoiViewsController],
       providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow,
         { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: countRefresh.saves }, PoiSaveCountRefreshWorker,
         { provide: POI_TRIP_USE_COUNT_REFRESH_ENABLED, useValue: countRefresh.tripUse }, PoiTripUseCountRefreshWorker],

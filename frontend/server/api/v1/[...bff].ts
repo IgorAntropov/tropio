@@ -59,12 +59,14 @@ const editorRoutes = new Set([
   'GET notifications/email/preferences',
   'GET notifications/chat-email/preferences',
   'GET notifications/poi-activity/preferences',
+  'GET notifications/poi-author-subscriptions/preferences',
   'GET notifications/push',
   'GET conversations',
   'PATCH notifications/read',
   'PUT notifications/email/preferences',
   'PUT notifications/chat-email/preferences',
   'PUT notifications/poi-activity/preferences',
+  'PUT notifications/poi-author-subscriptions/preferences',
   'GET me/equipment',
   'POST me/equipment',
   'GET catalog/participation',
@@ -99,6 +101,7 @@ const poiDiscussionPath = /^(?:GET pois\/[^/]+\/discussion|(?:PUT|DELETE) pois\/
 const poiRatingPath = /^(?:GET|PUT) (?:trips\/[^/]+\/)?pois\/[^/]+\/rating$/u;
 const poiSavesPath = /^(?:GET me\/saved-pois(?:\/[^/]+)?|PUT me\/saved-pois\/[^/]+)$/u;
 const poiCollectionsPath = /^(?:(?:GET|POST) me\/poi-collections|(?:PATCH|DELETE) me\/poi-collections\/[^/]+|GET me\/poi-collections\/[^/]+\/places|(?:PUT|DELETE) me\/poi-collections\/[^/]+\/places\/[^/]+)$/u;
+const poiAuthorSubscriptionsPath = /^(?:GET me\/poi-author-subscriptions|(?:GET|PUT) me\/poi-author-subscriptions\/[^/]+)$/u;
 const publicPoiCountPath = /^GET pois\/[^/]+\/(?:save-count|trip-use-count)$/u;
 const poiViewsPath = /^(?:GET me\/poi-view-counts|POST pois\/[^/]+\/views)$/u;
 const poiStatisticsPath = /^GET me\/pois\/[^/]+\/statistics$/u;
@@ -180,6 +183,7 @@ const editorPaths = [
   /^POST trips\/[^/]+\/reviews\/[^/]+\/replies(?:\/[^/]+\/reports)?$/,
   /^PUT trips\/[^/]+\/reviews\/[^/]+\/useful$/,
   /^GET me\/visiting\/[^/]+$/,
+  poiAuthorSubscriptionsPath,
   /^(GET|PUT) me\/friend-requests\/with\/[^/]+$/,
   /^POST me\/friend-requests\/[^/]+\/[^/]+$/,
   /^PATCH notifications\/[^/]+\/read$/,
@@ -407,7 +411,7 @@ export default defineEventHandler(async (event) => {
   const moderation = poiDuplicateModeration || poiPublicationPath.test(methodPath) || /^admin\/(?:feed-(?:comment|entry)|poi-comment|trip-review)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
-  const social = /^me\/(?:friends(?:\/|$)|friend-requests\/)/.test(path);
+  const social = /^me\/(?:friends(?:\/|$)|friend-requests\/|poi-author-subscriptions(?:\/|$))/.test(path);
   const routeMedia = /^routes\/[^/]+\/media(?:\/|$)/.test(path);
   const feed = path === 'feed' || path.startsWith('feed/');
   const tripCompletion = /^trips\/[^/]+\/completion$/.test(path);
@@ -457,7 +461,8 @@ export default defineEventHandler(async (event) => {
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || placeSearchRead || routeFileRead || poiStatistics
-    || ((invitation || notifications || conversations || poiDuplicateModeration || poiPublicationPath.test(methodPath) || poiRating || poiCollections) && method === 'GET')
+    || ((invitation || notifications || conversations || poiDuplicateModeration || poiPublicationPath.test(methodPath)
+      || poiRating || poiCollections || poiAuthorSubscriptionsPath.test(methodPath)) && method === 'GET')
     ? []
     : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {

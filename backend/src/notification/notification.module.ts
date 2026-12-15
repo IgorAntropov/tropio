@@ -30,6 +30,10 @@ import {
   PoiActivityIntake,
 } from './poi-activity-intake.js';
 import {
+  POI_AUTHOR_SUBSCRIPTION_WORKER_ENABLED,
+  PoiAuthorSubscriptionIntake,
+} from './poi-author-subscription-intake.js';
+import {
   CHAT_NOTIFICATIONS_WORKER_ENABLED,
   REMINDER_WORKER_ENABLED,
   ReminderWorker,
@@ -53,7 +57,7 @@ export interface NotificationOptions {
 export class NotificationModule {
   static configure(
     identity: DynamicModule, travel: DynamicModule, publication: DynamicModule, messaging: DynamicModule,
-    options: NotificationOptions, chatWorker: boolean, geo: DynamicModule, social: DynamicModule, poiActivityWorker: boolean,
+    options: NotificationOptions, chatWorker: boolean, geo: DynamicModule, social: DynamicModule, poiActivityWorker: boolean, poiAuthorSubscriptionWorker = false,
   ): DynamicModule {
     return {
       module: NotificationModule,
@@ -64,6 +68,7 @@ export class NotificationModule {
         { provide: REMINDER_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && options.worker !== false },
         { provide: CHAT_NOTIFICATIONS_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && chatWorker },
         { provide: POI_ACTIVITY_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && poiActivityWorker },
+        { provide: POI_AUTHOR_SUBSCRIPTION_WORKER_ENABLED, useValue: Boolean(options.databaseUrl) && poiAuthorSubscriptionWorker },
         { provide: WEB_PUSH_CONFIGURATION, useValue: pushConfiguration(options.push) },
         { provide: WEB_PUSH_SENDER, useValue: options.pushSender },
         { provide: APPLICATION_EMAIL_SENDER, useValue: options.emailSender },
@@ -78,6 +83,7 @@ export class NotificationModule {
         Notifications,
         PoiActivityInbox,
         PoiActivityIntake,
+        PoiAuthorSubscriptionIntake,
         ReminderWorker,
       ],
     };

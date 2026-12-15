@@ -101,6 +101,16 @@ const poiCollectionRoutes = new Map([
   [`DELETE ${poiCollectionPlacePath}`, 204],
 ]);
 const poiSaveConfirmation = { code: 'POI_SAVE_COLLECTIONS_CHANGED', collection_count: 2, removal_confirmation: 'a'.repeat(64) };
+const poiAuthorSubscriptionsPath = '/api/v1/me/poi-author-subscriptions';
+const poiAuthorSubscriptionPath = `${poiAuthorSubscriptionsPath}/${revision}`;
+const poiAuthorSubscriptionPreferencesPath = '/api/v1/notifications/poi-author-subscriptions/preferences';
+const poiAuthorSubscriptionRoutes = new Set([
+  `GET ${poiAuthorSubscriptionsPath}?limit=2`,
+  `GET ${poiAuthorSubscriptionPath}`,
+  `PUT ${poiAuthorSubscriptionPath}`,
+  `GET ${poiAuthorSubscriptionPreferencesPath}`,
+  `PUT ${poiAuthorSubscriptionPreferencesPath}`,
+]);
 const poiRatingPath = `/api/v1/pois/${dayId}/rating`;
 const tripPoiRatingPath = `/api/v1/trips/${routeId}/pois/${dayId}/rating`;
 const poiViewsPath = `/api/v1/pois/${dayId}/views`;
@@ -258,6 +268,17 @@ const upstream = createServer(async (request, response) => {
     else {
       response.writeHead(poiCollectionStatus, { 'content-type': 'application/json' }).end('{}');
     }
+    return;
+  }
+  if (request.url && poiAuthorSubscriptionRoutes.has(`${request.method} ${request.url}`)) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (!request.headers.cookie) {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end('{"code":"SESSION_REQUIRED"}');
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
     return;
   }
   if (request.url === poiRatingPath || request.url === tripPoiRatingPath) {
@@ -2309,6 +2330,33 @@ it('keeps POI bookmarks private while forwarding session and write proof', async
   expect(forwarded['x-csrf-token']).toBe('csrf');
   expect(forwardedBody).toBe(body);
   expect((await fetch(poiSavePath, { method: 'DELETE', headers: { cookie } })).status).toBe(404);
+});
+
+it('forwards only the personal author subscription routes with a private cache policy', async () => {
+  const headers = {
+    'content-type': 'application/json',
+    'cookie': 'tropio_session=active; unrelated=ignored',
+    'origin': 'https://tropio.test',
+    'x-csrf-token': 'verify',
+    'x-request-id': requestId,
+  };
+  for (const route of poiAuthorSubscriptionRoutes) {
+    const [method, path] = route.split(' ');
+    const body = method === 'PUT' ? JSON.stringify(path === poiAuthorSubscriptionPath ? { subscribed: true } : { enabled: false }) : undefined;
+    const response = await fetch(path, { method, headers, body });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(response.headers.get('vary')).toBe('Cookie');
+    expect(forwardedRouteView).toBe(path);
+    expect(forwarded.cookie).toBe('tropio_session=active');
+    expect(forwardedBody).toBe(body ?? '');
+    expect(forwarded['x-csrf-token']).toBe(method === 'PUT' ? headers['x-csrf-token'] : undefined);
+    expect(forwarded.origin).toBe(method === 'PUT' ? headers.origin : undefined);
+  }
+  const guest = await fetch(poiAuthorSubscriptionPath);
+  expect(guest.status).toBe(401);
+  expect(guest.headers.get('cache-control')).toBe('private, no-store');
+  expect((await fetch(`${poiAuthorSubscriptionPath}/members`, { headers })).status).toBe(404);
 });
 
 it('proxies all personal POI collection routes and forwards the bookmark removal warning', async () => {

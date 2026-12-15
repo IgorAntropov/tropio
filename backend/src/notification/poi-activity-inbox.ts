@@ -13,12 +13,15 @@ export interface PoiActivityTarget {
   public_epoch: string;
   comment_id: string | null;
   position_revision_id: string | null;
+  author_user_id: string | null;
 }
 
 export interface AccessiblePoiActivity {
   id: string;
   poi_name: string;
 }
+
+const authorPreference = 'notification.poi_author_subscription_preferences';
 
 @Injectable()
 export class PoiActivityInbox {
@@ -55,11 +58,35 @@ export class PoiActivityInbox {
     });
   }
 
-  targets(recipient: string, id: string | null) {
+  authorSubscriptionPreferences(recipient: string) {
+    return this.database.transaction(async (client) => {
+      const { rows: [preferences] } = await client.query<{ enabled: boolean }>(
+        `SELECT enabled FROM ${authorPreference} WHERE recipient_user_id = $1`, [recipient],
+      );
+      return preferences ?? { enabled: true };
+    });
+  }
+
+  updateAuthorSubscriptionPreferences(recipient: string, enabled: boolean, confirmSession: () => Promise<unknown>) {
+    return this.database.transaction(async (client) => {
+      await client.query(`INSERT INTO ${authorPreference} (recipient_user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [recipient]);
+      await client.query(`SELECT FROM ${authorPreference} WHERE recipient_user_id = $1 FOR UPDATE`, [recipient]);
+      await confirmSession();
+      const { rows: [updated] } = await client.query<{ enabled: boolean }>(
+        `UPDATE ${authorPreference}
+         SET enabled = $2, enabled_position = CASE WHEN NOT enabled AND $2 THEN platform.next_poi_author_subscription_position() ELSE enabled_position END
+         WHERE recipient_user_id = $1 RETURNING enabled`, [recipient, enabled],
+      );
+      return updated!;
+    });
+  }
+
+  targets(recipient: string, id: string | null, includeActivity = true, includeAuthors = false) {
     return this.database.transaction(async client => (await client.query<PoiActivityTarget>(
-      `SELECT id, poi_id, public_epoch, comment_id, position_revision_id FROM notification.poi_notifications
-       WHERE recipient_user_id = $1 AND ($2::uuid IS NULL OR id = $2)`,
-      [recipient, id],
+      `SELECT id, poi_id, public_epoch, comment_id, position_revision_id, author_user_id FROM notification.poi_notifications
+       WHERE recipient_user_id = $1 AND ($2::uuid IS NULL OR id = $2)
+         AND (($3::boolean AND author_user_id IS NULL) OR ($4::boolean AND author_user_id IS NOT NULL))`,
+      [recipient, id, includeActivity, includeAuthors],
     )).rows);
   }
 
@@ -70,7 +97,7 @@ export class PoiActivityInbox {
     const places = await this.pois.publicNotificationTargets([...new Set(targets.map(target => target.poi_id))]);
     const accessible = targets.filter((target) => {
       const place = places.get(target.poi_id);
-      return place?.authorId === recipient && place.publicEpoch === target.public_epoch
+      return place?.authorId === (target.author_user_id ?? recipient) && place.publicEpoch === target.public_epoch
         && (target.comment_id === null || place.positionRevisionId === target.position_revision_id);
     });
     const comments = await this.discussion.visibleComments(accessible.flatMap(({ poi_id, comment_id, position_revision_id }) =>

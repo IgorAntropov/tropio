@@ -109,7 +109,11 @@ const poiRatingMigrations = [
   '0043_poi_rating_access.sql', '0020_poi_rating_context.sql', '0029_poi_ratings.sql', '0008_poi_rating_access.sql',
 ];
 const poiCollectionMigration = '0030_poi_collections.sql';
-const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration];
+const poiAuthorSubscriptionMigrations = [
+  '0008_poi_author_subscription_order.sql', '0021_poi_author_publication_facts.sql',
+  '0031_poi_author_subscriptions.sql', '0012_poi_author_subscriptions.sql',
+];
+const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -839,7 +843,7 @@ function checkPoiRatingUpgrade() {
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![...poiRatingMigrations, poiCollectionMigration].includes(basename(entry)),
+        filter: entry => ![...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -908,7 +912,7 @@ function checkPoiCollectionUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-collection-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiCollectionMigration });
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations].includes(basename(entry)) });
       applyMigrations({ database, directory: prior });
       sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -981,6 +985,129 @@ $fixture$;
   });
 }
 
+function checkPoiAuthorSubscriptionUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-author-subscription-upgrade-'));
+    const published = '93000000-0000-4000-8000-000000000001';
+    const revoked = '93000000-0000-4000-8000-000000000002';
+    const draft = '93000000-0000-4000-8000-000000000003';
+    const author = '93000000-0000-4000-8000-000000000004';
+    const category = '5d9a807f-b066-4a6b-af95-ecdb8689df01';
+    const approval = '93000000-0000-4000-8000-000000000005';
+    const reapproval = '93000000-0000-4000-8000-000000000006';
+    const pending = 'notification.pending_poi_author_publication_facts(10)';
+    const pendingCount = `SET LOCAL ROLE tropio_notification_runtime;
+COPY (SELECT count(*) FROM ${pending}) TO STDOUT;`;
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiAuthorSubscriptionMigrations.includes(basename(entry)) });
+      applyMigrations({ database, directory: prior });
+      sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+DO $fixture$
+DECLARE
+    place uuid;
+    revision uuid;
+    position uuid;
+    is_public boolean;
+BEGIN
+    FOR place, is_public IN SELECT * FROM (VALUES
+        ('${published}'::uuid, true), ('${revoked}'::uuid, true), ('${draft}'::uuid, false)
+    ) AS places(id, visible) LOOP
+        revision := gen_random_uuid();
+        position := gen_random_uuid();
+        INSERT INTO geo.pois (id, author_user_id, head_revision_id) VALUES (place, '${author}', revision);
+        INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+        VALUES (place, position, public.ST_SetSRID(public.ST_MakePoint(84.9, 56.48), 4326));
+        INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+            category_id, name, source, visibility, moderation_status)
+        VALUES (place, revision, 1, position, CASE WHEN is_public THEN position END,
+            '${category}', 'Place subscription fixture', 'test', CASE WHEN is_public THEN 'global' ELSE 'private' END,
+            CASE WHEN is_public THEN 'approved' ELSE 'pending' END);
+    END LOOP;
+END;
+$fixture$;
+`);
+      sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+WITH withdrawal AS (
+    INSERT INTO geo.poi_revisions (poi_id, version, position_revision_id, category_id, name, source, visibility)
+    SELECT poi_id, version + 1, position_revision_id, category_id, name, source, 'private'
+    FROM geo.poi_revisions WHERE poi_id = '${revoked}' AND version = 1
+    RETURNING poi_id, id
+)
+UPDATE geo.pois SET head_revision_id = withdrawal.id FROM withdrawal WHERE pois.id = withdrawal.poi_id;
+`);
+      applyMigrations({ database });
+      assert.equal(sql(pendingCount), '0');
+      assert.equal(sql(`COPY (
+        SELECT array_agg(poi_id ORDER BY poi_id) = ARRAY['${published}', '${revoked}']::uuid[] AND bool_and(fact_id IS NULL)
+        FROM geo.poi_author_publication_facts
+      ) TO STDOUT;`), 't');
+      const approvePlace = (place, revision) => sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+WITH approval AS (
+    INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+        category_id, name, source, visibility, moderation_status)
+    SELECT p.id, '${revision}', r.version + 1, r.position_revision_id, r.position_revision_id,
+        r.category_id, r.name, r.source, 'global', 'approved'
+    FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id) WHERE p.id = '${place}'
+    RETURNING poi_id, id
+)
+UPDATE geo.pois SET head_revision_id = approval.id FROM approval WHERE pois.id = approval.poi_id;
+`);
+      approvePlace(revoked, reapproval);
+      assert.equal(sql(pendingCount), '0');
+      const started = sql(`SET LOCAL ROLE tropio_social_runtime;
+COPY (SELECT platform.next_poi_author_subscription_position()) TO STDOUT;`);
+      approvePlace(draft, approval);
+      assert.equal(sql(pendingCount), '1');
+      const fact = `SET LOCAL ROLE tropio_notification_runtime;
+COPY (
+    SELECT fact_id, publication_position FROM ${pending}
+    WHERE (poi_id, author_id, public_epoch) = ('${draft}', '${author}', '${approval}')
+        AND first_published_at IS NOT NULL AND publication_position > '${started}'::bigint
+        AND notification.lock_poi_author_publication(poi_id, author_id, public_epoch)
+) TO STDOUT;`;
+      const before = sql(fact);
+      assert.match(before, /^[a-f0-9-]{36}\t[0-9]+$/);
+      assert.equal(applyMigrations({ database }), '');
+      checkHistory(sql, migrationCount);
+      assert.equal(sql(fact), before);
+      sql(`
+DO $fixture$
+BEGIN
+    IF has_table_privilege('tropio_notification_runtime', 'geo.poi_author_publication_facts', 'SELECT,INSERT,UPDATE,DELETE')
+        OR has_schema_privilege('tropio_notification_runtime', 'geo', 'USAGE')
+        OR has_schema_privilege('tropio_notification_runtime', 'social', 'USAGE')
+        OR has_function_privilege('tropio_notification_runtime', 'geo.pending_poi_author_publication_facts(integer)', 'EXECUTE')
+        OR has_function_privilege('tropio_notification_runtime', 'social.poi_author_subscription_candidates(uuid,bigint,uuid,integer)', 'EXECUTE')
+        OR has_function_privilege('tropio_geo_runtime', 'notification.pending_poi_author_publication_facts(integer)', 'EXECUTE')
+        OR has_sequence_privilege('tropio_social_runtime', 'platform.poi_author_subscription_position', 'USAGE,SELECT,UPDATE')
+        OR has_function_privilege('tropio_geo_runtime', 'geo.pending_poi_author_publication_facts(integer)', 'EXECUTE')
+        OR has_function_privilege('tropio_travel_runtime', 'geo.acknowledge_poi_author_publication_facts(uuid[])', 'EXECUTE')
+        OR has_function_privilege('tropio_identity_runtime', 'platform.next_poi_author_subscription_position()', 'EXECUTE') THEN
+        RAISE EXCEPTION 'Place author publication permissions are too broad';
+    END IF;
+END;
+$fixture$;
+SET LOCAL ROLE tropio_notification_runtime;
+SELECT notification.acknowledge_poi_author_publication_facts(ARRAY(SELECT fact_id FROM ${pending}));
+`);
+      assert.equal(sql(pendingCount), '0');
+      assert.equal(sql(`COPY (SELECT count(*) FROM geo.poi_author_publication_facts
+        WHERE poi_id = '${draft}' AND acknowledged_at IS NOT NULL) TO STDOUT;`), '1');
+      log('OD-19 отмечает исторические публикации, учитывает первый выход черновика и сохраняет факт после подтверждения. Повтор миграции и права проверены.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
+if (process.argv.includes('--poi-author-subscriptions')) {
+  checkPoiAuthorSubscriptionUpgrade();
+  process.exit(0);
+}
 if (process.argv.includes('--poi-collections')) {
   checkPoiCollectionUpgrade();
   process.exit(0);
@@ -991,6 +1118,7 @@ if (process.argv.includes('--poi-integrity')) {
 }
 checkPoiRatingUpgrade();
 checkPoiCollectionUpgrade();
+checkPoiAuthorSubscriptionUpgrade();
 
 inTestDatabase((database, sql) => {
   applyMigrations({ database });

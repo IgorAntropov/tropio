@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import type { NodeRequest } from '@nestjs/platform-node';
 import { BffProblem } from '../http/bff-problem.js';
+import { requireJson } from '../http/json-request.js';
 import { uuid } from '../identity/identity-input.js';
 import {
   mutationSession,
@@ -69,6 +70,33 @@ export class NotificationController {
     const preferences = await this.poiActivity.preferences(userId);
     await this.identity.authenticate(token);
     return preferences;
+  }
+
+  @Get('poi-author-subscriptions/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async poiAuthorSubscriptionPreferences(@Req() request: NodeRequest, @Query() query: unknown) {
+    const token = requireSession(request);
+    const userId = await this.identity.authenticate(token);
+    fields(query, []);
+    const preferences = await this.poiActivity.authorSubscriptionPreferences(userId);
+    await this.identity.authenticate(token);
+    return preferences;
+  }
+
+  @Put('poi-author-subscriptions/preferences')
+  @Header('Vary', 'Cookie')
+  @Header('Cache-Control', 'private, no-store')
+  async updatePoiAuthorSubscriptionPreferences(@Req() request: NodeRequest, @Query() query: unknown, @Body() body: unknown) {
+    const token = mutationSession(request, this.settings.browserOrigin);
+    const userId = await this.identity.authenticate(token);
+    requireJson(request);
+    fields(query, []);
+    const { enabled } = fields(body, ['enabled']);
+    if (typeof enabled !== 'boolean') {
+      throw new BffProblem('INVALID_REQUEST');
+    }
+    return this.poiActivity.updateAuthorSubscriptionPreferences(userId, enabled, () => this.identity.authenticate(token));
   }
 
   @Put('poi-activity/preferences')

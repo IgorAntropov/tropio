@@ -84,7 +84,13 @@ BEGIN
             ('tropio_social_runtime', 'geo', 'geo.lock_poi_rating_context(uuid,uuid,uuid)'),
             ('tropio_notification_owner', 'geo', 'geo.lock_poi_digest_publication(uuid,uuid,uuid,uuid)'),
             ('tropio_notification_owner', 'geo', 'geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])'),
-            ('tropio_notification_owner', 'social', 'social.lock_poi_digest_like_fact(uuid,uuid,uuid,uuid,uuid,timestamptz,text[])')
+            ('tropio_notification_owner', 'social', 'social.lock_poi_digest_like_fact(uuid,uuid,uuid,uuid,uuid,timestamptz,text[])'),
+            ('tropio_notification_owner', 'geo', 'geo.pending_poi_author_publication_facts(integer)'),
+            ('tropio_notification_owner', 'geo', 'geo.acknowledge_poi_author_publication_facts(uuid[])'),
+            ('tropio_notification_owner', 'geo', 'geo.lock_poi_author_publication(uuid,uuid,uuid)'),
+            ('tropio_notification_owner', 'geo', 'geo.lock_poi_author_notification_target(uuid,uuid,uuid)'),
+            ('tropio_notification_owner', 'social', 'social.poi_author_subscription_candidates(uuid,bigint,uuid,integer)'),
+            ('tropio_notification_owner', 'social', 'social.lock_poi_author_subscription_if_active(uuid,uuid,uuid,bigint)')
         )
         SELECT FROM allowed
         JOIN pg_proc fn ON fn.oid = to_regprocedure(allowed.validator)

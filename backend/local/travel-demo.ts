@@ -29,6 +29,7 @@ import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
 import { SocialFriendships } from '../src/social/friendships.js';
+import { PoiAuthorSubscriptions } from '../src/social/poi-author-subscriptions.js';
 import { PoiCollections } from '../src/social/poi-collections.js';
 import { PoiRatings } from '../src/social/poi-ratings.js';
 import { PoiSaves } from '../src/social/poi-saves.js';
@@ -293,9 +294,17 @@ interface PoiCollectionVersion {
   }[];
 }
 
+type DemoApprovedPlace = NonNullable<TravelVersion['standalonePoiPublications']>[number] & { state: 'approved' };
+
+interface PoiAuthorSubscriptionVersion {
+  version: number;
+  poiModerator: TravelVersion['organizer'];
+  poiAuthorSubscription: { authorId: string; previousPlace: DemoApprovedPlace; newPlace: DemoApprovedPlace };
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
-  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion;
+  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion | PoiAuthorSubscriptionVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -908,7 +917,7 @@ async function seedGlobalPoiDuplicate(
 }
 
 async function seedStandalonePoiPublications(
-  application: INestApplicationContext, version: TravelVersion, actorId: string, moderatorId: string,
+  application: INestApplicationContext, version: Pick<TravelVersion, 'version' | 'standalonePoiPublications'>, actorId: string, moderatorId: string,
 ) {
   const service = application.get(PoiService);
   const publications = application.get(PoiPublicationsService);
@@ -1137,6 +1146,19 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     }
     if ('poiCollections' in version) {
       await seedPoiCollections(application, version, context.travelerId);
+      return;
+    }
+    if ('poiAuthorSubscription' in version) {
+      const { authorId, previousPlace, newPlace } = version.poiAuthorSubscription;
+      const author = application.get(PoiAuthorSubscriptions);
+      const actor = {
+        userId: context.travelerId,
+        confirmSession: () => identity.getPublicProfile(context.travelerId),
+      };
+      await moderator.grant();
+      await seedStandalonePoiPublications(application, { version: version.version, standalonePoiPublications: [previousPlace] }, authorId, version.poiModerator.id);
+      await author.seedForDemo(actor, commandKey(newPlace.id, version.version, 'author-subscription'), authorId);
+      await seedStandalonePoiPublications(application, { version: version.version, standalonePoiPublications: [newPlace] }, authorId, version.poiModerator.id);
       return;
     }
     if ('standalonePoiPublications' in version && moderatorId) {
