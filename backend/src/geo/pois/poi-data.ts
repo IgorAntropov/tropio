@@ -208,20 +208,6 @@ export async function listPublicPoiEpochs(client: PoolClient, ids: readonly stri
   return new Map([...sources].map(([id, source]) => [id, source.publicEpoch]));
 }
 
-export async function listPublicPoiEpochPage(client: PoolClient, after: string | null, limit: number) {
-  const { rows } = await client.query<{ poiId: string; publicEpoch: string | null }>(
-    `SELECT p.id AS "poiId", ${publicEpoch} AS "publicEpoch"
-     FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
-     WHERE ($1::uuid IS NULL OR p.id > $1) AND ${publiclyReadable}
-     ORDER BY p.id LIMIT $2`,
-    [after, limit],
-  );
-  return {
-    items: rows.flatMap(({ poiId, publicEpoch }) => publicEpoch ? [{ poiId, publicEpoch }] : []),
-    nextPoiId: rows.length === limit ? rows.at(-1)!.poiId : null,
-  };
-}
-
 export async function listOwnedPoiPublicationHistory(client: PoolClient, authorId: string, ids: readonly string[]) {
   const { rows } = await client.query<{ poi_id: string; was_public: boolean }>(
     `SELECT p.id AS poi_id, EXISTS (

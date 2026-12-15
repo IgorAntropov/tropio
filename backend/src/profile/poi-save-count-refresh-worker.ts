@@ -8,7 +8,7 @@ import type {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
-import { PoiService } from '../geo/pois/poi.service.js';
+import { PoiTripUseEvidence } from '../geo/pois/poi-trip-use-evidence.js';
 import { PoiSaveCounts } from '../social/poi-save-counts.js';
 
 export const POI_SAVE_COUNT_REFRESH_ENABLED = Symbol('poi save count refresh enabled');
@@ -24,7 +24,7 @@ export class PoiSaveCountRefreshWorker implements OnApplicationBootstrap, OnModu
   constructor(
     @Inject(HttpAdapterHost) private readonly http: HttpAdapterHost,
     @Inject(PoiSaveCounts) private readonly counts: PoiSaveCounts,
-    @Inject(PoiService) private readonly pois: PoiService,
+    @Inject(PoiTripUseEvidence) private readonly geo: PoiTripUseEvidence,
     @Inject(POI_SAVE_COUNT_REFRESH_ENABLED) private readonly enabled: boolean,
   ) {}
 
@@ -40,14 +40,15 @@ export class PoiSaveCountRefreshWorker implements OnApplicationBootstrap, OnModu
     await this.pending;
   }
 
-  refresh(day?: string) {
-    return this.counts.refresh(() => this.evidence(), day);
+  refresh(day?: string, minimumActiveFrom?: string) {
+    return this.counts.refresh(({ asOf }) => this.evidence(asOf), day, minimumActiveFrom);
   }
 
-  private async* evidence() {
+  private async* evidence(asOf: string) {
+    await this.geo.openSnapshot(asOf);
     let cursor: string | null = null;
     do {
-      const page = await this.pois.publicEpochPage(cursor, placePageSize);
+      const page = await this.geo.publicEpochPage(asOf, cursor, placePageSize);
       if (page.items.length) {
         yield page.items;
       }

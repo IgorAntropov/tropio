@@ -31,12 +31,21 @@ export class ServiceDatabase implements OnModuleDestroy {
     callbacks.push(callback);
   }
 
-  async transaction<T>(execute: (client: PoolClient) => Promise<T>): Promise<T> {
+  transaction<T>(execute: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.runTransaction(execute);
+  }
+
+  repeatableSnapshot<T>(barrier: string, execute: (client: PoolClient, asOf: string) => Promise<T>): Promise<T> {
+    return this.runTransaction((client, asOf) => execute(client, asOf!), barrier);
+  }
+
+  private async runTransaction<T>(execute: (client: PoolClient, asOf?: string) => Promise<T>, barrier?: string): Promise<T> {
     if (!this.pool) {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
     const client = await this.pool.connect();
     let discardClient = false;
+    let barrierPending = false;
     const disconnected = () => {
       discardClient = true;
     };
@@ -46,10 +55,22 @@ export class ServiceDatabase implements OnModuleDestroy {
     this.commitCallbacks.set(client, callbacks);
     let result: T;
     try {
+      if (barrier) {
+        barrierPending = true;
+        await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [barrier]);
+      }
       await client.query('BEGIN');
       await client.query(`SET LOCAL ROLE ${this.role}`);
       await client.query('SET LOCAL search_path TO pg_catalog');
-      result = await execute(client);
+      let asOf: string | undefined;
+      if (barrier) {
+        await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        const { rows: [snapshot] } = await client.query<{ as_of: string }>('SELECT clock_timestamp()::text AS as_of');
+        asOf = snapshot!.as_of;
+        await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [barrier]);
+        barrierPending = false;
+      }
+      result = await execute(client, asOf);
       const commit = await client.query('COMMIT');
       if (commit.command !== 'COMMIT') {
         return result;
@@ -67,7 +88,7 @@ export class ServiceDatabase implements OnModuleDestroy {
     finally {
       this.commitCallbacks.delete(client);
       client.off('error', disconnected);
-      client.release(discardClient);
+      client.release(discardClient || barrierPending);
     }
 
     for (const callback of callbacks) {

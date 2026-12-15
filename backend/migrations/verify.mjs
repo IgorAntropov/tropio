@@ -15,6 +15,7 @@ import {
   basename,
   join,
 } from 'node:path';
+import process from 'node:process';
 import { URL } from 'node:url';
 import { composeSql } from './compose-sql.mjs';
 import {
@@ -28,6 +29,21 @@ const contract = readFileSync(new URL('./verify.sql', import.meta.url), 'utf8');
 function countMigrations(directory, owners = migrationOwners) {
   return owners.reduce((count, owner) =>
     count + readdirSync(join(directory, owner)).filter(name => name.endsWith('.sql')).length, 0);
+}
+
+function copyHistoricalMigrations(directory, { filter }) {
+  const allowed = new Set();
+  for (const owner of migrationOwners) {
+    const source = join(migrationDirectory, owner);
+    for (const name of readdirSync(source).filter(name => name.endsWith('.sql')).sort()) {
+      const path = join(source, name);
+      if (poiIntegrityMigrations.includes(name) || !filter(path)) {
+        break;
+      }
+      allowed.add(path);
+    }
+  }
+  cpSync(migrationDirectory, directory, { recursive: true, filter: path => !path.endsWith('.sql') || allowed.has(path) });
 }
 
 const migrationCount = countMigrations(migrationDirectory);
@@ -84,6 +100,11 @@ const messageMediaMigration = '0005_message_media.sql';
 const messageAttachmentsMigration = '0006_message_attachments.sql';
 const messageReceiptsMigration = '0007_message_receipts.sql';
 const chatNotificationsMigration = '0009_chat_notifications.sql';
+const poiIntegrityMigrations = [
+  '0007_poi_integrity.sql', '0042_poi_trip_ready_intervals.sql', '0018_poi_trip_use_intervals.sql',
+  '0019_poi_digest_activity.sql', '0027_poi_integrity_snapshots.sql', '0028_poi_digest_activity.sql',
+  '0011_poi_digest_activity.sql',
+];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -728,6 +749,90 @@ $fixture$;
 `);
 }
 
+function checkPoiIntegrityUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-integrity-upgrade-'));
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiIntegrityMigrations.includes(basename(entry)) });
+      applyMigrations({ database, directory: prior });
+      sql(`
+DO $fixture$
+DECLARE
+    place uuid := '91000000-0000-4000-8000-000000000001';
+    keeper uuid := '91000000-0000-4000-8000-000000000002';
+    traveler uuid := '91000000-0000-4000-8000-000000000003';
+    trip uuid := '91000000-0000-4000-8000-000000000004';
+    revision uuid := gen_random_uuid();
+    position uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO travel.trips (id, owner_user_id, created_by_user_id, title, created_at)
+    VALUES (trip, traveler, traveler, 'POI integrity upgrade fixture', '2020-01-01 UTC');
+    INSERT INTO geo.pois (id, author_user_id, head_revision_id) VALUES (place, keeper, revision);
+    INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+    VALUES (place, position, public.ST_SetSRID(public.ST_MakePoint(84.9, 56.48), 4326));
+    INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+        category_id, name, source, visibility, moderation_status)
+    VALUES (place, revision, 1, position, position, '5d9a807f-b066-4a6b-af95-ecdb8689df01',
+        'Fixture place', 'test', 'global', 'approved');
+    INSERT INTO geo.trip_pois (trip_id, poi_id, added_by_user_id, created_at) VALUES (trip, place, traveler, '2020-01-01 UTC');
+    INSERT INTO social.poi_saves (user_id, poi_id, saved_at) VALUES (traveler, place, '2020-01-01 UTC');
+    INSERT INTO social.poi_save_count_refresh (snapshot_day) VALUES ('2020-01-02');
+    INSERT INTO social.poi_save_count_snapshots (poi_id, public_epoch, saved_count_floor) VALUES (place, revision, 10);
+    INSERT INTO notification.poi_notifications (recipient_user_id, poi_id, public_epoch, kind, activity_day, created_at, read_at)
+    VALUES (keeper, place, revision, 'poi_trip_additions', '2020-01-01', '2020-01-02 UTC', '2020-01-03 UTC');
+END;
+$fixture$;
+`);
+      applyMigrations({ database });
+      checkHistory(sql, migrationCount);
+      sql(`
+DO $fixture$
+DECLARE
+    place uuid := '91000000-0000-4000-8000-000000000001';
+    trip uuid := '91000000-0000-4000-8000-000000000004';
+    enabled_at timestamptz;
+BEGIN
+    SELECT cutover_at INTO STRICT enabled_at FROM platform.poi_integrity_settings WHERE singleton;
+    IF NOT isfinite(enabled_at) OR travel.poi_integrity_cutover_at() <> enabled_at OR geo.poi_integrity_cutover_at() <> enabled_at THEN
+        RAISE EXCEPTION 'Place counter cutover was not activated consistently';
+    END IF;
+    IF NOT EXISTS (SELECT FROM social.poi_saves WHERE poi_id = place AND saved_at = '2020-01-01 UTC')
+      OR NOT EXISTS (SELECT FROM travel.poi_trip_ready_intervals WHERE trip_id = trip AND ready_from = '2020-01-01 UTC')
+      OR NOT EXISTS (SELECT FROM geo.poi_trip_visibility_intervals WHERE (trip_id, poi_id) = (trip, place)
+        AND (visible_from = '-infinity' OR visible_from = enabled_at) AND visible_until IS NULL)
+      OR NOT EXISTS (SELECT FROM social.poi_save_count_refresh WHERE snapshot_day = '2020-01-02' AND rule_version = 1)
+      OR NOT EXISTS (SELECT FROM social.poi_save_count_snapshots WHERE poi_id = place AND saved_count_floor = 10)
+      OR NOT EXISTS (SELECT FROM geo.poi_trip_activity_facts WHERE poi_id = place AND version = 1 AND actor_keys IS NULL)
+      OR NOT EXISTS (SELECT FROM notification.poi_notifications WHERE poi_id = place AND read_at = '2020-01-03 UTC')
+      OR EXISTS (SELECT FROM notification.poi_activity_contributions) THEN
+        RAISE EXCEPTION 'Place counter upgrade lost an existing record or counted a legacy contribution again';
+    END IF;
+    IF has_table_privilege('tropio_geo_runtime', 'geo.poi_activity_actor_keys', 'SELECT')
+      OR has_table_privilege('tropio_social_runtime', 'social.poi_activity_actor_keys', 'SELECT')
+      OR has_table_privilege('tropio_notification_runtime', 'platform.poi_integrity_settings', 'UPDATE')
+      OR has_table_privilege('tropio_notification_runtime', 'notification.poi_activity_outcomes', 'INSERT,UPDATE,DELETE')
+      OR has_table_privilege('tropio_notification_runtime', 'notification.poi_activity_contributions', 'INSERT,UPDATE,DELETE')
+      OR has_function_privilege('tropio_notification_runtime', 'platform.activate_poi_integrity()', 'EXECUTE')
+      OR has_table_privilege('tropio_social_runtime', 'geo.poi_trip_visibility_intervals', 'SELECT') THEN
+        RAISE EXCEPTION 'Place counter upgrade exposed a secret or a cross-service write';
+    END IF;
+END;
+$fixture$;
+`);
+      assert.equal(applyMigrations({ database }), '');
+      log('OD-19 сохраняет закладки, действующий снимок, готовность поездки и историю уведомлений при обновлении. Права ролей проверены.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
+checkPoiIntegrityUpgrade();
+if (process.argv.includes('--poi-integrity')) {
+  process.exit(0);
+}
+
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
@@ -750,7 +855,7 @@ inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-verified-ferry-upgrade-'));
   try {
     const laterGeoMigrations = [verifiedFerryMigration, poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     applyMigrations({ database });
@@ -768,7 +873,7 @@ inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-replacement-upgrade-'));
   try {
     const laterGeoMigrations = [poiReplacementMigration, routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     const geometry = 'COPY (SELECT track_id, ST_AsText(geom) FROM geo.tracks ORDER BY track_id) TO STDOUT;';
@@ -797,7 +902,7 @@ inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-route-elevation-upgrade-'));
   try {
     const laterGeoMigrations = [routeElevationMigration, tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     sql(`
@@ -854,7 +959,7 @@ inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-route-copy-upgrade-'));
   try {
     const laterGeoMigrations = [tripRouteCopyMigration, poiDuplicatesMigration, ...poiPublicationMigrations];
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     seedFerryMigrationGeometry(sql);
     const tracks = 'COPY (SELECT row_to_json(track) FROM geo.tracks track ORDER BY track_id) TO STDOUT;';
@@ -886,7 +991,7 @@ inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-duplicates-upgrade-'));
   try {
     const laterGeoMigrations = [poiDuplicatesMigration, ...poiPublicationMigrations];
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterGeoMigrations.includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => !laterGeoMigrations.includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_geo_runtime;
@@ -952,8 +1057,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-comment-reports-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![
         feedCommentReportsMigration, feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration,
         tripReviewDiscussionsMigration, organizationAchievementMigration,
@@ -1004,8 +1108,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-entry-reports-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![feedEntryReportsMigration, tripReviewsMigration, tripReviewReportsMigration, tripReviewDiscussionsMigration, organizationAchievementMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1040,8 +1143,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-reviews-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![tripReviewsMigration, tripReviewReportsMigration, tripReviewDiscussionsMigration, organizationAchievementMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1076,8 +1178,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-review-reports-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![tripReviewReportsMigration, tripReviewDiscussionsMigration, organizationAchievementMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1113,7 +1214,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-trip-review-discussions-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![tripReviewDiscussionsMigration, organizationAchievementMigration].includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => ![tripReviewDiscussionsMigration, organizationAchievementMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -1159,8 +1260,7 @@ inTestDatabase((database, sql) => {
   const messagingOwners = migrationOwners.filter(owner => owner !== 'commerce');
   const owners = messagingOwners.filter(owner => owner !== 'messaging');
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![
         messagingPlatformMigration, commercePlatformMigration, messagingActivityMigration, chatNotificationFactsMigration,
         messageInteractionsMigration, messageMediaMigration, messageAttachmentsMigration, messageReceiptsMigration,
@@ -1240,8 +1340,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-attachment-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![messageAttachmentsMigration, messageReceiptsMigration].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1270,7 +1369,7 @@ inTestDatabase((database, sql) => {
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-receipts-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== messageReceiptsMigration });
+    copyHistoricalMigrations(prior, { filter: entry => basename(entry) !== messageReceiptsMigration });
     applyMigrations({ database, directory: prior });
     const author = '00000000-0000-4000-8000-000000000001';
     const reader = '00000000-0000-4000-8000-000000000002';
@@ -1334,8 +1433,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-chat-publication-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![chatPublicationMigration, organizationDeparturesMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1438,8 +1536,7 @@ UPDATE travel.trip_chat_publication_facts SET acknowledged_at = statement_timest
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-notification-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => !['0002_web_push.sql', '0003_application_emails.sql', applicationNotificationsMigration, ...decisionMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1464,7 +1561,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - 2 - decisionMigrations.length);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Notifications 0001 → 0002 сохраняет историю и начинает с пустой очередью Web Push.');
   }
   finally {
@@ -1477,8 +1574,7 @@ inTestDatabase((database, sql) => {
   try {
     const emailMigration = '0003_application_emails.sql';
     const factMigration = '0021_trip_application_email_facts.sql';
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![emailMigration, factMigration, applicationNotificationsMigration, ...decisionMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -1520,7 +1616,7 @@ BEGIN
 END;
 $fixture$;
 `);
-    checkHistory(sql, migrationCount - 1 - decisionMigrations.length);
+    checkHistory(sql, countMigrations(prior));
     log('Обновление Travel 0020 → 0021 и Notifications 0002 → 0003 сохраняет заявки и уведомления. Очередь email пуста.');
   }
   finally {
@@ -1531,8 +1627,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-application-notification-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => ![applicationNotificationsMigration, ...decisionMigrations].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -2100,7 +2195,8 @@ inTestDatabase((database, sql) => {
         recursive: true,
         filter: entry => !entry.endsWith('.sql') || ((owner !== 'platform' || basename(entry).startsWith('0001_'))
           && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 8)
-          && (owner !== 'identity' || Number(basename(entry).slice(0, 4)) <= 2)),
+          && (owner !== 'identity' || Number(basename(entry).slice(0, 4)) <= 2)
+          && !poiIntegrityMigrations.includes(basename(entry))),
       });
     }
     applyMigrations({ database, directory: beforeCovers, owners: previousOwners });
@@ -2175,7 +2271,8 @@ VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-0000000
         filter: entry => !entry.endsWith('.sql')
           || ((owner !== 'platform' || Number(basename(entry).slice(0, 4)) <= 3)
             && (owner !== 'social' || Number(basename(entry).slice(0, 4)) <= 8)
-            && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 18)),
+            && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 18)
+            && !poiIntegrityMigrations.includes(basename(entry))),
       });
     }
     applyMigrations({ database, directory: beforeCovers, owners: ownersBeforeNotifications });
@@ -2299,8 +2396,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-series-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, {
-      recursive: true,
+    copyHistoricalMigrations(prior, {
       filter: entry => !['0002_departure_series.sql', departureOrdersMigration, ...departureSeriesMigrations, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)),
     });
     applyMigrations({ database, directory: prior });
@@ -2360,7 +2456,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-orders-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => ![departureOrdersMigration, ...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2455,7 +2551,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-participation-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => ![...paidParticipationMigrations, ...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2533,7 +2629,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-publication-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => ![...paidPublicationMigrations, checkoutMigration, partnerVerificationMigration, ...travelMigrationsSinceOrganizationCompletion].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2593,7 +2689,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-checkout-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![checkoutMigration, partnerVerificationMigration].includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => ![checkoutMigration, partnerVerificationMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2644,7 +2740,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-organization-achievements-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![...travelMigrationsSinceOrganizationCompletion, organizationAchievementMigration].includes(basename(entry)) });
+    copyHistoricalMigrations(prior, { filter: entry => ![...travelMigrationsSinceOrganizationCompletion, organizationAchievementMigration].includes(basename(entry)) });
     applyMigrations({ database, directory: prior });
     checkHistory(sql, countMigrations(prior));
     sql(`
@@ -2744,7 +2840,7 @@ $fixture$;
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-partner-verification-upgrade-'));
   try {
-    cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== partnerVerificationMigration });
+    copyHistoricalMigrations(prior, { filter: entry => basename(entry) !== partnerVerificationMigration });
     applyMigrations({ database, directory: prior });
     sql(`
 SET LOCAL ROLE tropio_commerce_runtime;

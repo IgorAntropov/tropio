@@ -6,8 +6,12 @@ import {
   vi,
 } from 'vitest';
 import { PoiTripActivity } from '../src/geo/pois/poi-trip-activity.js';
+import { NotificationDatabase } from '../src/notification/notification-database.js';
 import { PoiActivityIntake } from '../src/notification/poi-activity-intake.js';
-import type { PoiActivityFact } from '../src/poi-activity-fact.js';
+import type {
+  PoiActivityFact,
+  PoiDigestActivityFact,
+} from '../src/poi-activity-fact.js';
 import { PoiDiscussionActivity } from '../src/social/poi-discussion-activity.js';
 import {
   actor,
@@ -110,22 +114,26 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-async function closeActivityDay(place: Place) {
-  expect(place.id).toMatch(/^[a-f0-9-]{36}$/u);
+async function administer(sql: string) {
   const { rows: [database] } = await geoPool.query<{ name: string }>('SELECT current_database() AS name');
   expect(database?.name).toMatch(/^tropio_poi_notifications_test_[0-9a-f]{16}$/u);
   const composeSqlPath = '../migrations/compose-sql.mjs';
   const { composeSql } = await import(composeSqlPath) as {
     composeSql(sql: string, options: { database: string; transaction: boolean }): string;
   };
-  composeSql(`
+  composeSql(sql, { database: database!.name, transaction: true });
+}
+
+async function closeActivityDay(place: Place) {
+  expect(place.id).toMatch(/^[a-f0-9-]{36}$/u);
+  await administer(`
     UPDATE social.poi_discussion_activity_facts
     SET occurred_at = occurred_at - interval '24 hours'
     WHERE poi_id = '${place.id}' AND kind = 'poi_likes';
     UPDATE geo.poi_trip_activity_facts
     SET occurred_at = occurred_at - interval '24 hours', next_attempt_at = statement_timestamp() - interval '1 minute'
     WHERE poi_id = '${place.id}';
-  `, { database: database!.name, transaction: true });
+  `);
 }
 
 it('keeps preferences private, defaults to enabled and validates the input and browser session', async () => {
@@ -186,6 +194,12 @@ it('delivers a comment once and emits two independent summaries after UTC day cl
   const page = await inbox(author);
   expect(page.items.map(({ kind }) => kind).sort()).toEqual(['poi_comment', 'poi_likes', 'poi_trip_additions']);
   expect(page.unread_count).toBe(3);
+  const database = server.app.get(NotificationDatabase);
+  const { rows: contributions } = await database.transaction(client => client.query<{ kind: string; count: number }>(
+    `SELECT kind, count(*)::int AS count FROM notification.poi_activity_contributions
+     WHERE poi_id = $1 GROUP BY kind ORDER BY kind`, [place.id],
+  ));
+  expect(contributions).toEqual([{ kind: 'poi_likes', count: 1 }, { kind: 'poi_trip_additions', count: 1 }]);
   const addition = page.items.find(({ kind }) => kind === 'poi_trip_additions')!;
   expect(addition).toEqual({
     id: expect.any(String),
@@ -281,17 +295,19 @@ it('skips a like and a trip link withdrawn after the source batch was read', asy
     await release.promise;
     return batch;
   });
-  vi.spyOn(geo, 'pending').mockImplementationOnce(async (ready) => {
-    const batch = await readGeo(ready);
+  vi.spyOn(geo, 'pending').mockImplementationOnce(async () => {
+    const batch = await readGeo();
     tripsLoaded.resolve(batch);
     await release.promise;
     return batch;
   });
   const processing = deliver();
+  const invalidated: string[] = [];
   try {
     const [likes, trips] = await Promise.all([likesLoaded.promise, tripsLoaded.promise]);
     expect(likes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'poi_likes', poiId: place.id })]));
     expect(trips).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'poi_trip_additions', poiId: place.id })]));
+    invalidated.push(...[...likes, ...trips].filter(fact => fact.poiId === place.id).map(fact => fact.factId));
     await json(await send('DELETE', likePath, visitor), 200);
     await geoPool.query('INSERT INTO geo.trip_poi_hides (trip_id, poi_id) VALUES ($1, $2)', [journey.trip_id, place.id]);
   }
@@ -305,4 +321,174 @@ it('skips a like and a trip link withdrawn after the source batch was read', asy
     }
   }
   expect(await inbox(author)).toMatchObject({ items: [], unread_count: 0 });
+  const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query<{ outcome: string }>(
+    'SELECT outcome FROM notification.poi_activity_outcomes WHERE fact_id = ANY($1::uuid[])', [invalidated],
+  ));
+  expect(rows).toEqual([{ outcome: 'suppressed' }, { outcome: 'suppressed' }]);
+}, 60_000);
+
+async function seedDatedLikeFacts(facts: readonly PoiDigestActivityFact[]) {
+  const fixtures = Buffer.from(JSON.stringify(facts.map(fact => ({ ...fact, actorId: randomUUID() })))).toString('hex');
+  await administer(`
+    SET LOCAL session_replication_role = replica;
+    WITH fixtures AS (
+      SELECT * FROM jsonb_to_recordset(convert_from(decode('${fixtures}', 'hex'), 'UTF8')::jsonb) AS f (
+        "factId" uuid, "poiId" uuid, "recipientId" uuid, "publicEpoch" uuid, "positionRevisionId" uuid,
+        "actorId" uuid, "occurredAt" timestamptz, "actorKeys" text[]
+      )
+    ), reactions AS (
+      INSERT INTO social.poi_likes (poi_id, position_revision_id, user_id)
+      SELECT "poiId", "positionRevisionId", "actorId" FROM fixtures
+    )
+    INSERT INTO social.poi_discussion_activity_facts
+      (id, kind, recipient_id, poi_id, position_revision_id, public_epoch, actor_id, occurred_at, version, actor_keys)
+    SELECT "factId", 'poi_likes', "recipientId", "poiId", "positionRevisionId", "publicEpoch", "actorId", "occurredAt", 2, "actorKeys"
+    FROM fixtures;
+  `);
+}
+
+async function recordDigests(facts: readonly PoiDigestActivityFact[]) {
+  const database = server.app.get(NotificationDatabase);
+  return database.transaction(async client => (await client.query<{ fact_id: string; outcome: string }>(
+    'SELECT * FROM notification.process_poi_digest_facts($1::jsonb)', [JSON.stringify(facts)],
+  )).rows);
+}
+
+function enrichedFact(place: Place, author: Actor, epoch: string, time: Date, actorKeys = ['actor-key']): PoiDigestActivityFact {
+  return {
+    version: 2,
+    factId: randomUUID(),
+    kind: 'poi_likes',
+    recipientId: author.id,
+    poiId: place.id,
+    publicEpoch: epoch,
+    positionRevisionId: place.position,
+    occurredAt: time.toISOString(),
+    actorKeys,
+  };
+}
+
+it('keeps outcome, contribution and read digest atomic while testing the two sides of the rolling window', async () => {
+  const author = await actor();
+  const place = await publish('Настил у воды', 78.9, author);
+  const day = new Date();
+  day.setUTCHours(12, 0, 0, 0);
+  day.setUTCDate(day.getUTCDate() - 3);
+  const dayBefore = new Date(day.getTime() - 86_400_000);
+  const hour = 3_600_000;
+
+  await json(await send('PUT', revision(`/pois/${place.id}/like`, place.position), visitor), 200);
+  expect((await server.app.get(PoiDiscussionActivity).pending()).some(fact => fact.poiId === place.id)).toBe(false);
+  await closeActivityDay(place);
+  const source = (await server.app.get(PoiDiscussionActivity).pending()).find(fact => fact.poiId === place.id);
+  expect(source).toMatchObject({ version: 2, positionRevisionId: place.position, actorKeys: [expect.stringMatching(/^[a-f0-9]{64}$/u)] });
+  expect(source).not.toHaveProperty('actorId');
+  const epoch = source!.publicEpoch;
+  const later = enrichedFact(place, author, epoch, day);
+  await seedDatedLikeFacts([later]);
+  expect(await recordDigests([later])).toEqual([{ fact_id: later.factId, outcome: 'counted' }]);
+  const original = (await inbox(author)).items[0]!;
+  expect((await send('PATCH', readPath(original.id), author, {})).status).toBe(204);
+  const read = (await inbox(author)).items[0]!;
+
+  const conflicting = enrichedFact(place, author, epoch, new Date(day.getTime() - 23 * hour));
+  const exact = enrichedFact(place, author, epoch, dayBefore);
+  const anotherActor = enrichedFact(place, author, epoch, new Date(day.getTime() + hour), ['another-key']);
+  const between = enrichedFact(place, author, epoch, new Date(dayBefore.getTime() + 2 * hour));
+  const currentDay = enrichedFact(place, author, epoch, new Date());
+  const expired = enrichedFact(place, author, epoch, new Date(Date.now() - 7 * 86_400_000));
+  const stillEligible = enrichedFact(place, author, epoch, new Date(Date.now() - 7 * 86_400_000 + hour));
+  const batch = [conflicting, exact, anotherActor, between, currentDay, expired, stillEligible];
+  await seedDatedLikeFacts(batch);
+  expect(await recordDigests(batch)).toEqual([
+    { fact_id: expired.factId, outcome: 'expired' },
+    { fact_id: stillEligible.factId, outcome: 'counted' },
+    { fact_id: exact.factId, outcome: 'counted' },
+    { fact_id: conflicting.factId, outcome: 'suppressed' },
+    { fact_id: between.factId, outcome: 'suppressed' },
+    { fact_id: anotherActor.factId, outcome: 'counted' },
+  ]);
+  expect(await recordDigests([later])).toEqual([{ fact_id: later.factId, outcome: 'counted' }]);
+  expect((await inbox(author)).items.find(item => item.id === read.id)).toEqual(read);
+}, 60_000);
+
+it('keeps the previous scoped key after rotation and suppresses a new action inside its window', async () => {
+  const author = await actor();
+  const place = await publish('Спуск к берегу', 79.1, author);
+  const likePath = revision(`/pois/${place.id}/like`, place.position);
+  await json(await send('PUT', likePath, visitor), 200);
+  await closeActivityDay(place);
+  const source = server.app.get(PoiDiscussionActivity);
+  const first = (await source.pending()).find((fact): fact is PoiDigestActivityFact => fact.version === 2 && fact.poiId === place.id)!;
+  await deliver();
+  await administer(`
+    UPDATE social.poi_activity_actor_keys SET retired_at = clock_timestamp() WHERE retired_at IS NULL;
+    INSERT INTO social.poi_activity_actor_keys DEFAULT VALUES;
+  `);
+  await json(await send('DELETE', likePath, visitor), 200);
+  await json(await send('PUT', likePath, visitor), 200);
+  await closeActivityDay(place);
+  const next = (await source.pending()).find((fact): fact is PoiDigestActivityFact => fact.version === 2 && fact.poiId === place.id)!;
+  expect(next.factId).not.toBe(first.factId);
+  expect(next.actorKeys).toHaveLength(first.actorKeys.length + 1);
+  expect(next.actorKeys).toEqual(expect.arrayContaining([...first.actorKeys]));
+  expect(await recordDigests([next])).toEqual([{ fact_id: next.factId, outcome: 'suppressed' }]);
+  await deliver();
+  expect((await inbox(author)).items).toHaveLength(1);
+}, 60_000);
+
+it('replays the same terminal contribution when acknowledgement of a committed source fact fails', async () => {
+  const author = await actor();
+  const place = await publish('Большая поляна у берега', 79.3, author);
+  const likePath = revision(`/pois/${place.id}/like`, place.position);
+  await json(await send('PUT', likePath, visitor), 200);
+  await closeActivityDay(place);
+  const source = server.app.get(PoiDiscussionActivity);
+  const original = (await source.pending()).find(fact => fact.poiId === place.id)!;
+  const acknowledge = vi.spyOn(source, 'acknowledge').mockRejectedValueOnce(new Error('Acknowledgement unavailable'));
+  try {
+    await expect(deliver()).rejects.toThrow('Acknowledgement unavailable');
+    expect((await source.pending()).find(fact => fact.poiId === place.id)).toEqual(original);
+    const item = (await inbox(author)).items[0]!;
+    expect((await send('PATCH', readPath(item.id), author, {})).status).toBe(204);
+    const read = await inbox(author);
+    await deliver();
+    expect((await source.pending()).some(fact => fact.poiId === place.id)).toBe(false);
+    expect(await inbox(author)).toEqual(read);
+    const { rows } = await server.app.get(NotificationDatabase).transaction(client => client.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM notification.poi_activity_contributions WHERE fact_id = $1', [original.factId],
+    ));
+    expect(rows).toEqual([{ count: 1 }]);
+  }
+  finally {
+    acknowledge.mockRestore();
+  }
+}, 60_000);
+
+it('holds both source locks in the same transaction that writes the digest outcomes', async () => {
+  const author = await actor();
+  const place = await publish('Стоянка под соснами', 79.5, author);
+  const journey = await trip(visitor);
+  await json(await send('PUT', revision(`/pois/${place.id}/like`, place.position), visitor), 200);
+  expect((await send('PUT', `/trips/${journey.trip_id}/pois/${place.id}`, visitor)).status).toBe(204);
+  await closeActivityDay(place);
+  const facts = [
+    ...await server.app.get(PoiDiscussionActivity).pending(),
+    ...await server.app.get(PoiTripActivity).pending(),
+  ].filter(fact => fact.poiId === place.id);
+  const keys = [`social.poi_like:${place.id}:${place.position}:${visitor.id}`, `geo.trip_pois:${journey.trip_id}`];
+  await server.app.get(NotificationDatabase).transaction(async (client) => {
+    const { rows } = await client.query<{ outcome: string }>(
+      'SELECT outcome FROM notification.process_poi_digest_facts($1::jsonb)', [JSON.stringify(facts)],
+    );
+    expect(rows).toEqual([{ outcome: 'counted' }, { outcome: 'counted' }]);
+    const probe = await geoPool.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_xact_lock(hashtextextended(key, 0)) AS acquired FROM unnest($1::text[]) key', [keys],
+    );
+    expect(probe.rows).toEqual([{ acquired: false }, { acquired: false }]);
+  });
+  const released = await geoPool.query<{ acquired: boolean }>(
+    'SELECT pg_try_advisory_xact_lock(hashtextextended(key, 0)) AS acquired FROM unnest($1::text[]) key', [keys],
+  );
+  expect(released.rows).toEqual([{ acquired: true }, { acquired: true }]);
 }, 60_000);

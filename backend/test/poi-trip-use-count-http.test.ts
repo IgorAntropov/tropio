@@ -4,6 +4,7 @@ import {
   expect,
   it,
 } from 'vitest';
+import { PoiTripUseEvidence } from '../src/geo/pois/poi-trip-use-evidence.js';
 import { PoiTripUseCountRefreshWorker } from '../src/profile/poi-trip-use-count-refresh-worker.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
 import {
@@ -161,7 +162,7 @@ it('counts active link authors once across closed drafts, archived trips and com
     `INSERT INTO geo.trip_pois (trip_id, poi_id, added_by_user_id) VALUES ($1, $2, $3), ($4, $2, $5)`,
     [missingTripId, poiId, orphanEditor!.id, unreleasedTripId, unreleasedEditor!.id],
   );
-  expect(await worker.refresh('2090-03-01')).toBe(true);
+  expect(await worker.refresh('2090-03-01', 'now')).toBe(true);
   expect(await count(poiId)).toEqual(noCount);
 
   const source = await json<Trip>(await send('GET', `/trips/${ownerTrip.trip_id}/draft`, copyEditor), 200);
@@ -169,21 +170,21 @@ it('counts active link authors once across closed drafts, archived trips and com
     trip_revision_id: source.trip_revision_id,
     include_photos: false,
   }), 201);
-  expect(await worker.refresh('2090-03-02')).toBe(true);
+  expect(await worker.refresh('2090-03-02', 'now')).toBe(true);
   expect(await count(poiId)).toEqual(noCount);
 
   await attach(nextEditor!, hidden, poiId);
   expect(await count(poiId)).toEqual(noCount);
-  expect(await worker.refresh('2090-03-02')).toBe(false);
-  expect(await worker.refresh('2090-03-03')).toBe(true);
+  expect(await worker.refresh('2090-03-02', 'now')).toBe(false);
+  expect(await worker.refresh('2090-03-03', 'now')).toBe(true);
   expect(await count(poiId, nextEditor)).toEqual(tenUsers);
 
   await hide(source.trip_id, poiId);
-  expect(await worker.refresh('2090-03-04')).toBe(true);
+  expect(await worker.refresh('2090-03-04', 'now')).toBe(true);
   expect(await count(poiId)).toEqual(tenUsers);
   await geoPool.query('DELETE FROM geo.trip_pois WHERE (trip_id, poi_id) = ($1, $2)', [copy.trip_id, poiId]);
   expect(await count(poiId)).toEqual(tenUsers);
-  expect(await worker.refresh('2090-03-05')).toBe(true);
+  expect(await worker.refresh('2090-03-05', 'now')).toBe(true);
   expect(await count(poiId)).toEqual(noCount);
 }, 35_000);
 
@@ -196,24 +197,63 @@ it('preserves the published snapshot on Travel failure and recognizes the new pu
   const replica = await start(process.env.TROPIO_GEO_TEST_DATABASE_URL!, process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
     process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!);
   const healthyReplica = replica.app.get(PoiTripUseCountRefreshWorker);
-  const results = await Promise.all([worker.refresh('2090-03-06'), healthyReplica.refresh('2090-03-06')]);
+  const results = await Promise.all([worker.refresh('2090-03-06', 'now'), healthyReplica.refresh('2090-03-06', 'now')]);
   expect(results.toSorted()).toEqual([false, true]);
   expect(await count(poiId, undefined, replica)).toEqual(tenUsers);
 
   const travelDown = await start(process.env.TROPIO_GEO_TEST_DATABASE_URL!, process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
     'postgresql://127.0.0.1:1/unavailable', 'down');
-  await expect(travelDown.app.get(PoiTripUseCountRefreshWorker).refresh('2090-03-07')).rejects.toThrow();
+  await expect(travelDown.app.get(PoiTripUseCountRefreshWorker).refresh('2090-03-07', 'now')).rejects.toThrow();
   expect(await count(poiId)).toEqual(tenUsers);
-  expect(await healthyReplica.refresh('2090-03-07')).toBe(true);
+  expect(await healthyReplica.refresh('2090-03-07', 'now')).toBe(true);
 
   const withdrawn = await transition(first, 'withdraw');
   await countProblem(await send('GET', countPath(poiId)), 404, 'NOT_FOUND');
   const restored = await approve(withdrawn);
   expect(restored.poi_id).toBe(poiId);
   expect(await count(poiId, owner)).toEqual(noCount);
-  expect(await worker.refresh('2090-03-07')).toBe(false);
-  expect(await worker.refresh('2090-03-08')).toBe(true);
+  expect(await worker.refresh('2090-03-07', 'now')).toBe(false);
+  expect(await worker.refresh('2090-03-08', 'now')).toBe(true);
   for (const reader of [undefined, owner, visitor]) {
     expect(await count(poiId, reader)).toEqual(tenUsers);
   }
+}, 35_000);
+
+async function currentTimestamp() {
+  const { rows: [row] } = await geoPool.query<{ timestamp: string }>('SELECT clock_timestamp()::text AS timestamp');
+  return row!.timestamp;
+}
+
+it('keeps an overlapping account contribution and starts the window again only after a gap', async () => {
+  const publication = await approve(await newDraft('Спуск к поляне', 74.8));
+  const poiId = publication.poi_id;
+  const firstTrip = await freshTrip(owner);
+  const secondTrip = await freshTrip(owner);
+  const geo = server.app.get(PoiTripUseEvidence);
+  await attach(owner, firstTrip, poiId);
+  const { rows: [start] } = await geoPool.query<{ timestamp: string }>(
+    `SELECT visible_from::text AS timestamp FROM geo.poi_trip_visibility_intervals
+     WHERE (trip_id, poi_id) = ($1, $2) AND visible_until IS NULL`,
+    [firstTrip.trip_id, poiId],
+  );
+  const minimumActiveFrom = start!.timestamp;
+
+  async function evidenceAt(asOf: string) {
+    await geo.openSnapshot(asOf);
+    const page = await geo.page(null, 1, 1000, asOf, minimumActiveFrom);
+    return page.items.find(item => item.poiId === poiId);
+  }
+
+  await attach(owner, secondTrip, poiId);
+  await hide(firstTrip.trip_id, poiId);
+  const continuous = await currentTimestamp();
+  expect(await evidenceAt(continuous)).toMatchObject({ poiId, count: 1 });
+
+  await hide(secondTrip.trip_id, poiId);
+  await attach(owner, firstTrip, poiId);
+  expect(await evidenceAt(await currentTimestamp())).toBeUndefined();
+
+  await transition(publication, 'withdraw');
+  expect(await evidenceAt(continuous)).toMatchObject({ poiId, count: 1 });
+  expect(await evidenceAt(await currentTimestamp())).toBeUndefined();
 }, 35_000);

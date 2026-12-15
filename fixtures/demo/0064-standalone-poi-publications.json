@@ -1,0 +1,39 @@
+{
+  "version": 64,
+  "organizer": {
+    "id": "c2deb9c8-2104-4dd9-8a07-a10a30168c71",
+    "email": "tours@tropio.test",
+    "displayName": "Бюро путешествий «Северная тропа»"
+  },
+  "poiModerator": {
+    "id": "9c08216a-7e9c-4ab4-a1d5-7c112680ad1c",
+    "email": "ushayka-place-moderator@tropio.test",
+    "displayName": "Модератор мест на Ушайке"
+  },
+  "trips": [],
+  "standalonePoiPublications": [
+    {
+      "id": "e5e60daa-7fca-4553-854c-ecf35a368c11",
+      "name": "Смотровая над устьем Ушайки",
+      "description": "Участок набережной у впадения Ушайки в Томь. Здесь можно остановиться на прогулке по центру Томска.",
+      "category": "viewpoint",
+      "position": {
+        "lon": 84.94488,
+        "lat": 56.48902
+      },
+      "state": "approved",
+      "savedBy": [
+        "9bd97585-f99b-4a95-a93f-b28d6ffac261",
+        "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+        "408ebed2-9c44-557a-a019-e227cb9f0d47",
+        "818e21a3-6cab-5f3c-b7f4-5db6616afb10",
+        "5404f57d-84bc-548f-8180-63b4652f7788",
+        "20109672-90c0-4fda-a883-82d0f26e1655",
+        "b0450d76-a895-4540-a03d-9b2c38f38c36",
+        "f59c2e9e-983c-4769-ac9b-0c55cc7774ad",
+        "4a52fdb1-f3c0-4216-8471-ef2345f751ce",
+        "cb0dbf71-a53d-43c7-b4de-c1602baaf102"
+      ]
+    }
+  ]
+}

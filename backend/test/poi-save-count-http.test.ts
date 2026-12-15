@@ -4,6 +4,7 @@ import {
   it,
 } from 'vitest';
 import { PoiSaveCountRefreshWorker } from '../src/profile/poi-save-count-refresh-worker.js';
+import { SocialDatabase } from '../src/social/profile-social.js';
 import {
   actor,
   categoryId,
@@ -137,7 +138,7 @@ it('publishes the threshold at most once per UTC day and preserves the snapshot 
   expect(await replicaWorker.refresh('2090-02-01')).toBe(false);
   expect(await saveCount(poiId, undefined, replica)).toEqual(empty);
 
-  const concurrent = await Promise.all([worker.refresh('2090-02-02'), replicaWorker.refresh('2090-02-02')]);
+  const concurrent = await Promise.all([worker.refresh('2090-02-02', 'now'), replicaWorker.refresh('2090-02-02', 'now')]);
   expect(concurrent.toSorted()).toEqual([false, true]);
   for (const reader of [undefined, owner, visitor]) {
     expect(await saveCount(poiId, reader, replica)).toEqual(threshold);
@@ -163,7 +164,7 @@ it('retains the snapshot through public edits and requires a fresh snapshot afte
   const worker = server.app.get(PoiSaveCountRefreshWorker);
   const threshold = { saved_count_floor: 10 };
   const empty = { saved_count_floor: null };
-  expect(await worker.refresh('2090-02-04')).toBe(true);
+  expect(await worker.refresh('2090-02-04', 'now')).toBe(true);
   expect(await saveCount(poiId)).toEqual(threshold);
 
   const changed = await saveDraft(poiId, 'Тропа к роднику <у холма>', position, first.workflow_revision_id, 'Подъём начинается у ручья');
@@ -181,7 +182,7 @@ it('retains the snapshot through public edits and requires a fresh snapshot afte
   expect(await saveCount(poiId, owner)).toEqual(empty);
   expect(await worker.refresh('2090-02-04')).toBe(false);
   expect(await saveCount(poiId)).toEqual(empty);
-  expect(await worker.refresh('2090-02-05')).toBe(true);
+  expect(await worker.refresh('2090-02-05', 'now')).toBe(true);
   expect(await saveCount(poiId)).toEqual(threshold);
 
   const moved = await saveDraft(poiId, 'Тропа к роднику', { ...position, lon: 74.42 }, restored.workflow_revision_id);
@@ -190,7 +191,7 @@ it('retains the snapshot through public edits and requires a fresh snapshot afte
   await transition(pending, 'decide');
   expect((await discussion(poiId)).position_revision_id).not.toBe(firstPosition);
   expect(await saveCount(poiId)).toEqual(empty);
-  expect(await worker.refresh('2090-02-06')).toBe(true);
+  expect(await worker.refresh('2090-02-06', 'now')).toBe(true);
   expect(await saveCount(poiId)).toEqual(threshold);
 }, 35_000);
 
@@ -201,9 +202,32 @@ it('publishes the highest attained threshold without exposing the exact total', 
   for (const reader of bookmarkers.slice(0, -1)) {
     await setBookmark(poiId, reader, true);
   }
-  expect(await worker.refresh('2090-02-07')).toBe(true);
+  expect(await worker.refresh('2090-02-07', 'now')).toBe(true);
   expect(await saveCount(poiId)).toEqual({ saved_count_floor: 10 });
   await setBookmark(poiId, bookmarkers.at(-1)!, true);
-  expect(await worker.refresh('2090-02-08')).toBe(true);
+  expect(await worker.refresh('2090-02-08', 'now')).toBe(true);
   expect(await saveCount(poiId)).toEqual({ saved_count_floor: 25 });
+}, 35_000);
+
+it('counts fresh bookmarks for the author and includes the tenth bookmark at the exact public age boundary', async () => {
+  const { poi_id: poiId } = await approve(await newDraft('Поляна у верхнего ручья', { lon: 74.6, lat: 54.2 }));
+  const accounts = [owner, visitor, ...await Promise.all(Array.from({ length: 8 }, () => actor()))];
+  await Promise.all(accounts.slice(0, -1).map(account => setBookmark(poiId, account, true)));
+  const tenth = accounts.at(-1)!;
+  await setBookmark(poiId, tenth, true);
+  const worker = server.app.get(PoiSaveCountRefreshWorker);
+  expect(await worker.refresh('2090-02-09')).toBe(true);
+  expect(await saveCount(poiId)).toEqual({ saved_count_floor: null });
+  expect(await json(await send('GET', `/me/pois/${poiId}/statistics`, owner), 200)).toMatchObject({ saves: 10 });
+
+  const database = server.app.get(SocialDatabase);
+  const boundary = await database.transaction(async client => (await client.query<{ before: string; exact: string }>(
+    `SELECT (saved_at - interval '1 microsecond')::text AS before, saved_at::text AS exact
+     FROM social.poi_saves WHERE poi_id = $1 AND user_id = $2`, [poiId, tenth.id],
+  )).rows[0]!);
+  await setBookmark(poiId, tenth, true);
+  expect(await worker.refresh('2090-02-10', boundary.before)).toBe(true);
+  expect(await saveCount(poiId)).toEqual({ saved_count_floor: null });
+  expect(await worker.refresh('2090-02-11', boundary.exact)).toBe(true);
+  expect(await saveCount(poiId)).toEqual({ saved_count_floor: 10 });
 }, 35_000);

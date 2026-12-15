@@ -25,7 +25,6 @@ import {
   listOwnedPoiPublicationHistory,
   listPoiRows,
   listPublicPoiDetailRows,
-  listPublicPoiEpochPage,
   listPublicPoiEpochs,
   listPublicPoiPublicationSources,
   lockPoiRows,
@@ -400,15 +399,22 @@ export class PoiService {
     });
   }
 
-  publicEpochPage(after: string | null, limit: number) {
-    return this.database.transaction(client => listPublicPoiEpochPage(client, after, limit));
-  }
-
   publicNotificationTargets(ids: readonly string[]) {
     if (!ids.length) {
       return Promise.resolve(new Map<string, PublicPoiPublicationSource>());
     }
     return this.database.transaction(client => listPublicPoiPublicationSources(client, ids));
+  }
+
+  withPublicNotificationTargets<T>(
+    ids: readonly string[], operation: (sources: ReadonlyMap<string, PublicPoiPublicationSource>) => Promise<T>,
+  ) {
+    return this.database.transaction(async (client) => {
+      await client.query('SET LOCAL idle_in_transaction_session_timeout = \'10s\'');
+      await client.query('SET LOCAL lock_timeout = \'2s\'');
+      await lockPoiRows(client, ids);
+      return operation(await listPublicPoiPublicationSources(client, ids));
+    });
   }
 
   withPublicEpoch<T>(poiId: string, operation: (epoch: string) => Promise<T>) {

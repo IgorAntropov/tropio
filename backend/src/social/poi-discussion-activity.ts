@@ -14,13 +14,23 @@ import { SocialDatabase } from './profile-social.js';
 export type PoiActivityDiscussionScope = PoiDiscussionScope & { recipientId: string; publicEpoch: string };
 
 type VisibleCommentTarget = { poiId: string; positionRevisionId: string; commentId: string };
-type ActivityRow = Omit<PoiActivityFact, 'kind' | 'commentId' | 'positionRevisionId'> & {
-  kind: 'poi_likes' | 'poi_comment'; commentId: string | null; positionRevisionId: string;
-};
+interface ActivityRow {
+  factId: string;
+  kind: 'poi_likes' | 'poi_comment';
+  recipientId: string;
+  poiId: string;
+  publicEpoch: string;
+  occurredAt: string;
+  commentId: string | null;
+  positionRevisionId: string;
+  version: 1 | 2;
+  actorKeys: string[] | null;
+}
 
 const pendingLimit = 100;
-const pendingColumns = `fact.id, fact.kind, fact.recipient_id AS "recipientId", fact.poi_id AS "poiId", fact.public_epoch AS "publicEpoch",
-  ${timestamp('fact.occurred_at')} AS "occurredAt", fact.comment_id AS "commentId", fact.position_revision_id AS "positionRevisionId"`;
+const pendingColumns = `fact.id AS "factId", fact.kind, fact.recipient_id AS "recipientId", fact.poi_id AS "poiId", fact.public_epoch AS "publicEpoch",
+  ${timestamp('fact.occurred_at')} AS "occurredAt", fact.comment_id AS "commentId", fact.position_revision_id AS "positionRevisionId",
+  fact.version, fact.actor_keys AS "actorKeys"`;
 const visibleComment = `EXISTS (
   SELECT FROM social.poi_comments c WHERE c.id = fact.comment_id AND c.deleted_at IS NULL AND c.hidden_at IS NULL
 )`;
@@ -76,7 +86,26 @@ export class PoiDiscussionActivity {
           WHERE fact.kind = 'poi_likes' AND fact.occurred_at < date_trunc('day', statement_timestamp(), 'UTC')
           ORDER BY fact.occurred_at, fact.id LIMIT $1)`, [pendingLimit],
       );
-      return rows.map(({ commentId, positionRevisionId, ...fact }) => commentId ? { ...fact, commentId, positionRevisionId } : fact);
+      return rows.map(({ version, kind, actorKeys, commentId, positionRevisionId, ...fact }): PoiActivityFact => {
+        if (version === 2) {
+          return {
+            ...fact,
+            version,
+            kind: 'poi_likes',
+            actorKeys: actorKeys!,
+            positionRevisionId,
+          };
+        }
+        return commentId
+          ? {
+              ...fact,
+              version,
+              kind,
+              commentId,
+              positionRevisionId,
+            }
+          : { ...fact, version, kind };
+      });
     });
   }
 
@@ -93,6 +122,8 @@ export class PoiDiscussionActivity {
       return operation(new Set());
     }
     return this.database.transaction(async (client) => {
+      await client.query('SET LOCAL idle_in_transaction_session_timeout = \'10s\'');
+      await client.query('SET LOCAL lock_timeout = \'2s\'');
       const { rows: likes } = await client.query<PoiDiscussionScope & { actorId: string }>(
         `SELECT poi_id AS "poiId", position_revision_id AS "positionRevisionId", actor_id AS "actorId"
          FROM social.poi_discussion_activity_facts WHERE id = ANY($1::uuid[]) AND kind = 'poi_likes'

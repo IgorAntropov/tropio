@@ -6,7 +6,10 @@ import {
   claimPoiCountSnapshotDay,
   poiCountThresholds,
 } from './poi-count-snapshot.js';
-import type { PoiCountFloor } from './poi-count-snapshot.js';
+import type {
+  PoiCountFloor,
+  PoiCountSnapshot,
+} from './poi-count-snapshot.js';
 import { SocialDatabase } from './profile-social.js';
 
 type SaveEvidence = { poiId: string; publicEpoch: string };
@@ -36,10 +39,10 @@ export class PoiSaveCounts {
     });
   }
 
-  async refresh(readEvidence: () => AsyncIterable<readonly SaveEvidence[]>, day?: string) {
+  async refresh(readEvidence: (snapshot: PoiCountSnapshot) => AsyncIterable<readonly SaveEvidence[]>, day?: string, minimumActiveFrom?: string) {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.refreshSnapshot(readEvidence, day);
+        return await this.refreshSnapshot(readEvidence, day, minimumActiveFrom);
       }
       catch (error) {
         const retryable = error && typeof error === 'object' && 'code' in error && error.code === '40001';
@@ -50,31 +53,34 @@ export class PoiSaveCounts {
     }
   }
 
-  private refreshSnapshot(readEvidence: () => AsyncIterable<readonly SaveEvidence[]>, day?: string) {
-    return this.database.transaction(async (client) => {
-      if (!await claimPoiCountSnapshotDay(client, 'saves', day)) {
+  private refreshSnapshot(readEvidence: (snapshot: PoiCountSnapshot) => AsyncIterable<readonly SaveEvidence[]>, day?: string, minimumActiveFrom?: string) {
+    return this.database.repeatableSnapshot('social.poi_save_snapshot', async (client, asOf) => {
+      const snapshot = await claimPoiCountSnapshotDay(client, 'saves', { day, asOf, minimumActiveFrom });
+      if (!snapshot) {
         return false;
       }
 
       await client.query('DELETE FROM social.poi_save_count_snapshots');
       await client.query('DELETE FROM social.poi_save_total_snapshots');
-      for await (const evidence of readEvidence()) {
+      for await (const evidence of readEvidence(snapshot)) {
         await client.query(
           `WITH totals AS (
-             INSERT INTO social.poi_save_total_snapshots (poi_id, public_epoch, saved_count)
-             SELECT epochs.poi_id, epochs.public_epoch, count(saves.poi_id)
+             SELECT epochs.poi_id, epochs.public_epoch, count(saves.poi_id) AS saved_count,
+               count(saves.poi_id) FILTER (WHERE saves.saved_at <= $4::timestamptz) AS eligible_count
              FROM unnest($1::uuid[], $2::uuid[]) AS epochs(poi_id, public_epoch)
              LEFT JOIN social.poi_saves saves ON saves.poi_id = epochs.poi_id
              GROUP BY epochs.poi_id, epochs.public_epoch
-             RETURNING poi_id, public_epoch, saved_count
+           ), author_snapshot AS (
+             INSERT INTO social.poi_save_total_snapshots (poi_id, public_epoch, saved_count)
+             SELECT poi_id, public_epoch, saved_count FROM totals
            )
            INSERT INTO social.poi_save_count_snapshots (poi_id, public_epoch, saved_count_floor)
            SELECT totals.poi_id, totals.public_epoch, threshold.floor FROM totals
            CROSS JOIN LATERAL (
-             SELECT max(value) AS floor FROM unnest($3::smallint[]) AS levels(value) WHERE value <= totals.saved_count
+             SELECT max(value) AS floor FROM unnest($3::smallint[]) AS levels(value) WHERE value <= totals.eligible_count
            ) threshold
            WHERE threshold.floor IS NOT NULL`,
-          [evidence.map(({ poiId }) => poiId), evidence.map(({ publicEpoch }) => publicEpoch), poiCountThresholds],
+          [evidence.map(({ poiId }) => poiId), evidence.map(({ publicEpoch }) => publicEpoch), poiCountThresholds, snapshot.minimumActiveFrom],
         );
       }
       return true;

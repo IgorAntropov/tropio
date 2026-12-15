@@ -236,7 +236,7 @@ it('publishes the owner save total by UTC snapshot and keeps trip activity at th
   await expect(unavailable.app.get(PoiSaveCountRefreshWorker).refresh(followingDay)).rejects.toThrow();
   expect(await statistics(poiId)).toEqual({ poi_id: poiId, ...beforeSnapshot, saves: 7 });
   expect(await saves.refresh(followingDay)).toBe(true);
-  expect(await trips.refresh(followingDay)).toBe(true);
+  expect(await trips.refresh(followingDay, 'now')).toBe(true);
   const result = await statistics(poiId);
   expect(result).toEqual({
     poi_id: poiId,
@@ -259,7 +259,7 @@ it('publishes the owner save total by UTC snapshot and keeps trip activity at th
   await attach(poiId, eleventhJourney.trip_id, eleventh);
   expect(await statistics(poiId)).toEqual({ poi_id: poiId, ...beforeSnapshot });
   expect(await trips.refresh(followingDay)).toBe(false);
-  expect(await trips.refresh('2090-10-03')).toBe(true);
+  expect(await trips.refresh('2090-10-03', 'now')).toBe(true);
   expect(await statistics(poiId)).toEqual({ poi_id: poiId, ...beforeSnapshot, trip_use_count_floor: 10 });
 }, 90_000);
 

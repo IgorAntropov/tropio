@@ -314,6 +314,45 @@ export class TravelService {
     });
   }
 
+  poiTripReadiness(asOf: string, tripIds: readonly string[], minimumActiveFrom: string) {
+    return this.database.transaction(async (client) => {
+      await client.query('SELECT travel.confirm_poi_integrity_snapshot($1)', [asOf]);
+      const { rows } = await client.query<{ id: string; readyFrom: string | null; readyUntil: string | null }>(
+        `WITH intervals AS (
+           SELECT trip_id, COALESCE(NULLIF(ready_from, '-infinity'::timestamptz), travel.poi_integrity_cutover_at()) AS ready_from,
+             ready_until FROM travel.poi_trip_ready_intervals
+           WHERE trip_id = ANY($2::uuid[]) AND (ready_until IS NULL OR ready_until > $3::timestamptz)
+         )
+         SELECT requested.id,
+           to_char(intervals.ready_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "readyFrom",
+           to_char(intervals.ready_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "readyUntil"
+         FROM unnest($2::uuid[]) AS requested(id)
+         LEFT JOIN intervals ON intervals.trip_id = requested.id
+           AND intervals.ready_from <= $1::timestamptz AND (intervals.ready_until IS NULL OR intervals.ready_until > intervals.ready_from)
+         WHERE EXISTS (SELECT FROM travel.poi_integrity_watermark WHERE singleton AND retained_from <= $3::timestamptz)`,
+        [asOf, tripIds, minimumActiveFrom],
+      );
+      const readiness = new Map<string, { readyFrom: string; readyUntil: string | null }[]>();
+      for (const { id, readyFrom, readyUntil } of rows) {
+        const intervals = readiness.get(id) ?? [];
+        if (readyFrom) {
+          intervals.push({ readyFrom, readyUntil });
+        }
+        readiness.set(id, intervals);
+      }
+      if (readiness.size !== new Set(tripIds).size) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      return readiness;
+    });
+  }
+
+  prunePoiTripReadyIntervals(): Promise<void> {
+    return this.database.transaction(async (client) => {
+      await client.query('SELECT travel.prune_closed_poi_trip_readiness()');
+    });
+  }
+
   private async withDraftAccess<T>(
     actorId: string, target: AccessTarget, run: (scope: TripScope) => Promise<T>, includeArchived = false,
   ): Promise<T> {

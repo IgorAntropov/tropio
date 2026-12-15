@@ -6,7 +6,10 @@ import {
   claimPoiCountSnapshotDay,
   poiCountFloor,
 } from './poi-count-snapshot.js';
-import type { PoiCountFloor } from './poi-count-snapshot.js';
+import type {
+  PoiCountFloor,
+  PoiCountSnapshot,
+} from './poi-count-snapshot.js';
 import { SocialDatabase } from './profile-social.js';
 
 type TripUseEvidence = { poiId: string; publicEpoch: string; count: number };
@@ -25,14 +28,15 @@ export class PoiTripUseCounts {
     });
   }
 
-  refresh(readEvidence: () => AsyncIterable<readonly TripUseEvidence[]>, day?: string) {
+  refresh(readEvidence: (snapshot: PoiCountSnapshot) => AsyncIterable<readonly TripUseEvidence[]>, day?: string, minimumActiveFrom?: string) {
     return this.database.transaction(async (client) => {
-      if (!await claimPoiCountSnapshotDay(client, 'tripUse', day)) {
+      const snapshot = await claimPoiCountSnapshotDay(client, 'tripUse', { day, minimumActiveFrom });
+      if (!snapshot) {
         return false;
       }
 
       await client.query('DELETE FROM social.poi_trip_use_count_snapshots');
-      for await (const evidence of readEvidence()) {
+      for await (const evidence of readEvidence(snapshot)) {
         const floors = evidence.flatMap(({ poiId, publicEpoch, count }) => {
           const floor = poiCountFloor(count);
           return floor === null ? [] : [{ poiId, publicEpoch, floor }];

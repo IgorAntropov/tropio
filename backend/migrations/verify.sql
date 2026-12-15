@@ -47,7 +47,14 @@ BEGIN
         FOREACH other_service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'messaging', 'commerce'] LOOP
             IF service <> other_service AND (
                 has_schema_privilege(runtime, other_service, 'USAGE')
-                OR has_schema_privilege(format('tropio_%s_owner', service), other_service, 'USAGE')
+                OR (has_schema_privilege(format('tropio_%s_owner', service), other_service, 'USAGE') AND NOT (
+                    (service = 'geo' AND other_service = 'travel'
+                        AND to_regprocedure('travel.lock_poi_digest_trip_readiness(uuid)') IS NOT NULL)
+                    OR (service = 'notification' AND other_service = 'geo'
+                        AND to_regprocedure('geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])') IS NOT NULL)
+                    OR (service = 'notification' AND other_service = 'social'
+                        AND to_regprocedure('social.lock_poi_digest_like_fact(uuid,uuid,uuid,uuid,uuid,timestamptz,text[])') IS NOT NULL)
+                ))
             ) THEN
                 RAISE EXCEPTION 'Cross-service schema privileges for % on %', service, other_service;
             END IF;
@@ -62,6 +69,36 @@ BEGIN
             RAISE EXCEPTION 'Unexpected schema owner for %', service;
         END IF;
     END LOOP;
+
+    IF EXISTS (
+        SELECT FROM (VALUES
+            ('tropio_geo_owner', 'travel', 'travel.lock_poi_digest_trip_readiness(uuid)'),
+            ('tropio_notification_owner', 'geo', 'geo.lock_poi_digest_publication(uuid,uuid,uuid,uuid)'),
+            ('tropio_notification_owner', 'geo', 'geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])'),
+            ('tropio_notification_owner', 'social', 'social.lock_poi_digest_like_fact(uuid,uuid,uuid,uuid,uuid,timestamptz,text[])')
+        ) AS allowed(caller, source_schema, validator)
+        JOIN pg_proc fn ON fn.oid = to_regprocedure(allowed.validator)
+        WHERE NOT fn.prosecdef OR NOT has_schema_privilege(allowed.caller, allowed.source_schema, 'USAGE')
+            OR NOT has_function_privilege(allowed.caller, fn.oid, 'EXECUTE')
+            OR has_schema_privilege(allowed.caller, allowed.source_schema, 'CREATE')
+            OR EXISTS (
+                SELECT FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
+                WHERE n.nspname = allowed.source_schema AND t.relkind IN ('r', 'v', 'm', 'f', 'p')
+                  AND (has_table_privilege(allowed.caller, t.oid, 'SELECT,INSERT,UPDATE,DELETE')
+                      OR has_any_column_privilege(allowed.caller, t.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))
+            ) OR EXISTS (
+                SELECT FROM pg_proc extra JOIN pg_namespace n ON n.oid = extra.pronamespace
+                WHERE n.nspname = allowed.source_schema AND has_function_privilege(allowed.caller, extra.oid, 'EXECUTE')
+                  AND extra.oid <> fn.oid AND NOT (
+                      allowed.caller = 'tropio_notification_owner' AND n.nspname = 'geo' AND extra.oid IN (
+                          to_regprocedure('geo.lock_poi_digest_publication(uuid,uuid,uuid,uuid)'),
+                          to_regprocedure('geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])')
+                      )
+                  )
+            )
+    ) THEN
+        RAISE EXCEPTION 'Unexpected grants for POI digest source validation';
+    END IF;
 
     IF EXISTS (
         SELECT 1
