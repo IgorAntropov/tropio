@@ -87,6 +87,8 @@ const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
 const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
+const poiRatingPath = `/api/v1/pois/${dayId}/rating`;
+const tripPoiRatingPath = `/api/v1/trips/${routeId}/pois/${dayId}/rating`;
 const poiViewsPath = `/api/v1/pois/${dayId}/views`;
 const poiOwnViewCountsPath = `/api/v1/me/poi-view-counts?poi_ids=${dayId},${revision}`;
 const poiOwnStatisticsPath = `/api/v1/me/pois/${dayId}/statistics`;
@@ -225,6 +227,29 @@ const upstream = createServer(async (request, response) => {
       return;
     }
     response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    return;
+  }
+  if (request.url === poiRatingPath || request.url === tripPoiRatingPath) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = (await Array.fromAsync(request)).map(chunk => chunk.toString()).join('');
+    const onlyPersonal = request.url === tripPoiRatingPath;
+    const session = request.headers.cookie;
+    if ((onlyPersonal || request.method === 'PUT') && !session) {
+      response.writeHead(401, { 'content-type': 'application/problem+json' }).end('{"code":"SESSION_REQUIRED"}');
+      return;
+    }
+    if (session === 'tropio_session=outside') {
+      response.writeHead(404, { 'content-type': 'application/problem+json' }).end('{"code":"NOT_FOUND"}');
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+      position_revision_id: revision,
+      public_epoch: onlyPersonal ? null : invitationId,
+      summary: onlyPersonal ? null : { average: null, count: 0 },
+      my_rating: session ? { score: 3, visibility: 'private', revision_id: routeId } : null,
+      can_rate: Boolean(session),
+    }));
     return;
   }
   const discussionStatus = poiDiscussionRequests.get(`${request.method} ${request.url}`);
@@ -2147,6 +2172,53 @@ it('keeps public discussion, authenticated mutations and the POI report queue pr
   }
   expect((await fetch(`${poiCommentPath}/like${poiDiscussionRevision}`, { method: 'PUT', headers: { cookie } })).status).toBe(404);
   expect(forwardedRouteView).toBe(`${poiReportPath}/decision`);
+});
+
+it('proxies public and trip POI ratings with their sessions, write headers and private cache policy', async () => {
+  const headers = {
+    'content-type': 'application/json',
+    'cookie': 'tropio_session=active; unrelated=ignored',
+    'origin': 'https://tropio.test',
+    'x-csrf-token': 'verify',
+    'idempotency-key': requestId,
+    'x-request-id': requestId,
+  };
+  const guest = await fetch(poiRatingPath, { headers: { 'x-request-id': requestId } });
+  expect(guest.status).toBe(200);
+  expect(await guest.json()).toMatchObject({ summary: { average: null, count: 0 }, my_rating: null });
+  expect(forwarded.cookie).toBeUndefined();
+  for (const path of [poiRatingPath, tripPoiRatingPath]) {
+    const read = await fetch(path, { headers });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ my_rating: { score: 3, visibility: 'private' } });
+    expect(forwarded.cookie).toBe('tropio_session=active');
+    expect(forwarded['x-csrf-token']).toBeUndefined();
+    const body = JSON.stringify({
+      score: 3,
+      position_revision_id: revision,
+      expected_rating_revision_id: routeId,
+      ...(path === poiRatingPath ? { public_epoch: invitationId } : {}),
+    });
+    const write = await fetch(path, { method: 'PUT', body, headers });
+    expect(write.status).toBe(200);
+    expect(forwardedRouteView).toBe(path);
+    expect(forwardedBody).toBe(body);
+    expect(forwarded.cookie).toBe('tropio_session=active');
+    expect(forwarded.origin).toBe(headers.origin);
+    expect(forwarded['x-csrf-token']).toBe('verify');
+    expect(forwarded['idempotency-key']).toBe(requestId);
+    for (const response of [guest, read, write]) {
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(response.headers.get('vary')).toBe('Cookie');
+      expect(response.headers.get('x-request-id')).toBe(requestId);
+    }
+  }
+  const unauthorized = await fetch(tripPoiRatingPath);
+  expect(unauthorized.status).toBe(401);
+  expect(unauthorized.headers.get('cache-control')).toBe('private, no-store');
+  const hidden = await fetch(tripPoiRatingPath, { headers: { cookie: 'tropio_session=outside' } });
+  expect(hidden.status).toBe(404);
+  expect(hidden.headers.get('vary')).toBe('Cookie');
 });
 
 it.each(poiCountCases)('serves POI $route thresholds without forwarding session state or caching the value', async ({ path, missingPath, body }) => {

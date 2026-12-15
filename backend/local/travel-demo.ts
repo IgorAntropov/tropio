@@ -29,6 +29,7 @@ import { CatalogService } from '../src/publication/catalog.service.js';
 import { publishInput } from '../src/publication/publication-input.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
 import { SocialFriendships } from '../src/social/friendships.js';
+import { PoiRatings } from '../src/social/poi-ratings.js';
 import { PoiSaves } from '../src/social/poi-saves.js';
 import { ProfileSocial } from '../src/social/profile-social.js';
 import { TripReviewDiscussions } from '../src/social/trip-review-discussions.js';
@@ -273,9 +274,18 @@ export interface PartnerVerificationVersion {
   partnerVerification: { organizationId: string; decisionId: string; verifierId: string; durationDays: number };
 }
 
+interface PoiRatingVersion {
+  version: number;
+  poiRatings: {
+    publicationVersion: number;
+    placeId: string;
+    votes: { userId: string; score: number; tripId?: string }[];
+  };
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
-  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion;
+  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -1009,6 +1019,52 @@ async function seedPoiDemoTrips(
   }
 }
 
+async function seedPoiRatings(application: INestApplicationContext, version: PoiRatingVersion, travelerId: string) {
+  const { publicationVersion, placeId, votes } = version.poiRatings;
+  const database = application.get(GeoDatabase);
+  const { rows: [source] } = await database.transaction(client => client.query<{ poi_id: string; position_revision_id: string }>(
+    `SELECT created.poi_id, r.position_revision_id FROM geo.poi_commands created
+     JOIN geo.pois p ON p.id = created.poi_id
+     JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
+     JOIN geo.poi_publications publication ON publication.poi_id = created.poi_id
+     JOIN geo.poi_publication_commands decided ON decided.poi_id = created.poi_id
+       AND decided.operation = 'decide' AND decided.idempotency_key = $3
+       AND decided.response->>'workflow_revision_id' = publication.revision_id::text
+     WHERE (created.actor_id, created.operation, created.idempotency_key) = ($1, 'create', $2)`,
+    [travelerId, commandKey(placeId, publicationVersion, 'create'), commandKey(placeId, publicationVersion, 'decide')],
+  ));
+  if (!source) {
+    return;
+  }
+
+  const ratings = application.get(PoiRatings);
+  const identity = application.get(IdentityService);
+  for (const { userId, score, tripId } of votes) {
+    const context = { poiId: source.poi_id, ...(tripId ? { tripId } : {}) };
+    const key = commandKey(placeId, version.version, `rating/${userId}`);
+    try {
+      const current = await ratings.read(context, userId);
+      if (current.my_rating || current.position_revision_id !== source.position_revision_id) {
+        continue;
+      }
+      await ratings.write(context, userId, {
+        score,
+        key,
+        positionRevisionId: current.position_revision_id,
+        expectedRatingRevisionId: null,
+        ...(current.public_epoch ? { publicEpoch: current.public_epoch } : {}),
+      }, async () => {
+        await identity.getPublicProfile(userId);
+      });
+    }
+    catch (error) {
+      if (!(error instanceof BffProblem) || !['NOT_FOUND', 'POI_RATING_STATE_CHANGED', 'POI_RATING_CONTEXT_CHANGED'].includes(error.code)) {
+        throw error;
+      }
+    }
+  }
+}
+
 export async function applyTravelDemoVersion(context: DemoContext, version: Exclude<DemoVersion, TravelersVersion>) {
   const application = await NestFactory.createApplicationContext(AppModule.configure(
     { databaseUrl: context.identityUrl },
@@ -1024,6 +1080,10 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('poiRatings' in version) {
+      await seedPoiRatings(application, version, context.travelerId);
+      return;
+    }
     if ('standalonePoiPublications' in version && moderatorId) {
       await moderator.grant();
       await seedStandalonePoiPublications(application, version, context.travelerId, moderatorId);

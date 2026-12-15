@@ -49,6 +49,14 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('poiRatings' in data) {
+    const item = data.poiRatings;
+    return filename.endsWith('-poi-ratings.json')
+      && Object.keys(data).every(key => ['version', 'poiRatings'].includes(key))
+      && item && canonicalDemoUuid(item.placeId) && Number.isInteger(item.publicationVersion)
+      && Object.keys(item).every(key => ['placeId', 'publicationVersion', 'votes'].includes(key))
+      && Array.isArray(item.votes) && item.votes.length > 0;
+  }
   if ('partnerVerification' in data) {
     const item = data.partnerVerification;
     return filename.endsWith('-partner-verification.json')
@@ -288,6 +296,7 @@ function readDemoVersions(directory: string) {
   const organizationIds = new Set<string>();
   const slugs = new Set<string>();
   const users = new Set([demoAccount.id]);
+  const publishedPlaces = new Map<number, Map<string, Map<string, string>>>();
   const requestIds = new Set<string>();
   const periodIds = new Set<string>();
   const friendPairs = new Set<string>();
@@ -342,8 +351,12 @@ function readDemoVersions(directory: string) {
       throw new Error(`Некорректные демонстрационные публикации POI: ${filename}`);
     }
     if ('standalonePoiPublications' in data) {
+      const approved = new Map<string, Map<string, string>>();
       for (const place of data.standalonePoiPublications ?? []) {
         if (place.usedInTrips === undefined) {
+          if (place.state === 'approved') {
+            approved.set(place.id, new Map());
+          }
           continue;
         }
         if (place.state !== 'approved' || !Array.isArray(place.usedInTrips)
@@ -355,6 +368,19 @@ function readDemoVersions(directory: string) {
         for (const { tripId } of place.usedInTrips) {
           ids.add(tripId);
         }
+        approved.set(place.id, new Map(place.usedInTrips.map(({ tripId, ownerId }) => [tripId, ownerId])));
+      }
+      publishedPlaces.set(version, approved);
+    }
+    if ('poiRatings' in data) {
+      const { publicationVersion, placeId, votes } = data.poiRatings;
+      const trips = publishedPlaces.get(publicationVersion)?.get(placeId);
+      const validVotes = trips && votes.every(vote => vote && Object.keys(vote).every(key => ['userId', 'score', 'tripId'].includes(key))
+        && users.has(vote.userId) && vote.userId !== demoAccount.id
+        && Number.isInteger(vote.score) && vote.score >= 1 && vote.score <= 5
+        && (vote.tripId === undefined || trips.get(vote.tripId) === vote.userId));
+      if (!validVotes || new Set(votes.map(vote => vote.userId)).size !== votes.length) {
+        throw new Error(`Некорректные демонстрационные оценки POI: ${filename}`);
       }
     }
     if ('organizations' in data) {

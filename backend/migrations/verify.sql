@@ -46,10 +46,16 @@ BEGIN
 
         FOREACH other_service IN ARRAY ARRAY['identity', 'travel', 'geo', 'social', 'analytics', 'notification', 'messaging', 'commerce'] LOOP
             IF service <> other_service AND (
-                has_schema_privilege(runtime, other_service, 'USAGE')
+                (has_schema_privilege(runtime, other_service, 'USAGE') AND NOT (
+                    service = 'social' AND other_service = 'geo'
+                        AND to_regprocedure('geo.lock_poi_rating_context(uuid,uuid,uuid)') IS NOT NULL
+                ))
                 OR (has_schema_privilege(format('tropio_%s_owner', service), other_service, 'USAGE') AND NOT (
                     (service = 'geo' AND other_service = 'travel'
-                        AND to_regprocedure('travel.lock_poi_digest_trip_readiness(uuid)') IS NOT NULL)
+                        AND (to_regprocedure('travel.lock_poi_digest_trip_readiness(uuid)') IS NOT NULL
+                            OR to_regprocedure('travel.lock_poi_rating_trip_access(uuid,uuid)') IS NOT NULL))
+                    OR (service = 'travel' AND other_service = 'commerce'
+                        AND to_regprocedure('commerce.lock_poi_rating_departure_access(uuid,uuid)') IS NOT NULL)
                     OR (service = 'notification' AND other_service = 'geo'
                         AND to_regprocedure('geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])') IS NOT NULL)
                     OR (service = 'notification' AND other_service = 'social'
@@ -71,12 +77,16 @@ BEGIN
     END LOOP;
 
     IF EXISTS (
-        SELECT FROM (VALUES
+        WITH allowed(caller, source_schema, validator) AS (VALUES
             ('tropio_geo_owner', 'travel', 'travel.lock_poi_digest_trip_readiness(uuid)'),
+            ('tropio_geo_owner', 'travel', 'travel.lock_poi_rating_trip_access(uuid,uuid)'),
+            ('tropio_travel_owner', 'commerce', 'commerce.lock_poi_rating_departure_access(uuid,uuid)'),
+            ('tropio_social_runtime', 'geo', 'geo.lock_poi_rating_context(uuid,uuid,uuid)'),
             ('tropio_notification_owner', 'geo', 'geo.lock_poi_digest_publication(uuid,uuid,uuid,uuid)'),
             ('tropio_notification_owner', 'geo', 'geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])'),
             ('tropio_notification_owner', 'social', 'social.lock_poi_digest_like_fact(uuid,uuid,uuid,uuid,uuid,timestamptz,text[])')
-        ) AS allowed(caller, source_schema, validator)
+        )
+        SELECT FROM allowed
         JOIN pg_proc fn ON fn.oid = to_regprocedure(allowed.validator)
         WHERE NOT fn.prosecdef OR NOT has_schema_privilege(allowed.caller, allowed.source_schema, 'USAGE')
             OR NOT has_function_privilege(allowed.caller, fn.oid, 'EXECUTE')
@@ -89,15 +99,15 @@ BEGIN
             ) OR EXISTS (
                 SELECT FROM pg_proc extra JOIN pg_namespace n ON n.oid = extra.pronamespace
                 WHERE n.nspname = allowed.source_schema AND has_function_privilege(allowed.caller, extra.oid, 'EXECUTE')
-                  AND extra.oid <> fn.oid AND NOT (
-                      allowed.caller = 'tropio_notification_owner' AND n.nspname = 'geo' AND extra.oid IN (
-                          to_regprocedure('geo.lock_poi_digest_publication(uuid,uuid,uuid,uuid)'),
-                          to_regprocedure('geo.lock_poi_digest_trip_fact(uuid,uuid,uuid,uuid,timestamptz,text[])')
-                      )
+                  AND NOT EXISTS (
+                      SELECT FROM allowed permitted
+                      WHERE permitted.caller = allowed.caller
+                        AND permitted.source_schema = allowed.source_schema
+                        AND to_regprocedure(permitted.validator) = extra.oid
                   )
             )
     ) THEN
-        RAISE EXCEPTION 'Unexpected grants for POI digest source validation';
+        RAISE EXCEPTION 'Unexpected grants for POI source validation';
     END IF;
 
     IF EXISTS (

@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.59.0
+  version: 0.60.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -6130,6 +6130,47 @@ paths:
           $ref: '#/components/responses/GeoNotFound'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /pois/{poiId}/rating:
+    parameters:
+      - $ref: '#/components/parameters/PoiId'
+    get:
+      operationId: getPoiRating
+      tags: [Social]
+      summary: Прочитать оценку опубликованного места
+      description: Публичная сводка одинакова для гостя и участника. Действующая сессия добавляет только собственный голос, в том числе личный для текущего положения. Все ответы имеют Cache-Control private, no-store и Vary Cookie.
+      security:
+        - {}
+        - session: []
+      responses:
+        '200': {$ref: '#/components/responses/PoiRatingResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    put:
+      operationId: putPoiRating
+      tags: [Social]
+      summary: Сохранить публичную оценку места
+      description: Целая оценка от 1 до 5. Сохранение заменяет собственный голос текущего положения и явно включает его в публичную сводку. Автор места не может голосовать за него. Сетевая повторная отправка использует тот же ключ и исходное тело. Все ответы имеют Cache-Control private, no-store и Vary Cookie.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutPublicPoiRating'}
+      responses:
+        '200': {$ref: '#/components/responses/PoiRatingResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/PoiRatingForbidden'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/PoiRatingConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /pois/{poiId}/discussion:
     parameters:
       - {$ref: '#/components/parameters/PoiId'}
@@ -6619,6 +6660,47 @@ paths:
           $ref: '#/components/responses/GeoPoiReplacementRejected'
         '503':
           $ref: '#/components/responses/GeoUnavailable'
+  /trips/{tripId}/pois/{poiId}/rating:
+    parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/PoiId'
+    get:
+      operationId: getTripPoiRating
+      tags: [Social]
+      summary: Прочитать свою оценку места в контексте поездки
+      description: Доступ проверяется по правам на контекст поездки и по видимости места в этом контексте. Публичный период и сводка равны null. Все ответы имеют Cache-Control private, no-store и Vary Cookie.
+      security:
+        - session: []
+      responses:
+        '200': {$ref: '#/components/responses/PoiRatingResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+    put:
+      operationId: putTripPoiRating
+      tags: [Social]
+      summary: Сохранить личную оценку места в контексте поездки
+      description: Сохранение заменяет собственный голос текущего положения. Если голос был публичным, он становится личным и сразу исключается из сводки. Все ответы имеют Cache-Control private, no-store и Vary Cookie.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutTripPoiRating'}
+      responses:
+        '200': {$ref: '#/components/responses/PoiRatingResult'}
+        '400': {$ref: '#/components/responses/IdentityInvalidRequest'}
+        '401': {$ref: '#/components/responses/IdentitySessionRequired'}
+        '403': {$ref: '#/components/responses/PoiRatingForbidden'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/PoiRatingConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /trips/{tripId}/pois/{poiId}:
     parameters:
       - $ref: '#/components/parameters/TripId'
@@ -7725,6 +7807,42 @@ components:
         maximum: 100
         default: 30
   responses:
+    PoiRatingResult:
+      description: Оценка для текущего контекста и сессии.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiRating'}
+    PoiRatingForbidden:
+      description: Origin или CSRF-токен отклонён либо аккаунт является автором места.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 403}
+                  code: {enum: [CSRF_REJECTED, POI_RATING_OWN]}
+    PoiRatingConflict:
+      description: Изменились положение, период публичности, ревизия голоса или содержимое команды с тем же ключом. Для нового сохранения сначала прочитай актуальное состояние оценки.
+      headers:
+        Cache-Control: {schema: {type: string, const: 'private, no-store'}}
+        Vary: {schema: {type: string, const: Cookie}}
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [POI_RATING_CONTEXT_CHANGED, POI_RATING_STATE_CHANGED, IDEMPOTENCY_KEY_REUSED]}
     PoiSaveStatus:
       description: Текущее состояние сохранения.
       headers:
@@ -12212,6 +12330,75 @@ components:
       required: [saved]
       properties:
         saved: {type: boolean}
+    PoiRating:
+      type: object
+      additionalProperties: false
+      required: [position_revision_id, public_epoch, summary, my_rating, can_rate]
+      properties:
+        position_revision_id: {$ref: '#/components/schemas/Uuid'}
+        public_epoch:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+          description: Период глобального одобрения. В контексте поездки равен null.
+        summary:
+          oneOf:
+            - $ref: '#/components/schemas/PoiRatingSummary'
+            - type: 'null'
+          description: Публичная сводка. В контексте поездки равна null.
+        my_rating:
+          oneOf:
+            - $ref: '#/components/schemas/OwnPoiRating'
+            - type: 'null'
+          description: Текущий голос аккаунта для этого места и положения.
+        can_rate:
+          type: boolean
+          description: Доступ к сохранению в текущем контексте. У гостя и автора места равен false.
+    PoiRatingSummary:
+      type: object
+      additionalProperties: false
+      required: [average, count]
+      properties:
+        average:
+          type: [number, 'null']
+          minimum: 1
+          maximum: 5
+          description: Среднее до одного десятичного знака. Без публичных голосов равно null.
+        count: {type: integer, minimum: 0}
+    OwnPoiRating:
+      type: object
+      additionalProperties: false
+      required: [score, visibility, revision_id]
+      properties:
+        score: {$ref: '#/components/schemas/PoiRatingScore'}
+        visibility: {type: string, enum: [public, private]}
+        revision_id: {$ref: '#/components/schemas/Uuid'}
+    PoiRatingScore:
+      type: integer
+      minimum: 1
+      maximum: 5
+    PoiRatingExpectedRevision:
+      oneOf:
+        - $ref: '#/components/schemas/Uuid'
+        - type: 'null'
+      description: Ревизия собственного голоса из последнего чтения. Null означает отсутствие голоса.
+    PutPublicPoiRating:
+      type: object
+      additionalProperties: false
+      required: [score, position_revision_id, public_epoch, expected_rating_revision_id]
+      properties:
+        score: {$ref: '#/components/schemas/PoiRatingScore'}
+        position_revision_id: {$ref: '#/components/schemas/Uuid'}
+        public_epoch: {$ref: '#/components/schemas/Uuid'}
+        expected_rating_revision_id: {$ref: '#/components/schemas/PoiRatingExpectedRevision'}
+    PutTripPoiRating:
+      type: object
+      additionalProperties: false
+      required: [score, position_revision_id, expected_rating_revision_id]
+      properties:
+        score: {$ref: '#/components/schemas/PoiRatingScore'}
+        position_revision_id: {$ref: '#/components/schemas/Uuid'}
+        expected_rating_revision_id: {$ref: '#/components/schemas/PoiRatingExpectedRevision'}
     PoiSaveCount:
       type: object
       additionalProperties: false

@@ -1809,6 +1809,35 @@ export interface components {
         PoiSaveStatus: {
             saved: boolean;
         };
+        PoiRating: {
+            position_revision_id: components["schemas"]["Uuid"];
+            public_epoch: components["schemas"]["Uuid"] | null;
+            summary: components["schemas"]["PoiRatingSummary"] | null;
+            my_rating: components["schemas"]["OwnPoiRating"] | null;
+            can_rate: boolean;
+        };
+        PoiRatingSummary: {
+            average: number | null;
+            count: number;
+        };
+        OwnPoiRating: {
+            score: components["schemas"]["PoiRatingScore"];
+            visibility: "public" | "private";
+            revision_id: components["schemas"]["Uuid"];
+        };
+        PoiRatingScore: number;
+        PoiRatingExpectedRevision: components["schemas"]["Uuid"] | null;
+        PutPublicPoiRating: {
+            score: components["schemas"]["PoiRatingScore"];
+            position_revision_id: components["schemas"]["Uuid"];
+            public_epoch: components["schemas"]["Uuid"];
+            expected_rating_revision_id: components["schemas"]["PoiRatingExpectedRevision"];
+        };
+        PutTripPoiRating: {
+            score: components["schemas"]["PoiRatingScore"];
+            position_revision_id: components["schemas"]["Uuid"];
+            expected_rating_revision_id: components["schemas"]["PoiRatingExpectedRevision"];
+        };
         PoiSaveCount: {
             saved_count_floor: 10 | 25 | 50 | 100 | 250 | 500 | 1000 | null;
         };
@@ -2460,6 +2489,42 @@ export interface components {
         };
     };
     responses: {
+        PoiRatingResult: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiRating"];
+            };
+        };
+        PoiRatingForbidden: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 403;
+                    code?: "CSRF_REJECTED" | "POI_RATING_OWN";
+                };
+            };
+        };
+        PoiRatingConflict: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                Vary?: "Cookie";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_RATING_CONTEXT_CHANGED" | "POI_RATING_STATE_CHANGED" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
         PoiSaveStatus: {
             headers: {
                 "Cache-Control"?: "private, no-store";
@@ -9289,6 +9354,98 @@ export interface operations {
             400: components["responses"]["IdentityInvalidRequest"];
             401: components["responses"]["IdentitySessionRequired"];
             404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiRating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PoiRatingResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    putPoiRating: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPublicPoiRating"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PoiRatingResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["PoiRatingForbidden"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["PoiRatingConflict"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getTripPoiRating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tripId: components["parameters"]["TripId"];
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["PoiRatingResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    putTripPoiRating: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                tripId: components["parameters"]["TripId"];
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutTripPoiRating"];
+            };
+        };
+        responses: {
+            200: components["responses"]["PoiRatingResult"];
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["PoiRatingForbidden"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["PoiRatingConflict"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

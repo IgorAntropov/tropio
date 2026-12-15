@@ -37,7 +37,7 @@ function copyHistoricalMigrations(directory, { filter }) {
     const source = join(migrationDirectory, owner);
     for (const name of readdirSync(source).filter(name => name.endsWith('.sql')).sort()) {
       const path = join(source, name);
-      if (poiIntegrityMigrations.includes(name) || !filter(path)) {
+      if (laterPoiMigrations.includes(name) || !filter(path)) {
         break;
       }
       allowed.add(path);
@@ -105,6 +105,10 @@ const poiIntegrityMigrations = [
   '0019_poi_digest_activity.sql', '0027_poi_integrity_snapshots.sql', '0028_poi_digest_activity.sql',
   '0011_poi_digest_activity.sql',
 ];
+const poiRatingMigrations = [
+  '0043_poi_rating_access.sql', '0020_poi_rating_context.sql', '0029_poi_ratings.sql', '0008_poi_rating_access.sql',
+];
+const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -753,7 +757,7 @@ function checkPoiIntegrityUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-integrity-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiIntegrityMigrations.includes(basename(entry)) });
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !laterPoiMigrations.includes(basename(entry)) });
       applyMigrations({ database, directory: prior });
       sql(`
 DO $fixture$
@@ -828,10 +832,79 @@ $fixture$;
   });
 }
 
+function checkPoiRatingUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-rating-upgrade-'));
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiRatingMigrations.includes(basename(entry)) });
+      applyMigrations({ database, directory: prior });
+      sql(`
+DO $fixture$
+DECLARE
+    poi uuid := '91000000-0000-4000-8000-000000000001';
+    keeper uuid := '91000000-0000-4000-8000-000000000002';
+    traveler uuid := '91000000-0000-4000-8000-000000000003';
+    trip uuid := '91000000-0000-4000-8000-000000000004';
+    organization uuid := '91000000-0000-4000-8000-000000000005';
+    template uuid := gen_random_uuid();
+    template_revision uuid := gen_random_uuid();
+    revision uuid := gen_random_uuid();
+    position uuid := gen_random_uuid();
+BEGIN
+    INSERT INTO commerce.organizations (id, name) VALUES (organization, 'Rating fixture');
+    INSERT INTO commerce.organization_members (organization_id, user_id, role, enabled)
+    VALUES (organization, keeper, 'owner', true), (organization, traveler, 'departure_editor', true);
+    INSERT INTO travel.trip_templates (id, organization_id, current_revision_id)
+    VALUES (template, organization, template_revision);
+    INSERT INTO travel.trip_template_revisions (id, template_id, title, days, actor_user_id)
+    VALUES (template_revision, template, 'Rating fixture', '[{"position":1}]', keeper);
+    INSERT INTO travel.trips (id, created_by_user_id, organization_id, template_id, template_revision_id, title,
+        start_date, end_date, free_capacity, departure_price_minor, departure_currency)
+    VALUES (trip, keeper, organization, template, template_revision, 'Rating fixture', '2027-06-05', '2027-06-05', 8, 0, 'RUB');
+    INSERT INTO geo.pois (id, author_user_id, head_revision_id) VALUES (poi, keeper, revision);
+    INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+    VALUES (poi, position, public.ST_SetSRID(public.ST_MakePoint(84.9, 56.48), 4326));
+    INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+        category_id, name, source, visibility, moderation_status)
+    VALUES (poi, revision, 1, position, position, '5d9a807f-b066-4a6b-af95-ecdb8689df01',
+        'Fixture place', 'test', 'global', 'approved');
+    INSERT INTO geo.trip_pois (trip_id, poi_id, added_by_user_id) VALUES (trip, poi, traveler);
+END;
+$fixture$;
+`);
+      const positions = 'COPY (SELECT id, head_revision_id FROM geo.pois WHERE id = \'91000000-0000-4000-8000-000000000001\') TO STDOUT;';
+      const before = sql(positions);
+      assert(before);
+      applyMigrations({ database });
+      assert.equal(sql(positions), before);
+      assert.equal(sql('COPY (SELECT count(*) FROM social.poi_ratings) TO STDOUT;'), '0');
+      const tripAccess = `
+SET LOCAL ROLE tropio_social_runtime;
+COPY (SELECT count(*) FROM geo.lock_poi_rating_context(
+    '91000000-0000-4000-8000-000000000001',
+    '91000000-0000-4000-8000-000000000004',
+    '91000000-0000-4000-8000-000000000003'
+)) TO STDOUT;
+`;
+      assert.equal(sql(tripAccess), '1');
+      sql('UPDATE commerce.organization_members SET enabled = false WHERE user_id = \'91000000-0000-4000-8000-000000000003\';');
+      assert.equal(sql(tripAccess), '0');
+      sql(contract);
+      assert.equal(applyMigrations({ database }), '');
+      checkHistory(sql, migrationCount);
+      log('POI-02 добавляет пустую историю оценок без изменения мест. Права ролей и повтор миграции проверены.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
 checkPoiIntegrityUpgrade();
 if (process.argv.includes('--poi-integrity')) {
   process.exit(0);
 }
+checkPoiRatingUpgrade();
 
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
@@ -2196,7 +2269,7 @@ inTestDatabase((database, sql) => {
         filter: entry => !entry.endsWith('.sql') || ((owner !== 'platform' || basename(entry).startsWith('0001_'))
           && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 8)
           && (owner !== 'identity' || Number(basename(entry).slice(0, 4)) <= 2)
-          && !poiIntegrityMigrations.includes(basename(entry))),
+          && !laterPoiMigrations.includes(basename(entry))),
       });
     }
     applyMigrations({ database, directory: beforeCovers, owners: previousOwners });
@@ -2272,7 +2345,7 @@ VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-0000000
           || ((owner !== 'platform' || Number(basename(entry).slice(0, 4)) <= 3)
             && (owner !== 'social' || Number(basename(entry).slice(0, 4)) <= 8)
             && (owner !== 'travel' || Number(basename(entry).slice(0, 4)) <= 18)
-            && !poiIntegrityMigrations.includes(basename(entry))),
+            && !laterPoiMigrations.includes(basename(entry))),
       });
     }
     applyMigrations({ database, directory: beforeCovers, owners: ownersBeforeNotifications });

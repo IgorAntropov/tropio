@@ -96,6 +96,7 @@ const publicPoiAuthorPath = /^GET poi-publications\/author\/[^/]+$/u;
 const poiPublicationPath = /^(?:GET poi-publications|(?:GET|PUT) pois\/[^/]+\/publication|POST pois\/[^/]+\/publication\/(?:duplicate-check|submit|decide|withdraw|cancel|draft-media)|(?:GET|DELETE) pois\/[^/]+\/publication\/draft-media\/[^/]+)$/u;
 const poiPublicationPhoto = /^GET pois\/[^/]+\/publication\/draft-media\/[^/]+$/u;
 const poiDiscussionPath = /^(?:GET pois\/[^/]+\/discussion|(?:PUT|DELETE) pois\/[^/]+\/like|POST pois\/[^/]+\/comments|(?:GET|PATCH|DELETE) pois\/[^/]+\/comments\/[^/]+|POST pois\/[^/]+\/comments\/[^/]+\/reports)$/u;
+const poiRatingPath = /^(?:GET|PUT) (?:trips\/[^/]+\/)?pois\/[^/]+\/rating$/u;
 const poiSavesPath = /^(?:GET me\/saved-pois(?:\/[^/]+)?|PUT me\/saved-pois\/[^/]+)$/u;
 const publicPoiCountPath = /^GET pois\/[^/]+\/(?:save-count|trip-use-count)$/u;
 const poiViewsPath = /^(?:GET me\/poi-view-counts|POST pois\/[^/]+\/views)$/u;
@@ -211,6 +212,7 @@ const editorPaths = [
   poiReplacementPath,
   poiDuplicateModerationPath,
   poiDiscussionPath,
+  poiRatingPath,
   poiSavesPath,
   publicPoiCountPath,
   poiViewsPath,
@@ -414,8 +416,9 @@ export default defineEventHandler(async (event) => {
   const checkout = checkoutPaths.some(pattern => pattern.test(methodPath));
   const organizationProgress = organizationProgressPath.test(methodPath);
   const poiStatistics = poiStatisticsPath.test(methodPath);
+  const poiRating = poiRatingPath.test(methodPath);
   const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiSavesPath.test(methodPath) || poiViewsPath.test(methodPath) || poiStatistics || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
+  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiRating || poiSavesPath.test(methodPath) || poiViewsPath.test(methodPath) || poiStatistics || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
   if (privateResponse) {
     setResponseHeader(event, 'cache-control', 'private, no-store');
   }
@@ -451,7 +454,7 @@ export default defineEventHandler(async (event) => {
   const accept = (media ? imageTypes : readRecording ? recordingTypes : readAttachment ? attachmentTypes : ['application/json']).join(', ');
   const headers = new Headers({ 'accept': `${accept}, application/problem+json`, 'x-request-id': requestId });
   const allowedHeaders = publicRead || participation || placeSearchRead || routeFileRead || poiStatistics
-    || ((invitation || notifications || conversations || poiDuplicateModeration || poiPublicationPath.test(methodPath)) && method === 'GET')
+    || ((invitation || notifications || conversations || poiDuplicateModeration || poiPublicationPath.test(methodPath) || poiRating) && method === 'GET')
     ? []
     : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {

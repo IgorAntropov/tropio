@@ -82,6 +82,7 @@ async function testService(service) {
       'poi-duplicates': 'geo',
       'poi-publications': 'geo',
       'poi-discussion': 'social',
+      'poi-ratings': 'social',
       'poi-saves': 'social',
       'poi-save-count': 'social',
       'poi-trip-use-count': 'social',
@@ -268,6 +269,7 @@ const testCommands = {
   'test-poi-duplicates': 'poi-duplicates',
   'test-poi-publications': 'poi-publications',
   'test-poi-discussion': 'poi-discussion',
+  'test-poi-ratings': 'poi-ratings',
   'test-poi-saves': 'poi-saves',
   'test-poi-save-count': 'poi-save-count',
   'test-poi-trip-use-count': 'poi-trip-use-count',
@@ -313,7 +315,7 @@ else if (command === 'events') {
 else if (Object.hasOwn(testCommands, command)) {
   const service = testCommands[command];
   const companionSuites = {
-    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion', 'poi-saves', 'poi-save-count', 'poi-trip-use-count', 'poi-views', 'poi-notifications', 'poi-statistics'],
+    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion', 'poi-ratings', 'poi-saves', 'poi-save-count', 'poi-trip-use-count', 'poi-views', 'poi-notifications', 'poi-statistics'],
     publication: ['feed-actions', 'feed-rank', 'feed-progress', 'completion-progress-shadow'],
   };
   const suites = [service, ...(companionSuites[service] ?? [])];
