@@ -23,6 +23,7 @@ const localOrigin = 'https://tropio.invalid';
 const participationTarget = new RegExp(`^/catalog/${uuid}#participation$`, 'i');
 const invitationTarget = new RegExp(`^/invite/${uuid}$`, 'i');
 const organizerTarget = new RegExp(`^/organizers/${uuid}$`, 'i');
+const savedCollectionId = new RegExp(`^${uuid}$`, 'i');
 const sessionCookie = /(?:^|;\s*)tropio_session=[^;\s]+/;
 
 export const guestHome = '/catalog';
@@ -75,6 +76,33 @@ export function invitationReturnPath(value: unknown): string | undefined {
 export function organizerReturnPath(value: unknown): string | undefined {
   if (typeof value === 'string' && organizerTarget.test(value)) {
     return value;
+  }
+}
+
+export function savedPoisLocation(collection?: string, view?: 'list' | 'map'): string {
+  const query = new URLSearchParams({ section: 'saved' });
+  if (collection && savedCollectionId.test(collection)) {
+    query.set('collection', collection.toLowerCase());
+  }
+  if (view === 'map') {
+    query.set('view', view);
+  }
+  return `/pois/manage?${query}`;
+}
+
+export function savedPoisReturnPath(value: unknown): string | undefined {
+  const path = workspaceReturnPath(value);
+  if (!path) {
+    return;
+  }
+  const { pathname, searchParams, hash } = new URL(path, localOrigin);
+  const collection = searchParams.get('collection');
+  const view = searchParams.get('view');
+  if (pathname === '/pois/manage' && !hash && searchParams.get('section') === 'saved'
+    && searchParams.size === 1 + Number(collection !== null) + Number(view !== null)
+    && (collection === null || savedCollectionId.test(collection))
+    && (view === null || view === 'map' || view === 'list')) {
+    return savedPoisLocation(collection ?? undefined, view ?? undefined);
   }
 }
 

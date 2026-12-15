@@ -19,6 +19,8 @@ import {
   mayCheckWorkspaceSession,
   organizationReturnPath,
   participationReturnPath,
+  savedPoisLocation,
+  savedPoisReturnPath,
   workspaceReturnPath,
 } from '../src/shared/session';
 
@@ -121,6 +123,26 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath('/moderation/poi-duplicates')).toBe('/moderation/poi-duplicates');
     expect(workspaceReturnPath('/poi-duplicate-reports/invalid')).toBeUndefined();
     expect(workspaceReturnPath(`//example.test/poi-duplicate-reports/${id}`)).toBeUndefined();
+  });
+
+  it('returns to an exact local saved-place collection and map view', () => {
+    const collection = 'a1000000-0000-4000-8000-000000000001';
+    const path = `/pois/manage?section=saved&collection=${collection}&view=map`;
+    expect(savedPoisLocation(collection, 'map')).toBe(path);
+    expect(savedPoisReturnPath(path)).toBe(path);
+    expect(savedPoisReturnPath(`/pois/manage?view=list&collection=${collection.toUpperCase()}&section=saved`))
+      .toBe(savedPoisLocation(collection));
+    for (const invalid of [
+      '//other.example/pois/manage?section=saved',
+      '/pois/manage?section=saved&collection=unknown',
+      '/pois/manage?section=saved&view=other',
+      `${path}&collection=${collection}`,
+      `${path}#other`,
+      `${path}&returnTo=/login`,
+      '/pois/manage?section=mine',
+    ]) {
+      expect(savedPoisReturnPath(invalid)).toBeUndefined();
+    }
   });
 
   it('retains only an implemented, local workspace destination', () => {

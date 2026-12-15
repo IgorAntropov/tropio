@@ -15,7 +15,7 @@ import { editorApi } from '@fsd/shared/api/editor';
 import type { Poi } from '@fsd/shared/api/editor';
 import {
   organizerReturnPath,
-  savedPoisPath,
+  savedPoisReturnPath,
   workspaceConfirmedKey,
   workspaceMemberKey,
 } from '@fsd/shared/session';
@@ -52,7 +52,13 @@ const ready = ref(false);
 const route = useRoute();
 const router = useRouter();
 const profileOrigin = computed(() => organizerReturnPath(route.query.returnTo));
-const savedOrigin = computed(() => route.query.returnTo === savedPoisPath ? savedPoisPath : undefined);
+const savedOrigin = computed(() => savedPoisReturnPath(route.query.returnTo));
+const previousPath = ref<string>();
+const savedBackTarget = computed(() => {
+  const origin = savedOrigin.value;
+  const previous = previousPath.value;
+  return origin && previous && savedPoisReturnPath(previous) === origin ? previous : origin;
+});
 const commentId = computed(() => !showingPrimary.value && isResourceId(route.query.comment) ? route.query.comment.toLowerCase() : undefined);
 const ratingReturnPath = computed(() => showingPrimary.value && displayed.value
   ? router.resolve({ path: '/pois/' + displayed.value.poi_id, query: { returnTo: savedOrigin.value ?? profileOrigin.value } }).fullPath
@@ -65,6 +71,13 @@ const confirmed = useState<boolean | null>(workspaceConfirmedKey, () => null);
 const viewerId = computed(() => {
   const profile = browserSession?.profile.value;
   return profile === undefined ? (confirmed.value ? member.value?.id ?? null : null) : profile?.id ?? null;
+});
+
+onMounted(() => {
+  watch(router.currentRoute, () => {
+    const back = router.options.history.state.back;
+    previousPath.value = typeof back === 'string' ? back : undefined;
+  }, { immediate: true });
 });
 
 useRecordPoiView(() => title.value, () => displayed.value?.poi_id, () => displayed.value?.author_user_id, () => viewerId.value);
@@ -151,7 +164,7 @@ onMounted(() => {
 <template>
   <WorkspacePage class="poi-workspace">
     <div class="poi-page">
-      <UiBackLink class="tk-text-link poi-page-return" :to="savedOrigin ?? profileOrigin ?? '/catalog'">
+      <UiBackLink class="tk-text-link poi-page-return" :to="savedBackTarget ?? profileOrigin ?? '/catalog'">
         {{ savedOrigin ? 'К сохранённым местам' : profileOrigin ? 'К профилю' : 'К каталогу' }}
       </UiBackLink>
       <article v-if="displayed" class="poi-page-card">
@@ -183,8 +196,9 @@ onMounted(() => {
           </div>
           <PoiSaveAction
             :key="displayed.poi_id"
+            :place-name="displayed.name"
             :poi-id="displayed.poi_id"
-            :return-to-saved="Boolean(savedOrigin)"
+            :return-to-saved="savedOrigin"
             @count-unavailable="refreshUnavailableCount"
             @unavailable="refreshUnavailablePlace"
           />

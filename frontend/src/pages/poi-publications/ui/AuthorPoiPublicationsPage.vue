@@ -24,6 +24,10 @@ import type {
 import { poiPublicationsApi } from '@fsd/shared/api/poi-publications';
 import type { PoiPublication } from '@fsd/shared/api/poi-publications';
 import {
+  PoiSaveRemovalDialog,
+  usePoiSaveRemoval,
+} from '@fsd/features/poi-save-removal';
+import {
   normalizeMapBounds,
   RouteMap,
 } from '@fsd/shared/map';
@@ -32,18 +36,20 @@ import type {
   MapSelection,
 } from '@fsd/shared/map';
 import {
-  savedPoisPath,
+  savedPoisLocation,
   workspaceConfirmedKey,
   workspaceMemberKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
 import '@fsd/shared/styles/workspace-page.css';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
+import { UiIcon } from '@fsd/shared/ui/icon';
 import {
   UiBackLink,
   UiButton,
   UiScrollPagination,
   UiSegmented,
+  UiSelect,
   UiSkeleton,
   UiStatus,
   UiTextField,
@@ -60,8 +66,10 @@ import {
 } from '../model/poi-trip-source';
 import type { TripSourceStatus } from '../model/poi-trip-source';
 import { useOwnPoiViewCounts } from '../model/use-own-poi-view-counts';
+import { usePoiCollections } from '../model/use-poi-collections';
 import { useSavedPois } from '../model/use-saved-pois';
 import AuthorPoiEditor from './AuthorPoiEditor.vue';
+import SavedPoiCollectionDialog from './SavedPoiCollectionDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -83,7 +91,7 @@ const startId = !hasTripSource.value && isResourceId(route.query.edit) ? route.q
 const selectedId = ref<string | undefined>(startId);
 const editing = ref(hasTripSource.value || !!startId || route.query.new === '1');
 const layer = ref<'mine' | 'global' | 'saved'>(!editing.value && route.query.section === 'saved' ? 'saved' : 'mine');
-const view = ref('list');
+const view = ref(route.query.section === 'saved' && route.query.view === 'map' ? 'map' : 'list');
 const position = ref<Position>();
 const picking = ref(!hasTripSource.value && route.query.new === '1');
 const tripSourceStatus = ref<TripSourceStatus | undefined>(hasTripSource.value ? 'loading' : undefined);
@@ -100,6 +108,7 @@ const mapTitle = useTemplateRef<HTMLElement>('mapTitle');
 const switches = useTemplateRef<HTMLElement>('switches');
 const scrollPanel = useTemplateRef<HTMLElement>('scrollPanel');
 const savedList = useTemplateRef<HTMLElement>('savedList');
+const collectionFilter = useTemplateRef<HTMLElement>('collectionFilter');
 const map = useTemplateRef<InstanceType<typeof RouteMap>>('map');
 const announcement = ref('');
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
@@ -109,12 +118,75 @@ const viewer = computed(() => {
   return profile === undefined ? (confirmed.value ? member.value?.id ?? null : null) : profile?.id ?? null;
 });
 const savedSection = computed(() => layer.value === 'saved' && !editing.value && !hasTripSource.value);
+const collectionId = computed(() => savedSection.value && isResourceId(route.query.collection)
+  ? route.query.collection.toLowerCase()
+  : undefined);
+const collectionMessage = ref('');
+const collectionActions = usePoiCollections(() => savedSection.value, () => viewer.value);
+const {
+  collections, loading: collectionsLoading, issue: collectionsIssue,
+  pending: collectionPending, writeIssue: collectionWriteIssue,
+} = collectionActions;
+const removal = usePoiSaveRemoval();
+const { warning: removalWarning } = removal;
 const {
   rows: savedRows, cursor: savedCursor, loading: savedLoading, issue: savedIssue,
-  removing, removalIssue, load: loadSavedRows, remove: removeSaved,
-} = useSavedPois(() => savedSection.value, () => viewer.value, () => route.fullPath);
+  collection: savedCollection,
+  removing, removalIssue, load: loadSavedRows, reload: reloadSavedRows, remove: removeSaved,
+} = useSavedPois(
+  () => savedSection.value,
+  () => viewer.value,
+  () => route.fullPath,
+  () => collectionId.value,
+);
+const shownCollection = computed(() => collections.value.find(item => item.collection_id === collectionId.value)
+  ?? (collectionId.value === savedCollection.value?.collection_id ? savedCollection.value : undefined));
+const collectionOptions = computed(() => [
+  { value: 'all', label: 'Все сохранённые' },
+  ...collections.value.map(item => ({ value: item.collection_id, label: item.name })),
+  ...(shownCollection.value && !collections.value.some(item => item.collection_id === shownCollection.value?.collection_id)
+    ? [{ value: shownCollection.value.collection_id, label: shownCollection.value.name }]
+    : []),
+]);
+
+const collectionDialogOpen = ref(false);
+const collectionDialogAction = ref<'create' | 'rename' | 'add' | 'delete'>('create');
+const collectionDialogKey = ref(0);
+const collectionDialogTarget = ref<string>();
+const checkingDeletedCollection = ref(false);
+let collectionDialogTrigger: HTMLElement | null = null;
+let removalTrigger: HTMLElement | undefined;
+const collectionDialogName = ref('');
+const {
+  rows: addPlaceRows, cursor: addPlaceCursor, loading: addPlaceLoading, issue: addPlaceIssue, load: loadAddPlaceRows,
+} = useSavedPois(
+  () => collectionDialogOpen.value && collectionDialogAction.value === 'add' && savedSection.value,
+  () => viewer.value,
+);
+const viewValue = computed({
+  get: () => view.value,
+  set: (value: string) => {
+    view.value = value;
+    if (savedSection.value) {
+      void chooseCollection(collectionId.value);
+    }
+  },
+});
+const collectionSelection = computed({
+  get: () => [collectionId.value ?? 'all'],
+  set: (values: readonly string[]) => {
+    collectionMessage.value = '';
+    void chooseCollection(values[0] === 'all' ? undefined : values[0]);
+  },
+});
+const collectionDialogIssue = computed(() => collectionWriteIssue.value === undefined
+  ? undefined
+  : 'Не удалось сохранить изменения коллекции. Повтори попытку.');
+const collectionControlsBusy = computed(() => collectionsLoading.value || collectionPending.value
+  || checkingDeletedCollection.value || Boolean(removing.value));
 
 const categories = shallowRef<{ value: string; label: string }[]>([]);
+const categoryLabels = computed(() => new Map(categories.value.map(({ value, label }) => [value, label])));
 const categoriesPending = ref(true);
 const categoriesFailed = ref(false);
 const authorRows = shallowRef<PoiPublication[]>([]);
@@ -164,7 +236,12 @@ const layerValue = computed({
     if (value === 'mine' || value === 'global' || value === 'saved') {
       const section = value === 'saved' ? value : undefined;
       if (section !== route.query.section) {
-        void router.replace({ query: { ...route.query, section } });
+        void router.replace({ query: {
+          ...route.query,
+          section,
+          collection: undefined,
+          view: undefined,
+        } });
         if (value === 'saved') {
           return;
         }
@@ -386,22 +463,161 @@ function pickMarker(selection: MapSelection) {
 function publicPlaceLink(item: Poi) {
   return {
     path: `/pois/${item.poi_id}`,
-    query: layer.value === 'saved' ? { returnTo: savedPoisPath } : {},
+    query: savedSection.value ? { returnTo: savedPoisLocation(collectionId.value, view.value === 'map' ? 'map' : 'list') } : {},
   };
 }
 
-async function removeSavedPlace(item: Poi, event: MouseEvent, fromMap = false) {
+function chooseCollection(id?: string) {
+  return router.replace(savedPoisLocation(id, view.value === 'map' ? 'map' : 'list'));
+}
+
+async function showAllSavedPlaces() {
+  collectionMessage.value = 'Коллекция недоступна. Показываем все сохранённые места.';
+  await chooseCollection();
+  collectionDialogOpen.value = false;
+}
+
+function showCollectionDialog(action: typeof collectionDialogAction.value, event: Event) {
+  collectionActions.clearWriteIssue();
+  collectionDialogTrigger = event.currentTarget as HTMLElement;
+  collectionDialogAction.value = action;
+  collectionDialogTarget.value = collectionId.value;
+  collectionDialogName.value = action === 'rename' ? shownCollection.value?.name ?? '' : '';
+  collectionDialogKey.value++;
+  collectionDialogOpen.value = true;
+}
+
+function clearCollectionDraft() {
+  collectionDialogTarget.value = undefined;
+  collectionDialogName.value = '';
+}
+
+function restoreCollectionFocus() {
+  clearCollectionDraft();
+  const trigger = collectionDialogTrigger;
+  collectionDialogTrigger = null;
+  if (!savedSection.value) {
+    return;
+  }
+  const target = trigger?.isConnected && !trigger.matches(':disabled')
+    ? trigger
+    : collectionFilter.value?.querySelector('button');
+  target?.focus({ preventScroll: true });
+}
+
+async function saveCollectionName(name: string, key: string) {
+  const target = collectionDialogTarget.value;
+  const created = collectionDialogAction.value === 'create';
+  const result = created
+    ? await collectionActions.create(name, key)
+    : target ? await collectionActions.rename(target, name) : undefined;
+  if (!result || !savedSection.value) {
+    return;
+  }
+  announcement.value = created ? 'Коллекция создана.' : 'Коллекция переименована.';
+  if (created) {
+    await chooseCollection(result.collection_id);
+  }
+  collectionDialogOpen.value = false;
+}
+
+async function deleteCollection() {
+  const target = collectionDialogTarget.value;
+  if (!target) {
+    return;
+  }
+  const owner = viewer.value;
+  const deleted = await collectionActions.remove(target);
+  if (!savedSection.value || owner !== viewer.value || target !== collectionId.value) {
+    return;
+  }
+  if (!deleted) {
+    const status = collectionWriteIssue.value;
+    if (status === undefined || (status !== 404 && !canRetryRead(status))) {
+      return;
+    }
+    checkingDeletedCollection.value = true;
+    try {
+      await Promise.all([collectionActions.load(), reloadSavedRows()]);
+      if (savedSection.value && owner === viewer.value && target === collectionId.value && savedIssue.value !== 404
+        && collectionsIssue.value === undefined && !collectionsLoading.value
+        && !collections.value.some(item => item.collection_id === target)) {
+        await showAllSavedPlaces();
+      }
+    }
+    finally {
+      checkingDeletedCollection.value = false;
+    }
+    return;
+  }
+  announcement.value = 'Коллекция удалена.';
+  await chooseCollection();
+  collectionDialogOpen.value = false;
+}
+
+async function addToCollection(ids: readonly string[]) {
+  const target = collectionDialogTarget.value;
+  if (!target) {
+    return;
+  }
+  const updated = await collectionActions.add(target, [...ids]);
+  if (savedSection.value && target === collectionId.value) {
+    void reloadSavedRows();
+  }
+  if (!updated || !savedSection.value) {
+    return;
+  }
+  announcement.value = 'Коллекция обновлена.';
+  collectionDialogOpen.value = false;
+}
+
+function restoreRemovalFocus() {
+  const trigger = removalTrigger;
+  removalTrigger = undefined;
+  if (savedSection.value && trigger?.isConnected && trigger.getClientRects().length) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+
+async function removeSavedPlace(item: Poi, event: MouseEvent, fromMap = false, memberOnly = false) {
+  const collection = collectionId.value;
+  if (memberOnly && !collection) {
+    return;
+  }
   const index = savedRows.value.indexOf(item);
-  const trigger = event.currentTarget;
+  const trigger = event.currentTarget as HTMLElement;
   const restoreFocus = document.activeElement === trigger;
-  if (!await removeSaved(item.poi_id) || !savedSection.value) {
+  if (!memberOnly) {
+    removalTrigger = trigger;
+  }
+  const result = await removeSaved(item.poi_id, async (owner, signal) => {
+    if (!memberOnly || !collection) {
+      return removal.remove(item.poi_id, owner, signal, item.name);
+    }
+    if (!await collectionActions.removePlace(collection, item.poi_id)) {
+      throw new Error('Failed to remove a place from the collection');
+    }
+    return true;
+  });
+  if (!savedSection.value || collection !== collectionId.value) {
+    return;
+  }
+  if (!result) {
+    if (memberOnly && collectionWriteIssue.value === 404) {
+      void reloadSavedRows();
+    }
+    await nextTick();
+    if (restoreFocus && trigger.isConnected && document.activeElement === document.body) {
+      trigger.focus({ preventScroll: true });
+    }
     return;
   }
   if (selectedPublic.value?.poi_id === item.poi_id) {
     selectedPublic.value = undefined;
     mapFocus.value = undefined;
   }
-  announcement.value = `Место «${item.name}» убрано из сохранённых`;
+  removalTrigger = undefined;
+  announcement.value = `Место «${item.name}» убрано из ${memberOnly ? 'коллекции' : 'сохранённых'}`;
   await nextTick();
   if (!restoreFocus || (document.activeElement !== document.body && document.activeElement !== trigger)) {
     return;
@@ -411,7 +627,7 @@ async function removeSavedPlace(item: Poi, event: MouseEvent, fromMap = false) {
     return;
   }
   const links = savedList.value?.querySelectorAll<HTMLAnchorElement>('a');
-  (links?.[index] ?? links?.[index - 1] ?? sectionTitle.value)?.focus();
+  (links?.[index] ?? links?.[index - 1] ?? collectionFilter.value?.querySelector('button') ?? sectionTitle.value)?.focus();
 }
 
 async function showGlobalPlaces() {
@@ -428,6 +644,46 @@ watch(() => route.query.section, (section) => {
     else if (layer.value === 'saved') {
       layer.value = 'mine';
     }
+  }
+});
+
+watch(() => route.query.view, (requested) => {
+  if (savedSection.value) {
+    view.value = requested === 'map' ? 'map' : 'list';
+  }
+});
+
+watch([savedSection, viewer], ([active]) => {
+  collectionDialogOpen.value = false;
+  removalTrigger = undefined;
+  clearCollectionDraft();
+  collectionMessage.value = '';
+  if (active) {
+    view.value = route.query.view === 'map' ? 'map' : 'list';
+  }
+});
+
+watch(collectionId, () => {
+  collectionDialogOpen.value = false;
+  removalTrigger = undefined;
+  clearCollectionDraft();
+  selectedPublic.value = undefined;
+  mapFocus.value = undefined;
+});
+
+watch([savedIssue, collectionId], ([issue, id]) => {
+  if (savedSection.value && issue === 404 && id) {
+    if (!checkingDeletedCollection.value) {
+      void collectionActions.load();
+    }
+    void showAllSavedPlaces();
+  }
+});
+
+watch(savedRows, (rows) => {
+  if (savedSection.value && selectedPublic.value && !rows.some(item => item.poi_id === selectedPublic.value?.poi_id)) {
+    selectedPublic.value = undefined;
+    mapFocus.value = undefined;
   }
 });
 
@@ -466,6 +722,11 @@ watch([() => route.query.trip, () => route.query.day, () => route.query.point], 
 });
 
 onMounted(() => {
+  watch([savedSection, () => route.query.collection], ([active, requested]) => {
+    if (active && requested !== undefined && !isResourceId(requested)) {
+      void showAllSavedPlaces();
+    }
+  }, { immediate: true });
   if (hasTripSource.value) {
     void loadTripSource();
   }
@@ -523,8 +784,46 @@ onBeforeUnmount(() => {
             variant="tabs"
           />
           <UiSegmented
-            v-model="view"
+            v-if="!savedSection"
+            v-model="viewValue"
             class="places-author__view-switch"
+            label="Вид мест"
+            :options="views"
+          />
+        </div>
+
+        <div v-if="savedSection && viewer" class="places-author__collections">
+          <div class="places-author__collection-toolbar">
+            <div ref="collectionFilter" class="places-author__collection-filter">
+              <UiSelect
+                v-model="collectionSelection"
+                :disabled="collectionPending || Boolean(removing)"
+                label="Коллекция"
+                :options="collectionOptions"
+                :pending="collectionsLoading && !shownCollection"
+              />
+            </div>
+            <UiButton
+              :disabled="collectionControlsBusy"
+              @click="showCollectionDialog('create', $event)"
+            >
+              <template #leading><UiIcon name="plus" /></template>
+              Создать коллекцию
+            </UiButton>
+          </div>
+          <div v-if="shownCollection" class="places-author__collection-toolbar">
+            <UiButton :disabled="collectionControlsBusy" variant="primary" @click="showCollectionDialog('add', $event)">Добавить места</UiButton>
+            <UiButton :disabled="collectionControlsBusy" variant="ghost" @click="showCollectionDialog('rename', $event)">Переименовать</UiButton>
+            <UiButton :disabled="collectionControlsBusy" variant="ghost" @click="showCollectionDialog('delete', $event)">Удалить коллекцию</UiButton>
+          </div>
+          <div v-if="collectionsIssue !== undefined" class="places-author__collection-toolbar">
+            <p class="tk-field-error" role="alert">Не удалось загрузить список коллекций.</p>
+            <UiButton size="sm" @click="collectionActions.load()">Повторить</UiButton>
+          </div>
+          <p v-if="collectionMessage" class="tk-muted" role="status">{{ collectionMessage }}</p>
+          <UiSegmented
+            v-model="viewValue"
+            class="places-author__collection-view"
             label="Вид мест"
             :options="views"
           />
@@ -571,34 +870,48 @@ onBeforeUnmount(() => {
               >
                 <li v-for="item in savedRows" :key="item.poi_id" :data-scroll-anchor="item.poi_id">
                   <div class="places-author__saved-row">
-                    <NuxtLink class="places-author__public-link tk-text-link" :to="publicPlaceLink(item)">{{ item.name }}</NuxtLink>
-                    <UiButton
-                      :aria-label="`Убрать из сохранённых «${item.name}»`"
-                      :disabled="savedLoading || Boolean(removing)"
-                      icon-only
-                      :loading="removing === item.poi_id"
-                      :title="`Убрать из сохранённых «${item.name}»`"
-                      variant="ghost"
-                      @click="removeSavedPlace(item, $event)"
-                    ><PhBookmarkSimple aria-hidden="true" size="20" weight="fill" /></UiButton>
+                    <div class="places-author__saved-identity">
+                      <NuxtLink class="places-author__public-link tk-text-link" :to="publicPlaceLink(item)">{{ item.name }}</NuxtLink>
+                      <span v-if="categoryLabels.has(item.category_id)" class="tk-muted">{{ categoryLabels.get(item.category_id) }}</span>
+                    </div>
+                    <div class="places-author__saved-actions">
+                      <UiButton
+                        v-if="shownCollection"
+                        :aria-label="`Убрать из коллекции «${item.name}»`"
+                        :disabled="savedLoading || collectionControlsBusy"
+                        icon-only
+                        :title="`Убрать из коллекции «${item.name}»`"
+                        variant="ghost"
+                        @click="removeSavedPlace(item, $event, false, true)"
+                      ><UiIcon name="close" /></UiButton>
+                      <UiButton
+                        :aria-label="`Убрать из сохранённых «${item.name}»`"
+                        :disabled="savedLoading || collectionPending || Boolean(removing)"
+                        icon-only
+                        :loading="removing === item.poi_id && !collectionPending"
+                        :title="`Убрать из сохранённых «${item.name}»`"
+                        variant="ghost"
+                        @click="removeSavedPlace(item, $event)"
+                      ><PhBookmarkSimple aria-hidden="true" size="20" weight="fill" /></UiButton>
+                    </div>
                   </div>
                   <p v-if="removalIssue === item.poi_id" class="tk-field-error" role="alert">Не удалось убрать место. Повтори попытку.</p>
                 </li>
               </ul>
               <UiEmptyState
                 v-if="!savedLoading && savedIssue === undefined && !savedRows.length && !savedCursor"
-                description="Сохрани понравившееся место, чтобы вернуться к нему позже."
+                :description="shownCollection ? 'Добавь сюда места из своих закладок.' : 'Сохрани понравившееся место, чтобы вернуться к нему позже.'"
                 illustration="records"
                 size="compact"
-                title="Пока нет сохранённых мест"
+                :title="shownCollection ? 'В коллекции пока нет мест' : 'Пока нет сохранённых мест'"
               >
-                <UiButton @click="showGlobalPlaces">Открыть общую карту</UiButton>
+                <UiButton v-if="!shownCollection" @click="showGlobalPlaces">Открыть общую карту</UiButton>
               </UiEmptyState>
               <SystemErrorState
                 v-if="savedIssue !== undefined"
                 compact
                 :status-code="savedIssue"
-                title="Не удалось загрузить сохранённые места"
+                :title="shownCollection ? 'Не удалось загрузить места коллекции' : 'Не удалось загрузить сохранённые места'"
               >
                 <UiButton :disabled="Boolean(removing)" @click="loadSavedRows(Boolean(savedCursor))">Повторить</UiButton>
               </SystemErrorState>
@@ -708,7 +1021,7 @@ onBeforeUnmount(() => {
                 :mode="picking ? 'poi' : 'view'"
                 :place="markerPlace"
                 :pois="markers"
-                :route-key="savedSection ? 'saved-places' : undefined"
+                :route-key="savedSection ? (collectionId ?? 'saved-places') : undefined"
                 :style-url="routeMapStyle || undefined"
                 @coordinate="tapPosition"
                 @select="pickMarker"
@@ -719,11 +1032,20 @@ onBeforeUnmount(() => {
               <NuxtLink class="tk-text-link" :to="publicPlaceLink(selectedPublic)">{{ selectedPublic.name }}</NuxtLink>
               <div class="places-author__map-actions">
                 <UiButton
+                  v-if="savedSection && shownCollection"
+                  :aria-label="`Убрать из коллекции «${selectedPublic.name}»`"
+                  :disabled="savedLoading || collectionControlsBusy"
+                  icon-only
+                  :title="`Убрать из коллекции «${selectedPublic.name}»`"
+                  variant="ghost"
+                  @click="removeSavedPlace(selectedPublic, $event, true, true)"
+                ><UiIcon name="close" /></UiButton>
+                <UiButton
                   v-if="savedSection"
                   :aria-label="`Убрать из сохранённых «${selectedPublic.name}»`"
-                  :disabled="savedLoading || Boolean(removing)"
+                  :disabled="savedLoading || collectionPending || Boolean(removing)"
                   icon-only
-                  :loading="removing === selectedPublic.poi_id"
+                  :loading="removing === selectedPublic.poi_id && !collectionPending"
                   :title="`Убрать из сохранённых «${selectedPublic.name}»`"
                   variant="ghost"
                   @click="removeSavedPlace(selectedPublic, $event, true)"
@@ -744,6 +1066,29 @@ onBeforeUnmount(() => {
         <p v-if="savedSection" class="tk-sr-only" role="status">{{ announcement }}</p>
       </div>
     </div>
+    <SavedPoiCollectionDialog
+      :key="collectionDialogKey"
+      v-model="collectionDialogOpen"
+      :action="collectionDialogAction"
+      :has-more="Boolean(addPlaceCursor)"
+      :initial-name="collectionDialogName"
+      :issue="collectionDialogIssue"
+      :pending="collectionPending || checkingDeletedCollection"
+      :places="addPlaceRows"
+      :places-issue="addPlaceIssue !== undefined"
+      :places-loading="addPlaceLoading"
+      @add-places="addToCollection"
+      @closed="restoreCollectionFocus"
+      @more="loadAddPlaceRows(Boolean(addPlaceCursor))"
+      @remove-collection="deleteCollection"
+      @save-name="saveCollectionName"
+    />
+    <PoiSaveRemovalDialog
+      :warning="removalWarning"
+      @cancel="removal.cancel"
+      @closed="restoreRemovalFocus"
+      @confirm="removal.confirm"
+    />
   </main>
 </template>
 
@@ -771,7 +1116,14 @@ onBeforeUnmount(() => {
 .places-author__add { inline-size: auto; justify-self: end; }
 
 .places-author__layout { grid-template-columns: minmax(17rem, 26rem) minmax(0, 1fr); align-items: start; }
-.places-author__layout[data-saved] { grid-template-columns: minmax(14rem, min(38%, 26rem)) minmax(0, 1fr); }
+.places-author__layout[data-saved] { grid-template-columns: minmax(14rem, 1fr) minmax(0, 1.35fr); }
+.places-author__layout[data-saved][data-view="map"] { grid-template-columns: minmax(14rem, min(30%, 23rem)) minmax(0, 1fr); }
+.places-author__collections { display: grid; gap: var(--tk-space-2); min-inline-size: 0; }
+.places-author__collection-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--tk-space-2); }
+.places-author__collection-filter { inline-size: min(100%, 20rem); min-inline-size: 0; }
+.places-author__collection-toolbar > .tk-ui-button { inline-size: auto; }
+.places-author__collections p { margin: 0; }
+.places-author__collection-view { justify-self: start; }
 
 .places-author__content, .places-author__map-tools, .places-author__selected {
   padding: var(--tk-space-4);
@@ -806,13 +1158,26 @@ onBeforeUnmount(() => {
 .places-author__view-count { font-size: var(--tk-text-sm); font-weight: 400; }
 .places-author__view-count-skeleton { inline-size: min(100%, 10rem); block-size: var(--tk-text-sm); }
 .places-author__saved-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.places-author__saved-row button, .places-author__selected [data-icon-only] { color: var(--tk-accent); }
+.places-author__saved-identity { display: grid; min-inline-size: 0; align-content: start; }
+.places-author__saved-identity > .tk-muted { padding-inline: var(--tk-space-2); font-size: var(--tk-text-sm); }
+.places-author__saved-actions { display: flex; }
+.places-author__saved-list { gap: 0; border-block-start: 1px solid var(--tk-line); }
+.places-author__saved-list li { padding-block: var(--tk-space-2); border-block-end: 1px solid var(--tk-line); }
+.places-author__content:has(.places-author__saved-list) { padding: 0; border: 0; background: transparent; }
+.places-author__saved-actions > [data-icon-only], .places-author__selected [data-icon-only] {
+  flex: none;
+  inline-size: var(--tk-target);
+  min-block-size: var(--tk-target);
+  color: var(--tk-accent);
+}
 .places-author__public-link { display: flex; align-items: center; min-block-size: var(--tk-target); padding-inline: var(--tk-space-2); }
 .places-author .tk-text-link { color: var(--tk-accent); overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   .places-author__row :deep(.tk-ui-button-content) { grid-template-columns: minmax(0, 1fr); justify-items: start; }
-  .places-author__layout, .places-author__layout[data-saved] { grid-template-columns: minmax(0, 1fr); }
+  .places-author__layout, .places-author__layout[data-saved], .places-author__layout[data-saved][data-view="map"] { grid-template-columns: minmax(0, 1fr); }
+  .places-author__collection-filter { inline-size: 100%; }
+  .places-author__collection-toolbar > .tk-ui-button { flex: 1 1 auto; }
   .places-author__map { position: static; }
   .places-author__view-switch { display: inline-flex; justify-self: start; }
   .places-author__layout[data-view="list"]:not([data-picking]) .places-author__map,

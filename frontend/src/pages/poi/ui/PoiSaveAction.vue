@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import { PhBookmarkSimple } from '@phosphor-icons/vue';
 import {
+  PoiSaveRemovalDialog,
+  usePoiSaveRemoval,
+} from '@fsd/features/poi-save-removal';
+import {
   browserSession,
   readFailureStatus,
 } from '@fsd/shared/api';
 import { poiPublicCountsApi } from '@fsd/shared/api/poi-public-counts';
 import { poiSavesApi } from '@fsd/shared/api/poi-saves';
 import {
-  savedPoisPath,
   workspaceConfirmedKey,
   workspaceMemberKey,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
 import { UiButton } from '@fsd/shared/ui/kit';
 
-const props = defineProps<{ poiId: string; returnToSaved?: boolean }>();
+const props = defineProps<{ poiId: string; placeName: string; returnToSaved?: string }>();
 const emit = defineEmits<{ unavailable: []; countUnavailable: [poiId: string] }>();
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const confirmed = useState<boolean | null>(workspaceConfirmedKey, () => null);
@@ -31,14 +34,27 @@ const counters = [
 ];
 const pending = ref(false);
 const issue = ref<'read' | 'write'>();
+const { warning, confirm, cancel, remove } = usePoiSaveRemoval();
+const saveButton = useTemplateRef<InstanceType<typeof UiButton>>('saveButton');
 const numberFormat = new Intl.NumberFormat('ru-RU');
 let request: AbortController | undefined;
 
 const placePath = computed(() => `/pois/${props.poiId}`);
 const login = computed(() => ({
   path: '/login',
-  query: { returnTo: props.returnToSaved ? `${placePath.value}?${new URLSearchParams({ returnTo: savedPoisPath })}` : placePath.value },
+  query: { returnTo: props.returnToSaved ? `${placePath.value}?${new URLSearchParams({ returnTo: props.returnToSaved })}` : placePath.value },
 }));
+
+function restoreRemovalFocus() {
+  requestAnimationFrame(() => {
+    const button = saveButton.value?.$el;
+    const active = document.activeElement;
+    if (button instanceof HTMLButtonElement && button.isConnected
+      && (active === document.body || active?.closest('dialog:not([open])'))) {
+      button.focus({ preventScroll: true });
+    }
+  });
+}
 
 async function update(next?: boolean) {
   const owner = viewer.value;
@@ -47,10 +63,17 @@ async function update(next?: boolean) {
   }
   const controller = new AbortController();
   request = controller;
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
   pending.value = true;
   issue.value = undefined;
   try {
+    if (next === false) {
+      if (await remove(props.poiId, owner, controller.signal, props.placeName)) {
+        controller.signal.throwIfAborted();
+        saved.value = false;
+      }
+      return;
+    }
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]);
     const result = next === undefined
       ? await poiSavesApi.get(props.poiId, signal)
       : await poiSavesApi.set(props.poiId, next, owner, signal);
@@ -124,9 +147,10 @@ onBeforeUnmount(() => request?.abort());
       </NuxtLink>
       <UiButton
         v-else
+        ref="saveButton"
         :aria-label="issue === 'read' ? 'Проверить сохранение' : saved ? 'Сохранено. Убрать из сохранённых' : undefined"
         :disabled="saved === undefined && issue !== 'read'"
-        :loading="pending"
+        :loading="pending && !warning"
         @click="update(saved === undefined ? undefined : !saved)"
       >
         <template #leading><PhBookmarkSimple aria-hidden="true" size="20" :weight="saved ? 'fill' : 'regular'" /></template>
@@ -139,6 +163,12 @@ onBeforeUnmount(() => request?.abort());
       {{ issue === 'read' ? 'Не удалось проверить сохранение.' : 'Не удалось изменить сохранение. Повтори попытку.' }}
     </p>
     <span v-if="saved" class="tk-sr-only" role="status">Место сохранено</span>
+    <PoiSaveRemovalDialog
+      :warning="warning"
+      @cancel="cancel"
+      @closed="restoreRemovalFocus"
+      @confirm="confirm"
+    />
   </div>
 </template>
 

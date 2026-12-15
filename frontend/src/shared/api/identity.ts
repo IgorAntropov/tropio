@@ -52,6 +52,7 @@ async function call<T>(path: string, options: {
   csrf?: string;
   key?: string;
   signal?: AbortSignal;
+  mapProblem?: (status: number, code: string, problem: unknown) => IdentityResponseError | undefined;
 } = {}): Promise<T> {
   const headers = new Headers({ accept: 'application/json, application/problem+json' });
   const contents = options.body;
@@ -84,7 +85,8 @@ async function call<T>(path: string, options: {
     options.signal?.throwIfAborted();
     reportSessionFailure(response.status, code, revision);
     const retryAfter = Number(response.headers.get('retry-after'));
-    throw new IdentityResponseError(response.status, code, Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
+    throw options.mapProblem?.(response.status, code, problem)
+      ?? new IdentityResponseError(response.status, code, Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
   }
   return response.status === 202 || response.status === 204
     ? undefined as T
