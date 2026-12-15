@@ -255,6 +255,8 @@ export type EditorProps = {
   conflict?: EditorConflict | null;
   pendingPoi?: EditorPoiInput | null;
   activePoi?: EditorPoi | null;
+  poiRatingTripId?: string;
+  refreshPoiRatingContext?: (id: string, signal: AbortSignal) => Promise<boolean>;
   canSearchPoi?: boolean;
   poiSearch?: EditorPoiSearchModel | null;
   poiDuplicates?: EditorPoiDuplicates | null;

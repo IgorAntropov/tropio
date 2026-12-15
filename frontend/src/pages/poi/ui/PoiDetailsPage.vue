@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PoiRating } from '@fsd/features/rate-poi';
 import {
   PoiDuplicateReportAction,
   usePrimaryPoi,
@@ -7,6 +8,7 @@ import {
   browserSession,
   canRetryRead,
   isResourceId,
+  readFailureStatus,
 } from '@fsd/shared/api';
 import type { PublicIdentityProfile } from '@fsd/shared/api';
 import { editorApi } from '@fsd/shared/api/editor';
@@ -32,7 +34,11 @@ import PoiSaveAction from './PoiSaveAction.vue';
 
 const props = defineProps<{ poi?: Poi; pending: boolean; status?: number }>();
 const emit = defineEmits<{ retry: [] }>();
-const { displayed: source, showingPrimary, loading, issue, openPrimary, returnToOriginal } = usePrimaryPoi(() => props.poi, editorApi.getPoi);
+const refreshed = shallowRef<{ base: Poi; poi: Poi }>();
+const { displayed: source, showingPrimary, loading, issue, openPrimary, refreshPrimary, returnToOriginal } = usePrimaryPoi(
+  () => refreshed.value?.base === props.poi ? refreshed.value?.poi : props.poi,
+  editorApi.getPoi,
+);
 const unavailableSource = shallowRef<Poi>();
 const displayed = computed(() => source.value === unavailableSource.value ? undefined : source.value);
 const media = computed(() => displayed.value?.media.map((item, index) => ({
@@ -44,9 +50,13 @@ const viewer = useTemplateRef<InstanceType<typeof UiPhotoViewer>>('viewer');
 const photoIndex = ref(0);
 const ready = ref(false);
 const route = useRoute();
+const router = useRouter();
 const profileOrigin = computed(() => organizerReturnPath(route.query.returnTo));
 const savedOrigin = computed(() => route.query.returnTo === savedPoisPath ? savedPoisPath : undefined);
 const commentId = computed(() => !showingPrimary.value && isResourceId(route.query.comment) ? route.query.comment.toLowerCase() : undefined);
+const ratingReturnPath = computed(() => showingPrimary.value && displayed.value
+  ? router.resolve({ path: '/pois/' + displayed.value.poi_id, query: { returnTo: savedOrigin.value ?? profileOrigin.value } }).fullPath
+  : undefined);
 const author = shallowRef<PublicIdentityProfile>();
 const authorPending = ref(true);
 const title = useTemplateRef<HTMLElement>('title');
@@ -76,6 +86,32 @@ function refreshUnavailablePlace() {
 function refreshUnavailableCount(poiId: string) {
   if (displayed.value?.poi_id === poiId) {
     refreshUnavailableDiscussion();
+  }
+}
+
+async function refreshRatingContext(signal: AbortSignal): Promise<boolean> {
+  if (showingPrimary.value) {
+    return refreshPrimary(signal);
+  }
+  const base = props.poi;
+  const current = displayed.value;
+  if (!base || !current || signal.aborted) {
+    return false;
+  }
+  const isCurrent = () => !signal.aborted && props.poi === base && displayed.value === current;
+  try {
+    const poi = await editorApi.getPoi(current.poi_id, signal, 'global');
+    if (!isCurrent() || poi.poi_id !== current.poi_id) {
+      return false;
+    }
+    refreshed.value = { base, poi };
+    return true;
+  }
+  catch (error) {
+    if (isCurrent() && readFailureStatus(error) === 404) {
+      refreshUnavailablePlace();
+    }
+    return false;
   }
 }
 
@@ -150,6 +186,14 @@ onMounted(() => {
             :poi-id="displayed.poi_id"
             :return-to-saved="Boolean(savedOrigin)"
             @count-unavailable="refreshUnavailableCount"
+            @unavailable="refreshUnavailablePlace"
+          />
+          <PoiRating
+            :key="'rating-' + displayed.poi_id"
+            :place-name="displayed.name"
+            :poi-id="displayed.poi_id"
+            :refresh-context="refreshRatingContext"
+            :return-path="ratingReturnPath"
             @unavailable="refreshUnavailablePlace"
           />
           <div v-if="media.length" aria-label="Фотографии места" class="poi-page-media">

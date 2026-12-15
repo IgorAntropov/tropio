@@ -109,6 +109,7 @@ const emit = defineEmits<{
   'create-poi': [change: EditorPoiChange];
   'cancel-poi': [];
   'close-poi': [];
+  'poi-rating-unavailable': [id: string];
   'open-poi-search': [];
   'close-poi-search': [];
   'change-poi-search': [criteria: EditorPoiSearchCriteria];
@@ -1196,7 +1197,10 @@ watch(() => props.routeFilePreview, (shown) => {
       v-else-if="activePoi"
       :can-replace="canReplaceActivePoi && !blocked"
       :poi="activePoi"
+      :rating-trip-id="poiRatingTripId"
+      :refresh-rating-context="refreshPoiRatingContext"
       @close="emit('close-poi')"
+      @rating-unavailable="emit('poi-rating-unavailable', $event)"
       @replace="openPoiReplacement"
     />
     <EditorObjectLoading v-else-if="pendingObject" :kind="pendingObject" @close="closeObjectForm" />

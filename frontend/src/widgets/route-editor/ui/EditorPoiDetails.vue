@@ -3,6 +3,7 @@ import {
   computed,
   ref,
 } from 'vue';
+import { PoiRating } from '@fsd/features/rate-poi';
 import {
   PoiDuplicateReportAction,
   usePrimaryPoi,
@@ -15,14 +16,23 @@ import {
 import type { EditorPoi } from '../types';
 import { useEditorCopy } from './presentation';
 
-const props = defineProps<{ poi: EditorPoi; canReplace?: boolean }>();
-const emit = defineEmits<{ close: []; replace: [id: string] }>();
+const props = defineProps<{
+  poi: EditorPoi;
+  canReplace?: boolean;
+  ratingTripId?: string;
+  refreshRatingContext?: (id: string, signal: AbortSignal) => Promise<boolean>;
+}>();
+const emit = defineEmits<{ close: []; replace: [id: string]; ratingUnavailable: [id: string] }>();
 const { t } = useEditorCopy();
 const { displayed, showingPrimary, loading, issue, openPrimary, returnToOriginal } = usePrimaryPoi(() => props.poi, editorApi.getPoi);
 const selected = ref<number | null>(null);
 const media = computed(() => displayed.value?.media ?? []);
 const photo = computed(() => selected.value === null ? null : media.value[selected.value]);
 let touchX = 0;
+
+function refreshRating(signal: AbortSignal) {
+  return props.refreshRatingContext?.(props.poi.poi_id, signal) ?? Promise.resolve(false);
+}
 
 function step(offset: number) {
   if (selected.value === null || !media.value.length) {
@@ -99,6 +109,15 @@ function onTouchEnd(event: TouchEvent) {
         </p>
       </div>
       <p v-if="displayed.description" class="editor-poi-description">{{ displayed.description }}</p>
+      <PoiRating
+        v-if="ratingTripId && refreshRatingContext && !showingPrimary"
+        :key="ratingTripId + '/' + poi.poi_id"
+        :place-name="poi.name"
+        :poi-id="poi.poi_id"
+        :refresh-context="refreshRating"
+        :trip-id="ratingTripId"
+        @unavailable="emit('ratingUnavailable', poi.poi_id)"
+      />
       <div v-if="media.length" :aria-label="t('media')" class="editor-poi-media">
         <button
           v-for="(item, index) in media"

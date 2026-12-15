@@ -54,6 +54,46 @@ describe('opening the primary POI', () => {
     scope.stop();
   });
 
+  it('refreshes the open primary card in place and drops it when the source link changes', async () => {
+    const updated = { ...primary, name: 'Обновлённая карточка' };
+    const read = vi.fn()
+      .mockResolvedValueOnce(primary)
+      .mockResolvedValueOnce(duplicate)
+      .mockResolvedValueOnce(updated)
+      .mockResolvedValueOnce(duplicate)
+      .mockResolvedValueOnce(updated)
+      .mockResolvedValueOnce({ ...duplicate, primary_poi_id: undefined });
+    const scope = effectScope();
+    const card = scope.run(() => usePrimaryPoi(() => duplicate, read))!;
+
+    await card.openPrimary();
+    const refresh = card.refreshPrimary();
+    expect(card.displayed.value).toBe(primary);
+    await expect(refresh).resolves.toBe(true);
+    expect(card.displayed.value).toBe(updated);
+    await expect(card.refreshPrimary()).resolves.toBe(false);
+    expect(card.displayed.value).toBe(duplicate);
+    expect(card.issue.value).toBe('unavailable');
+    scope.stop();
+  });
+
+  it('keeps the existing primary card after a transient refresh failure or cancellation', async () => {
+    const read = vi.fn()
+      .mockResolvedValueOnce(primary)
+      .mockResolvedValueOnce(duplicate)
+      .mockRejectedValueOnce({ status: 503 });
+    const scope = effectScope();
+    const card = scope.run(() => usePrimaryPoi(() => duplicate, read))!;
+
+    await card.openPrimary();
+    await expect(card.refreshPrimary()).resolves.toBe(false);
+    expect(card.displayed.value).toBe(primary);
+    expect(card.issue.value).toBe('retry');
+    await expect(card.refreshPrimary(AbortSignal.abort())).resolves.toBe(false);
+    expect(read).toHaveBeenCalledTimes(3);
+    scope.stop();
+  });
+
   it('discards a late response after another original card is selected', async () => {
     const input = shallowRef(duplicate);
     const scope = effectScope();

@@ -116,6 +116,7 @@ const measurement = shallowRef<MapCoordinate[] | null>(null);
 const markerFocus = shallowRef<MapFocus | null>(null);
 const pois = shallowRef<Poi[]>([]);
 const activePoi = shallowRef<Poi | null>(null);
+const linkedPoiInTrip = ref<string>();
 const pointPoiState = ref<EditorPointPoiState>();
 const pointAccessIssue = ref('');
 const locatedPoi = shallowRef<MapPoi | null>(null);
@@ -368,6 +369,12 @@ const canReplacePoi = computed(() => routeAvailable.value && map.value?.ready ==
 const activePoiCanBeReplaced = computed(() => {
   const id = activePoi.value?.poi_id;
   return Boolean(canReplacePoi.value && id && (pois.value.some(poi => poi.poi_id === id) || draft.value.points.some(point => point.poi_id === id)));
+});
+const poiRatingTripId = computed(() => {
+  const id = activePoi.value?.poi_id;
+  return routeAvailable.value && id && (linkedPoiInTrip.value === id || pois.value.some(poi => poi.poi_id === id))
+    ? props.tripId
+    : undefined;
 });
 watch(scheme, (next) => {
   const item = selectionToRestore.value;
@@ -1351,6 +1358,56 @@ async function pickCoordinate(position: Position) {
 function closePoi() {
   poiRequest?.abort();
   activePoi.value = null;
+  linkedPoiInTrip.value = undefined;
+}
+
+async function confirmLinkedPoiMembership(id: string, signal: AbortSignal) {
+  if (pois.value.some(poi => poi.poi_id === id)) {
+    return;
+  }
+  const place = await editorApi.readTripPlaceSearchPoi(props.tripId, id, 'trip', signal).catch(() => undefined);
+  if (!signal.aborted && activePoi.value?.poi_id === id && place?.poi_id === id && place.in_trip) {
+    linkedPoiInTrip.value = id;
+  }
+}
+
+function hideUnavailablePoiRating(id: string) {
+  if (activePoi.value?.poi_id !== id) {
+    return;
+  }
+  closePoi();
+  discardPoiMarker(id);
+  if (savedOpenPoint.value?.poi_id === id) {
+    pointPoiState.value = 'unavailable';
+  }
+  poiIssue.value = 'Место недоступно в этой поездке.';
+}
+
+async function refreshPoiRatingContext(id: string, parentSignal: AbortSignal): Promise<boolean> {
+  if (activePoi.value?.poi_id !== id || !poiRatingTripId.value || parentSignal.aborted) {
+    return false;
+  }
+  poiRequest?.abort();
+  const attempt = new AbortController();
+  poiRequest = attempt;
+  const signal = AbortSignal.any([attempt.signal, request.signal, parentSignal, AbortSignal.timeout(12_000)]);
+  try {
+    const updated = await editorApi.getPoi(id, signal);
+    if (!signal.aborted && activePoi.value?.poi_id === id && updated.poi_id === id) {
+      activePoi.value = updated;
+      pois.value = pois.value.map(poi => poi.poi_id === id ? updated : poi);
+      return true;
+    }
+  }
+  catch (error) {
+    if (attempt.signal.aborted || parentSignal.aborted || request.signal.aborted || poiRequest !== attempt || activePoi.value?.poi_id !== id) {
+      return false;
+    }
+    if (editorProblemCode(error) === 'NOT_FOUND') {
+      hideUnavailablePoiRating(id);
+    }
+  }
+  return false;
 }
 
 function proposePointPoi(id: string) {
@@ -1414,7 +1471,9 @@ async function checkPointPoi(open = false) {
       return;
     }
     if (open && result.state === 'ready') {
+      linkedPoiInTrip.value = undefined;
       activePoi.value = result.poi;
+      void confirmLinkedPoiMembership(result.poi.poi_id, signal);
     }
     pointPoiState.value = result.state;
   }
@@ -1502,6 +1561,7 @@ async function pickMapItem(item: MapSelection, position: Position) {
 }
 
 function focusPoi(poi: Poi, inTrip: boolean, showDetails = true) {
+  linkedPoiInTrip.value = undefined;
   if (inTrip) {
     const contains = pois.value.some(item => item.poi_id === poi.poi_id);
     pois.value = contains ? pois.value.map(item => item.poi_id === poi.poi_id ? poi : item) : [...pois.value, poi];
@@ -1878,6 +1938,7 @@ onBeforeUnmount(() => {
     :photo-source="photoSource"
     :poi-duplicate-on-map="Boolean(duplicateOnMap)"
     :poi-duplicates="poiCreation.model.value"
+    :poi-rating-trip-id="poiRatingTripId"
     :poi-replacement="poiReplacement.model.value"
     :poi-replacement-on-map="poiReplacement.onMap.value"
     :poi-replacement-result="poiReplacement.result.value"
@@ -1888,6 +1949,7 @@ onBeforeUnmount(() => {
     :preparing-edit="preparing"
     :preview="preview"
     :read-only="!routeAvailable || readOnly"
+    :refresh-poi-rating-context="refreshPoiRatingContext"
     :reorder-preview-ready="Boolean(reorder.preview.value)"
     :route-file-preview="routeFilePreview"
     :scheme-route-id="mapRouteKey"
@@ -1940,6 +2002,7 @@ onBeforeUnmount(() => {
     @open-point-poi="checkPointPoi(true)"
     @open-point-reorder="openPointReorder"
     @open-track-merge="openTrackMerge"
+    @poi-rating-unavailable="hideUnavailablePoiRating"
     @propose-point-poi="proposePointPoi"
     @redo="editWorking(editor.redo)"
     @reload-day-elevation-route="reloadDayElevationRoute"

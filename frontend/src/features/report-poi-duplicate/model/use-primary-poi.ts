@@ -28,14 +28,14 @@ export function usePrimaryPoi(source: () => Poi | undefined, read: ReadPoi) {
   watch(() => source()?.poi_id, returnToOriginal, { flush: 'sync' });
   onScopeDispose(returnToOriginal);
 
-  async function openPrimary() {
+  async function readPrimary(refresh: boolean, parentSignal?: AbortSignal): Promise<boolean> {
     const original = source();
     const expected = original?.primary_poi_id;
-    if (!original || !expected || request || primary.value) {
-      return;
+    if (!original || !expected || request || parentSignal?.aborted || Boolean(primary.value) !== refresh) {
+      return false;
     }
     const current = new AbortController();
-    const signal = AbortSignal.any([current.signal, AbortSignal.timeout(12_000)]);
+    const signal = AbortSignal.any([current.signal, AbortSignal.timeout(12_000), ...(parentSignal ? [parentSignal] : [])]);
     request = current;
     loading.value = true;
     issue.value = undefined;
@@ -45,16 +45,22 @@ export function usePrimaryPoi(source: () => Poi | undefined, read: ReadPoi) {
       const fresh = await read(original.poi_id, signal, 'global');
       signal.throwIfAborted();
       if (fresh.primary_poi_id !== expected) {
+        primary.value = undefined;
         issue.value = 'unavailable';
-        return;
+        return false;
       }
       primary.value = result;
+      return true;
     }
     catch (error) {
-      if (!current.signal.aborted) {
+      if (!current.signal.aborted && !parentSignal?.aborted) {
         const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
+        if (status === 404) {
+          primary.value = undefined;
+        }
         issue.value = status === 404 ? 'unavailable' : 'retry';
       }
+      return false;
     }
     finally {
       if (request === current) {
@@ -69,7 +75,8 @@ export function usePrimaryPoi(source: () => Poi | undefined, read: ReadPoi) {
     showingPrimary,
     loading,
     issue,
-    openPrimary,
+    openPrimary: () => readPrimary(false),
+    refreshPrimary: (signal?: AbortSignal) => readPrimary(true, signal),
     returnToOriginal,
   };
 }
