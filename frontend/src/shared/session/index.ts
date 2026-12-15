@@ -1,7 +1,13 @@
 import type { IdentityProfile } from '@fsd/shared/api';
 import { friendInvitationReturnPath } from './friend-invitation-return';
+import { poiAuthorSubscriptionReturnPath } from './poi-author-subscription-return';
 
 export { friendInvitationReturnPath } from './friend-invitation-return';
+export {
+  poiAuthorSubscriptionAnchor,
+  poiAuthorSubscriptionReturnPath,
+  poiAuthorSubscriptionsPath,
+} from './poi-author-subscription-return';
 
 export {
   closePushNotifications,
@@ -64,7 +70,7 @@ export function participationReturnPath(value: unknown): string | undefined {
   if (typeof value === 'string' && participationTarget.test(value)) {
     return value;
   }
-  return invitationReturnPath(value) ?? friendInvitationReturnPath(value);
+  return invitationReturnPath(value) ?? friendInvitationReturnPath(value) ?? poiAuthorSubscriptionReturnPath(value);
 }
 
 export function invitationReturnPath(value: unknown): string | undefined {

@@ -363,8 +363,14 @@ const upstream = createServer(async (request, response) => {
     forwarded = request.headers;
     forwardedRouteView = request.url;
     const callback = request.url.includes('/callback?');
+    const state = new URL(request.url, 'http://localhost').searchParams.get('state');
+    const subscriptionDestinations = new Map([
+      ['place-subscription', `/pois/${dayId}#poi-author-subscription`],
+      ['author-subscription', `/organizers/${dayId}#poi-author-subscription`],
+      ['unsafe-subscription', `//other.test/organizers/${dayId}#poi-author-subscription`],
+    ]);
     const location = callback
-      ? '/register?oauth=confirm'
+      ? subscriptionDestinations.get(state ?? '') ?? '/register?oauth=confirm'
       : request.url.includes('untrusted')
         ? 'https://other.example/authorize'
         : 'https://oauth.yandex.ru/authorize?response_type=code';
@@ -932,6 +938,14 @@ it('preserves OAuth browser redirects and scopes the temporary cookies', async (
   expect(callback.headers.get('location')).toBe('/register?oauth=confirm');
   expect(forwarded.cookie).toBe('tropio_oauth=test-proof');
   expect(forwardedRouteView).toBe('/api/v1/auth/oauth/yandex/callback?code=test-code&state=test-state');
+  for (const [state, resource] of [['place-subscription', 'pois'], ['author-subscription', 'organizers']]) {
+    const response = await fetch(`/api/v1/auth/oauth/yandex/callback?code=test-code&state=${state}`, { redirect: 'manual' });
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe(`/${resource}/${dayId}#poi-author-subscription`);
+  }
+  const unsafe = await fetch('/api/v1/auth/oauth/yandex/callback?code=test-code&state=unsafe-subscription', { redirect: 'manual' });
+  expect(unsafe.status).toBe(503);
+  expect(unsafe.headers.get('location')).toBeNull();
   const unexpected = await fetch('/api/v1/auth/oauth/yandex/start?returnTo=untrusted', { redirect: 'manual' });
   expect(unexpected.status).toBe(503);
   expect(unexpected.headers.get('location')).toBeNull();

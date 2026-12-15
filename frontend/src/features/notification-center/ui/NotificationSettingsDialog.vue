@@ -2,7 +2,7 @@
 import { UiDialog } from '@fsd/shared/ui/kit';
 import { useMeetingPush } from '../model/meeting-push';
 import EmailNotificationSetting from './EmailNotificationSetting.vue';
-import PoiActivityNotificationSetting from './PoiActivityNotificationSetting.vue';
+import PoiNotificationSetting from './PoiNotificationSetting.vue';
 import PushNotificationSetting from './PushNotificationSetting.vue';
 
 const open = defineModel<boolean>({ required: true });
@@ -33,7 +33,8 @@ watch([open, () => props.emailTarget, rows], async ([showing, target, element]) 
     @keydown.esc.stop
   >
     <div ref="rows" class="notification-settings-rows">
-      <PoiActivityNotificationSetting />
+      <PoiNotificationSetting category="poiActivity" />
+      <PoiNotificationSetting category="poiAuthorSubscriptions" />
       <PushNotificationSetting
         :error="writeErrors.reminders"
         :loading="pending === 'reminders' || refreshing"

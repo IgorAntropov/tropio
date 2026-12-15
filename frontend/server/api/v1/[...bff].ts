@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { friendInvitationReturnPath } from '../../../src/shared/session/friend-invitation-return';
+import { poiAuthorSubscriptionReturnPath } from '../../../src/shared/session/poi-author-subscription-return';
 
 const identityRoutes = new Set([
   'POST auth/login',
@@ -380,6 +381,7 @@ function safePath(path: string): string | null {
 function safeOAuthLocation(location: string, choice: string, action: string) {
   if (action === 'callback') {
     return !!friendInvitationReturnPath(location)
+      || !!poiAuthorSubscriptionReturnPath(location)
       || (/^\/(?:login|register|feed|chats|map|profile|trips|catalog|invite|notifications)(?:[/?#]|$)/.test(location)
         && !/[\\\s]/.test(location));
   }

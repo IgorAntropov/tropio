@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PoiAuthorSubscriptionAction } from '@fsd/features/poi-author-subscription';
 import { PoiRating } from '@fsd/features/rate-poi';
 import {
   PoiDuplicateReportAction,
@@ -194,6 +195,11 @@ onMounted(() => {
           <div v-else-if="displayed.author_user_id && authorPending" class="poi-page-author">
             <UiSkeleton class="poi-page-author-skeleton" />
           </div>
+          <PoiAuthorSubscriptionAction
+            v-if="author"
+            :author-id="author.id"
+            :return-path="'/pois/' + displayed.poi_id"
+          />
           <PoiSaveAction
             :key="displayed.poi_id"
             :place-name="displayed.name"

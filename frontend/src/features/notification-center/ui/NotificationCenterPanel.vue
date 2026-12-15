@@ -54,6 +54,7 @@ const notificationPresentation = {
   poi_comment: { title: 'notificationCenter.poiActivity.comment', icon: PhChatCircle },
   poi_likes: { title: 'notificationCenter.poiActivity.likes', icon: PhHeart },
   poi_trip_additions: { title: 'notificationCenter.poiActivity.tripAdditions', icon: PhMapPinPlus },
+  poi_author_first_publication: { title: 'notificationCenter.poiAuthorSubscriptions.publication', icon: PhMapPinPlus },
 } as const;
 const readAllDisabled = computed(() => !count.value || loading.value || writing.value);
 const tabs = computed(() => [
@@ -211,6 +212,9 @@ onBeforeUnmount(deactivate);
                 <template v-else-if="item.kind === 'trip_friend_invitation' && item.organizer_name">{{ t('notificationCenter.friendInvitationDescription', { name: item.organizer_name, trip: item.trip_title }) }}</template>
                 <template v-else>{{ item.trip_title }}</template>
               </span>
+              <span v-else-if="item.kind === 'poi_author_first_publication'" :id="item.id + '-kind'" class="notifications-item-kind">
+                {{ item.author_name || t('notificationCenter.poiAuthorSubscriptions.unknownAuthor') }}
+              </span>
               <TripMeeting v-if="item.kind === 'trip_meeting_reminder'" :meeting="item.meeting" />
               <time class="notifications-item-date" :datetime="item.created_at">{{ date.format(new Date(item.created_at)) }}</time>
             </div>
@@ -218,7 +222,7 @@ onBeforeUnmount(deactivate);
             <span v-if="!item.read_at" :id="item.id + '-unread'" class="tk-sr-only">{{ t('notificationCenter.unreadItem') }}</span>
             <button
               :aria-disabled="writing || undefined"
-              :aria-labelledby="item.id + '-title' + ('trip_title' in item ? ` ${item.id}-kind` : '') + (item.read_at ? '' : ` ${item.id}-unread`)"
+              :aria-labelledby="item.id + '-title' + ('trip_title' in item || item.kind === 'poi_author_first_publication' ? ` ${item.id}-kind` : '') + (item.read_at ? '' : ` ${item.id}-unread`)"
               class="notifications-item-open"
               type="button"
               @click="openNotification(item)"

@@ -125,6 +125,18 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath(`//example.test/poi-duplicate-reports/${id}`)).toBeUndefined();
   });
 
+  it('returns focus to the author subscription action on a local place or author profile', () => {
+    const id = 'dfa44e21-dd34-4c96-89f4-2b3c50bdd428';
+    const place = `/pois/${id}#poi-author-subscription`;
+    const author = `/organizers/${id}#poi-author-subscription`;
+    for (const target of [place, author]) {
+      expect(workspaceReturnPath(target)).toBe(target);
+      expect(participationReturnPath(target)).toBe(target);
+      expect(workspaceReturnPath(`//example.test${target}`)).toBeUndefined();
+    }
+    expect(workspaceReturnPath(author.replace('#', '?next=//example.test#'))).toBeUndefined();
+  });
+
   it('returns to an exact local saved-place collection and map view', () => {
     const collection = 'a1000000-0000-4000-8000-000000000001';
     const path = `/pois/manage?section=saved&collection=${collection}&view=map`;

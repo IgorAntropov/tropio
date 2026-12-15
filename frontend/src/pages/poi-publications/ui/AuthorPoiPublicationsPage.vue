@@ -69,6 +69,7 @@ import { useOwnPoiViewCounts } from '../model/use-own-poi-view-counts';
 import { usePoiCollections } from '../model/use-poi-collections';
 import { useSavedPois } from '../model/use-saved-pois';
 import AuthorPoiEditor from './AuthorPoiEditor.vue';
+import PlaceAuthorSubscriptions from './PlaceAuthorSubscriptions.vue';
 import SavedPoiCollectionDialog from './SavedPoiCollectionDialog.vue';
 
 const route = useRoute();
@@ -79,6 +80,7 @@ const sections = [
   { value: 'mine', label: 'Мои места' },
   { value: 'global', label: 'Общая карта' },
   { value: 'saved', label: 'Сохранённые' },
+  { value: 'subscriptions', label: 'Подписки' },
 ] as const;
 const views = [{ value: 'list', label: 'Список' }, { value: 'map', label: 'Карта' }] as const;
 const hasTripSource = computed(() => route.query.trip !== undefined || route.query.day !== undefined || route.query.point !== undefined);
@@ -90,7 +92,10 @@ const tripSourceReturn = computed(() => {
 const startId = !hasTripSource.value && isResourceId(route.query.edit) ? route.query.edit.toLowerCase() : undefined;
 const selectedId = ref<string | undefined>(startId);
 const editing = ref(hasTripSource.value || !!startId || route.query.new === '1');
-const layer = ref<'mine' | 'global' | 'saved'>(!editing.value && route.query.section === 'saved' ? 'saved' : 'mine');
+const initialSection = route.query.section;
+const layer = ref<typeof sections[number]['value']>(!editing.value && (initialSection === 'saved' || initialSection === 'subscriptions')
+  ? initialSection
+  : 'mine');
 const view = ref(route.query.section === 'saved' && route.query.view === 'map' ? 'map' : 'list');
 const position = ref<Position>();
 const picking = ref(!hasTripSource.value && route.query.new === '1');
@@ -118,6 +123,7 @@ const viewer = computed(() => {
   return profile === undefined ? (confirmed.value ? member.value?.id ?? null : null) : profile?.id ?? null;
 });
 const savedSection = computed(() => layer.value === 'saved' && !editing.value && !hasTripSource.value);
+const subscriptionsSection = computed(() => layer.value === 'subscriptions' && !editing.value && !hasTripSource.value);
 const collectionId = computed(() => savedSection.value && isResourceId(route.query.collection)
   ? route.query.collection.toLowerCase()
   : undefined);
@@ -233,8 +239,8 @@ const markerPlace = computed(() => {
 const layerValue = computed({
   get: () => layer.value,
   set: (value: string) => {
-    if (value === 'mine' || value === 'global' || value === 'saved') {
-      const section = value === 'saved' ? value : undefined;
+    if (value === 'mine' || value === 'global' || value === 'saved' || value === 'subscriptions') {
+      const section = value === 'saved' || value === 'subscriptions' ? value : undefined;
       if (section !== route.query.section) {
         void router.replace({ query: {
           ...route.query,
@@ -242,7 +248,7 @@ const layerValue = computed({
           collection: undefined,
           view: undefined,
         } });
-        if (value === 'saved') {
+        if (section) {
           return;
         }
       }
@@ -286,7 +292,7 @@ async function loadCategories() {
 async function loadRows(append = false) {
   listRequest?.abort();
   const scope = layer.value;
-  if (scope === 'saved') {
+  if (scope === 'saved' || scope === 'subscriptions') {
     return;
   }
   const request = new AbortController();
@@ -638,10 +644,10 @@ async function showGlobalPlaces() {
 
 watch(() => route.query.section, (section) => {
   if (!editing.value) {
-    if (section === 'saved') {
-      layer.value = 'saved';
+    if (section === 'saved' || section === 'subscriptions') {
+      layer.value = section;
     }
-    else if (layer.value === 'saved') {
+    else if (layer.value === 'saved' || layer.value === 'subscriptions') {
       layer.value = 'mine';
     }
   }
@@ -733,7 +739,11 @@ onMounted(() => {
   else {
     void loadRows();
   }
-  void loadCategories();
+  watch(subscriptionsSection, (active) => {
+    if (!active && !categoriesRequest) {
+      void loadCategories();
+    }
+  }, { immediate: true });
   watch(viewer, (viewerId, previous) => {
     if (previous && viewerId !== previous) {
       listRequest?.abort();
@@ -784,7 +794,7 @@ onBeforeUnmount(() => {
             variant="tabs"
           />
           <UiSegmented
-            v-if="!savedSection"
+            v-if="!savedSection && !subscriptionsSection"
             v-model="viewValue"
             class="places-author__view-switch"
             label="Вид мест"
@@ -829,7 +839,13 @@ onBeforeUnmount(() => {
           />
         </div>
 
+        <PlaceAuthorSubscriptions
+          v-if="subscriptionsSection"
+          :scroll-root="scrollPanel"
+          :viewer="viewer"
+        />
         <div
+          v-else
           class="places-author__layout"
           :data-editing="editing || undefined"
           :data-map-status="savedMapStatus || undefined"
@@ -1114,6 +1130,7 @@ onBeforeUnmount(() => {
   min-block-size: var(--tk-target);
 }
 .places-author__add { inline-size: auto; justify-self: end; }
+.places-author__switches :deep(.tk-segmented-tabs) { flex-wrap: wrap; inline-size: 100%; }
 
 .places-author__layout { grid-template-columns: minmax(17rem, 26rem) minmax(0, 1fr); align-items: start; }
 .places-author__layout[data-saved] { grid-template-columns: minmax(14rem, 1fr) minmax(0, 1.35fr); }

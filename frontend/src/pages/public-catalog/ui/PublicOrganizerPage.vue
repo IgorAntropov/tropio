@@ -7,6 +7,7 @@ import {
 } from '@fsd/entities/traveler';
 import { FriendRequestControl } from '@fsd/features/friendship-request';
 import { OpenConversationButton } from '@fsd/features/open-conversation';
+import { PoiAuthorSubscriptionAction } from '@fsd/features/poi-author-subscription';
 import type {
   PublicIdentityProfile,
   PublicProfileOverview,
@@ -18,6 +19,7 @@ import {
 import {
   accountTripsReturnPath,
   organizerReturnPath,
+  poiAuthorSubscriptionsPath,
   tripRosterReturnPath,
   workspaceMemberKey,
   workspaceReturnPath,
@@ -56,6 +58,13 @@ const chatReturnLabel = computed(() => fromChats.value && router.resolve(fromCha
   ? 'profileOverview.backToChat'
   : 'workspace.chats');
 const previousRoute = ref<string>();
+const fromSubscriptions = computed(() => {
+  if (!props.sessionConfirmed || route.query.returnTo !== poiAuthorSubscriptionsPath) {
+    return undefined;
+  }
+  const previous = previousRoute.value;
+  return previous && router.resolve(previous).fullPath === poiAuthorSubscriptionsPath ? previous : poiAuthorSubscriptionsPath;
+});
 const fromProfile = computed(() => {
   const path = workspaceReturnPath(route.query.returnTo);
   if (!props.sessionConfirmed || !path) {
@@ -196,6 +205,11 @@ if (import.meta.server) {
               <UiSkeleton class="public-name-placeholder" />
             </div>
             <p v-if="profile?.bio" class="public-profile-bio">{{ profile.bio }}</p>
+            <PoiAuthorSubscriptionAction
+              v-if="profile"
+              :author-id="profile.id"
+              :return-path="'/organizers/' + profile.id"
+            />
             <ProfileTripStats v-if="overview?.trips || !overviewStatus" :trips="overview?.trips ?? undefined" visitor />
             <div v-if="overviewStatus && overviewStatus !== 200" class="public-profile-issue">
               <SystemErrorState compact :status-code="overviewStatus" :title="t('profileOverview.overviewError')">
@@ -225,9 +239,9 @@ if (import.meta.server) {
         </template>
         <template #footer>
           <footer class="public-profile-footer">
-            <UiBackLink class="tk-button" :to="fromPlace ?? fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? fromChats ?? previousCatalog ?? '/catalog'">
+            <UiBackLink class="tk-button" :to="fromSubscriptions ?? fromPlace ?? fromRoster ?? fromTrips ?? fromProfile ?? fromFeed ?? fromChats ?? previousCatalog ?? '/catalog'">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18" /></svg>
-              {{ fromPlace ? 'К месту' : t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : fromChats ? chatReturnLabel : 'catalog.title') }}
+              {{ fromSubscriptions ? 'К подпискам' : fromPlace ? 'К месту' : t(fromRoster ? 'tripRoster.backToProgram' : fromTrips ? 'workspace.trips' : fromProfile ? 'profileOverview.backToProfile' : fromFeed ? 'workspace.feed.title' : fromChats ? chatReturnLabel : 'catalog.title') }}
             </UiBackLink>
             <div v-if="!profileError && profile && viewer && viewer !== profile.id" class="public-profile-actions">
               <OpenConversationButton kind="direct" :target-id="profile.id" :viewer-id="viewer" />

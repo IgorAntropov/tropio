@@ -112,7 +112,13 @@ const poiTripAdditions = {
   id: '25db52a3-dab5-4e51-95ed-88481a4cdf2e',
   kind: 'poi_trip_additions',
 } satisfies NotificationItem;
-const poiNotifications = [poiComment, poiLikes, poiTripAdditions];
+const poiAuthorPublication = {
+  ...place,
+  id: '357f56c4-7a41-4702-b239-d36ba0292bc6',
+  kind: 'poi_author_first_publication',
+  author_name: 'Анна Лебедева',
+} satisfies NotificationItem;
+const poiNotifications = [poiComment, poiLikes, poiTripAdditions, poiAuthorPublication];
 const decisions = [confirmation, decline, removal];
 const mixedInbox = [...poiNotifications, removal, decline, confirmation, application, reminder];
 
@@ -195,7 +201,7 @@ afterEach(() => {
 });
 
 it('requests the mixed notification contract for list, read and read all', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true&include_poi_author_subscriptions=true';
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ items: [invitation, ...mixedInbox] }))
     .mockResolvedValue(new Response(null, { status: 204 }));
@@ -226,6 +232,7 @@ it('sends both notification and invitation UUIDs for the paired read', async () 
   expect(pathname).toBe(`/api/v1/notifications/${invitation.id}/read`);
   expect(searchParams.get('include_friend_invitations')).toBe('true');
   expect(searchParams.has('include_poi_activity')).toBe(false);
+  expect(searchParams.has('include_poi_author_subscriptions')).toBe(false);
   expect(searchParams.getAll('expected_invitation_id')).toEqual([invitation.invitation_id]);
   expect(options).toMatchObject({
     method: 'PATCH',
@@ -236,16 +243,27 @@ it('sends both notification and invitation UUIDs for the paired read', async () 
   expect(new Headers(options?.headers).get('x-csrf-token')).toBe(viewer.csrf_token);
 });
 
-it('reads and saves the place activity preference with the current session', async () => {
+it.each([
+  {
+    name: 'poi-activity',
+    get: notificationsApi.poiActivityPreferences,
+    set: notificationsApi.updatePoiActivityPreferences,
+  },
+  {
+    name: 'poi-author-subscriptions',
+    get: notificationsApi.poiAuthorSubscriptionPreferences,
+    set: notificationsApi.updatePoiAuthorSubscriptionPreferences,
+  },
+])('reads and saves the $name preference with the current session', async ({ name, get, set }) => {
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ enabled: true }))
     .mockResolvedValueOnce(Response.json({ enabled: false }));
   vi.stubGlobal('fetch', request);
-  const path = '/api/v1/notifications/poi-activity/preferences';
+  const path = `/api/v1/notifications/${name}/preferences`;
   const { signal } = new AbortController();
 
-  await expect(notificationsApi.poiActivityPreferences(signal)).resolves.toEqual({ enabled: true });
-  await expect(notificationsApi.updatePoiActivityPreferences(false, viewer.csrf_token, signal)).resolves.toEqual({ enabled: false });
+  await expect(get(signal)).resolves.toEqual({ enabled: true });
+  await expect(set(false, viewer.csrf_token, signal)).resolves.toEqual({ enabled: false });
 
   expect(request).toHaveBeenNthCalledWith(1, path, expect.objectContaining({ method: 'GET', signal }));
   expect(request).toHaveBeenNthCalledWith(2, path, expect.objectContaining({
@@ -317,6 +335,7 @@ const destinations = [
   { item: poiComment, target: { path: '/pois/' + place.poi_id, query: { comment: poiComment.comment_id } } },
   { item: poiLikes, target: '/pois/' + place.poi_id },
   { item: poiTripAdditions, target: '/pois/' + place.poi_id },
+  { item: poiAuthorPublication, target: '/pois/' + place.poi_id },
 ];
 
 it.each(destinations)('opens the destination only after marking $item.kind read in a mixed inbox', async ({ item, target }) => {

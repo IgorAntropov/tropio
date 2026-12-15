@@ -69,6 +69,16 @@ describe('Public registration documents', () => {
 });
 
 describe('OAuth return path', () => {
+  it('retains the exact subscription action in the public place or author profile', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    for (const resource of ['pois', 'organizers']) {
+      const path = `/${resource}/${id}`;
+      expect(oauthReturnPath(`${path}#poi-author-subscription`)).toBe(`${path}#poi-author-subscription`);
+      expect(oauthReturnPath(`//other.test${path}#poi-author-subscription`)).toBe('/feed');
+      expect(oauthReturnPath(`${path}?next=//other.test#poi-author-subscription`)).toBe('/feed');
+    }
+  });
+
   it('retains the invitation and notification pair through OAuth sign-in', () => {
     const invitation = '/trip-friend-invitations/00000000-0000-4000-8000-000000000001';
     const notification = '00000000-0000-4000-8000-000000000002';
