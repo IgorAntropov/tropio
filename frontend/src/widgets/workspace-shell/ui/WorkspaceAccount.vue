@@ -173,6 +173,16 @@ onBeforeUnmount(() => {
         v-if="canModeratePois"
         class="workspace-account-action"
         no-prefetch
+        to="/moderation/poi-reports"
+        @click="expanded = false"
+      >
+        <UiIcon name="shieldCheck" />
+        {{ t('workspace.poiReports') }}
+      </NuxtLink>
+      <NuxtLink
+        v-if="canModeratePois"
+        class="workspace-account-action"
+        no-prefetch
         to="/moderation/poi-duplicates"
         @click="expanded = false"
       >

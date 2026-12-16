@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isResourceId } from '@fsd/shared/api';
 import { editorApi } from '@fsd/shared/api/editor';
 import { workspaceMemberKey } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
@@ -19,11 +20,14 @@ const {
   loadingDetail, loadingQueue, loadQueue, open, queueError, retryDecision, selected, submitting, suspend,
 } = usePoiPublicationModeration();
 const { locale } = useI18n();
+const route = useRoute();
 const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const detailTitle = useTemplateRef<HTMLElement>('detailTitle');
 const queueTitle = useTemplateRef<HTMLElement>('queueTitle');
 const categoryLabels = shallowRef(new Map<string, string>());
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
+const linkedPlace = computed(() => isResourceId(route.query.poi) ? route.query.poi.toLowerCase() : undefined);
+const linkedCase = computed(() => isResourceId(route.query.reportCase) ? route.query.reportCase.toLowerCase() : undefined);
 let categoryRequest: AbortController | undefined;
 let opener: HTMLElement | null = null;
 const selectedName = computed(() => detail.value?.draft.name
@@ -55,8 +59,10 @@ onMounted(() => {
     suspend();
     if (id) {
       void loadQueue();
+      openLinkedPlace();
     }
   }, { immediate: true, flush: 'sync' });
+  watch(linkedPlace, openLinkedPlace);
   window.addEventListener('pagehide', suspend);
   window.addEventListener('pageshow', restore);
 });
@@ -69,6 +75,14 @@ onBeforeUnmount(() => {
 function restore(event: PageTransitionEvent) {
   if (event.persisted && member.value?.id) {
     void loadQueue();
+    openLinkedPlace();
+  }
+}
+
+function openLinkedPlace() {
+  const place = linkedPlace.value;
+  if (place && member.value?.id) {
+    void show(place);
   }
 }
 
@@ -79,8 +93,8 @@ watch(feedback, async (message) => {
   }
 });
 
-async function show(id: string, event: MouseEvent) {
-  opener = event.currentTarget as HTMLElement;
+async function show(id: string, event?: MouseEvent) {
+  opener = (event?.currentTarget as HTMLElement | null) ?? null;
   void open(id);
   void loadCategories();
   await nextTick();
@@ -180,6 +194,7 @@ async function backToQueue() {
               :category="category"
               :disabled="submitting || canRetry"
               :item="detail"
+              :linked-case="selected === linkedPlace ? linkedCase : undefined"
               @decide="decide"
             />
           </section>

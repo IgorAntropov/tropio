@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import type { PoiPublication } from '@fsd/shared/api/poi-publications';
 import {
+  poiReportReasonLabel,
+  poiReportTargetLabel,
+} from '@fsd/shared/i18n/poi-report-labels';
+import {
   UiButton,
   UiPhotoViewer,
+  UiSelect,
   UiTextField,
 } from '@fsd/shared/ui/kit';
 
-const props = defineProps<{ item: PoiPublication; category?: string; disabled: boolean }>();
-const emit = defineEmits<{ decide: [decision: 'approved' | 'rejected', reason?: string] }>();
+const props = defineProps<{ item: PoiPublication; category?: string; disabled: boolean; linkedCase?: string }>();
+const emit = defineEmits<{ decide: [decision: 'approved' | 'rejected', reason?: string, corrected?: readonly string[]] }>();
 const { locale } = useI18n();
 const coordinates = computed(() => {
   const format = new Intl.NumberFormat(locale.value, { maximumFractionDigits: 6, useGrouping: false });
@@ -23,6 +28,20 @@ const photoIndex = ref(0);
 const rejection = ref(false);
 const reason = ref('');
 const reasonTouched = ref(false);
+const corrected = ref<readonly string[]>([]);
+const linkedCorrection = computed(() => props.item.report_corrections?.find(item => item.case_id === props.linkedCase));
+const correctionOptions = computed(() => (props.item.report_corrections ?? []).map((item) => {
+  const { target } = item;
+  const index = target.kind === 'photo' ? photos.value.findIndex(photo => photo.id === target.media_id) : -1;
+  const field = target.kind !== 'photo'
+    ? poiReportTargetLabel[target.kind]
+    : index === -1 ? `Снятое фото · дело ${item.case_id.slice(0, 8)}` : `Фото ${index + 1}`;
+  return {
+    value: item.case_id,
+    label: `${field} · ${poiReportReasonLabel[item.reason]}`,
+    disabled: corrected.value.length >= 20 && !corrected.value.includes(item.case_id),
+  };
+}));
 const reasonTitle = useTemplateRef<HTMLElement>('reasonTitle');
 const approvalActions = useTemplateRef<HTMLElement>('approvalActions');
 const reasonTooLong = computed(() => [...reason.value.trim()].length > 1000);
@@ -108,10 +127,33 @@ function submitRejection() {
         <UiButton :disabled="disabled || !reasonValid" type="submit" variant="danger">Отправить отказ</UiButton>
       </div>
     </form>
-    <div v-else ref="approvalActions" class="poi-review-actions">
-      <UiButton :disabled="disabled" @click="openRejection">Отклонить</UiButton>
-      <UiButton :disabled="disabled || !item.workflow_revision_id" variant="primary" @click="emit('decide', 'approved')">Одобрить</UiButton>
-    </div>
+    <template v-else>
+      <div v-if="correctionOptions.length" class="poi-review-corrections">
+        <UiSelect
+          v-model="corrected"
+          :disabled="disabled"
+          label="Исправленные жалобы"
+          multiple
+          :options="correctionOptions"
+          placeholder="Выбрать проверенные исправления"
+        />
+        <NuxtLink
+          v-if="linkedCorrection"
+          class="tk-text-link"
+          no-prefetch
+          :to="{ path: '/moderation/poi-reports', query: { case: linkedCorrection.case_id } }"
+        >Открыть связанное дело</NuxtLink>
+        <p class="tk-muted">Отмеченные дела закроются при одобрении правки.</p>
+      </div>
+      <div ref="approvalActions" class="poi-review-actions">
+        <UiButton :disabled="disabled" @click="openRejection">Отклонить</UiButton>
+        <UiButton
+          :disabled="disabled || !item.workflow_revision_id"
+          variant="primary"
+          @click="emit('decide', 'approved', undefined, corrected)"
+        >Одобрить</UiButton>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -138,4 +180,6 @@ function submitRejection() {
 .poi-review-photos img { display: block; inline-size: 100%; aspect-ratio: 1; object-fit: cover; }
 
 .poi-review-actions { display: flex; flex-wrap: wrap; gap: var(--tk-space-2); }
+.poi-review-corrections { display: grid; gap: var(--tk-space-2); }
+.poi-review-corrections p { margin: 0; }
 </style>

@@ -379,13 +379,17 @@ const upstream = createServer(async (request, response) => {
     forwardedRouteView = request.url;
     const callback = request.url.includes('/callback?');
     const state = new URL(request.url, 'http://localhost').searchParams.get('state');
-    const subscriptionDestinations = new Map([
+    const callbackDestinations = new Map([
       ['place-subscription', `/pois/${dayId}#poi-author-subscription`],
       ['author-subscription', `/organizers/${dayId}#poi-author-subscription`],
       ['unsafe-subscription', `//other.test/organizers/${dayId}#poi-author-subscription`],
+      ['place-report', `/pois/${dayId}#report-place`],
+      ['photo-report', `/pois/${dayId}#report-photo-${revision}`],
+      ['report-status', `/poi-reports/${dayId}`],
+      ['unsafe-report', `/pois/${dayId}#report-photo-unsafe`],
     ]);
     const location = callback
-      ? subscriptionDestinations.get(state ?? '') ?? '/register?oauth=confirm'
+      ? callbackDestinations.get(state ?? '') ?? '/register?oauth=confirm'
       : request.url.includes('untrusted')
         ? 'https://other.example/authorize'
         : 'https://oauth.yandex.ru/authorize?response_type=code';
@@ -958,6 +962,18 @@ it('preserves OAuth browser redirects and scopes the temporary cookies', async (
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe(`/${resource}/${dayId}#poi-author-subscription`);
   }
+  for (const [state, path] of [
+    ['place-report', `/pois/${dayId}#report-place`],
+    ['photo-report', `/pois/${dayId}#report-photo-${revision}`],
+    ['report-status', `/poi-reports/${dayId}`],
+  ]) {
+    const response = await fetch(`/api/v1/auth/oauth/yandex/callback?code=test-code&state=${state}`, { redirect: 'manual' });
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe(path);
+  }
+  const invalidReport = await fetch('/api/v1/auth/oauth/yandex/callback?code=test-code&state=unsafe-report', { redirect: 'manual' });
+  expect(invalidReport.status).toBe(503);
+  expect(invalidReport.headers.get('location')).toBeNull();
   const unsafe = await fetch('/api/v1/auth/oauth/yandex/callback?code=test-code&state=unsafe-subscription', { redirect: 'manual' });
   expect(unsafe.status).toBe(503);
   expect(unsafe.headers.get('location')).toBeNull();

@@ -216,14 +216,15 @@ export async function recordReportDecision(
     outcome: ReportOutcome | null;
     reviewed?: { revision: string; fingerprint: string };
     feedback?: { reason: ReportReason; target: ReportTarget };
+    photoNumber?: number;
   },
 ) {
   const { action, state, outcome, reviewed, feedback } = input;
   const { rows: [decision] } = await client.query<{ decision_id: string; decided_at: Date }>(
-    `INSERT INTO geo.poi_report_decisions (case_id,actor_id,action,author_reason,target_kind,target_media_id)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id AS decision_id, created_at AS decided_at`,
+    `INSERT INTO geo.poi_report_decisions (case_id,actor_id,action,author_reason,target_kind,target_media_id,photo_number)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id AS decision_id, created_at AS decided_at`,
     [item.case_id, actor, action, feedback?.reason ?? null, feedback?.target.kind ?? null,
-      feedback?.target.kind === 'photo' ? feedback.target.media_id : null],
+      feedback?.target.kind === 'photo' ? feedback.target.media_id : null, input.photoNumber ?? null],
   );
   if (input.basis) {
     await client.query('INSERT INTO geo.poi_report_decision_materials (decision_id,basis) VALUES ($1,$2)', [decision!.decision_id, input.basis]);
@@ -253,10 +254,11 @@ export async function listPoiReportAuthorFeedback(client: PoolClient, poiId: str
     reason: ReportReason;
     target_kind: ReportTargetKind;
     target_media_id: string | null;
+    photo_number: number | null;
     next_step: 'edit_and_submit' | 'review_remaining_photos' | 'submit_for_review';
     decided_at: Date;
   }>(
-    `SELECT d.id AS decision_id,d.action,d.author_reason AS reason,d.target_kind,d.target_media_id,
+    `SELECT d.id AS decision_id,d.action,d.author_reason AS reason,d.target_kind,d.target_media_id,d.photo_number,
          CASE d.action WHEN 'request_correction' THEN 'edit_and_submit'
            WHEN 'hide_photo' THEN 'review_remaining_photos' ELSE 'submit_for_review' END AS next_step,
          d.created_at AS decided_at
@@ -271,9 +273,37 @@ export async function listPoiReportAuthorFeedback(client: PoolClient, poiId: str
        )))
      ORDER BY d.created_at DESC,d.id DESC`, [poiId],
   );
-  return rows.map(({ target_kind, target_media_id, ...row }) => ({
+  return rows.map(({ target_kind, target_media_id, photo_number, ...row }) => ({
     ...row,
     target: target_kind === 'photo' ? { kind: target_kind, media_id: target_media_id! } : { kind: target_kind },
+    ...(photo_number === null ? {} : { photo_number }),
+  }));
+}
+
+export async function listPoiReportCorrections(client: PoolClient, poiId: string) {
+  const { rows } = await client.query<{
+    case_id: string;
+    case_revision_id: string;
+    reason: ReportReason;
+    correction_target_kind: ReportTargetKind;
+    correction_target_media_id: string | null;
+  }>(
+    `SELECT c.id AS case_id,c.revision_id AS case_revision_id,c.reason,
+         requested.target_kind AS correction_target_kind,requested.target_media_id AS correction_target_media_id
+     FROM geo.poi_report_cases c
+     JOIN LATERAL (
+       SELECT d.target_kind,d.target_media_id FROM geo.poi_report_decisions d
+       WHERE d.case_id = c.id AND d.action = 'request_correction'
+       ORDER BY d.created_at DESC,d.id DESC LIMIT 1
+     ) requested ON true
+     WHERE c.poi_id = $1 AND c.state = 'correction_requested' AND c.closed_at IS NULL
+     ORDER BY c.updated_at DESC,c.id DESC`, [poiId],
+  );
+  return rows.map(({ correction_target_kind, correction_target_media_id, ...row }) => ({
+    ...row,
+    target: correction_target_kind === 'photo'
+      ? { kind: correction_target_kind, media_id: correction_target_media_id! }
+      : { kind: correction_target_kind },
   }));
 }
 

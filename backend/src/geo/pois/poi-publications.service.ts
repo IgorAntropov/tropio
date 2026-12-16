@@ -39,6 +39,7 @@ import {
 } from './poi-publications.store.js';
 import {
   listPoiReportAuthorFeedback,
+  listPoiReportCorrections,
   resolvePoiReportCorrections,
 } from './poi-reports.store.js';
 import type {
@@ -172,7 +173,11 @@ export class PoiPublicationsService {
       }
       const current = publicationView(head, workflow, scope === 'moderation');
       if (scope === 'moderation') {
-        return current;
+        const corrections = await listPoiReportCorrections(client, poiId);
+        if (!await this.access.canModerate(actorId)) {
+          throw new BffProblem('NOT_FOUND');
+        }
+        return corrections.length ? { ...current, report_corrections: corrections } : current;
       }
       const feedback = await listPoiReportAuthorFeedback(client, poiId);
       const view = feedback.length ? { ...current, moderation_feedback: feedback } : current;

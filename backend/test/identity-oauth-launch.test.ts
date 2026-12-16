@@ -69,6 +69,17 @@ describe('Public registration documents', () => {
 });
 
 describe('OAuth return path', () => {
+  it('retains the exact place report, photo report and private status destinations', () => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const photo = '00000000-0000-4000-8000-000000000002';
+    for (const path of [`/pois/${id}#report-place`, `/pois/${id}#report-photo-${photo}`, `/poi-reports/${id}`]) {
+      expect(oauthReturnPath(path)).toBe(path);
+      expect(oauthReturnPath(`//other.test${path}`)).toBe('/feed');
+      expect(oauthReturnPath(path + '/extra')).toBe('/feed');
+    }
+    expect(oauthReturnPath(`/pois/${id}#report-photo-not-a-uuid`)).toBe('/feed');
+  });
+
   it('retains the exact subscription action in the public place or author profile', () => {
     const id = '00000000-0000-4000-8000-000000000001';
     for (const resource of ['pois', 'organizers']) {

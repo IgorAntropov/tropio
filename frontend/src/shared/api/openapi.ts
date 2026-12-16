@@ -2399,6 +2399,12 @@ export interface components {
             duplicate_reason?: string | null;
             unattached_media?: components["schemas"]["PoiMedia"][];
             moderation_feedback?: components["schemas"]["PoiReportAuthorFeedback"][];
+            report_corrections?: {
+                case_id: components["schemas"]["Uuid"];
+                case_revision_id: components["schemas"]["Uuid"];
+                reason: components["schemas"]["PoiReportReason"];
+                target: components["schemas"]["PoiReportTarget"];
+            }[];
             updated_at: string;
         };
         PoiPublicationPage: {
@@ -2544,6 +2550,7 @@ export interface components {
             materials: components["schemas"]["PoiReportCaseMaterials"] | null;
         } & (unknown & unknown);
         PoiReportCaseMaterials: {
+            poi_id?: components["schemas"]["Uuid"];
             reviewed_report_revision_id: components["schemas"]["Uuid"];
             target: components["schemas"]["PoiReportTarget"];
             reviewed_fragment?: {
@@ -2619,6 +2626,7 @@ export interface components {
             action: "request_correction" | "hide_photo" | "withdraw_publication";
             reason: components["schemas"]["PoiReportReason"];
             target: components["schemas"]["PoiReportTarget"];
+            photo_number?: number;
             next_step: "edit_and_submit" | "review_remaining_photos" | "submit_for_review";
             decided_at: string;
         };

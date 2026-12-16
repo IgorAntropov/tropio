@@ -17,7 +17,7 @@ import {
   UiTextField,
 } from '@fsd/shared/ui/kit';
 
-const props = defineProps<{ poi: Poi; publicCard?: boolean }>();
+const props = defineProps<{ poi: Poi; publicCard?: boolean; hideTrigger?: boolean }>();
 const route = useRoute();
 const authenticated = useState<boolean | null>(workspaceConfirmedKey, () => null);
 const open = ref(false);
@@ -149,6 +149,12 @@ function closeReceipt() {
   }
 }
 
+function show() {
+  open.value = true;
+}
+
+defineExpose({ show });
+
 function resetReport() {
   receiptId.value = undefined;
   term.value = '';
@@ -203,7 +209,7 @@ async function submit() {
 
 <template>
   <UiButton
-    v-if="reportable && (!publicCard || authenticated !== null)"
+    v-if="!hideTrigger && reportable && (!publicCard || authenticated !== null)"
     variant="ghost"
     @click="open = true"
   >Сообщить о дубле</UiButton>

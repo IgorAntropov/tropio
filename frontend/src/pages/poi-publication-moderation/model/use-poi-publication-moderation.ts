@@ -9,12 +9,15 @@ import {
   readFailureStatus,
 } from '@fsd/shared/api/read-failure';
 import { poiPublicationsApi } from '@fsd/shared/api/poi-publications';
-import type { PoiPublication } from '@fsd/shared/api/poi-publications';
+import type {
+  DecidePoiPublication,
+  PoiPublication,
+} from '@fsd/shared/api/poi-publications';
 
 type Decision = 'approved' | 'rejected';
 type Command = {
   poiId: string;
-  body: { workflow_revision_id: string; decision: Decision; reason?: string };
+  body: DecidePoiPublication;
   key: string;
 };
 type Feedback = { tone: 'success' | 'warning' | 'danger'; text: string };
@@ -68,6 +71,7 @@ export function usePoiPublicationModeration() {
     items.value = [];
     cursor.value = null;
     loadingQueue.value = true;
+    accessDenied.value = false;
     close();
   }
 
@@ -206,11 +210,18 @@ export function usePoiPublicationModeration() {
     }
   }
 
-  function decide(decision: Decision, input = '') {
+  function decide(decision: Decision, input = '', corrected: readonly string[] = []) {
     const revision = detail.value?.workflow_revision_id;
     const id = selected.value;
     const reason = input.trim();
     if (!revision || !id || pending.value || (decision === 'rejected' && (!reason || [...reason].length > 1000))) {
+      return;
+    }
+    const resolve = decision === 'approved' && corrected.length
+      ? (detail.value?.report_corrections ?? []).filter(item => corrected.includes(item.case_id))
+          .map(({ case_id, case_revision_id }) => ({ case_id, case_revision_id }))
+      : [];
+    if (decision === 'approved' && (resolve.length !== corrected.length || resolve.length > 20)) {
       return;
     }
     pending.value = {
@@ -219,6 +230,7 @@ export function usePoiPublicationModeration() {
         workflow_revision_id: revision,
         decision,
         ...(decision === 'rejected' ? { reason } : {}),
+        ...(resolve.length ? { resolve_report_cases: resolve } : {}),
       },
       key: crypto.randomUUID(),
     };

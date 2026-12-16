@@ -111,15 +111,16 @@ export function useAuthorPoiForm(
     return next;
   }
 
-  function accept(item: PoiPublication) {
+  function accept(item: PoiPublication, preserveFeedback = true) {
+    const feedback = preserveFeedback && record.value?.poi_id === item.poi_id ? record.value.moderation_feedback : undefined;
     id.value = item.poi_id;
-    record.value = item;
+    record.value = !item.moderation_feedback && feedback ? { ...item, moderation_feedback: feedback } : item;
     name.value = item.draft.name;
     categoryId.value = item.draft.category_id;
     description.value = item.draft.description ?? '';
     photos.value = [...item.draft.media, ...(item.unattached_media ?? [])];
     position.value = { ...item.draft.position };
-    saved(item);
+    saved(record.value);
   }
 
   async function run(action: (signal: AbortSignal) => Promise<void>) {
@@ -166,7 +167,7 @@ export function useAuthorPoiForm(
         const item = await poiPublicationsApi.get(id.value, undefined, signal);
         signal.throwIfAborted();
         conflict.value = false;
-        accept(item);
+        accept(item, false);
       }
       finally {
         if (!signal.aborted) {

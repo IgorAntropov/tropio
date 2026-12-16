@@ -253,6 +253,8 @@ const oauthCookies = ['tropio_session', 'tropio_oauth', 'tropio_oauth_registrati
 const identityResponseCookies = [...identityCookies, 'tropio_owner'];
 const oauthResponseCookies = [...oauthCookies, 'tropio_owner'];
 const oauthRedirectPath = /^GET auth\/oauth\/(yandex|mail|vk)\/(start|callback)$/;
+const oauthResourceId = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+const oauthPoiReportPath = new RegExp(`^/(?:pois/${oauthResourceId}#report-(?:place|photo-${oauthResourceId})|poi-reports/${oauthResourceId})$`, 'u');
 const editorCookies = ['tropio_session'];
 const localProxyAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
@@ -386,6 +388,7 @@ function safeOAuthLocation(location: string, choice: string, action: string) {
   if (action === 'callback') {
     return !!friendInvitationReturnPath(location)
       || !!poiAuthorSubscriptionReturnPath(location)
+      || oauthPoiReportPath.test(location)
       || (/^\/(?:login|register|feed|chats|map|profile|trips|catalog|invite|notifications)(?:[/?#]|$)/.test(location)
         && !/[\\\s]/.test(location));
   }

@@ -248,6 +248,7 @@ export class PoiReportsService {
         materials: {
           target,
           reviewed_report_revision_id: item.reviewed_report_revision_id,
+          ...(currentCard || state === 'correction_requested' ? { poi_id: item.poi_id } : {}),
           ...(currentCard ? { current_card: currentCard } : {}),
           ...(fragment ? { reviewed_fragment: fragment } : {}),
           reports: page,
@@ -299,6 +300,7 @@ export class PoiReportsService {
         : undefined;
       let state: 'rejected' | 'closed_without_action' | 'resolved' | 'correction_requested';
       let outcome: 'not_confirmed' | 'already_corrected' | 'subject_unavailable' | 'photo_hidden' | 'publication_withdrawn' | null;
+      let photoNumber: number | undefined;
       switch (action) {
         case 'reject':
           state = 'rejected';
@@ -313,6 +315,7 @@ export class PoiReportsService {
           outcome = null;
           break;
         case 'hide_photo':
+          photoNumber = row!.media.findIndex(media => media.media_id === input.media_id) + 1;
           await hideReportedPoiPhoto(client, row!, input.media_id);
           await markReportPhotoHidden(client, item.poi_id, input.media_id);
           state = 'resolved';
@@ -331,6 +334,7 @@ export class PoiReportsService {
         outcome,
         reviewed,
         feedback,
+        photoNumber,
       });
       await saveReportReceipt(client, command, digest, 200, result);
       await this.requireModerator(actor);

@@ -13,6 +13,8 @@ const props = withDefaults(defineProps<{
   label: string;
   active?: boolean;
 }>(), { active: true });
+const emit = defineEmits<{ closed: [opener: HTMLElement | null] }>();
+defineSlots<{ actions?(props: { imageId: string }): unknown }>();
 const { t } = useI18n();
 const index = defineModel<number>('index', { required: true });
 const dialog = useTemplateRef('dialog');
@@ -116,7 +118,12 @@ function closed() {
   if (props.active) {
     opener?.focus({ preventScroll: true });
   }
+  emit('closed', opener);
   opener = null;
+}
+
+function close() {
+  dialog.value?.close();
 }
 
 function swipeDirection(from: { x: number; y: number }, event: PointerEvent) {
@@ -188,7 +195,7 @@ function wheel(event: WheelEvent) {
 
 onMounted(() => window.addEventListener('resize', constrain));
 onBeforeUnmount(() => window.removeEventListener('resize', constrain));
-defineExpose({ open });
+defineExpose({ open, close });
 </script>
 
 <template>
@@ -204,6 +211,7 @@ defineExpose({ open });
       <header class="photo-viewer-tools">
         <span aria-live="polite" role="status">{{ index + 1 }} / {{ images.length }}</span>
         <div>
+          <slot :image-id="picture.id" name="actions" />
           <a
             v-if="picture.downloadUrl"
             :aria-label="t('photoViewer.download')"
@@ -292,7 +300,8 @@ defineExpose({ open });
 .photo-viewer-dialog::backdrop { background: #101716; }
 .photo-viewer-tools { position: absolute; z-index: 1; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; padding: max(.5rem, env(safe-area-inset-top)) max(.5rem, env(safe-area-inset-right)) .5rem max(.5rem, env(safe-area-inset-left)); background: linear-gradient(#101716b8, transparent); }
 .photo-viewer-tools div { display: flex; gap: .25rem; }
-.photo-viewer-tools :is(a, button) { border: 1px solid #ffffff35; color: inherit; background: #101716bd; }
+.photo-viewer-tools :is(a, button),
+.photo-viewer-tools :slotted(.tk-ui-button) { border: 1px solid #ffffff35; color: inherit; background: #101716bd; }
 .photo-viewer-tools button:disabled { opacity: .45; }
 .photo-viewer-surface { position: absolute; inset: 0; touch-action: none; }
 .photo-viewer-surface img { inline-size: 100%; block-size: 100%; object-fit: contain; user-select: none; pointer-events: none; }

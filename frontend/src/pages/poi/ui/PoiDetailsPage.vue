@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { PhFlag } from '@phosphor-icons/vue';
 import { PoiAuthorSubscriptionAction } from '@fsd/features/poi-author-subscription';
 import { PoiRating } from '@fsd/features/rate-poi';
+import { PoiReportAction } from '@fsd/features/report-poi';
 import {
   PoiDuplicateReportAction,
   usePrimaryPoi,
@@ -48,6 +50,11 @@ const media = computed(() => displayed.value?.media.map((item, index) => ({
   alt: `Фото ${index + 1}`,
 })) ?? []);
 const viewer = useTemplateRef<InstanceType<typeof UiPhotoViewer>>('viewer');
+const reportAction = useTemplateRef<InstanceType<typeof PoiReportAction>>('reportAction');
+const duplicateAction = useTemplateRef<InstanceType<typeof PoiDuplicateReportAction>>('duplicateAction');
+const photoReportButton = useTemplateRef<InstanceType<typeof UiButton>>('photoReportButton');
+let photoToReport: string | undefined;
+let photoReportOrigin: { mediaId: string; opener: HTMLElement | null } | undefined;
 const photoIndex = ref(0);
 const ready = ref(false);
 const route = useRoute();
@@ -79,6 +86,27 @@ onMounted(() => {
     const back = router.options.history.state.back;
     previousPath.value = typeof back === 'string' ? back : undefined;
   }, { immediate: true });
+
+  watch(media, (current, previous) => {
+    const selected = previous[photoIndex.value]?.id;
+    if (selected) {
+      const index = current.findIndex(photo => photo.id === selected);
+      if (index >= 0) {
+        photoIndex.value = index;
+      }
+      else {
+        viewer.value?.close();
+      }
+    }
+  }, { flush: 'sync' });
+
+  watch(() => props.poi, (fresh, previous, cleanup) => {
+    if (showingPrimary.value && fresh?.poi_id === previous?.poi_id) {
+      const operation = new AbortController();
+      cleanup(() => operation.abort());
+      void refreshPrimary(operation.signal);
+    }
+  });
 });
 
 useRecordPoiView(() => title.value, () => displayed.value?.poi_id, () => displayed.value?.author_user_id, () => viewerId.value);
@@ -100,6 +128,32 @@ function refreshUnavailablePlace() {
 function refreshUnavailableCount(poiId: string) {
   if (displayed.value?.poi_id === poiId) {
     refreshUnavailableDiscussion();
+  }
+}
+
+function reportPhoto(id: string) {
+  photoToReport = id;
+  viewer.value?.close();
+}
+
+function reportAfterViewerCloses(opener: HTMLElement | null) {
+  if (photoToReport) {
+    photoReportOrigin = { mediaId: photoToReport, opener };
+    reportAction.value?.show(photoToReport, opener);
+    photoToReport = undefined;
+  }
+}
+
+function restorePhotoViewer() {
+  const origin = photoReportOrigin;
+  photoReportOrigin = undefined;
+  if (!origin) {
+    return;
+  }
+  const index = media.value.findIndex(photo => photo.id === origin.mediaId);
+  if (index >= 0) {
+    viewer.value?.open(origin.opener, index);
+    void nextTick(() => (photoReportButton.value?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }));
   }
 }
 
@@ -230,10 +284,38 @@ onMounted(() => {
               v-model:index="photoIndex"
               :images="media"
               label="Фотографии места"
-            />
+              @closed="reportAfterViewerCloses"
+            >
+              <template #actions="{ imageId }">
+                <UiButton
+                  v-if="displayed.report_revision_id && confirmed !== null"
+                  ref="photoReportButton"
+                  aria-label="Пожаловаться на фото"
+                  :expand-hit-area="false"
+                  icon-only
+                  title="Пожаловаться на фото"
+                  variant="ghost"
+                  @click="reportPhoto(imageId)"
+                ><PhFlag aria-hidden="true" /></UiButton>
+              </template>
+            </UiPhotoViewer>
           </div>
           <div class="poi-page-actions">
-            <PoiDuplicateReportAction :key="displayed.poi_id" :poi="displayed" public-card />
+            <PoiReportAction
+              :key="'report-' + displayed.poi_id"
+              ref="reportAction"
+              :poi="displayed"
+              :refresh-context="refreshRatingContext"
+              @dismissed="restorePhotoViewer"
+              @duplicate="duplicateAction?.show()"
+            />
+            <PoiDuplicateReportAction
+              :key="displayed.poi_id"
+              ref="duplicateAction"
+              :hide-trigger="Boolean(displayed.report_revision_id)"
+              :poi="displayed"
+              public-card
+            />
           </div>
         </div>
         <PoiDiscussion

@@ -10,6 +10,10 @@ import {
 import type { Position } from '@fsd/shared/api';
 import type { PoiPublication } from '@fsd/shared/api/poi-publications';
 import {
+  poiReportReasonLabel,
+  poiReportTargetLabel,
+} from '@fsd/shared/i18n/poi-report-labels';
+import {
   imageFileAccept,
   useImageFile,
 } from '@fsd/shared/image-file';
@@ -51,7 +55,7 @@ const {
   load, save, reviewSubmission, confirmReview, changeState, upload, removePhoto,
 } = useAuthorPoiForm(props.poiId, position, item => emit('saved', item));
 
-const { t } = useI18n();
+const { locale, t } = useI18n();
 const photoInput = useTemplateRef<HTMLInputElement>('photoInput');
 const viewer = useTemplateRef<InstanceType<typeof UiPhotoViewer>>('viewer');
 const photoIndex = ref(0);
@@ -65,6 +69,18 @@ const reasonTouched = ref(false);
 const photoLimit = 20;
 
 const status = computed(() => record.value && publicationStatus(record.value));
+const correctionRequested = computed(() => record.value?.moderation_feedback?.some(item => item.action === 'request_correction'));
+const feedbackTitle = {
+  request_correction: 'Запрошено исправление',
+  hide_photo: 'Фото скрыто',
+  withdraw_publication: 'Публикация снята',
+} as const;
+const feedbackStep = {
+  edit_and_submit: 'Исправь указанные сведения и отправь карточку на проверку.',
+  review_remaining_photos: 'Проверь оставшиеся фото в карточке.',
+  submit_for_review: 'Внеси правки и отправь карточку на проверку.',
+} as const;
+const feedbackDate = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }));
 const locked = computed(() => busy.value || photoReading.value || conflict.value || record.value?.state === 'pending');
 const validName = computed(() => !!name.value.trim() && [...name.value.trim()].length <= 120);
 const validDescription = computed(() => [...description.value.trim()].length <= 4000);
@@ -220,6 +236,24 @@ function excludePhoto(mediaId: string) {
       @submit.prevent="save"
     >
       <p v-if="record?.reason" class="poi-author-editor__reason"><strong>Причина отказа</strong>{{ record.reason }}</p>
+      <section v-if="record?.moderation_feedback?.length" aria-labelledby="poi-author-feedback-title" class="poi-author-feedback">
+        <h3 id="poi-author-feedback-title" class="tk-section-title">Решения по жалобам</h3>
+        <ul class="poi-author-feedback-list">
+          <li v-for="feedback in record.moderation_feedback" :key="feedback.decision_id">
+            <UiStatus tone="warning">{{ feedbackTitle[feedback.action] }}</UiStatus>
+            <p>
+              {{ feedback.photo_number ? `Фото № ${feedback.photo_number} в прежней галерее` : poiReportTargetLabel[feedback.target.kind] }}
+              · {{ poiReportReasonLabel[feedback.reason] }}
+            </p>
+            <time class="tk-muted" :datetime="feedback.decided_at">{{ feedbackDate.format(new Date(feedback.decided_at)) }}</time>
+            <p class="tk-muted">
+              {{ record.state === 'pending' && feedback.next_step !== 'review_remaining_photos'
+                ? 'Правка уже на проверке.'
+                : feedbackStep[feedback.next_step] }}
+            </p>
+          </li>
+        </ul>
+      </section>
 
       <UiTextField
         v-model="name"
@@ -367,7 +401,7 @@ function excludePhoto(mediaId: string) {
             :disabled="locked || !canSubmit"
             variant="primary"
             @click="reviewSubmission"
-          >Проверить и отправить</UiButton>
+          >{{ correctionRequested ? 'Отправить исправление' : 'Проверить и отправить' }}</UiButton>
         </template>
         <UiButton
           v-if="record?.has_publication"
@@ -496,6 +530,10 @@ function excludePhoto(mediaId: string) {
 }
 
 .poi-author-editor__reason { display: grid; gap: var(--tk-space-1); margin: 0; }
+.poi-author-feedback, .poi-author-feedback-list, .poi-author-feedback-list li { display: grid; gap: var(--tk-space-2); }
+.poi-author-feedback-list { padding: 0; margin: 0; list-style: none; }
+.poi-author-feedback-list li { justify-items: start; padding: var(--tk-space-3); border: 1px solid var(--tk-line); border-radius: var(--tk-radius); }
+.poi-author-feedback-list p { margin: 0; overflow-wrap: anywhere; }
 .poi-author-editor__loading .tk-skeleton { block-size: 2.75rem; }
 .poi-author-editor__category { grid-template-columns: minmax(0, 1fr); }
 .poi-author-editor a { color: var(--tk-accent); }

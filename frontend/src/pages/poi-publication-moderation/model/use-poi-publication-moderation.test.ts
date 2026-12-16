@@ -78,6 +78,36 @@ describe('publication moderation', () => {
     expect(app.canRetry.value).toBe(false);
   });
 
+  it('approves with only corrections explicitly selected from the current application', async () => {
+    const first = {
+      case_id: 'fa493e92-2af9-4c7f-a7cf-905d46c5b454',
+      case_revision_id: '70043b41-500d-4c18-a8c0-00568f7e055a',
+      reason: 'wrong_position',
+      target: { kind: 'position' },
+    } as const;
+    const second = {
+      case_id: '36543695-43a8-424d-a5af-e63b63a77f47',
+      case_revision_id: '0d854be0-4b79-4ac1-987c-10b815658a37',
+      reason: 'inaccurate_details',
+      target: { kind: 'description' },
+    } as const;
+    api.get.mockResolvedValueOnce({ ...row, report_corrections: [first, second] });
+    const app = setup();
+    await app.open(row.poi_id);
+    await app.decide('approved', '', [first.case_id, row.poi_id]);
+    expect(api.decide).not.toHaveBeenCalled();
+
+    api.decide.mockResolvedValueOnce({ ...row, state: 'published' });
+    await app.decide('approved', '', [second.case_id]);
+    expect(api.decide).toHaveBeenCalledWith(
+      row.poi_id, {
+        workflow_revision_id: row.workflow_revision_id,
+        decision: 'approved',
+        resolve_report_cases: [{ case_id: second.case_id, case_revision_id: second.case_revision_id }],
+      }, expect.any(String), expect.any(AbortSignal),
+    );
+  });
+
   it('reloads a changed application after a conflict and never repeats the old command', async () => {
     const app = setup();
     await app.open(row.poi_id);

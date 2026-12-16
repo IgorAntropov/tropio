@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.65.0
+  version: 0.66.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5460,7 +5460,7 @@ paths:
       operationId: getPoiPublication
       tags: [Geo POI publication]
       summary: Прочитать черновик автора или отправленную на проверку версию
-      description: Поле moderation_feedback возвращается действующему владельцу, если к месту применялись меры модерации жалоб. Оно содержит безопасную причину меры и следующий шаг автора.
+      description: Поле moderation_feedback возвращается действующему владельцу, если к месту применялись меры модерации жалоб. Оно содержит безопасную причину меры и следующий шаг автора. При scope=moderation поле report_corrections перечисляет открытые запросы исправления, которые можно явно отметить при одобрении правки.
       parameters:
         - name: scope
           in: query
@@ -13975,6 +13975,18 @@ components:
           type: array
           description: Доступные текущему владельцу причины мер и следующие шаги в его карточке. Поле исключается из проекции модерации.
           items: {$ref: '#/components/schemas/PoiReportAuthorFeedback'}
+        report_corrections:
+          type: array
+          description: Открытые запросы исправления для этой карточки. Доступны при чтении заявки на модерации с действующим полномочием.
+          items:
+            type: object
+            additionalProperties: false
+            required: [case_id, case_revision_id, reason, target]
+            properties:
+              case_id: {$ref: '#/components/schemas/Uuid'}
+              case_revision_id: {$ref: '#/components/schemas/Uuid'}
+              reason: {$ref: '#/components/schemas/PoiReportReason'}
+              target: {$ref: '#/components/schemas/PoiReportTarget'}
         updated_at: {type: string, format: date-time}
     PoiPublicationPage:
       type: object
@@ -14310,6 +14322,9 @@ components:
       additionalProperties: false
       required: [reviewed_report_revision_id, target, reports, next_reports_cursor, photos]
       properties:
+        poi_id:
+          $ref: '#/components/schemas/Uuid'
+          description: UUID заявленного места. В открытом деле доступен модератору при наличии публичной карточки или запроса исправления.
         reviewed_report_revision_id: {$ref: '#/components/schemas/Uuid'}
         target: {$ref: '#/components/schemas/PoiReportTarget'}
         reviewed_fragment:
@@ -14442,8 +14457,18 @@ components:
         action: {enum: [request_correction, hide_photo, withdraw_publication]}
         reason: {$ref: '#/components/schemas/PoiReportReason'}
         target: {$ref: '#/components/schemas/PoiReportTarget'}
+        photo_number:
+          type: integer
+          minimum: 1
+          description: Номер скрытого фото в публичной галерее на момент решения. Доступен для новых решений о скрытии.
         next_step: {enum: [edit_and_submit, review_remaining_photos, submit_for_review]}
         decided_at: {type: string, format: date-time}
+      if:
+        properties:
+          action: {not: {const: hide_photo}}
+      then:
+        properties:
+          photo_number: false
     ViewPoiReportEvidencePhoto:
       oneOf:
         - type: object

@@ -121,8 +121,8 @@ function readCase(caseId: string) {
   return send('GET', casePath(caseId), moderator).then(response => json<ReportCase>(response, 200));
 }
 
-async function caseFor(report: Report) {
-  const { items } = await json<{ items: { case_id: string }[] }>(await send('GET', `${casesPath}?state=under_review&limit=100`, moderator), 200);
+async function caseFor(report: Report, state: 'under_review' | 'correction_requested' = 'under_review') {
+  const { items } = await json<{ items: { case_id: string }[] }>(await send('GET', `${casesPath}?state=${state}&limit=100`, moderator), 200);
   const cases = await Promise.all(items.map(item => readCase(item.case_id)));
   const found = cases.find(item => item.materials?.reports.some(entry => entry.report_id === report.report_id));
   if (!found) {
@@ -207,6 +207,13 @@ it.each([
   const review = await json<Publication>(await send('GET', `${publicationPath(published.poi_id)}?scope=moderation`, moderator), 200);
   expect(review).not.toHaveProperty('moderation_feedback');
   const correction = await readCase(item.case_id);
+  expect(review).toHaveProperty('report_corrections', [{
+    case_id: correction.case_id,
+    case_revision_id: correction.case_revision_id,
+    reason,
+    target: correctionTarget,
+  }]);
+  expect(await ownerPublication(published.poi_id)).not.toHaveProperty('report_corrections');
   await problem(await publish(pendingUnrelated, resolution(correction)), 'POST', '/pois/{poiId}/publication/decide', 409, 'POI_REPORT_CASE_CONFLICT');
   const ordinaryApproval = await json<Publication>(await publish(pendingUnrelated), 200);
   expect(await status(report)).toMatchObject({ state: 'correction_requested', outcome: null });
@@ -219,6 +226,59 @@ it.each([
   expect(await publicPlace(published.poi_id)).toMatchObject(corrected);
 });
 
+it('lists all requested corrections for a pending location change without serving the old public card', async () => {
+  const initial = await draft('Место для проверки запроса на перенос', { lon: 114.29, lat: 51 });
+  const published = await json<Publication>(await publish(await submit(initial)), 200);
+  const place = await publicPlace(published.poi_id);
+  const positionReport = await file(place, 'wrong_position', { kind: 'position' });
+  const nameReport = await file(place, 'inaccurate_details', { kind: 'name' });
+  await file(place, 'privacy_disclosure', { kind: 'description' });
+  for (const [report, reason, kind] of [
+    [positionReport, 'wrong_position', 'position'],
+    [nameReport, 'inaccurate_details', 'name'],
+  ] as const) {
+    await json(await decision(await caseFor(report), {
+      action: 'request_correction',
+      author_reason: reason,
+      correction_target: { kind },
+    }), 200);
+  }
+
+  const pending = await submit(await json<Publication>(await edit(published, {
+    name: 'Проверенное место после переноса',
+    position: { lon: 114.3, lat: 51 },
+  }), 200));
+  const positionCase = await caseFor(positionReport, 'correction_requested');
+  const nameCase = await caseFor(nameReport, 'correction_requested');
+  expect(positionCase).toMatchObject({ report_revision_id: null, materials: { poi_id: published.poi_id } });
+  expect(positionCase.materials).not.toHaveProperty('current_card');
+  const url = `${publicationPath(published.poi_id)}?scope=moderation`;
+  expect((await send('GET', url, visitor)).status).toBe(404);
+  const review = await json<Publication>(await send('GET', url, moderator), 200);
+  const corrections = [
+    {
+      case_id: positionCase.case_id,
+      case_revision_id: positionCase.case_revision_id,
+      reason: 'wrong_position',
+      target: { kind: 'position' },
+    },
+    {
+      case_id: nameCase.case_id,
+      case_revision_id: nameCase.case_revision_id,
+      reason: 'inaccurate_details',
+      target: { kind: 'name' },
+    },
+  ];
+  expect(review).toHaveProperty('report_corrections', expect.arrayContaining(corrections));
+  expect(review).toHaveProperty('report_corrections.length', corrections.length);
+  await json(await publish(pending, {
+    resolve_report_cases: corrections.map(({ case_id, case_revision_id }) => ({ case_id, case_revision_id })),
+  }), 200);
+  expect(await readCase(positionCase.case_id)).toMatchObject({ materials: null });
+  expect(await status(positionReport)).toMatchObject({ state: 'resolved' });
+  expect(await status(nameReport)).toMatchObject({ state: 'resolved' });
+});
+
 it('limits photo evidence to its open case and hides only the chosen photograph', async () => {
   const initial = await draft('Поляна для проверки фотографий', { lon: 115.19, lat: 51 });
   const photo = await tripCover('png');
@@ -226,7 +286,10 @@ it('limits photo evidence to its open case and hides only the chosen photograph'
   const [target, remaining] = await Promise.all([upload(), upload()]);
   const withPhotos = await json<Publication>(await edit(initial, { media_ids: [target.media_id, remaining.media_id] }), 200);
   const published = await json<Publication>(await publish(await submit(withPhotos)), 200);
+  await geoPool.query('UPDATE geo.poi_media SET position = position + 10 WHERE poi_id = $1', [published.poi_id]);
   const place = await publicPlace(published.poi_id);
+  const photoNumber = place.media.findIndex(media => media.media_id === target.media_id) + 1;
+  expect(photoNumber).toBeGreaterThan(0);
   const reported = await file(place, 'privacy_disclosure', { kind: 'photo', media_id: target.media_id });
   const linked = await file(place, 'content_violation', { kind: 'photo', media_id: target.media_id });
   const unrelated = await file(place, 'wrong_position', { kind: 'position' });
@@ -260,6 +323,7 @@ it('limits photo evidence to its open case and hides only the chosen photograph'
   const key = randomUUID();
   const hidden = await json(await decision(item, hide, temporary, key), 200);
   expect(hidden).toMatchObject({ outcome: 'photo_hidden', state: 'resolved' });
+  expect(hidden).not.toHaveProperty('photo_number');
   expect(await json(await decision(item, hide, temporary, key), 200)).toEqual(hidden);
   await identityPool.query('DELETE FROM identity.user_roles WHERE (user_id, role_code) = ($1, $2)', [temporary.id, 'poi_moderator']);
   expect((await decision(item, hide, temporary, key)).status).toBe(404);
@@ -288,6 +352,12 @@ it('limits photo evidence to its open case and hides only the chosen photograph'
   expect((await publish(pending)).status).toBe(409);
   const revised = await ownerPublication(place.poi_id);
   expect(revised.draft.media).toEqual([expect.objectContaining({ media_id: remaining.media_id })]);
+  expect(revised.moderation_feedback).toEqual([expect.objectContaining({
+    action: 'hide_photo',
+    photo_number: photoNumber,
+    target: { kind: 'photo', media_id: target.media_id },
+  })]);
+  expect(revised.moderation_feedback?.[0]).not.toHaveProperty('href');
   await problem(await edit(revised, { media_ids: [target.media_id, remaining.media_id] }), 'PUT', '/pois/{poiId}/publication', 409, 'POI_REVISION_CONFLICT');
   const next = await json<Publication>(await edit(revised, { media_ids: [remaining.media_id] }), 200);
   await json(await publish(await submit(next)), 200);

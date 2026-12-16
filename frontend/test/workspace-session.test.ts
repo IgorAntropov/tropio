@@ -121,6 +121,10 @@ describe('workspace sessions', () => {
     expect(workspaceReturnPath(`/pois/${id}#report-duplicate`)).toBe(`/pois/${id}#report-duplicate`);
     expect(workspaceReturnPath(`/poi-duplicate-reports/${id}`)).toBe(`/poi-duplicate-reports/${id}`);
     expect(workspaceReturnPath('/moderation/poi-duplicates')).toBe('/moderation/poi-duplicates');
+    expect(workspaceReturnPath(`/poi-reports/${id}`)).toBe(`/poi-reports/${id}`);
+    expect(workspaceReturnPath('/moderation/poi-reports')).toBe('/moderation/poi-reports');
+    expect(workspaceReturnPath('/poi-reports/invalid')).toBeUndefined();
+    expect(workspaceReturnPath(`//example.test/poi-reports/${id}`)).toBeUndefined();
     expect(workspaceReturnPath('/poi-duplicate-reports/invalid')).toBeUndefined();
     expect(workspaceReturnPath(`//example.test/poi-duplicate-reports/${id}`)).toBeUndefined();
   });

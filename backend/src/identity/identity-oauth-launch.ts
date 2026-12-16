@@ -99,11 +99,12 @@ const uuid = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
 const friendInvitationPage = new RegExp(`^/trip-friend-invitations/${uuid}(?:\\?notificationId=${uuid})?$`, 'u');
 const organizerPage = new RegExp(`^/organizers/${uuid}$`, 'u');
 const placeSubscriptionPage = new RegExp(`^/(?:pois|organizers)/${uuid}#poi-author-subscription$`, 'u');
+const placeReportPage = new RegExp(`^/(?:pois/${uuid}#report-(?:place|photo-${uuid})|poi-reports/${uuid})$`, 'u');
 
 export function oauthReturnPath(value: unknown): string {
   if (typeof value === 'string' && value.length <= 2048 && value.startsWith('/')
     && !value.startsWith('//') && !/[\\\s]/.test(value)) {
-    if (friendInvitationPage.test(value) || organizerPage.test(value) || placeSubscriptionPage.test(value)) {
+    if (friendInvitationPage.test(value) || organizerPage.test(value) || placeSubscriptionPage.test(value) || placeReportPage.test(value)) {
       return value;
     }
     const url = new URL(value, localOrigin);

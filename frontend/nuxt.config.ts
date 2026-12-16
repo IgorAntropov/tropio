@@ -93,6 +93,7 @@ export default defineNuxtConfig({
     '/pois/**': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/pois/manage': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/poi-duplicate-reports/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
+    '/poi-reports/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/moderation/**': { headers: { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow' } },
     '/login': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
     '/register': { headers: { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } },
