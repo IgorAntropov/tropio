@@ -15,7 +15,10 @@ import {
   poiView,
   storePosition,
 } from './poi-data.js';
-import type { PoiRow } from './poi-data.js';
+import type {
+  PoiRow,
+  PublicAuthorOrder,
+} from './poi-data.js';
 import { revokePoiPublication } from './poi-publication-moderation.js';
 import type {
   publicationDecisionInput,
@@ -81,6 +84,41 @@ function page<T extends { poi_id: string }>(scope: string, items: T[], limit: nu
     items: visible,
     next_cursor: items.length > limit ? cursorFor(scope, visible.at(-1)!.poi_id) : null,
   };
+}
+
+function authorCursor(author: string, row: PublicAuthorOrder) {
+  return Buffer.from(JSON.stringify([1, author, row.poi_id, row.published_at, row.order_name])).toString('base64url');
+}
+
+function readAuthorCursor(author: string, cursor?: string): PublicAuthorOrder | null {
+  if (!cursor) {
+    return null;
+  }
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  }
+  catch {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  if (!Array.isArray(decoded) || decoded.length !== 5) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const [version, owner, poi_id, published_at, order_name] = decoded;
+  const date = typeof published_at === 'string' ? new Date(published_at) : undefined;
+  const dateValid = date && Number.isFinite(date.valueOf()) && date.getUTCFullYear() > 0
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u.test(published_at)
+    && date.toISOString().slice(0, 23) === published_at.slice(0, 23);
+  if (version !== 1 || owner !== author || typeof poi_id !== 'string'
+    || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u.test(poi_id) || (published_at !== null && !dateValid)
+    || typeof order_name !== 'string' || order_name.includes('\0') || (published_at !== null && order_name !== '')) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const result = { poi_id, published_at, order_name };
+  if (authorCursor(author, result) !== cursor) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return result;
 }
 
 function transition(row: PublicationRow, state: PublicationState, reason: string | null = null) {
@@ -157,11 +195,20 @@ export class PoiPublicationsService {
   }
 
   async author(authorId: string, input: ReturnType<typeof publicAuthorPublicationListInput>) {
-    const scope = `author:${authorId}`;
-    return this.database.transaction(async (client) => {
-      const rows = await listPublicAuthorPoiRows(client, authorId, readCursor(scope, input.cursor), input.limit + 1);
-      return page(scope, rows.map(row => poiView(row, false)), input.limit);
-    });
+    await this.access.requirePublicProfile(authorId);
+    const after = readAuthorCursor(authorId, input.cursor);
+    const { total, items } = await this.database.transaction(client =>
+      listPublicAuthorPoiRows(client, authorId, after, input.limit + 1));
+    await this.access.requirePublicProfile(authorId);
+    const visible = items.slice(0, input.limit);
+    return {
+      total,
+      items: visible.map((row) => {
+        const cover = row.media.find(item => item.media_id === row.primary_media_id) ?? row.media[0];
+        return { ...poiView(row, false), category_label: row.category_label, ...(cover ? { cover } : {}) };
+      }),
+      next_cursor: items.length > input.limit ? authorCursor(authorId, visible.at(-1)!) : null,
+    };
   }
 
   async get(actorId: string, poiId: string, scope: PublicationScope = 'mine') {

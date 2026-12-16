@@ -1,0 +1,30 @@
+{
+  "version": 69,
+  "poiModerator": {
+    "id": "896e50e8-ac4b-4c62-9cbc-0be2d78206e4",
+    "email": "tomsk-showcase-moderator@tropio.test",
+    "displayName": "Модератор мест в Томске"
+  },
+  "poiAuthorShowcase": {
+    "authorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+    "places": [
+      {
+        "id": "49836504-21f0-446f-bd7f-89507e11a105",
+        "name": "Аллея в заречной роще",
+        "description": "Участок лесной тропы для спокойной прогулки среди сосен.",
+        "category": "viewpoint",
+        "position": { "lon": 84.91789, "lat": 56.52641 },
+        "state": "approved",
+        "photos": ["places/grove.webp"]
+      },
+      {
+        "id": "160a17ad-2027-4794-bf95-c3378c2dbd61",
+        "name": "Смотровая у тропы к Лагерному саду",
+        "description": "Остановка на прогулке по высокому берегу Томи.",
+        "category": "viewpoint",
+        "position": { "lon": 84.9559, "lat": 56.45447 },
+        "state": "approved"
+      }
+    ]
+  }
+}

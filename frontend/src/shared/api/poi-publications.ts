@@ -8,6 +8,7 @@ type Schemas = components['schemas'];
 export type PoiPublication = Schemas['PoiPublication'];
 export type PoiPublicationPage = Schemas['PoiPublicationPage'];
 export type PoiPublicationDuplicateCheck = Schemas['PoiPublicationDuplicateCheck'];
+export type PoiAuthorShowcasePage = Schemas['PoiAuthorShowcasePage'];
 export type SavePoiPublication = Schemas['SavePoiPublication'];
 export type SubmitPoiPublication = Schemas['SubmitPoiPublication'];
 export type DecidePoiPublication = Schemas['DecidePoiPublication'];
@@ -51,8 +52,11 @@ async function encodePhoto(file: File): Promise<Schemas['PoiPublicationPhotoUplo
 export const poiPublicationsApi = {
   list: (scope: 'mine' | 'moderation', cursor?: string, signal?: AbortSignal) =>
     identityRequest<PoiPublicationPage>(query('/poi-publications', { scope, cursor }), { signal }),
-  listByAuthor: (authorId: string, cursor?: string, signal?: AbortSignal) =>
-    identityRequest<Schemas['PoiPage']>(query(`/poi-publications/author/${encodeURIComponent(authorId)}`, { cursor }), { signal }),
+  listByAuthor: (authorId: string, cursor?: string, signal?: AbortSignal, limit?: number) =>
+    identityRequest<PoiAuthorShowcasePage>(query(`/poi-publications/author/${encodeURIComponent(authorId)}`, {
+      cursor,
+      limit: limit?.toString(),
+    }), { signal }),
   get: (id: string, scope?: 'moderation', signal?: AbortSignal) =>
     identityRequest<PoiPublication>(query(publication(id), { scope }), { signal }),
   save: (id: string, body: SavePoiPublication, key: string, signal?: AbortSignal) =>

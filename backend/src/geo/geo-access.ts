@@ -68,4 +68,8 @@ export class GeoAccess {
   canModerate(actorId: string): Promise<boolean> {
     return this.identity.canModeratePois(actorId);
   }
+
+  async requirePublicProfile(userId: string): Promise<void> {
+    await this.identity.getPublicProfile(userId);
+  }
 }

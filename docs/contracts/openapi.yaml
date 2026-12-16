@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.66.0
+  version: 0.67.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -5437,20 +5437,21 @@ paths:
       operationId: listPoiPublicationsByAuthor
       tags: [Geo POI publication]
       summary: Получить опубликованные POI автора
+      description: Публичная витрина доступного профиля. Список и общее число учитывают одобренные места общей выдачи и исключают активные дубли. Порядок задаётся первым подтверждённым выходом, места без даты идут в конце по названию. Курсор относится только к этому автору и этому порядку.
       security: [{ }]
       parameters:
         - {$ref: '#/components/parameters/Limit'}
         - name: cursor
           in: query
-          schema: {type: string, maxLength: 300}
+          schema: {type: string, maxLength: 2048}
+          description: Непрозрачный курсор витрины. После отклонения устаревшего курсора перечитайте первую страницу.
       responses:
         '200':
-          description: Текущее состояние или квитанция операции.
+          description: Страница публичных мест и число доступных мест автора.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/PoiPage'}
+              schema: {$ref: '#/components/schemas/PoiAuthorShowcasePage'}
         '400': {$ref: '#/components/responses/GeoInvalidRequest'}
-        '401': {$ref: '#/components/responses/GeoSessionRequired'}
         '404': {$ref: '#/components/responses/GeoNotFound'}
         '503': {$ref: '#/components/responses/GeoUnavailable'}
   /pois/{poiId}/publication:
@@ -13778,6 +13779,34 @@ components:
           items:
             $ref: '#/components/schemas/Poi'
         next_cursor: {type: [string, 'null']}
+    PoiAuthorShowcaseItem:
+      type: object
+      additionalProperties: false
+      required: [poi_id, author_user_id, category_id, category_label, name, position, media]
+      properties:
+        poi_id: {$ref: '#/components/schemas/Uuid'}
+        author_user_id: {$ref: '#/components/schemas/Uuid'}
+        category_id: {$ref: '#/components/schemas/Uuid'}
+        category_label: {type: string}
+        name: {type: string}
+        description: {type: string}
+        position: {$ref: '#/components/schemas/LonLat'}
+        media:
+          type: array
+          items: {$ref: '#/components/schemas/PoiMedia'}
+        cover:
+          $ref: '#/components/schemas/PoiMedia'
+          description: Одобренная обложка или первое доступное одобренное фото.
+    PoiAuthorShowcasePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor, total]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PoiAuthorShowcaseItem'}
+        next_cursor: {type: [string, 'null']}
+        total: {type: integer, minimum: 0}
     PoiReplacementPair:
       type: object
       additionalProperties: false

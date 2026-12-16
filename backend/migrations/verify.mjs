@@ -116,9 +116,12 @@ const poiAuthorSubscriptionMigrations = [
 const poiReportsMigration = '0022_poi_reports.sql';
 const poiReportModerationMigration = '0023_poi_report_moderation.sql';
 const poiReportPhotoNumbersMigration = '0024_poi_report_photo_numbers.sql';
-const poiReportMigrations = [poiReportsMigration, poiReportModerationMigration, poiReportPhotoNumbersMigration];
+const poiAuthorShowcaseMigration = '0025_poi_author_showcase.sql';
+const poiReportsAndShowcaseMigrations = [
+  poiReportsMigration, poiReportModerationMigration, poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration,
+];
 const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration,
-  ...poiAuthorSubscriptionMigrations, ...poiReportMigrations];
+  ...poiAuthorSubscriptionMigrations, ...poiReportsAndShowcaseMigrations];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -849,7 +852,7 @@ function checkPoiRatingUpgrade() {
       cpSync(migrationDirectory, prior, {
         recursive: true,
         filter: entry => ![...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations,
-          ...poiReportMigrations].includes(basename(entry)),
+          ...poiReportsAndShowcaseMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -920,7 +923,7 @@ function checkPoiCollectionUpgrade() {
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations, ...poiReportMigrations].includes(basename(entry)),
+        filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations, ...poiReportsAndShowcaseMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -1010,7 +1013,7 @@ COPY (SELECT count(*) FROM ${pending}) TO STDOUT;`;
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![...poiAuthorSubscriptionMigrations, ...poiReportMigrations].includes(basename(entry)),
+        filter: entry => ![...poiAuthorSubscriptionMigrations, ...poiReportsAndShowcaseMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -1229,19 +1232,28 @@ function checkPoiReportsUpgrade() {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-reports-upgrade-'));
     const beforePhotoNumbers = mkdtempSync(join(tmpdir(), 'tropio-poi-report-photo-numbers-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiReportMigrations.includes(basename(entry)) });
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiReportsAndShowcaseMigrations.includes(basename(entry)) });
       applyMigrations({ database, directory: prior });
       seedPoiReportsPlace(sql);
       const currentPlace = `COPY (SELECT row_to_json(p) FROM geo.pois p WHERE id = '92200000-0000-4000-8000-000000000001') TO STDOUT;`;
       const currentMedia = `COPY (SELECT row_to_json(m) FROM geo.poi_media m WHERE id = '92200000-0000-4000-8000-000000000004') TO STDOUT;`;
       const before = [sql(currentPlace), sql(currentMedia)];
-      cpSync(migrationDirectory, beforePhotoNumbers, { recursive: true, filter: entry => basename(entry) !== poiReportPhotoNumbersMigration });
+      cpSync(migrationDirectory, beforePhotoNumbers, {
+        recursive: true,
+        filter: entry => ![poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration].includes(basename(entry)),
+      });
       applyMigrations({ database, directory: beforePhotoNumbers });
       assert.deepEqual([sql(currentPlace), sql(currentMedia)], before);
       assert.equal(sql('COPY (SELECT count(*) FROM geo.poi_report_cases) TO STDOUT;'), '0');
       checkPoiReportStorage(sql);
       const previousDecisions = sql('COPY (SELECT to_jsonb(d) FROM geo.poi_report_decisions d ORDER BY id) TO STDOUT;');
+      const showcasePrivilege = `COPY (SELECT has_column_privilege('tropio_geo_runtime', 'geo.poi_author_publication_facts', 'first_published_at', 'SELECT'),
+        has_column_privilege('tropio_geo_runtime', 'geo.poi_author_publication_facts', 'fact_id', 'SELECT'),
+        has_column_privilege('tropio_geo_runtime', 'geo.poi_author_publication_facts', 'first_published_at', 'UPDATE'),
+        has_column_privilege('tropio_travel_runtime', 'geo.poi_author_publication_facts', 'first_published_at', 'SELECT')) TO STDOUT;`;
+      assert.equal(sql(showcasePrivilege), 'f\tf\tf\tf');
       applyMigrations({ database });
+      assert.equal(sql(showcasePrivilege), 't\tf\tf\tf');
       assert.equal(sql('COPY (SELECT to_jsonb(d) - \'photo_number\' FROM geo.poi_report_decisions d ORDER BY id) TO STDOUT;'), previousDecisions);
       assert.equal(sql('COPY (SELECT count(*) FROM geo.poi_report_decisions WHERE photo_number IS NOT NULL) TO STDOUT;'), '0');
       assert.equal(applyMigrations({ database }), '');
@@ -1378,7 +1390,7 @@ function checkPoiReportModerationUpgrade() {
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![poiReportModerationMigration, poiReportPhotoNumbersMigration].includes(basename(entry)),
+        filter: entry => ![poiReportModerationMigration, poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       seedPoiReportsPlace(sql);

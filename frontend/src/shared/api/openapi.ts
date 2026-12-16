@@ -2295,6 +2295,22 @@ export interface components {
             items: components["schemas"]["Poi"][];
             next_cursor: string | null;
         };
+        PoiAuthorShowcaseItem: {
+            poi_id: components["schemas"]["Uuid"];
+            author_user_id: components["schemas"]["Uuid"];
+            category_id: components["schemas"]["Uuid"];
+            category_label: string;
+            name: string;
+            description?: string;
+            position: components["schemas"]["LonLat"];
+            media: components["schemas"]["PoiMedia"][];
+            cover?: components["schemas"]["PoiMedia"];
+        };
+        PoiAuthorShowcasePage: {
+            items: components["schemas"]["PoiAuthorShowcaseItem"][];
+            next_cursor: string | null;
+            total: number;
+        };
         PoiReplacementPair: {
             source_poi_id: components["schemas"]["Uuid"];
             target_poi_id: components["schemas"]["Uuid"];
@@ -10903,11 +10919,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PoiPage"];
+                    "application/json": components["schemas"]["PoiAuthorShowcasePage"];
                 };
             };
             400: components["responses"]["GeoInvalidRequest"];
-            401: components["responses"]["GeoSessionRequired"];
             404: components["responses"]["GeoNotFound"];
             503: components["responses"]["GeoUnavailable"];
         };

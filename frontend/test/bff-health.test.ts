@@ -95,6 +95,17 @@ const poiReportRequests = new Map([
 const publicationPath = `/api/v1/pois/${dayId}/publication`;
 const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
+const unavailableAuthorPoisPath = `/api/v1/poi-publications/author/${dayId}?limit=2&cursor=next`;
+const publicAuthorPois = {
+  items: [{
+    poi_id: dayId,
+    name: 'Смотровая у тропы',
+    category_id: routeId,
+    cover: { media_id: revision, href: `/api/v1/pois/${dayId}/media/${revision}` },
+  }],
+  total: 4,
+  next_cursor: 'next',
+};
 const poiSavesPath = '/api/v1/me/saved-pois';
 const poiSavePath = `${poiSavesPath}/${dayId}`;
 const poiCollectionsPath = '/api/v1/me/poi-collections';
@@ -322,7 +333,7 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(discussionStatus, { 'content-type': 'application/json' }).end(discussionStatus === 204 ? undefined : '{}');
     return;
   }
-  if ([publicationPhotoPath, publicationPath, publicAuthorPoisPath].includes(request.url ?? '')) {
+  if ([publicationPhotoPath, publicationPath, publicAuthorPoisPath, unavailableAuthorPoisPath].includes(request.url ?? '')) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
     forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
@@ -330,7 +341,12 @@ const upstream = createServer(async (request, response) => {
       response.writeHead(200, { 'content-type': 'image/png' }).end(picture);
       return;
     }
-    response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    if (request.url === unavailableAuthorPoisPath) {
+      response.writeHead(404, { 'content-type': 'application/problem+json' }).end('{"code":"NOT_FOUND"}');
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json' })
+      .end(request.url === publicAuthorPoisPath ? JSON.stringify(publicAuthorPois) : '{}');
     return;
   }
   const poiModerationCommand = `${request.method} ${request.url}`;
@@ -1748,8 +1764,17 @@ it('keeps POI publication drafts private and reads author listings as a guest', 
   expect(photo.headers.get('cache-control')).toBe('private, no-store');
   expect(photo.headers.get('content-type')).toBe('image/png');
   expect(new Uint8Array(await photo.arrayBuffer())).toEqual(picture);
-  expect((await fetch(publicAuthorPoisPath, { headers })).status).toBe(200);
+  const showcase = await fetch(publicAuthorPoisPath, { headers });
+  expect(showcase.status).toBe(200);
+  expect(showcase.headers.get('cache-control')).toBe('no-store');
+  expect(await showcase.json()).toEqual(publicAuthorPois);
   expect(forwardedRouteView).toBe(publicAuthorPoisPath);
+  expect(forwarded.cookie).toBeUndefined();
+  const unavailable = await fetch(unavailableAuthorPoisPath, { headers });
+  expect(unavailable.status).toBe(404);
+  expect(unavailable.headers.get('cache-control')).toBe('no-store');
+  expect(await unavailable.json()).toMatchObject({ code: 'NOT_FOUND' });
+  expect(forwardedRouteView).toBe(unavailableAuthorPoisPath);
   expect(forwarded.cookie).toBeUndefined();
 });
 

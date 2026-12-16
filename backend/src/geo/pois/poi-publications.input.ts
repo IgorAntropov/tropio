@@ -19,10 +19,10 @@ export function publicationId(value: unknown) {
   return uuid(value).toLowerCase();
 }
 
-function page(input: Record<string, unknown>) {
+function page(input: Record<string, unknown>, cursorLength = 256) {
   const { limit = '30', cursor } = input;
   if (typeof limit !== 'string' || !/^(?:[1-9][0-9]?|100)$/u.test(limit)
-    || (cursor !== undefined && (typeof cursor !== 'string' || !/^[\w-]{1,256}$/u.test(cursor)))) {
+    || (cursor !== undefined && (typeof cursor !== 'string' || !/^[\w-]+$/u.test(cursor) || cursor.length > cursorLength))) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return { limit: Number(limit), cursor };
@@ -37,7 +37,7 @@ export function publicationListInput(value: unknown) {
 }
 
 export function publicAuthorPublicationListInput(value: unknown) {
-  return page(object(value, ['limit', 'cursor']));
+  return page(object(value, ['limit', 'cursor']), 2048);
 }
 
 export function publicationReadInput(value: unknown): PublicationScope {

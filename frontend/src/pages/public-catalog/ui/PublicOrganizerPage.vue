@@ -140,6 +140,12 @@ function retry() {
     summary.refresh();
   }
 }
+function refreshUnavailablePlacesProfile() {
+  identity.refresh();
+  if (viewer.value) {
+    void visit.refresh();
+  }
+}
 const showAchievements = computed(() => !overview.value || Boolean(overview.value.level || overview.value.achievements?.length));
 const loadingProfile = computed(() => identity.pending.value || summary.pending.value || visit.pending.value);
 const visible = computed(() => publicError.value ? null : identity.value.value);
@@ -223,7 +229,7 @@ if (import.meta.server) {
               </SystemErrorState>
             </div>
             <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
-            <PublicOrganizerPois v-if="profile" :author-id="profile.id" />
+            <PublicOrganizerPois v-if="profile" :author-id="profile.id" @unavailable="refreshUnavailablePlacesProfile" />
           </div>
         </template>
         <template #activity>

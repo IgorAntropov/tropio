@@ -152,13 +152,43 @@ export async function nearbyPoiRows(
   return rows;
 }
 
-export async function listPublicAuthorPoiRows(client: PoolClient, authorId: string, after: string | null, limit: number) {
-  const { rows } = await client.query<PoiRow>(
-    `${candidate} WHERE p.author_user_id = $1 AND ($2::uuid IS NULL OR p.id > $2)
-       AND ${globallyDiscoverable} ORDER BY p.id LIMIT $3`,
-    [authorId, after, limit],
+export type PublicAuthorOrder = { poi_id: string; published_at: string | null; order_name: string };
+type PublicAuthorRow = PoiRow & PublicAuthorOrder & { category_label: string };
+
+export async function listPublicAuthorPoiRows(client: PoolClient, authorId: string, after: PublicAuthorOrder | null, limit: number) {
+  const { rows: [result] } = await client.query<{ total: number; items: PublicAuthorRow[] }>(
+    `WITH visible AS MATERIALIZED (
+       SELECT p.id, coalesce(fact.first_published_at, history.first_approval) AS published_at,
+         CASE WHEN coalesce(fact.first_published_at, history.first_approval) IS NULL
+           THEN replace(lower(normalize(r.name)), 'ё', 'е') ELSE '' END COLLATE "C" AS order_name
+       FROM geo.pois p JOIN geo.poi_revisions r ON r.poi_id = p.id AND r.id = p.head_revision_id
+       LEFT JOIN geo.poi_author_publication_facts fact ON fact.poi_id = p.id
+       LEFT JOIN LATERAL (
+         SELECT min(r.created_at) FILTER (WHERE ${globalPoiRevisionSql('r')}) AS first_approval
+         FROM geo.poi_revisions r WHERE r.poi_id = p.id
+         HAVING min(r.version) = 1 AND count(*) = max(r.version)
+       ) history ON fact.first_published_at IS NULL
+       WHERE p.author_user_id = $1 AND ${globallyDiscoverable}
+     ), selected AS (
+       SELECT * FROM visible
+       WHERE $2::uuid IS NULL
+         OR coalesce(published_at, '-infinity') < coalesce($3::timestamptz, '-infinity')
+         OR (published_at IS NOT DISTINCT FROM $3::timestamptz AND (order_name, id) > ($4::text COLLATE "C", $2::uuid))
+       ORDER BY published_at DESC NULLS LAST, order_name, id LIMIT $5
+     )
+     SELECT (SELECT count(*)::int FROM visible) AS total, coalesce((
+       SELECT jsonb_agg(to_jsonb(item) ORDER BY selected.published_at DESC NULLS LAST, selected.order_name, selected.id)
+       FROM selected JOIN LATERAL (
+         SELECT ${poiFields}, category.label AS category_label,
+           to_char(selected.published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS published_at,
+           selected.order_name
+         ${poiRevisions} JOIN geo.poi_categories category ON category.id = r.category_id
+         WHERE p.id = selected.id
+       ) item ON true
+     ), '[]'::jsonb) AS items`,
+    [authorId, after?.poi_id ?? null, after?.published_at ?? null, after?.order_name ?? '', limit],
   );
-  return rows;
+  return result!;
 }
 
 export async function getPoiRow(client: PoolClient, poiId: string, lock?: 'share' | 'update') {

@@ -82,6 +82,7 @@ import poiRatingsVersion from '../../fixtures/demo/0065-poi-ratings.json' with {
 import poiCollectionsVersion from '../../fixtures/demo/0066-poi-collections.json' with { type: 'json' };
 import poiAuthorSubscriptionVersion from '../../fixtures/demo/0067-poi-author-subscription.json' with { type: 'json' };
 import poiReportModerationVersion from '../../fixtures/demo/0068-poi-report-moderation.json' with { type: 'json' };
+import poiAuthorShowcaseVersion from '../../fixtures/demo/0069-poi-author-showcase.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -3840,6 +3841,68 @@ it('adds place moderation examples and keeps a manual photo decision when the ve
   }
 }, 120_000);
 
+it('adds a second page to the author showcase and preserves manual changes when the version resumes', async () => {
+  const filename = '0069-poi-author-showcase.json';
+  const { authorId, places } = poiAuthorShowcaseVersion.poiAuthorShowcase;
+  const [covered, uncovered] = places;
+  const path = `/poi-publications/author/${authorId}`;
+  type Showcase = {
+    items: { poi_id: string; name: string; cover?: { media_id: string; href: string } }[];
+    next_cursor: string | null;
+    total: number;
+  };
+  const before = await read<Showcase>(path);
+  const catalog = await read('/catalog/trips?limit=100');
+  const personal = await read('/me/trips?collection=created&limit=100', auth);
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+
+  const first = await read<Showcase>(path + '?limit=3');
+  expect(first).toMatchObject({ total: before.total + places.length, next_cursor: expect.any(String) });
+  expect(first.items).toHaveLength(3);
+  const second = await read<Showcase>(path + '?limit=3&cursor=' + encodeURIComponent(first.next_cursor!));
+  const all = [...first.items, ...second.items];
+  expect(new Set(all.map(({ poi_id }) => poi_id)).size).toBe(all.length);
+  expect(all.map(({ name }) => name).slice(0, 2)).toEqual(places.map(({ name }) => name).reverse());
+  const withCover = all.find(item => item.name === covered!.name)!;
+  const withoutCover = all.find(item => item.name === uncovered!.name)!;
+  expect(withCover).toMatchObject({ cover: { href: expect.any(String) } });
+  expect(withoutCover).not.toHaveProperty('cover');
+
+  const publications = app.get(PoiPublicationsService);
+  const owner = await publications.get(authorId, withCover.poi_id);
+  const edited = await publications.save(authorId, withCover.poi_id, randomUUID(), {
+    workflow_revision_id: owner.workflow_revision_id,
+    category_id: owner.draft.category_id,
+    name: owner.draft.name,
+    description: 'На прогулке держись тропы вдоль опушки.',
+    position: owner.draft.position,
+    media_ids: owner.draft.media.map(photo => photo.media_id),
+  });
+  const published = await publications.get(authorId, withoutCover.poi_id);
+  await publications.withdraw(authorId, withoutCover.poi_id, randomUUID(), {
+    workflow_revision_id: published.workflow_revision_id!,
+  });
+
+  const travel = new pg.Client({ connectionString: databases.travelUrl });
+  await travel.connect();
+  try {
+    await travel.query('SET ROLE tropio_travel_runtime');
+    await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [poiAuthorShowcaseVersion.version]);
+  }
+  finally {
+    await travel.end();
+  }
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const resumed = await read<Showcase>(path);
+  expect(resumed.total).toBe(first.total - 1);
+  expect(resumed.items).toEqual(expect.arrayContaining([withCover]));
+  expect(resumed.items.map(item => item.poi_id)).not.toContain(withoutCover.poi_id);
+  expect(await publications.get(authorId, withCover.poi_id)).toMatchObject(edited);
+  expect(await read('/catalog/trips?limit=100')).toEqual(catalog);
+  expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personal);
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3849,7 +3912,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiReportModerationVersion.version + 1;
+  const version = poiAuthorShowcaseVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3913,7 +3976,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiReportModerationVersion.version + 2;
+  const version = poiAuthorShowcaseVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

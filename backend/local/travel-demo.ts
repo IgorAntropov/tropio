@@ -306,6 +306,12 @@ interface PoiAuthorSubscriptionVersion {
   poiAuthorSubscription: { authorId: string; previousPlace: DemoApprovedPlace; newPlace: DemoApprovedPlace };
 }
 
+interface PoiAuthorShowcaseVersion {
+  version: number;
+  poiModerator: TravelVersion['organizer'];
+  poiAuthorShowcase: { authorId: string; places: [DemoApprovedPlace, DemoApprovedPlace] };
+}
+
 interface PoiReportModerationVersion {
   version: number;
   poiModerator: TravelVersion['organizer'];
@@ -321,7 +327,7 @@ interface PoiReportModerationVersion {
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
   | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion | PoiAuthorSubscriptionVersion
-  | PoiReportModerationVersion;
+  | PoiReportModerationVersion | PoiAuthorShowcaseVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -1253,6 +1259,15 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     if ('poiReportModeration' in version) {
       await moderator.grant();
       await seedPoiReportModeration(application, version, context);
+      return;
+    }
+    if ('poiAuthorShowcase' in version) {
+      const { authorId, places } = version.poiAuthorShowcase;
+      await moderator.grant();
+      await seedStandalonePoiPublications(application, {
+        version: version.version,
+        standalonePoiPublications: places,
+      }, authorId, version.poiModerator.id, context.assetsDirectory);
       return;
     }
     if ('poiAuthorSubscription' in version) {

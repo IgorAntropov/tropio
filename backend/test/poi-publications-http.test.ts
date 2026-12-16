@@ -4,9 +4,11 @@ import {
   it,
 } from 'vitest';
 import {
+  actor,
   approve,
   categoryId,
   geoPool,
+  identityPool,
   json,
   moderator,
   owner,
@@ -37,9 +39,16 @@ type Publication = {
   reason: string | null;
   duplicate_reason: string | null;
 };
+type Showcase = {
+  items: (Poi & { category_label: string; cover?: { media_id: string; href: string } })[];
+  next_cursor: string | null;
+  total: number;
+};
 
 const position = { lon: 74.4, lat: 54.2 };
 const path = (poiId: string) => `/pois/${poiId}/publication`;
+const composeSqlPath = '../migrations/compose-sql.mjs';
+const fixtureUuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
 
 function draftBody(name: string, point = position) {
   return {
@@ -103,6 +112,117 @@ it('keeps draft content private and exposes only the approved card with its auth
   const profile = await json<{ items: Poi[] }>(await send('GET', `/poi-publications/author/${owner.id}`), 200);
   expect(profile.items).toContainEqual(expect.objectContaining({ poi_id: poi.poi_id, author_user_id: owner.id }));
 });
+
+it('pages public author places in publication order and checks the public profile even on continuation', async () => {
+  const author = await actor();
+  const url = `/poi-publications/author/${author.id}?limit=1`;
+  const read = (suffix = '', viewer?: Actor) => send('GET', url + suffix, viewer).then(response => json<Showcase>(response, 200));
+  expect(await read()).toEqual({ items: [], next_cursor: null, total: 0 });
+
+  async function publish(name: string, lon: number) {
+    const point = { ...position, lon };
+    const { poi, draft } = await newDraft(name, point, author);
+    const pending = await json<Publication>(await send('POST', `${path(poi.poi_id)}/submit`, author, {
+      workflow_revision_id: draft.workflow_revision_id,
+    }), 200);
+    return { point, entry: await decide(pending) };
+  }
+
+  const earlier = await publish('Старый каменный мост', 72.1);
+  const later = await publish('Новая лесная башня', 72.2);
+  await newDraft('Черновик у берега', { ...position, lon: 72.3 }, author);
+  const first = await read();
+  expect(first).toMatchObject({
+    items: [{ poi_id: later.entry.poi_id, category_label: expect.stringMatching(/\S/u) }],
+    total: 2,
+    next_cursor: expect.any(String),
+  });
+  expect(await read('', author)).toEqual(first);
+  expect(await read('', visitor)).toEqual(first);
+
+  const next = '&cursor=' + first.next_cursor;
+  const revised = await save(earlier.entry.poi_id, 'Проверенное название моста', earlier.entry.workflow_revision_id, earlier.point, author);
+  const pending = await json<Publication>(await send('POST', `${path(revised.poi_id)}/submit`, author, {
+    workflow_revision_id: revised.workflow_revision_id,
+  }), 200);
+  await decide(pending);
+  expect(await read()).toEqual(first);
+  expect(await read(next)).toMatchObject({
+    items: [{ poi_id: earlier.entry.poi_id, name: 'Проверенное название моста' }],
+    total: 2,
+    next_cursor: null,
+  });
+  const previous = Buffer.from(`author:${author.id}:${later.entry.poi_id}`).toString('base64url');
+  expect((await send('GET', url + '&cursor=' + previous)).status).toBe(400);
+  expect((await send('GET', `/poi-publications/author/${owner.id}?limit=1${next}`)).status).toBe(400);
+  await json(await send('POST', `${path(later.entry.poi_id)}/withdraw`, author, {
+    workflow_revision_id: later.entry.workflow_revision_id,
+  }), 200);
+  expect(await read(next)).toMatchObject({ items: [{ poi_id: earlier.entry.poi_id }], total: 1, next_cursor: null });
+  expect(await read()).toMatchObject({ items: [{ poi_id: earlier.entry.poi_id }], total: 1, next_cursor: null });
+  await identityPool.query('UPDATE identity.users SET status = \'blocked\' WHERE id = $1', [author.id]);
+  expect((await send('GET', url)).status).toBe(404);
+  expect((await send('GET', url + next, visitor)).status).toBe(404);
+  expect((await send('GET', `/poi-publications/author/${randomUUID()}`)).status).toBe(404);
+  await readPublicPoi(earlier.entry.poi_id);
+}, 20_000);
+
+it('preserves tied dates and the historical fallback across showcase cursors', async () => {
+  const author = await actor();
+  const { rows: [database] } = await geoPool.query<{ name: string }>('SELECT current_database() AS name');
+  if (!database || !/^tropio_poi_publications_test_[0-9a-f]{16}$/u.test(database.name)
+    || !fixtureUuid.test(author.id) || !fixtureUuid.test(categoryId)) {
+    throw new Error('Showcase fixture requires the temporary POI publications database and valid UUIDs');
+  }
+  const { composeSql } = await import(composeSqlPath) as {
+    composeSql(sql: string, options: { database: string; transaction: boolean }): string;
+  };
+  composeSql(`
+DO $fixture$
+DECLARE
+    item record;
+    revision uuid;
+    point uuid;
+BEGIN
+    FOR item IN SELECT * FROM (VALUES
+      ('b1400000-0000-4000-8000-000000000001'::uuid, 'Янтарная тропа', 1),
+      ('b1400000-0000-4000-8000-000000000002', 'Алая тропа', 1),
+      ('b1400000-0000-4000-8000-000000000003', 'Дубовая тропа', 1),
+      ('b1400000-0000-4000-8000-000000000004', 'Ёлочная тропа', 2),
+      ('b1400000-0000-4000-8000-000000000005', 'Берёзовая тропа', 2)
+    ) AS places(id, label, version) LOOP
+      revision := gen_random_uuid();
+      point := gen_random_uuid();
+      INSERT INTO geo.pois (id, author_user_id, head_revision_id) VALUES (item.id, '${author.id}', revision);
+      INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+      VALUES (item.id, point, public.ST_SetSRID(public.ST_MakePoint(74.4, 54.2), 4326));
+      INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+         category_id, name, source, visibility, moderation_status, created_at)
+      VALUES (item.id, revision, item.version, point, point, '${categoryId}', item.label, 'test', 'global', 'approved', '2025-03-01 11:00:00+00');
+      IF item.id >= 'b1400000-0000-4000-8000-000000000003'::uuid THEN
+        INSERT INTO geo.poi_author_publication_facts (poi_id, author_id) VALUES (item.id, '${author.id}');
+      END IF;
+    END LOOP;
+END;
+$fixture$;
+SET CONSTRAINTS ALL IMMEDIATE;
+UPDATE geo.poi_author_publication_facts SET first_published_at = '2026-03-01 11:00:00.123456+00'
+WHERE author_id = '${author.id}' AND poi_id IN (
+  'b1400000-0000-4000-8000-000000000001', 'b1400000-0000-4000-8000-000000000002');
+`, { database: database.name, transaction: true });
+
+  const url = `/poi-publications/author/${author.id}?limit=1`;
+  const expected = ['Янтарная тропа', 'Алая тропа', 'Дубовая тропа', 'Берёзовая тропа', 'Ёлочная тропа'];
+  let cursor: string | null = null;
+  for (const name of expected) {
+    const response = await send('GET', cursor ? url + '&cursor=' + cursor : url);
+    const page = await json<Showcase>(response, 200);
+    expect(page.total).toBe(expected.length);
+    expect(page.items.map(item => item.name)).toEqual([name]);
+    cursor = page.next_cursor;
+  }
+  expect(cursor).toBeNull();
+}, 20_000);
 
 it('keeps the previous approved version through text moderation and supersedes only on approval', async () => {
   const { poi, draft } = await newDraft('Историческая арка', { ...position, lon: 75.1 });
@@ -212,6 +332,9 @@ it('reveals only approved photos, scopes pending previews and withdraws a publis
   expect(mediaResponse.status).toBe(200);
   expect(mediaResponse.headers.get('content-type')).toBe('image/webp');
   expect((await readPublicPoi(poi.poi_id)).media).toEqual([{ media_id: mediaId, href: `/api/v1${original}` }]);
+  const authorPlaces = async () => json<Showcase>(await send('GET', `/poi-publications/author/${owner.id}?limit=100`), 200);
+  expect((await authorPlaces()).items.find(item => item.poi_id === poi.poi_id)?.cover)
+    .toEqual({ media_id: mediaId, href: `/api/v1${original}` });
   const replacement = await json<{ media_id: string }>(await send('POST', uploadPath, owner, body), 201);
   const replacementPath = `/pois/${poi.poi_id}/media/${replacement.media_id}`;
   const revised = await json<Publication>(await send('PUT', path(poi.poi_id), owner, {
@@ -231,4 +354,5 @@ it('reveals only approved photos, scopes pending previews and withdraws a publis
   expect(withdrawn).toMatchObject({ has_publication: true, draft: { media: [] } });
   expect((await send('GET', original)).status).toBe(404);
   expect((await readPublicPoi(poi.poi_id)).media).toEqual([]);
+  expect((await authorPlaces()).items.find(item => item.poi_id === poi.poi_id)).not.toHaveProperty('cover');
 }, 20_000);

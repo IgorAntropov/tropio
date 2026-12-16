@@ -49,6 +49,11 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('poiAuthorShowcase' in data) {
+    return filename.endsWith('-poi-author-showcase.json')
+      && Object.keys(data).every(key => ['version', 'poiModerator', 'poiAuthorShowcase'].includes(key))
+      && Boolean(data.poiModerator && data.poiAuthorShowcase);
+  }
   if ('poiReportModeration' in data) {
     return filename.endsWith('-poi-report-moderation.json')
       && Object.keys(data).every(key => ['version', 'poiModerator', 'poiReportModeration'].includes(key))
@@ -404,6 +409,26 @@ function readDemoVersions(directory: string) {
       }
       ids.add(previousPlace.id);
       ids.add(newPlace.id);
+    }
+    if ('poiAuthorShowcase' in data) {
+      const { authorId, places } = data.poiAuthorShowcase;
+      if (!moderator || !canonicalDemoUuid(authorId) || !users.has(authorId)
+        || authorId === demoAccount.id || authorId === moderator.id
+        || !Array.isArray(places) || places.length !== 2
+        || !places.every(place => place && canonicalDemoUuid(place.id)
+          && Object.keys(place).every(key => ['id', 'name', 'description', 'category', 'position', 'state', 'photos'].includes(key))
+          && !ids.has(place.id) && place.state === 'approved' && typeof place.name === 'string' && place.name.trim()
+          && typeof place.description === 'string' && typeof place.category === 'string' && place.category.trim()
+          && Number.isFinite(place.position?.lon) && Number.isFinite(place.position?.lat))
+        || places[0].id === places[1].id
+        || !Array.isArray(places[0].photos) || places[0].photos.length !== 1
+        || typeof places[0].photos[0] !== 'string' || !/^places\/[a-z-]+\.webp$/.test(places[0].photos[0])
+        || places[1].photos !== undefined) {
+        throw new Error(`Некорректная демонстрационная витрина автора POI: ${filename}`);
+      }
+      for (const { id } of places) {
+        ids.add(id);
+      }
     }
     if ('poiReportModeration' in data) {
       const { authorId, place, markerTrip, routeTrip, reportDetails } = data.poiReportModeration;
