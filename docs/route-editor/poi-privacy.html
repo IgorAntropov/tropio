@@ -12,7 +12,7 @@
     <nav class="standalone-nav" aria-label="Раздел справочника"><a href="../index.html">Оглавление</a> / Редактор маршрутов</nav>
     <h1>Приватность POI</h1>
     <p>Права на место проверяются при каждом чтении, включая карту, поиск, карточку и фотографии. Если доступ отозван, необязательная метка исчезает из слоя. Если от закрытого положения зависит геометрия опубликованного маршрута, из публичной выдачи исчезает вся поездка. <a href="../../.agents/docs/tropio_tz_v1.1.md#od-06-приватность-poi-в-gis-mvp">OD-06</a></p>
-    <p class="document-note"><strong>Статус.</strong> Слои и базовая работа с POI реализованы. Поиск и проверка дублей, замена POI, OD-02 и интерфейс OD-18 визуально приняты. Интерфейс POI-01 визуально принят 11 декабря 2026 года. OpenAPI 0.52 и Geo 0015/0016 задают сохранение приватной версии, проверку дублей, очередь и медиа. <a href="poi-authorship.html#standalone">Сценарий POI-01</a> · <a href="#publication-api">Операции публикации</a> · <a href="poi-authorship.html#global-duplicates">OD-18</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#od-06-приватность-poi-в-gis-mvp">OD-06</a></p>
+    <p class="document-note"><strong>Статус.</strong> Слои и базовая работа с POI реализованы. Поиск и проверка дублей, замена POI, OD-02 и интерфейс OD-18 визуально приняты. Интерфейс POI-01 визуально принят 11 декабря 2026 года. Исходный OpenAPI 0.52 и миграции Geo 0015/0016 задали сохранение приватной версии, проверку дублей, очередь и медиа. <a href="poi-authorship.html#standalone">Сценарий POI-01</a> · <a href="#publication-api">Операции публикации</a> · <a href="poi-authorship.html#global-duplicates">OD-18</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#od-06-приватность-poi-в-gis-mvp">OD-06</a></p>
 
     <nav class="document-links" aria-label="На этой странице">
       <ul>
@@ -37,7 +37,7 @@
     </section>
 
     <section aria-labelledby="publication-api">
-      <h2 id="publication-api">Операции публикации OpenAPI 0.52</h2>
+      <h2 id="publication-api">Операции публикации POI</h2>
       <p>Префикс BFF <code>/api/v1</code>. UUID сущностей. Записи передают <code>Origin</code>, <code>X-CSRF-Token</code> и требуемый операцией <code>Idempotency-Key</code>. JSON-тела используют <code>application/json</code>. Событийная схема для публикации в контракте не определена. Владелец данных POI, заявок и фото — Geo.</p>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Контракт публикации POI">
         <table><thead><tr><th scope="col">Метод и путь · operationId</th><th scope="col">Право и параметры</th><th scope="col">Ошибки и реакция</th></tr></thead><tbody>
@@ -52,7 +52,7 @@
           <tr><th scope="row"><code>POST /pois/{poiId}/publication/cancel</code><br><code>cancelPoiPublication</code></th><td>Владелец. Origin, CSRF, Idempotency-Key. Отмена ожидающей проверки.</td><td><code>401 SESSION_REQUIRED</code>, <code>403 CSRF_REJECTED</code>, <code>404 NOT_FOUND</code>, <code>409 POI_REVISION_CONFLICT</code>, <code>503 DEPENDENCY_UNAVAILABLE</code>. Перечитать статус при конфликте или неопределённом исходе.</td></tr>
         </tbody></table>
       </div>
-      <p><a href="../contracts/openapi.yaml">OpenAPI 0.52</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#103-сценарий-автора-poi">AT-34/35</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#od-06-приватность-poi-в-gis-mvp">OD-06</a></p>
+      <p><a href="../contracts/openapi.yaml">OpenAPI 0.67.0</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#103-сценарий-автора-poi">AT-34/35</a> · <a href="../../.agents/docs/tropio_tz_v1.1.md#od-06-приватность-poi-в-gis-mvp">OD-06</a></p>
     </section>
 
     <section aria-labelledby="search-and-duplicates">
@@ -131,6 +131,7 @@
 
     <section aria-labelledby="revocation">
       <h2 id="revocation">Что происходит при отзыве</h2>
+      <p>Geo 0026 добавляет хранение внутреннего запрета выдачи по автору. После активации Geo применяет запрет к карточкам, фото, поиску, витрине и проверке зависимостей маршрута. Подтверждение удаления в Identity и фоновый отзыв публикаций относятся к следующему этапу. <a href="poi-authorship.html#author-account-deletion">Правила удаления аккаунта и статус реализации</a></p>
       <ol>
         <li><strong>Запись изменения.</strong> Geo проверяет право на изменение текущей видимости, а для перехода в область поездки запрашивает у Travel право записи в целевую область. Изменение видимости, области, модерации или удаление меняет ревизию POI. Отзыв прав на поездку проверяется по актуальным полномочиям Travel.</li>
         <li><strong>Карточка, слой и медиа.</strong> При новой проверке место пропадает из доступных слоёв и поиска. Прямое чтение и запросы фото возвращают общий <code>404</code> при утрате права. BFF проверяет право на POI и принадлежность медиа этому месту при каждом запросе, включая повторное открытие ранее выданной ссылки.</li>
