@@ -2430,6 +2430,10 @@ export interface components {
             workflow_revision_id: components["schemas"]["Uuid"];
             decision: "approved" | "rejected";
             reason?: string;
+            resolve_report_cases?: {
+                case_id: components["schemas"]["Uuid"];
+                case_revision_id: components["schemas"]["Uuid"];
+            }[];
         };
         PoiPublicationDuplicateCheck: {
             items: components["schemas"]["PoiDuplicateHit"][];
@@ -3155,6 +3159,17 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["PoiReportReceipt"];
+            };
+        };
+        GeoPoiPublicationDecisionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "POI_REVISION_CONFLICT" | "POI_REPORT_CASE_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
             };
         };
         GeoPoiReportConflict: {
@@ -11046,7 +11061,7 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             404: components["responses"]["GeoNotFound"];
-            409: components["responses"]["GeoPoiConflict"];
+            409: components["responses"]["GeoPoiPublicationDecisionConflict"];
             422: components["responses"]["GeoPoiCreationRejected"];
             503: components["responses"]["GeoUnavailable"];
         };

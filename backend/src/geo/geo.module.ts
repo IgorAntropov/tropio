@@ -15,6 +15,7 @@ import { PoiPublicationMediaService } from './pois/poi-publication-media.service
 import { PoiPublicationsController } from './pois/poi-publications.controller.js';
 import { PoiPublicationsService } from './pois/poi-publications.service.js';
 import { PoiReplacementService } from './pois/poi-replacement.service.js';
+import { PoiReportRetention } from './pois/poi-report-retention.js';
 import { PoiReportsController } from './pois/poi-reports.controller.js';
 import { PoiReportsService } from './pois/poi-reports.service.js';
 import { PoiTripActivity } from './pois/poi-trip-activity.js';
@@ -57,6 +58,7 @@ export class GeoModule {
         PoiPublicationsService,
         PoiPublicationMediaService,
         PoiReplacementService,
+        PoiReportRetention,
         PoiReportsService,
         PoiTripActivity,
         PoiTripUseEvidence,

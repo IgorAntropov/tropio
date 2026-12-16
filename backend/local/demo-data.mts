@@ -49,6 +49,11 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('poiReportModeration' in data) {
+    return filename.endsWith('-poi-report-moderation.json')
+      && Object.keys(data).every(key => ['version', 'poiModerator', 'poiReportModeration'].includes(key))
+      && Boolean(data.poiModerator && data.poiReportModeration);
+  }
   if ('poiAuthorSubscription' in data) {
     return filename.endsWith('-poi-author-subscription.json')
       && Object.keys(data).every(key => ['version', 'poiModerator', 'poiAuthorSubscription'].includes(key))
@@ -400,6 +405,27 @@ function readDemoVersions(directory: string) {
       ids.add(previousPlace.id);
       ids.add(newPlace.id);
     }
+    if ('poiReportModeration' in data) {
+      const { authorId, place, markerTrip, routeTrip, reportDetails } = data.poiReportModeration;
+      if (!moderator || !canonicalDemoUuid(authorId) || !users.has(authorId)
+        || authorId === demoAccount.id || authorId === moderator.id
+        || !place || !canonicalDemoUuid(place.id) || ids.has(place.id) || place.state !== 'approved'
+        || typeof place.name !== 'string' || !place.name.trim() || typeof place.description !== 'string'
+        || typeof place.category !== 'string' || !place.category.trim()
+        || !Number.isFinite(place.position?.lon) || !Number.isFinite(place.position?.lat)
+        || !Array.isArray(place.photos) || place.photos.length !== 2 || new Set(place.photos).size !== 2
+        || !place.photos.every(photo => typeof photo === 'string' && /^places\/[a-z-]+\.webp$/.test(photo))
+        || typeof reportDetails !== 'string' || !reportDetails.trim() || [...reportDetails].length > 1000
+        || ![markerTrip, routeTrip].every(trip => trip && canonicalDemoUuid(trip.id) && trip.status === 'published'
+          && typeof trip.slug === 'string' && trip.slug.trim() && !trip.pois && !trip.publicPois && !trip.routePhotos
+          && Array.isArray(trip.days) && trip.days.length === 1 && Array.isArray(trip.days[0]?.stops)
+          && trip.days[0].stops.length >= 2 && trip.days[0].stops.every(stop => stop && stop.poi === undefined
+            && Number.isFinite(stop.lon) && Number.isFinite(stop.lat)))
+          || routeTrip.days[0]?.stops[0]?.lon !== place.position.lon || routeTrip.days[0]?.stops[0]?.lat !== place.position.lat) {
+        throw new Error(`Некорректная демонстрационная жалоба на POI: ${filename}`);
+      }
+      ids.add(place.id);
+    }
     if ('poiCollections' in data) {
       const collections = data.poiCollections;
       const valid = collections.every(collection => collection
@@ -540,7 +566,10 @@ function readDemoVersions(directory: string) {
       }
       ids.add(id);
     }
-    for (const trip of ('trips' in data ? data.trips : [])) {
+    const trips = 'trips' in data
+      ? data.trips
+      : 'poiReportModeration' in data ? [data.poiReportModeration.markerTrip, data.poiReportModeration.routeTrip] : [];
+    for (const trip of trips) {
       const id = trip.id.toLowerCase();
       if (ids.has(id) || slugs.has(trip.slug)) {
         throw new Error('Повтор UUID или slug демонстрационной поездки: ' + trip.slug);

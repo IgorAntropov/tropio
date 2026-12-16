@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   Param,
@@ -9,6 +10,7 @@ import {
   Query,
   Req,
   Res,
+  StreamableFile,
 } from '@nestjs/common';
 import type {
   NodeRequest,
@@ -21,6 +23,7 @@ import {
   getPoiReportCaseInput,
   listPoiReportInput,
   reportId,
+  viewPoiReportPhotoInput,
 } from './poi-reports.input.js';
 import { PoiReportsService } from './poi-reports.service.js';
 
@@ -61,5 +64,17 @@ export class PoiReportsController {
   async decide(@Req() request: NodeRequest, @Param('caseId') id: string, @Body() body: unknown) {
     const { actorId, key } = await this.access.mutation(request);
     return this.reports.decide(actorId, reportId(id), key, decidePoiReportInput(body));
+  }
+
+  @Post('poi-report-cases/:caseId/evidence/photos/:mediaId/view')
+  @HttpCode(200)
+  @Header('X-Content-Type-Options', 'nosniff')
+  async viewPhoto(
+    @Req() request: NodeRequest, @Param('caseId') id: string, @Param('mediaId') mediaId: string, @Body() body: unknown,
+  ) {
+    const verifySession = () => this.access.confirmMutation(request, true);
+    const actor = await verifySession();
+    const { bytes, contentType } = await this.reports.viewPhoto(actor, reportId(id), reportId(mediaId), viewPoiReportPhotoInput(body), verifySession);
+    return new StreamableFile(bytes, { type: contentType });
   }
 }

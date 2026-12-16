@@ -84,6 +84,7 @@ const duplicateModerationRequests = new Map([
 ]);
 const poiReportStatusPath = `/api/v1/poi-reports/${routeId}`;
 const poiReportCasePath = `/api/v1/poi-report-cases/${dayId}`;
+const poiReportPhotoViewPath = `${poiReportCasePath}/evidence/photos/${revision}/view`;
 const poiReportRequests = new Map([
   [`POST /api/v1/pois/${dayId}/reports`, 201],
   [`GET ${poiReportStatusPath}`, 200],
@@ -334,7 +335,7 @@ const upstream = createServer(async (request, response) => {
   }
   const poiModerationCommand = `${request.method} ${request.url}`;
   const moderationStatus = duplicateModerationRequests.get(poiModerationCommand) ?? poiReportRequests.get(poiModerationCommand);
-  if (moderationStatus) {
+  if (moderationStatus || poiModerationCommand === `POST ${poiReportPhotoViewPath}`) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
     forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
@@ -346,7 +347,11 @@ const upstream = createServer(async (request, response) => {
       response.writeHead(403, { 'content-type': 'application/problem+json' }).end('{"code":"CSRF_REJECTED"}');
       return;
     }
-    response.writeHead(moderationStatus, { 'content-type': 'application/json' }).end('{}');
+    if (request.url === poiReportPhotoViewPath) {
+      response.writeHead(200, { 'content-type': 'image/png' }).end(picture);
+      return;
+    }
+    response.writeHead(moderationStatus!, { 'content-type': 'application/json' }).end('{}');
     return;
   }
   if (request.method === 'POST' && [aiPreviewPath, aiRoadTripPath, aiConfirmPath, aiDialogPath].some(path => request.url === path)) {
@@ -1674,7 +1679,35 @@ it.each([
   expect(await rejected.json()).toMatchObject({ code: 'CSRF_REJECTED' });
   expect((await fetch(`${casePath}/decisions`)).status).toBe(404);
   expect((await fetch(`${casePath}/history`)).status).toBe(404);
-  expect((await fetch(`${casePath}/evidence/photos/${revision}/view`, { method: 'POST' })).status).toBe(404);
+  expect((await fetch(`${casePath}/evidence/photos/${revision}/view`)).status).toBe(404);
+});
+
+it('proxies each POI report photo view as a private and auditable POST', async () => {
+  const body = JSON.stringify({ case_revision_id: revision, variant: 'original', basis: 'Проверка скрытого фото' });
+  const headers = {
+    'cookie': 'tropio_session=active; unrelated=hidden',
+    'origin': 'http://127.0.0.1:3000',
+    'x-csrf-token': 'csrf',
+    'idempotency-key': requestId,
+    'content-type': 'application/json',
+  };
+  const response = await fetch(poiReportPhotoViewPath, { method: 'POST', headers, body });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(response.headers.get('vary')).toBe('Cookie');
+  expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(picture);
+  expect(forwardedRouteView).toBe(poiReportPhotoViewPath);
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect(forwarded.origin).toBe(headers.origin);
+  expect(forwarded['x-csrf-token']).toBe('csrf');
+  expect(forwarded['idempotency-key']).toBeUndefined();
+  expect(forwardedBody).toBe(body);
+  const guest = await fetch(poiReportPhotoViewPath, { method: 'POST', body });
+  expect(guest.status).toBe(401);
+  expect(guest.headers.get('cache-control')).toBe('private, no-store');
+  expect((await fetch(duplicateCasePath + `/evidence/photos/${revision}/view`, { method: 'POST', headers, body })).status).toBe(404);
 });
 
 it('keeps POI publication drafts private and reads author listings as a guest', async () => {

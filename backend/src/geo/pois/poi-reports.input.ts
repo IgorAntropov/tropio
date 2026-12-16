@@ -66,6 +66,7 @@ export function createPoiReportInput(value: unknown) {
 }
 
 const actions = ['reject', 'close_without_action', 'hide_photo', 'withdraw_publication', 'request_correction'] as const;
+export type ReportAction = typeof actions[number];
 
 export function decidePoiReportInput(value: unknown) {
   const common = ['action', 'case_revision_id', 'report_revision_id', 'basis'];
@@ -75,32 +76,53 @@ export function decidePoiReportInput(value: unknown) {
     throw new BffProblem('INVALID_REQUEST');
   }
   const result = {
-    action,
     case_revision_id: reportId(input.case_revision_id),
     report_revision_id: action === 'close_without_action' && input.report_revision_id === null ? null : reportId(input.report_revision_id),
     basis: reportText(input.basis),
   };
   if (action === 'reject' || action === 'close_without_action') {
     fields(input, common);
+    return { ...result, action };
   }
-  else {
-    if (!Object.keys(subjects).some(reason => reason === input.author_reason)) {
-      throw new BffProblem('INVALID_REQUEST');
-    }
-    const measure = [...common, 'author_reason'];
-    if (action === 'hide_photo') {
-      fields(input, [...measure, 'media_id']);
-      reportId(input.media_id);
-    }
-    else if (action === 'request_correction') {
-      fields(input, [...measure, 'correction_target']);
-      reportTarget(input.correction_target, subjects.other);
-    }
-    else {
-      fields(input, measure);
-    }
+  const author_reason = Object.keys(subjects).find(reason => reason === input.author_reason) as ReportReason | undefined;
+  if (!author_reason) {
+    throw new BffProblem('INVALID_REQUEST');
   }
-  return result;
+  const measure = [...common, 'author_reason'];
+  if (action === 'hide_photo') {
+    fields(input, [...measure, 'media_id']);
+    return {
+      ...result,
+      action,
+      author_reason,
+      media_id: reportId(input.media_id),
+    };
+  }
+  if (action === 'request_correction') {
+    fields(input, [...measure, 'correction_target']);
+    return {
+      ...result,
+      action,
+      author_reason,
+      correction_target: reportTarget(input.correction_target, subjects.other),
+    };
+  }
+  fields(input, measure);
+  return { ...result, action, author_reason };
+}
+
+export function viewPoiReportPhotoInput(value: unknown) {
+  const common = ['case_revision_id', 'variant'];
+  const input = fields(value, [...common, 'basis']);
+  const case_revision_id = reportId(input.case_revision_id);
+  if (input.variant === 'redacted') {
+    fields(input, common);
+    return { case_revision_id, variant: input.variant, basis: undefined };
+  }
+  if (input.variant !== 'original') {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return { case_revision_id, variant: input.variant, basis: input.basis === undefined ? undefined : reportText(input.basis) };
 }
 
 function reportPage(cursor: unknown, limit: unknown) {

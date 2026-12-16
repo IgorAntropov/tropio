@@ -1670,6 +1670,44 @@ describe('GIS-06 through the BFF', () => {
     expect((await send('PUT', favorite, visitor, { saved: true })).status).toBe(404);
   }, 30_000);
 
+  it('applies OD-06 to the published trip when moderation withdraws an optional marker or a route anchor', async () => {
+    const anchor = await createPoi(owner, 'global');
+    const marker = await createPoi(visitor, 'global');
+    await approve(anchor);
+    await approve(marker);
+    const { card, draft, path, route } = await prepareTrip(anchor.poi_id);
+    expect((await send('PUT', `${path}/pois/${marker.poi_id}`, owner)).status).toBe(204);
+    await publish(path, manifest(draft, route, [marker.poi_id]));
+    expect(await json<Card>(await send('GET', card), 200)).toMatchObject({ pois: [{ poi_id: marker.poi_id }] });
+
+    async function withdraw(poiId: string, reporter: Actor) {
+      const { report_revision_id } = await json<{ report_revision_id: string }>(await send('GET', `/pois/${poiId}?scope=global`), 200);
+      await json(await send('POST', `/pois/${poiId}/reports`, reporter, {
+        reason: 'privacy_disclosure',
+        target: { kind: 'position' },
+        details: 'Нужно убрать опубликованные координаты',
+        report_revision_id,
+      }), 201);
+      const { items } = await json<{ items: { case_id: string }[] }>(await send('GET', '/poi-report-cases?state=under_review&priority=true', moderator), 200);
+      expect(items).toHaveLength(1);
+      const casePath = `/poi-report-cases/${items[0]!.case_id}`;
+      const { case_revision_id } = await json<{ case_revision_id: string }>(await send('GET', casePath, moderator), 200);
+      await json(await send('POST', `${casePath}/decisions`, moderator, {
+        action: 'withdraw_publication',
+        author_reason: 'privacy_disclosure',
+        basis: 'Опубликованные координаты раскрывают приватное положение',
+        case_revision_id,
+        report_revision_id,
+      }), 200);
+    }
+
+    await withdraw(marker.poi_id, owner);
+    expect(await json<Card>(await send('GET', card), 200)).toMatchObject({ pois: [] });
+    await withdraw(anchor.poi_id, visitor);
+    await problem(await send('GET', card), 'GET', publicPath + '/{tripId}', 404, 'NOT_FOUND');
+    await problem(await send('GET', card + '/route-view'), 'GET', routeViewPath, 404, 'NOT_FOUND');
+  }, 30_000);
+
   it('withdraws the active snapshot on closing, republishing requires a new explicit command', async () => {
     const { path, card, draft, route } = await prepareTrip();
     await publish(path, manifest(draft, route));

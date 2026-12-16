@@ -1,10 +1,22 @@
 import type { PoolClient } from 'pg';
+import { BffProblem } from '../../http/bff-problem.js';
+import {
+  getPoiDetailRow,
+  isPublicPoi,
+} from './poi-data.js';
+import type { PoiRow } from './poi-data.js';
 import type { Cursor } from './poi-duplicates.input.js';
 import type {
+  ReportAction,
   ReportReason,
   ReportState,
+  ReportTarget,
   ReportTargetKind,
 } from './poi-reports.input.js';
+import {
+  fingerprint,
+  subjectFingerprint,
+} from './poi-reports.subject.js';
 
 export type ReportOutcome = 'corrected' | 'photo_hidden' | 'publication_withdrawn' | 'not_confirmed' | 'already_corrected' | 'subject_unavailable';
 export type ReportCommand = { actor: string; resource: string; key: string; operation: 'report' | 'decision' };
@@ -17,7 +29,7 @@ type ReportSummary = {
   priority: boolean;
   updated_at: string;
 };
-type ReportCase = ReportSummary & {
+export type ReportCase = ReportSummary & {
   poi_id: string;
   case_revision_id: string;
   target_kind: ReportTargetKind;
@@ -34,6 +46,10 @@ const priority = '(c.reason = \'privacy_disclosure\')';
 const receivedAt = `to_char(r.created_at AT TIME ZONE 'UTC', '${dateFormat}')`;
 const summaryFields = `c.id AS case_id, c.reason, c.state, ${priority} AS priority,
   to_char(c.updated_at AT TIME ZONE 'UTC', '${dateFormat}') AS updated_at`;
+
+export function caseTarget(item: ReportCase): ReportTarget {
+  return item.target_kind === 'photo' ? { kind: 'photo', media_id: item.target_media_id! } : { kind: item.target_kind };
+}
 
 export async function lockReportPoi(client: PoolClient, poiId: string, mode: 'share' | 'update') {
   await client.query(`SELECT id FROM geo.pois WHERE id = $1 ${mode === 'share' ? 'FOR SHARE' : 'FOR UPDATE'}`, [poiId]);
@@ -86,7 +102,7 @@ export async function findPreviousReport(client: PoolClient, actor: string, subj
          SELECT FROM geo.poi_report_cases newer
          WHERE (newer.poi_id,newer.reason,newer.target_kind) = (c.poi_id,c.reason,c.target_kind)
            AND newer.target_media_id IS NOT DISTINCT FROM c.target_media_id
-           AND newer.outcome = 'already_corrected' AND newer.subject_fingerprint <> c.subject_fingerprint
+           AND newer.outcome IN ('already_corrected','corrected') AND newer.subject_fingerprint <> c.subject_fingerprint
            AND (newer.closed_at,newer.id) > (c.closed_at,c.id)
        )
      ORDER BY c.closed_at DESC, c.id DESC LIMIT 1`,
@@ -193,18 +209,29 @@ export async function listReportCaseMaterials(client: PoolClient, caseId: string
 }
 
 export async function recordReportDecision(
-  client: PoolClient, item: ReportCase, actor: string, action: 'reject' | 'close_without_action', basis: string,
-  reviewed: { revision: string; fingerprint: string } | undefined, outcome: 'not_confirmed' | 'already_corrected' | 'subject_unavailable',
+  client: PoolClient, item: ReportCase, actor: string, input: {
+    action: ReportAction | 'confirm_correction';
+    basis?: string;
+    state: ReportState;
+    outcome: ReportOutcome | null;
+    reviewed?: { revision: string; fingerprint: string };
+    feedback?: { reason: ReportReason; target: ReportTarget };
+  },
 ) {
-  const state = action === 'reject' ? 'rejected' : 'closed_without_action';
+  const { action, state, outcome, reviewed, feedback } = input;
   const { rows: [decision] } = await client.query<{ decision_id: string; decided_at: Date }>(
-    `INSERT INTO geo.poi_report_decisions (case_id,actor_id,action) VALUES ($1,$2,$3)
-     RETURNING id AS decision_id, created_at AS decided_at`, [item.case_id, actor, action],
+    `INSERT INTO geo.poi_report_decisions (case_id,actor_id,action,author_reason,target_kind,target_media_id)
+     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id AS decision_id, created_at AS decided_at`,
+    [item.case_id, actor, action, feedback?.reason ?? null, feedback?.target.kind ?? null,
+      feedback?.target.kind === 'photo' ? feedback.target.media_id : null],
   );
-  await client.query('INSERT INTO geo.poi_report_decision_materials (decision_id,basis) VALUES ($1,$2)', [decision!.decision_id, basis]);
+  if (input.basis) {
+    await client.query('INSERT INTO geo.poi_report_decision_materials (decision_id,basis) VALUES ($1,$2)', [decision!.decision_id, input.basis]);
+  }
   const { rows: [updated] } = await client.query<{ case_revision_id: string }>(
     `UPDATE geo.poi_report_cases
-     SET state = $2,outcome = $3,updated_at = $4,closed_at = $4,revision_id = gen_random_uuid(),
+     SET state = $2,outcome = $3,updated_at = $4::timestamptz,
+         closed_at = CASE WHEN $3::text IS NULL THEN NULL ELSE $4::timestamptz END,revision_id = gen_random_uuid(),
          reviewed_report_revision_id = coalesce($5,reviewed_report_revision_id),subject_fingerprint = coalesce($6,subject_fingerprint)
      WHERE id = $1 RETURNING revision_id AS case_revision_id`,
     [item.case_id, state, outcome, decision!.decided_at, reviewed?.revision ?? null, reviewed?.fingerprint ?? null],
@@ -217,4 +244,64 @@ export async function recordReportDecision(
     state,
     outcome,
   };
+}
+
+export async function listPoiReportAuthorFeedback(client: PoolClient, poiId: string) {
+  const { rows } = await client.query<{
+    decision_id: string;
+    action: 'request_correction' | 'hide_photo' | 'withdraw_publication';
+    reason: ReportReason;
+    target_kind: ReportTargetKind;
+    target_media_id: string | null;
+    next_step: 'edit_and_submit' | 'review_remaining_photos' | 'submit_for_review';
+    decided_at: Date;
+  }>(
+    `SELECT d.id AS decision_id,d.action,d.author_reason AS reason,d.target_kind,d.target_media_id,
+         CASE d.action WHEN 'request_correction' THEN 'edit_and_submit'
+           WHEN 'hide_photo' THEN 'review_remaining_photos' ELSE 'submit_for_review' END AS next_step,
+         d.created_at AS decided_at
+     FROM geo.poi_report_decisions d JOIN geo.poi_report_cases c ON c.id = d.case_id
+     WHERE c.poi_id = $1 AND ${caseIsRetained} AND d.author_reason IS NOT NULL AND (
+       (d.action = 'request_correction' AND c.state = 'correction_requested')
+       OR d.action = 'hide_photo'
+       OR (d.action = 'withdraw_publication' AND NOT EXISTS (
+         SELECT FROM geo.pois p JOIN geo.poi_revisions current ON (current.poi_id,current.id) = (p.id,p.head_revision_id)
+         WHERE p.id = c.poi_id AND current.deleted_at IS NULL AND current.visibility = 'global'
+           AND current.moderation_status = 'approved' AND current.approved_position_revision_id = current.position_revision_id
+       )))
+     ORDER BY d.created_at DESC,d.id DESC`, [poiId],
+  );
+  return rows.map(({ target_kind, target_media_id, ...row }) => ({
+    ...row,
+    target: target_kind === 'photo' ? { kind: target_kind, media_id: target_media_id! } : { kind: target_kind },
+  }));
+}
+
+export async function resolvePoiReportCorrections(
+  client: PoolClient, input: { poiId: string; reviewerId: string; head: PoiRow; cases: readonly { case_id: string; case_revision_id: string }[] },
+) {
+  if (!input.cases.length) {
+    return;
+  }
+  const head = await getPoiDetailRow(client, input.poiId, true);
+  if (!head?.report_revision_id || !isPublicPoi(head) || head.poi_revision_id !== input.head.poi_revision_id) {
+    throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+  }
+  for (const expected of input.cases) {
+    const item = await readReportCase(client, expected.case_id);
+    if (!item || item.poi_id !== input.poiId || item.state !== 'correction_requested' || item.case_revision_id !== expected.case_revision_id) {
+      throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+    }
+    const target = caseTarget(item);
+    const signature = subjectFingerprint(head, item.reason, target) ?? fingerprint([head.poi_id, item.reason, target.kind, null]);
+    if (signature === item.subject_fingerprint) {
+      throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+    }
+    await recordReportDecision(client, item, input.reviewerId, {
+      action: 'confirm_correction',
+      state: 'resolved',
+      outcome: 'corrected',
+      reviewed: { revision: head.report_revision_id, fingerprint: signature },
+    });
+  }
 }

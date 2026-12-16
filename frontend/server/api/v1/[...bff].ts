@@ -96,6 +96,7 @@ const routeFileExportPath = /^GET routes\/[^/]+\/file-export$/u;
 const poiReplacementPath = /^POST trips\/[^/]+\/poi-replacements(?:\/preview|\/[^/]+\/undo)?$/u;
 const poiDuplicateModerationPath = /^(?:GET poi-duplicate-(?:reports\/[^/]+|cases(?:\/[^/]+)?)|POST poi-duplicate-(?:reports|cases\/[^/]+\/decisions))$/u;
 const poiReportPath = /^(?:GET poi-(?:reports\/[^/]+|report-cases(?:\/[^/]+)?)|POST (?:pois\/[^/]+\/reports|poi-report-cases\/[^/]+\/decisions))$/u;
+const poiReportPhotoPath = /^POST poi-report-cases\/[^/]+\/evidence\/photos\/[^/]+\/view$/u;
 const publicPoiAuthorPath = /^GET poi-publications\/author\/[^/]+$/u;
 const poiPublicationPath = /^(?:GET poi-publications|(?:GET|PUT) pois\/[^/]+\/publication|POST pois\/[^/]+\/publication\/(?:duplicate-check|submit|decide|withdraw|cancel|draft-media)|(?:GET|DELETE) pois\/[^/]+\/publication\/draft-media\/[^/]+)$/u;
 const poiPublicationPhoto = /^GET pois\/[^/]+\/publication\/draft-media\/[^/]+$/u;
@@ -219,6 +220,7 @@ const editorPaths = [
   poiReplacementPath,
   poiDuplicateModerationPath,
   poiReportPath,
+  poiReportPhotoPath,
   poiDiscussionPath,
   poiRatingPath,
   poiSavesPath,
@@ -412,7 +414,8 @@ export default defineEventHandler(async (event) => {
   const partnerVerification = partnerVerificationPaths.some(pattern => pattern.test(methodPath));
   const adminUsers = methodPath === 'GET admin/users';
   const poiDuplicateModeration = poiDuplicateModerationPath.test(methodPath);
-  const poiReport = poiReportPath.test(methodPath);
+  const poiReportPhoto = poiReportPhotoPath.test(methodPath);
+  const poiReport = poiReportPhoto || poiReportPath.test(methodPath);
   const moderation = poiDuplicateModeration || poiReport || poiPublicationPath.test(methodPath) || /^admin\/(?:feed-(?:comment|entry)|poi-comment|trip-review)-reports(?:\/|$)/.test(path);
   const invitation = /^trips\/[^/]+\/invitation(?:\/|$)/.test(path) || path.startsWith('trip-invitations/')
     || friendInvitationPaths.some(pattern => pattern.test(methodPath));
@@ -455,7 +458,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const config = useRuntimeConfig(event);
-  const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path) || poiPublicationPhoto.test(methodPath);
+  const media = avatarImage || conversationCoverPath.test(methodPath) || mediaPath.test(path) || privateMediaPath.test(path) || poiPublicationPhoto.test(methodPath) || poiReportPhoto;
   const readRecording = conversationMediaReadPath.test(methodPath);
   const uploadRecording = conversationMediaUploadPath.test(methodPath);
   const readAttachment = conversationAttachmentReadPath.test(methodPath);
@@ -469,7 +472,7 @@ export default defineEventHandler(async (event) => {
     || ((invitation || notifications || conversations || poiDuplicateModeration || poiReport || poiPublicationPath.test(methodPath)
       || poiRating || poiCollections || poiAuthorSubscriptionsPath.test(methodPath)) && method === 'GET')
     ? []
-    : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai ? ['idempotency-key'] : [])];
+    : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai && !poiReportPhoto ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {

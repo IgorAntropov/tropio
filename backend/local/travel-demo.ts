@@ -13,7 +13,10 @@ import {
 } from '../src/geo/pois/poi-duplicates.input.js';
 import { PoiDuplicatesService } from '../src/geo/pois/poi-duplicates.service.js';
 import { poiCreateInput } from '../src/geo/pois/poi-input.js';
+import { PoiPublicationMediaService } from '../src/geo/pois/poi-publication-media.service.js';
 import { PoiPublicationsService } from '../src/geo/pois/poi-publications.service.js';
+import { createPoiReportInput } from '../src/geo/pois/poi-reports.input.js';
+import { PoiReportsService } from '../src/geo/pois/poi-reports.service.js';
 import { PoiService } from '../src/geo/pois/poi.service.js';
 import type {
   PointInput,
@@ -113,6 +116,7 @@ interface TravelVersion {
     category: string;
     position: { lon: number; lat: number };
     state: 'pending' | 'approved';
+    photos?: string[];
     savedBy?: string[];
     usedInTrips?: { ownerId: string; tripId: string }[];
   }[];
@@ -302,9 +306,22 @@ interface PoiAuthorSubscriptionVersion {
   poiAuthorSubscription: { authorId: string; previousPlace: DemoApprovedPlace; newPlace: DemoApprovedPlace };
 }
 
+interface PoiReportModerationVersion {
+  version: number;
+  poiModerator: TravelVersion['organizer'];
+  poiReportModeration: {
+    authorId: string;
+    place: DemoApprovedPlace & { photos: [string, string] };
+    markerTrip: Omit<DemoTrip, 'owner'>;
+    routeTrip: Omit<DemoTrip, 'owner'>;
+    reportDetails: string;
+  };
+}
+
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
-  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion | PoiAuthorSubscriptionVersion;
+  | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion | PoiAuthorSubscriptionVersion
+  | PoiReportModerationVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -468,7 +485,7 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
   const publications = application.get(PublicationService);
   const worker = application.get(PublicationWorker);
   const { difficulties } = await application.get(PublicCatalog).filterOptions();
-  return async (editor: TravelEditor, trip: Omit<DemoTrip, 'owner' | 'slug'>) => {
+  return async (editor: TravelEditor, trip: Omit<DemoTrip, 'owner' | 'slug'>, publicPlace?: { id: string; use: 'marker' | 'anchor' }) => {
     const difficulty = difficulties.find(level => level.value === trip.difficulty);
     if (!difficulty || !trip.days.length || !['published', 'draft'].includes(trip.status)) {
       throw new Error(`Некорректные поля демопоездки ${trip.id}`);
@@ -515,8 +532,9 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       const routeId = draft.days[index]!.route_id!;
       const geometry = await geo.replace(editor.userId, routeId, key(`geometry/${index}`), {
         route_revision_id: null,
-        points: day.stops.map(({ name, lon, lat, schedule, poi }) => {
-          const poiId = poi === undefined ? undefined : draftPois[poi];
+        points: day.stops.map(({ name, lon, lat, schedule, poi }, stopIndex) => {
+          const anchor = publicPlace?.use === 'anchor' && index === 0 && stopIndex === 0;
+          const poiId = anchor ? publicPlace.id : poi === undefined ? undefined : draftPois[poi];
           if (poi !== undefined && (!Number.isInteger(poi) || poi < 0 || !poiId)) {
             throw new Error(`Неизвестная POI остановки в демопоездке ${trip.id}`);
           }
@@ -566,6 +584,10 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
       const poiIds = trip.publicPois?.length
         ? await seedTripPois(pois, editor.userId, trip.id, version, trip.publicPois, moderatorId)
         : [];
+      if (publicPlace?.use === 'marker') {
+        await pois.attach(editor.userId, trip.id, publicPlace.id, key('attach-marker'));
+        poiIds.push(publicPlace.id);
+      }
       draft = await travel.updateTrip(editor, trip.id, key('public'), updateTripInput({
         trip_revision_id: draft.trip_revision_id,
         visibility: 'public',
@@ -817,12 +839,12 @@ function demoPoiModerator(application: INestApplicationContext, moderatorId: str
   };
 }
 
-async function duplicateTripProgress(application: INestApplicationContext, trip: DemoTrip, version: number, actorId: string, moderatorId: string) {
+async function tripSeedProgress(application: INestApplicationContext, trip: Pick<DemoTrip, 'id' | 'days'>, version: number, actorId: string) {
   const tripId = trip.id;
   const steps = ['create', 'public', ...trip.days.flatMap((_, index) => [index === 0 ? 'first-day' : `day/${index}`, `bind/${index}`])];
   const travel = application.get(TravelDatabase);
   const { rows: [saved] } = await travel.transaction(client => client.query<{
-    archived: boolean; published: boolean; original_publication: boolean; fixture_revision: boolean;
+    archived: boolean; published: boolean; original_publication: boolean; fixture_revision: boolean; route_ids: string[];
   }>(
     `WITH RECURSIVE attempts AS (
        SELECT id, status FROM travel.route_operations WHERE (trip_id, initiator_user_id, kind, idempotency_key) = ($1, $2, 'publish', $3)
@@ -831,6 +853,7 @@ async function duplicateTripProgress(application: INestApplicationContext, trip:
        WHERE (next.trip_id, next.initiator_user_id, next.kind) = ($1, $2, 'publish') AND prev.status = 'failed'
      )
      SELECT trip.archived_at IS NOT NULL AS archived, EXISTS (SELECT FROM attempts WHERE status = 'succeeded') AS published,
+       ARRAY(SELECT r.id FROM travel.routes r WHERE r.trip_id = trip.id AND r.archived_at IS NULL) AS route_ids,
        EXISTS (SELECT FROM travel.trip_versions saved JOIN attempts ON attempts.id = saved.operation_id
          WHERE (saved.trip_id, saved.publication_id) = (trip.id, trip.publication_id) AND attempts.status = 'succeeded') AS original_publication,
        EXISTS (SELECT FROM travel.draft_commands known WHERE (known.trip_id, known.actor_user_id) = (trip.id, $2)
@@ -839,6 +862,11 @@ async function duplicateTripProgress(application: INestApplicationContext, trip:
      WHERE (original.trip_id, original.actor_user_id, original.action, original.idempotency_key) = ($1, $2, 'trip.create', $4)`,
     [tripId, actorId, commandKey(tripId, version, 'publish'), commandKey(tripId, version, 'create'), steps.map(step => commandKey(tripId, version, step))],
   ));
+  return saved;
+}
+
+async function duplicateTripProgress(application: INestApplicationContext, trip: DemoTrip, version: number, actorId: string, moderatorId: string) {
+  const saved = await tripSeedProgress(application, trip, version, actorId);
   if (!saved) {
     return { skip: false, proven: false };
   }
@@ -851,7 +879,7 @@ async function duplicateTripProgress(application: INestApplicationContext, trip:
      FROM geo.poi_commands command JOIN geo.pois poi ON poi.id = command.poi_id
      WHERE (command.actor_id, command.operation, command.idempotency_key) IN (($1,'moderate',$2),($3,'create',$4))
      ORDER BY command.operation DESC LIMIT 1`,
-    [moderatorId, commandKey(tripId, version, 'review-poi/0'), actorId, commandKey(tripId, version, 'public-poi/0')],
+    [moderatorId, commandKey(trip.id, version, 'review-poi/0'), actorId, commandKey(trip.id, version, 'public-poi/0')],
   ));
   if (saved.published) {
     return { skip: true, proven: true, poiId: place?.unchanged && place.approved ? place.poi_id : undefined };
@@ -918,12 +946,14 @@ async function seedGlobalPoiDuplicate(
 
 async function seedStandalonePoiPublications(
   application: INestApplicationContext, version: Pick<TravelVersion, 'version' | 'standalonePoiPublications'>, actorId: string, moderatorId: string,
+  assetsDirectory?: string,
 ) {
   const service = application.get(PoiService);
   const publications = application.get(PoiPublicationsService);
   const database = application.get(GeoDatabase);
   const saves = application.get(PoiSaves);
   const travel = application.get(TravelService);
+  const published = new Map<string, string>();
   const categories = new Map((await service.categories()).items.map(category => [category.code, category.category_id]));
   for (const place of version.standalonePoiPublications ?? []) {
     const key = (step: string) => commandKey(place.id, version.version, step);
@@ -974,6 +1004,7 @@ async function seedStandalonePoiPublications(
     ));
     if (receipt?.decided_revision && receipt.workflow_revision_id === receipt.decided_revision) {
       await seedActivity(receipt.poi_id);
+      published.set(place.id, receipt.poi_id);
       continue;
     }
     if (receipt && (receipt.workflow_revision_id
@@ -991,13 +1022,28 @@ async function seedStandalonePoiPublications(
     }
     let revision = receipt?.workflow_revision_id;
     if (!revision) {
+      const mediaIds: string[] = [];
+      for (const [index, path] of (place.photos ?? []).entries()) {
+        const image = await demoPhoto(assetsDirectory, path);
+        const media = await unlessTripChanged(application.get(PoiPublicationMediaService).upload(actorId, poiId, key(`photo/${index}`), {
+          content_type: image.contentType,
+          data_base64: image.bytes.toString('base64'),
+        }), ['NOT_FOUND']);
+        if (!media) {
+          break;
+        }
+        mediaIds.push(media.media_id);
+      }
+      if (mediaIds.length !== (place.photos?.length ?? 0)) {
+        continue;
+      }
       revision = (await publications.save(actorId, poiId, key('save'), {
         workflow_revision_id: null,
         category_id: categoryId,
         name: place.name,
         description: place.description,
         position: place.position,
-        media_ids: [],
+        media_ids: mediaIds,
       })).workflow_revision_id;
     }
     if (revision && revision !== receipt?.submitted_revision) {
@@ -1014,7 +1060,62 @@ async function seedStandalonePoiPublications(
         reason: 'Название и положение места подтверждены.',
       });
       await seedActivity(poiId);
+      published.set(place.id, poiId);
     }
+  }
+  return published;
+}
+
+async function seedPoiReportModeration(application: INestApplicationContext, version: PoiReportModerationVersion, context: DemoContext) {
+  const { authorId, place, markerTrip, routeTrip, reportDetails } = version.poiReportModeration;
+  const { id: moderatorId } = version.poiModerator;
+  const published = await seedStandalonePoiPublications(application, {
+    version: version.version,
+    standalonePoiPublications: [place],
+  }, authorId, moderatorId, context.assetsDirectory);
+  const poiId = published.get(place.id);
+  if (!poiId) {
+    return;
+  }
+  const database = application.get(GeoDatabase);
+  const pois = application.get(PoiService);
+  const card = await unlessTripChanged(pois.get(null, poiId, true), ['NOT_FOUND']);
+  const photo = card?.media[0];
+  if (!card?.report_revision_id || card.media.length !== place.photos.length || !photo) {
+    return;
+  }
+  const seedTrip = await prepareTripSeeder(application, version.version, context.assetsDirectory);
+  for (const [trip, use] of [[markerTrip, 'marker'], [routeTrip, 'anchor']] as const) {
+    const saved = await tripSeedProgress(application, trip, version.version, authorId);
+    if (saved && (saved.archived || saved.published || !saved.fixture_revision)) {
+      continue;
+    }
+    if (saved?.route_ids.length) {
+      const { rowCount } = await database.transaction(client => client.query(
+        `SELECT FROM geo.route_geometries g WHERE g.route_id = ANY($1::uuid[]) AND g.head_version IS NOT NULL
+         AND NOT EXISTS (SELECT FROM geo.route_edit_operations o WHERE (o.route_id, o.result_version, o.actor_user_id, o.idempotency_key)
+           = (g.route_id, g.head_version, $2, $3))`,
+        [saved.route_ids, authorId, commandKey(trip.id, version.version, 'geometry/0')],
+      ));
+      if (rowCount) {
+        continue;
+      }
+    }
+    const operation = seedTrip({ userId: authorId, confirmSession: async () => {} }, trip, { id: poiId, use });
+    await (saved ? unlessTripChanged(operation, ['NOT_FOUND', 'TRIP_REVISION_CONFLICT', 'ROUTE_REVISION_CONFLICT']) : operation);
+  }
+  const reportKey = commandKey(place.id, version.version, 'report-photo');
+  const { rowCount: reported } = await database.transaction(client => client.query(
+    `SELECT FROM geo.poi_report_commands WHERE (actor_id, operation, resource_id, idempotency_key) = ($1, 'report', $2, $3)`,
+    [context.travelerId, poiId, reportKey],
+  ));
+  if (!reported) {
+    await unlessTripChanged(application.get(PoiReportsService).report(context.travelerId, poiId, reportKey, createPoiReportInput({
+      report_revision_id: card.report_revision_id,
+      reason: 'privacy_disclosure',
+      target: { kind: 'photo', media_id: photo.media_id },
+      details: reportDetails,
+    })), ['NOT_FOUND', 'POI_REVISION_CONFLICT']);
   }
 }
 
@@ -1129,7 +1230,7 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const application = await NestFactory.createApplicationContext(AppModule.configure(
     { databaseUrl: context.identityUrl },
     { databaseUrl: context.travelUrl, publicationWorker: false, tripLifecycleWorker: false },
-    { databaseUrl: context.geoUrl, providers: { demManifestPath: '' } },
+    { databaseUrl: context.geoUrl, providers: { demManifestPath: '' }, reportRetentionWorker: false },
     context.socialUrl,
     { worker: false },
     context.messagingUrl,
@@ -1147,6 +1248,11 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     }
     if ('poiCollections' in version) {
       await seedPoiCollections(application, version, context.travelerId);
+      return;
+    }
+    if ('poiReportModeration' in version) {
+      await moderator.grant();
+      await seedPoiReportModeration(application, version, context);
       return;
     }
     if ('poiAuthorSubscription' in version) {

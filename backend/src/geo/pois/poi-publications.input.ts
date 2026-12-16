@@ -97,7 +97,7 @@ export function publicationSubmitInput(value: unknown) {
 }
 
 export function publicationDecisionInput(value: unknown) {
-  const input = object(value, ['workflow_revision_id', 'decision', 'reason']);
+  const input = object(value, ['workflow_revision_id', 'decision', 'reason', 'resolve_report_cases']);
   const decision = poiModerationInput({
     poi_revision_id: input.workflow_revision_id,
     decision: input.decision,
@@ -106,5 +106,24 @@ export function publicationDecisionInput(value: unknown) {
   if (decision.decision === 'rejected' && !decision.reason) {
     throw new BffProblem('INVALID_REQUEST');
   }
-  return { workflow_revision_id: decision.poi_revision_id, decision: decision.decision, reason: decision.reason };
+  const cases = input.resolve_report_cases;
+  if (cases === undefined) {
+    return { workflow_revision_id: decision.poi_revision_id, decision: decision.decision, reason: decision.reason };
+  }
+  if (decision.decision !== 'approved' || !Array.isArray(cases) || cases.length < 1 || cases.length > 20) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  const resolveReportCases = cases.map((value) => {
+    const item = object(value, ['case_id', 'case_revision_id']);
+    return { case_id: publicationId(item.case_id), case_revision_id: publicationId(item.case_revision_id) };
+  });
+  if (new Set(resolveReportCases.map(item => item.case_id)).size !== resolveReportCases.length) {
+    throw new BffProblem('INVALID_REQUEST');
+  }
+  return {
+    workflow_revision_id: decision.poi_revision_id,
+    decision: decision.decision,
+    reason: decision.reason,
+    resolve_report_cases: resolveReportCases,
+  };
 }

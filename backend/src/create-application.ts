@@ -20,7 +20,7 @@ const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 const notificationPath = /^\/api\/v1\/notifications(?:\/|\?|$)/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
 const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(?:\/|\?|$)/u;
-const poiReportPath = /^\/api\/v1\/(?:poi-reports\/[^/]+|poi-report-cases(?:\/[^/]+(?:\/decisions)?)?|pois\/[^/]+\/reports)\/?$/u;
+const poiReportPath = /^\/api\/v1\/(?:poi-reports\/[^/]+|poi-report-cases(?:\/[^/]+(?:\/decisions|\/evidence\/photos\/[^/]+\/view)?)?|pois\/[^/]+\/reports)\/?$/u;
 const poiPublicationPath = /^\/api\/v1\/(?:poi-publications(?=\?|$)|pois\/[^/]+\/publication(?:\/|\?|$))/u;
 const poiDiscussionPath = /^\/api\/v1\/(?:admin\/poi-comment-reports|pois\/[^/]+\/(?:discussion|like|comments))(?:\/|\?|$)/u;
 const poiRatingPath = /^\/api\/v1\/(?:trips\/[^/]+\/)?pois\/[^/]+\/rating\/?$/iu;

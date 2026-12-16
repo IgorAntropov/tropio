@@ -1,14 +1,14 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.64.0
+  version: 0.65.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
     Недоступные или неизвестные объекты дают одинаковый 404. Общая выдача каталога использует гостевой контекст. Приглашение по ссылке учитывает необязательную сессию для статуса участия. Адресное приглашение доступно получателю с действующей сессией.
     Центр уведомлений показывает напоминания о точном сборе текущему получателю.
-    Первый этап OD-18 принимает жалобы на публичное место, возвращает приватный статус и даёт модератору очередь, отклонение и закрытие без меры. Пометка x-implementation-status: planned обозначает запланированные операции и поля.
-    На первом этапе OD-18 выдача материалов закрытого дела прекращается сразу, статус доступен до 12 месяцев. Автоматическая очистка материалов по срокам хранения относится к следующему этапу реализации.
+    OD-18 принимает жалобы на публичное место, возвращает приватный статус и даёт модератору очередь и серверные операции исправления, скрытия фото и отзыва публикации.
+    Выдача материалов закрытого дела прекращается сразу, статус доступен до 12 месяцев. Geo удаляет материалы дела по срокам хранения и сохраняет запрет публикации скрытого фото после очистки.
 servers:
   - url: /api/v1
 security:
@@ -5460,7 +5460,7 @@ paths:
       operationId: getPoiPublication
       tags: [Geo POI publication]
       summary: Прочитать черновик автора или отправленную на проверку версию
-      description: Планируемое поле moderation_feedback возвращается только действующему владельцу по умолчанию. Оно содержит безопасную причину меры и следующий шаг автора.
+      description: Поле moderation_feedback возвращается действующему владельцу, если к месту применялись меры модерации жалоб. Оно содержит безопасную причину меры и следующий шаг автора.
       parameters:
         - name: scope
           in: query
@@ -5566,6 +5566,7 @@ paths:
       operationId: decidePoiPublication
       tags: [Geo POI publication]
       summary: Одобрить или отклонить проверяемую версию
+      description: При одобрении можно явно подтвердить исправление в выбранных делах. Geo проверяет их версии и изменение предмета жалобы до фиксации новой публикации. Одобрение без этого подтверждения оставляет дела открытыми.
       security:
         - session: []
           csrf: []
@@ -5588,7 +5589,7 @@ paths:
         '404': {$ref: '#/components/responses/GeoNotFound'}
         '503': {$ref: '#/components/responses/GeoUnavailable'}
         '403': {$ref: '#/components/responses/GeoCsrfRejected'}
-        '409': {$ref: '#/components/responses/GeoPoiConflict'}
+        '409': {$ref: '#/components/responses/GeoPoiPublicationDecisionConflict'}
         '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
   /pois/{poiId}/publication/withdraw:
     parameters:
@@ -5862,7 +5863,7 @@ paths:
       description: |
         Geo перепроверяет полномочие модерации POI и ожидаемые версии. Мера, решение, аудит и квитанция фиксируются в одной транзакции. Новый материал меняет ревизию дела. Точный повтор ключа возвращает безопасную квитанцию владельцу с действующим полномочием.
         Для hide_photo Geo проверяет принадлежность media_id текущему месту и конкретному делу, а также доступность фото на проверяемой публичной карточке. Чужой UUID даёт 404. При устаревшей ревизии или изменении состояния проверяемого фото возвращается 409 без применения меры.
-        На первом серверном этапе доступны reject и close_without_action. Остальные меры становятся доступны с подключением их обработчиков и возвращаются в available_actions. Изменение предмета само по себе не подтверждает устранение. Модератор закрывает без меры после проверки устранения или недоступности предмета. Недоступное фото можно закрыть без меры при актуальной публичной версии места. Ожидаемое null применяется при недоступности всей карточки.
+        Доступные меры перечислены в available_actions. Запрос исправления открывает ожидание новой версии. Скрытие фото сохраняет карточку и оставшиеся фотографии. Отзыв публикации закрывает карточку и включает действующие ограничения OD-06. Изменение предмета само по себе не подтверждает устранение. Для закрытия без меры модератор проверяет устранение или недоступность предмета. Ожидаемое null применяется при недоступности всей карточки.
       security:
         - session: []
           csrf: []
@@ -5898,7 +5899,6 @@ paths:
         schema: {$ref: '#/components/schemas/Uuid'}
     post:
       operationId: viewPoiReportEvidencePhoto
-      x-implementation-status: planned
       tags: [Geo POI reports]
       summary: Просмотреть фото, связанное с открытым делом
       description: |
@@ -8719,6 +8719,17 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/PoiReportReceipt'}
+    GeoPoiPublicationDecisionConflict:
+      description: Изменилась редакционная ревизия места или жалобы, выбранная версия не подтверждает исправление либо ключ занят другой командой.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [POI_REVISION_CONFLICT, POI_REPORT_CASE_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
     GeoPoiReportConflict:
       description: Публичная ревизия изменилась либо ключ повтора занят другой командой. Обновить доступную карточку до нового подтверждения.
       content:
@@ -13962,7 +13973,6 @@ components:
           items: {$ref: '#/components/schemas/PoiMedia'}
         moderation_feedback:
           type: array
-          x-implementation-status: planned
           description: Доступные текущему владельцу причины мер и следующие шаги в его карточке. Поле исключается из проекции модерации.
           items: {$ref: '#/components/schemas/PoiReportAuthorFeedback'}
         updated_at: {type: string, format: date-time}
@@ -14029,11 +14039,26 @@ components:
         workflow_revision_id: {$ref: '#/components/schemas/Uuid'}
         decision: {type: string, enum: [approved, rejected]}
         reason: {type: string, minLength: 1, maxLength: 1000}
+        resolve_report_cases:
+          type: array
+          description: Явно проверенные исправления по делам этого места. Доступно при одобрении. Каждое дело указывается один раз.
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          items:
+            type: object
+            additionalProperties: false
+            required: [case_id, case_revision_id]
+            properties:
+              case_id: {$ref: '#/components/schemas/Uuid'}
+              case_revision_id: {$ref: '#/components/schemas/Uuid'}
       if:
         properties:
           decision: {const: rejected}
       then:
         required: [reason]
+        properties:
+          resolve_report_cases: false
     PoiPublicationDuplicateCheck:
       type: object
       additionalProperties: false

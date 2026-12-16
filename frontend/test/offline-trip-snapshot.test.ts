@@ -92,3 +92,18 @@ it('rejects an image that is withdrawn while the copy is generated', async () =>
     .mockResolvedValueOnce(Response.json({ ...detail, media: [] }));
   await expect(loadOfflineTrip(base, id, publication, request)).rejects.toMatchObject({ statusCode: 409 });
 });
+
+it('embeds a remaining public photo in a fresh copy after moderation hides the previous cover', async () => {
+  const mediaId = 'c198fe53-1377-41e7-9c02-43dc818376a7';
+  const currentDetail = { ...detail, media: [{ media_id: mediaId }] };
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(trip))
+    .mockResolvedValueOnce(Response.json(currentDetail))
+    .mockResolvedValueOnce(new Response('remaining', { headers: { 'content-type': 'image/webp' } }))
+    .mockResolvedValueOnce(Response.json(currentDetail))
+    .mockResolvedValueOnce(Response.json(trip));
+  const snapshot = await loadOfflineTrip(base, id, publication, request);
+  expect(snapshot.pois[0]?.image).toBe('data:image/webp;base64,cmVtYWluaW5n');
+  expect(request.mock.calls.map(([url]) => new URL(url as URL).pathname).filter(path => path.includes('/media/')))
+    .toEqual([`/api/v1/pois/${point.poi_id}/media/${mediaId}`]);
+});

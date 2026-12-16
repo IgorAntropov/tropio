@@ -81,6 +81,7 @@ import poiSaveIntegrityVersion from '../../fixtures/demo/0064-standalone-poi-pub
 import poiRatingsVersion from '../../fixtures/demo/0065-poi-ratings.json' with { type: 'json' };
 import poiCollectionsVersion from '../../fixtures/demo/0066-poi-collections.json' with { type: 'json' };
 import poiAuthorSubscriptionVersion from '../../fixtures/demo/0067-poi-author-subscription.json' with { type: 'json' };
+import poiReportModerationVersion from '../../fixtures/demo/0068-poi-report-moderation.json' with { type: 'json' };
 import { PartnerVerifications } from '../src/commerce/partner-verifications.js';
 import { ensureLocalDemoAccount } from '../local/demo-account.mts';
 import { applyLocalDemoData } from '../local/demo-data.mjs';
@@ -88,6 +89,8 @@ import { applyTravelDemoVersion } from '../local/travel-demo.js';
 import { PoiRatings } from '../src/social/poi-ratings.js';
 import { GeoDatabase } from '../src/geo/geo-database.js';
 import { PoiPublicationsService } from '../src/geo/pois/poi-publications.service.js';
+import { decidePoiReportInput } from '../src/geo/pois/poi-reports.input.js';
+import { PoiReportsService } from '../src/geo/pois/poi-reports.service.js';
 import { createApplication } from '../src/create-application.js';
 import { IdentityDatabase } from '../src/identity/identity-database.js';
 import { IdentityService } from '../src/identity/identity.service.js';
@@ -3734,6 +3737,109 @@ it('adds an author subscription and delivers only the new site after it, preserv
   expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
 }, 120_000);
 
+it('adds place moderation examples and keeps a manual photo decision when the version resumes', async () => {
+  const filename = '0068-poi-report-moderation.json';
+  const { authorId, place, markerTrip, routeTrip } = poiReportModerationVersion.poiReportModeration;
+  const { id: moderatorId } = poiReportModerationVersion.poiModerator;
+  const readCatalog = async () => (await read<{ items: { trip_id: string }[] }>('/catalog/trips?limit=100')).items;
+  const catalogBefore = await readCatalog();
+  const personalBefore = await read('/me/trips?collection=created&limit=100', auth);
+
+  await copyFile(new URL('../../fixtures/demo/' + filename, import.meta.url), join(fixtureDirectory, filename));
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+  const { items } = await read<{ items: { poi_id: string; name: string }[] }>(`/poi-publications/author/${authorId}?limit=100`);
+  const seededPlace = items.find(item => item.name === place.name)!;
+  expect(seededPlace).toBeDefined();
+  const placePath = `/pois/${seededPlace.poi_id}`;
+  const card = await read<{ media: { media_id: string; href: string }[] }>(placePath);
+  expect(card.media).toHaveLength(2);
+  const [reported, other] = card.media;
+  const tripIds = [markerTrip.id, routeTrip.id];
+  const catalogAfter = await readCatalog();
+  expect(catalogAfter.map(item => item.trip_id)).toEqual(expect.arrayContaining(tripIds));
+  expect(catalogAfter.filter(item => !tripIds.includes(item.trip_id))).toEqual(catalogBefore);
+  expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
+  const markerPath = `/catalog/trips/${markerTrip.id}`;
+  const routePath = `/catalog/trips/${routeTrip.id}/route-view`;
+  expect(await read(markerPath)).toMatchObject({ pois: [expect.objectContaining({ poi_id: seededPlace.poi_id })] });
+  const route = await read(routePath);
+  const dependencies = await app.get(GeoDatabase).transaction(client => client.query(
+    'SELECT FROM geo.route_poi_dependencies WHERE poi_id = $1', [seededPlace.poi_id],
+  ));
+  expect(dependencies.rowCount).toBe(1);
+
+  const reports = app.get(PoiReportsService);
+  const identity = app.get(IdentityDatabase);
+  expect(await app.get(IdentityService).canModeratePois(moderatorId)).toBe(false);
+  await identity.transaction(client => client.query(
+    `INSERT INTO identity.user_roles (user_id, role_code) VALUES ($1, 'poi_moderator')`, [moderatorId],
+  ));
+  try {
+    const queue = await reports.cases(moderatorId, {
+      state: 'under_review',
+      priority: true,
+      limit: 1,
+      cursor: undefined,
+    });
+    const opened = await reports.detail(moderatorId, queue.items[0]!.case_id, { limit: 10, cursor: undefined });
+    expect(opened).toMatchObject({
+      reason: 'privacy_disclosure',
+      materials: { target: { kind: 'photo', media_id: reported!.media_id }, reports: [{ report_id: expect.any(String) }] },
+    });
+    expect(opened.available_actions).toContain('hide_photo');
+    const statusPath = `/poi-reports/${opened.materials!.reports[0]!.report_id}`;
+    expect(await read(statusPath, auth)).toMatchObject({ state: 'under_review' });
+
+    await reports.decide(moderatorId, opened.case_id, randomUUID(), decidePoiReportInput({
+      action: 'hide_photo',
+      case_revision_id: opened.case_revision_id,
+      report_revision_id: opened.report_revision_id,
+      author_reason: 'privacy_disclosure',
+      media_id: reported!.media_id,
+      basis: 'Проверили обращение и скрыли выбранное фото.',
+    }));
+    const publications = app.get(PoiPublicationsService);
+    const owner = await publications.get(authorId, seededPlace.poi_id);
+    const edited = await publications.save(authorId, seededPlace.poi_id, randomUUID(), {
+      workflow_revision_id: owner.workflow_revision_id,
+      category_id: owner.draft.category_id,
+      name: owner.draft.name,
+      description: 'Путь к площадке проходит по верхней тропе.',
+      position: owner.draft.position,
+      media_ids: [other!.media_id],
+    });
+    const travel = new pg.Client({ connectionString: databases.travelUrl });
+    await travel.connect();
+    try {
+      await travel.query('SET ROLE tropio_travel_runtime');
+      await travel.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = $1', [poiReportModerationVersion.version]);
+    }
+    finally {
+      await travel.end();
+    }
+    expect(await applyLocalDemoData(databases, fixtureDirectory)).toBe(true);
+    expect(await read(statusPath, auth)).toMatchObject({ state: 'resolved', outcome: 'photo_hidden' });
+    expect(await read(placePath)).toMatchObject({ media: [other] });
+    expect((await fetch(new URL(reported!.href, base))).status).toBe(404);
+    expect(await publications.get(authorId, seededPlace.poi_id)).toMatchObject(edited);
+    expect(await read(routePath)).toEqual(route);
+    expect(await readCatalog()).toEqual(catalogAfter);
+    expect(await read('/me/trips?collection=created&limit=100', auth)).toEqual(personalBefore);
+    expect((await reports.cases(moderatorId, {
+      state: 'under_review',
+      priority: true,
+      limit: 1,
+      cursor: undefined,
+    })).items).toEqual([]);
+  }
+  finally {
+    await identity.transaction(client => client.query(
+      `DELETE FROM identity.user_roles WHERE (user_id, role_code) = ($1, 'poi_moderator')`, [moderatorId],
+    ));
+  }
+}, 120_000);
+
 it('resumes an interrupted new version and rejects changes to its original file', async () => {
   const organizer = { id: randomUUID(), email: 'next-organizer@tropio.test', displayName: 'Следующий организатор' };
   const trip = {
@@ -3743,7 +3849,7 @@ it('resumes an interrupted new version and rejects changes to its original file'
     owner: 'company',
     status: 'draft',
   };
-  const version = poiAuthorSubscriptionVersion.version + 1;
+  const version = poiReportModerationVersion.version + 1;
   const content = JSON.stringify({ version, organizer, trips: [trip] });
   const file = join(fixtureDirectory, `${String(version).padStart(4, '0')}-add-trip.json`);
   await writeFile(file, content);
@@ -3807,7 +3913,7 @@ it('resumes before scheduling without reviving removed relationships or undoing 
   };
   const edited = { ...archived, id: randomUUID() };
   const remaining = { ...archived, id: randomUUID() };
-  const version = poiAuthorSubscriptionVersion.version + 2;
+  const version = poiReportModerationVersion.version + 2;
   const context = { ...databases, travelerId: account.id, startedAt: new Date() };
   const interrupted = [group, saved, removedDemo, archived, edited];
   const original = TravelService.prototype.updateTrip;

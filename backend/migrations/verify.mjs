@@ -114,8 +114,10 @@ const poiAuthorSubscriptionMigrations = [
   '0031_poi_author_subscriptions.sql', '0012_poi_author_subscriptions.sql',
 ];
 const poiReportsMigration = '0022_poi_reports.sql';
+const poiReportModerationMigration = '0023_poi_report_moderation.sql';
+const poiReportMigrations = [poiReportsMigration, poiReportModerationMigration];
 const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration,
-  ...poiAuthorSubscriptionMigrations, poiReportsMigration];
+  ...poiAuthorSubscriptionMigrations, ...poiReportMigrations];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -846,7 +848,7 @@ function checkPoiRatingUpgrade() {
       cpSync(migrationDirectory, prior, {
         recursive: true,
         filter: entry => ![...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations,
-          poiReportsMigration].includes(basename(entry)),
+          ...poiReportMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -917,7 +919,7 @@ function checkPoiCollectionUpgrade() {
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations, poiReportsMigration].includes(basename(entry)),
+        filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations, ...poiReportMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -1007,7 +1009,7 @@ COPY (SELECT count(*) FROM ${pending}) TO STDOUT;`;
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![...poiAuthorSubscriptionMigrations, poiReportsMigration].includes(basename(entry)),
+        filter: entry => ![...poiAuthorSubscriptionMigrations, ...poiReportMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -1225,7 +1227,7 @@ function checkPoiReportsUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-reports-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiReportsMigration });
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiReportMigrations.includes(basename(entry)) });
       applyMigrations({ database, directory: prior });
       seedPoiReportsPlace(sql);
       const currentPlace = `COPY (SELECT row_to_json(p) FROM geo.pois p WHERE id = '92200000-0000-4000-8000-000000000001') TO STDOUT;`;
@@ -1245,6 +1247,150 @@ function checkPoiReportsUpgrade() {
   });
 }
 
+function checkPoiReportRetention(sql) {
+  sql(`
+DO $fixture$
+DECLARE
+    place uuid := '92200000-0000-4000-8000-000000000001';
+    owned_photo uuid := '92300000-0000-4000-8000-000000000001';
+    legacy_photo uuid := '92300000-0000-4000-8000-000000000002';
+    held_photo uuid := '92300000-0000-4000-8000-000000000003';
+    sensitive_case uuid := '92300000-0000-4000-8000-000000000004';
+    ordinary_case uuid := '92300000-0000-4000-8000-000000000005';
+    expired_case uuid := '92300000-0000-4000-8000-000000000006';
+    case_report uuid := '92300000-0000-4000-8000-000000000007';
+    decision_id_value uuid := '92300000-0000-4000-8000-000000000008';
+    view_id_value uuid := '92300000-0000-4000-8000-000000000009';
+    ordinary_text_case uuid := '92300000-0000-4000-8000-000000000010';
+    ordinary_report uuid := '92300000-0000-4000-8000-000000000011';
+    report_revision uuid;
+BEGIN
+    INSERT INTO geo.poi_media (id,poi_id,object_key,media_type,position,moderation_status)
+    VALUES (owned_photo,place,'poi-publication/' || owned_photo,'image/webp',2,'rejected'),
+           (legacy_photo,place,'fixture/legacy/poi-retention.webp','image/webp',3,'rejected'),
+           (held_photo,place,'poi-publication/' || held_photo,'image/webp',4,'rejected');
+    INSERT INTO geo.poi_publication_media_blobs (poi_id,media_id,bytes)
+    VALUES (place,owned_photo,decode('ff','hex')), (place,held_photo,decode('ff','hex'));
+    INSERT INTO geo.poi_report_hidden_media (poi_id,media_id,hidden_at,purge_after,sensitive)
+    VALUES (place,owned_photo,statement_timestamp()-interval '8 days',statement_timestamp()-interval '1 day',true),
+           (place,legacy_photo,statement_timestamp()-interval '31 days',statement_timestamp()-interval '1 day',false),
+           (place,held_photo,statement_timestamp()-interval '31 days',statement_timestamp()-interval '1 day',false);
+    SELECT revision_id INTO STRICT report_revision FROM geo.poi_report_public_revisions WHERE poi_id = place;
+    INSERT INTO geo.poi_report_cases (id,poi_id,reason,target_kind,target_media_id,subject_fingerprint,reviewed_report_revision_id,
+        state,outcome,closed_at)
+    VALUES (sensitive_case,place,'privacy_disclosure','photo',owned_photo,repeat('a',64),report_revision,
+        'resolved','photo_hidden',statement_timestamp()-interval '8 days'),
+           (ordinary_case,place,'content_violation','photo',held_photo,repeat('b',64),report_revision,
+        'resolved','photo_hidden',statement_timestamp()-interval '8 days'),
+           (expired_case,place,'other','place',NULL,repeat('c',64),report_revision,
+        'rejected','not_confirmed',statement_timestamp()-interval '13 months'),
+           (ordinary_text_case,place,'wrong_position','position',NULL,repeat('d',64),report_revision,
+        'rejected','not_confirmed',statement_timestamp()-interval '8 days');
+    INSERT INTO geo.poi_reports (id,case_id,reporter_user_id,report_revision_id,latest_subject_fingerprint)
+    VALUES (case_report,sensitive_case,gen_random_uuid(),report_revision,repeat('a',64)),
+           (ordinary_report,ordinary_text_case,gen_random_uuid(),report_revision,repeat('d',64));
+    INSERT INTO geo.poi_report_materials (report_id,report_revision_id,details)
+    VALUES (case_report,report_revision,'Fixture sensitive report material'),
+           (ordinary_report,report_revision,'Fixture ordinary report material');
+    INSERT INTO geo.poi_report_decisions (id,case_id,actor_id,action,author_reason,target_kind,target_media_id)
+    VALUES (decision_id_value,sensitive_case,gen_random_uuid(),'hide_photo','privacy_disclosure','photo',owned_photo);
+    INSERT INTO geo.poi_report_decision_materials (decision_id,basis) VALUES (decision_id_value,'Fixture sensitive decision');
+    INSERT INTO geo.poi_report_photo_views (id,case_id,actor_id,poi_id,media_id,variant,basis_recorded,sensitive)
+    VALUES (view_id_value,ordinary_case,gen_random_uuid(),place,held_photo,'original',true,true);
+    INSERT INTO geo.poi_report_photo_view_materials (view_id,basis) VALUES (view_id_value,'Fixture sensitive view in ordinary case');
+    INSERT INTO geo.poi_report_commands (actor_id,operation,resource_id,idempotency_key,fingerprint,status_code,response)
+    VALUES (gen_random_uuid(),'decision',expired_case,gen_random_uuid(),repeat('d',64),200,'{}'::jsonb);
+    INSERT INTO geo.poi_report_case_retention_holds (case_id,actor_id,scope,media_id,basis,hold_until)
+    VALUES (ordinary_case,gen_random_uuid(),'photo',held_photo,'Fixture active review period',statement_timestamp()+interval '1 day');
+    BEGIN
+        INSERT INTO geo.poi_report_case_retention_holds (case_id,actor_id,scope,media_id,basis,hold_until)
+        VALUES (ordinary_case,gen_random_uuid(),'photo',legacy_photo,'Fixture unrelated photo',statement_timestamp()+interval '1 day');
+        RAISE EXCEPTION 'A photo hold accepted another photo of the same place';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END;
+$fixture$;
+SET LOCAL ROLE tropio_geo_runtime;
+SELECT geo.prune_poi_report_retention();
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM geo.poi_report_materials WHERE report_id = '92300000-0000-4000-8000-000000000007')
+        OR EXISTS (SELECT FROM geo.poi_report_decision_materials WHERE decision_id = '92300000-0000-4000-8000-000000000008')
+        OR EXISTS (SELECT FROM geo.poi_report_photo_view_materials WHERE view_id = '92300000-0000-4000-8000-000000000009')
+        OR NOT EXISTS (SELECT FROM geo.poi_report_photo_views WHERE id = '92300000-0000-4000-8000-000000000009' AND basis_recorded)
+        OR NOT EXISTS (SELECT FROM geo.poi_report_materials WHERE report_id = '92300000-0000-4000-8000-000000000011')
+        OR NOT EXISTS (SELECT FROM geo.poi_reports WHERE id = '92300000-0000-4000-8000-000000000007')
+        OR EXISTS (SELECT FROM geo.poi_report_cases WHERE id = '92300000-0000-4000-8000-000000000006')
+        OR EXISTS (SELECT FROM geo.poi_report_commands WHERE resource_id = '92300000-0000-4000-8000-000000000006') THEN
+        RAISE EXCEPTION 'POI report retention did not separate short materials from minimal status and audit';
+    END IF;
+    IF EXISTS (SELECT FROM geo.poi_publication_media_blobs WHERE media_id = '92300000-0000-4000-8000-000000000001')
+        OR NOT EXISTS (SELECT FROM geo.poi_publication_media_blobs WHERE media_id = '92300000-0000-4000-8000-000000000003')
+        OR NOT EXISTS (SELECT FROM geo.poi_report_hidden_media WHERE media_id = '92300000-0000-4000-8000-000000000001'
+            AND purged_at IS NOT NULL)
+        OR NOT EXISTS (SELECT FROM geo.poi_report_hidden_media h JOIN geo.poi_media m ON (h.poi_id,h.media_id) = (m.poi_id,m.id)
+            WHERE h.media_id = '92300000-0000-4000-8000-000000000002' AND h.purged_at IS NULL AND m.deleted_at IS NOT NULL
+                AND m.moderation_status = 'rejected') THEN
+        RAISE EXCEPTION 'POI photo retention ignored its marker, holding period or legacy storage ownership';
+    END IF;
+    IF has_table_privilege('geo.poi_report_case_retention_holds', 'SELECT,INSERT,UPDATE,DELETE')
+        OR has_table_privilege('geo.poi_report_hidden_media', 'UPDATE,DELETE')
+        OR has_function_privilege('tropio_social_runtime', 'geo.prune_poi_report_retention()', 'EXECUTE')
+        OR geo.prune_poi_report_retention() THEN
+        RAISE EXCEPTION 'POI report cleanup exposed rights or performed repeated work';
+    END IF;
+END;
+$fixture$;
+RESET ROLE;
+UPDATE geo.poi_report_case_retention_holds SET created_at = statement_timestamp()-interval '2 days',
+    hold_until = statement_timestamp()-interval '1 day' WHERE media_id = '92300000-0000-4000-8000-000000000003';
+UPDATE geo.poi_report_cases SET closed_at = statement_timestamp()-interval '31 days'
+    WHERE id = '92300000-0000-4000-8000-000000000010';
+SET LOCAL ROLE tropio_geo_runtime;
+SELECT geo.prune_poi_report_retention();
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM geo.poi_publication_media_blobs WHERE media_id = '92300000-0000-4000-8000-000000000003')
+        OR NOT EXISTS (SELECT FROM geo.poi_report_hidden_media WHERE media_id = '92300000-0000-4000-8000-000000000003'
+            AND purged_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'An expired photo retention hold prevented cleanup or lost the hiding marker';
+    END IF;
+    IF EXISTS (SELECT FROM geo.poi_report_materials WHERE report_id = '92300000-0000-4000-8000-000000000011')
+        OR NOT EXISTS (SELECT FROM geo.poi_reports WHERE id = '92300000-0000-4000-8000-000000000011') THEN
+        RAISE EXCEPTION 'Ordinary material cleanup did not preserve the separate report status';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
+function checkPoiReportModerationUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-report-moderation-upgrade-'));
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiReportModerationMigration });
+      applyMigrations({ database, directory: prior });
+      seedPoiReportsPlace(sql);
+      checkPoiReportStorage(sql);
+      const cases = 'COPY (SELECT row_to_json(c) FROM geo.poi_report_cases c ORDER BY c.id) TO STDOUT;';
+      const before = sql(cases);
+      applyMigrations({ database });
+      assert.equal(sql(cases), before);
+      checkPoiReportRetention(sql);
+      assert.equal(applyMigrations({ database }), '');
+      checkHistory(sql, migrationCount);
+      log('Geo 0023 сохраняет прежние дела, ограничивает права и очищает материалы, фото и просроченный аудит.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
+if (process.argv.includes('--poi-report-retention')) {
+  checkPoiReportModerationUpgrade();
+  process.exit(0);
+}
 if (process.argv.includes('--poi-reports')) {
   inTestDatabase((database, sql) => {
     applyMigrations({ database });
@@ -1271,6 +1417,7 @@ checkPoiRatingUpgrade();
 checkPoiCollectionUpgrade();
 checkPoiAuthorSubscriptionUpgrade();
 checkPoiReportsUpgrade();
+checkPoiReportModerationUpgrade();
 
 inTestDatabase((database, sql) => {
   applyMigrations({ database });

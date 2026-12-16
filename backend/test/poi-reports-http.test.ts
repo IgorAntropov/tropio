@@ -178,7 +178,7 @@ it('gives priority to disclosures and verifies revisions, permissions and compet
     action: 'hide_photo',
     author_reason: 'privacy_disclosure',
     media_id: randomUUID(),
-  })), 'POST', decisionsEndpoint, 409, 'POI_REPORT_CASE_CONFLICT');
+  })), 'POST', decisionsEndpoint, 404, 'NOT_FOUND');
 
   const current = await privateJson<Receipt>(await file(place, owner, disclosure), 201);
   const updated = await caseFor(current.report_id);

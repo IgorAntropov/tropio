@@ -78,7 +78,8 @@ export class PoiPublicationMediaService {
       const previous = await readCommand(client, poiId, 'upload', key, fingerprint);
       if (previous) {
         const { rowCount } = await client.query(
-          'SELECT 1 FROM geo.poi_media WHERE (poi_id,id) = ($1,$2) AND deleted_at IS NULL', [poiId, previous],
+          `SELECT 1 FROM geo.poi_media WHERE (poi_id,id) = ($1,$2) AND deleted_at IS NULL
+           AND moderation_status IN ('pending', 'approved')`, [poiId, previous],
         );
         if (!rowCount) {
           throw new BffProblem('NOT_FOUND');
@@ -123,6 +124,7 @@ export class PoiPublicationMediaService {
          JOIN geo.pois p ON p.id = m.poi_id
          JOIN geo.poi_revisions r ON (r.poi_id,r.id) = (p.id,p.head_revision_id)
          WHERE (m.poi_id,m.id) = ($1,$2) AND m.deleted_at IS NULL AND r.deleted_at IS NULL AND r.visibility <> 'trip'
+         AND m.moderation_status IN ('pending', 'approved')
          AND (CASE WHEN $4::boolean THEN EXISTS (
            SELECT FROM geo.poi_publications w WHERE w.poi_id = p.id AND w.state = 'pending' AND m.id = ANY(w.media_ids)
          ) ELSE p.author_user_id = $3 END)`,
@@ -160,7 +162,8 @@ export class PoiPublicationMediaService {
         throw new BffProblem('POI_REVISION_CONFLICT');
       }
       const { rowCount } = await client.query(
-        'UPDATE geo.poi_media SET deleted_at = clock_timestamp() WHERE (poi_id,id) = ($1,$2) AND deleted_at IS NULL',
+        `UPDATE geo.poi_media SET deleted_at = clock_timestamp() WHERE (poi_id,id) = ($1,$2) AND deleted_at IS NULL
+         AND moderation_status IN ('pending', 'approved')`,
         [poiId, mediaId],
       );
       if (!rowCount) {

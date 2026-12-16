@@ -1,0 +1,65 @@
+{
+  "version": 68,
+  "poiModerator": {
+    "id": "1ca17bf3-9024-4165-86aa-74d009a2f28b",
+    "email": "lake-photo-moderator@tropio.test",
+    "displayName": "Модератор фото прогулок"
+  },
+  "poiReportModeration": {
+    "authorId": "faa4369b-7d54-52e9-94c8-0721ab8224c9",
+    "place": {
+      "id": "a9babedb-bad8-4ed1-8c12-1d1c37404403",
+      "name": "Смотровая у тропы над Окунёвым озером",
+      "description": "С края лесной тропы открывается вид на озеро. К площадке ведёт короткий подъём от берега.",
+      "category": "viewpoint",
+      "position": { "lon": 84.9852, "lat": 56.4569 },
+      "state": "approved",
+      "photos": ["places/lake.webp", "places/grove.webp"]
+    },
+    "markerTrip": {
+      "id": "8864d58c-d197-4d4a-9c41-f513ca3030b2",
+      "slug": "okunevo-lake-forest-walk",
+      "status": "published",
+      "title": "Лесная тропа у Окунёва озера",
+      "summary": "Пешая прогулка по лесной тропе. По дороге можно свернуть к смотровой площадке над озером.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 4,
+      "admissionMode": "request",
+      "days": [
+        {
+          "description": "От входа в лес к развилке над озером.",
+          "stops": [
+            { "name": "Вход в лес", "lon": 84.9799, "lat": 56.4555 },
+            { "name": "Развилка лесных троп", "lon": 84.9839, "lat": 56.4581 }
+          ]
+        }
+      ]
+    },
+    "routeTrip": {
+      "id": "742a3ede-df8b-4144-8005-08f326a8fd32",
+      "slug": "okunevo-lake-viewpoint-descent",
+      "status": "published",
+      "title": "От смотровой к берегу Окунёва озера",
+      "summary": "Короткий спуск от смотровой площадки над озером до тропы у воды.",
+      "startDate": null,
+      "timezone": "Asia/Tomsk",
+      "transportMode": "foot",
+      "difficulty": "easy",
+      "freeCapacity": 4,
+      "admissionMode": "request",
+      "days": [
+        {
+          "description": "Начинаем со смотровой и спускаемся к берегу.",
+          "stops": [
+            { "name": "Смотровая у тропы", "lon": 84.9852, "lat": 56.4569 },
+            { "name": "Тропа у берега", "lon": 84.9878, "lat": 56.4547 }
+          ]
+        }
+      ]
+    },
+    "reportDetails": "Прошу проверить первое фото на возможное раскрытие личных данных."
+  }
+}

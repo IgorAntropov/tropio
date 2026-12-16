@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   Inject,
   Injectable,
@@ -17,15 +16,26 @@ import {
   encodeDuplicateCursor,
 } from './poi-duplicates.input.js';
 import { lockDuplicateCommand } from './poi-duplicates.store.js';
+import {
+  hideReportedPoiPhoto,
+  withdrawReportedPoi,
+} from './poi-publication-moderation.js';
+import {
+  markReportPhotoHidden,
+  readPoiReportPhoto,
+  recordReportPhotoView,
+  requireEvidenceBasis,
+} from './poi-report-evidence.js';
 import type {
   createPoiReportInput,
   decidePoiReportInput,
   getPoiReportCaseInput,
   listPoiReportInput,
-  ReportReason,
   ReportTarget,
+  viewPoiReportPhotoInput,
 } from './poi-reports.input.js';
 import {
+  caseTarget,
   findActiveCase,
   findPreviousReport,
   findReporterCase,
@@ -43,47 +53,17 @@ import {
   saveReportReceipt,
 } from './poi-reports.store.js';
 import type { ReportCommand } from './poi-reports.store.js';
+import {
+  fingerprint,
+  subjectFingerprint,
+} from './poi-reports.subject.js';
+import { readPoiMedia } from './poi-storage.js';
 
 type ReportReceipt = Awaited<ReturnType<typeof insertPoiReport>>;
-
-function fingerprint(input: unknown) {
-  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
-}
 
 async function currentReportCard(client: PoolClient, poiId: string) {
   const row = await getPoiDetailRow(client, poiId, true);
   return row && isPublicPoi(row) && row.report_revision_id ? { ...row, report_revision_id: row.report_revision_id } : undefined;
-}
-
-function targetValue(row: PoiRow, reason: ReportReason, target: ReportTarget) {
-  switch (target.kind) {
-    case 'photo':
-      return row.media.find(item => item.media_id === target.media_id)?.media_id;
-    case 'name':
-      return row.name;
-    case 'description':
-      return row.description;
-    case 'category':
-      return row.category_id;
-    case 'position':
-      return [row.position.lon, row.position.lat];
-    case 'place':
-      return reason === 'closed_or_missing'
-        ? row.description
-        : [row.name, row.description, row.category_id, row.position.lon, row.position.lat, row.media.map(item => item.media_id).sort()];
-  }
-}
-
-function subjectFingerprint(row: PoiRow | undefined, reason: ReportReason, target: ReportTarget) {
-  if (!row) {
-    return undefined;
-  }
-  const value = targetValue(row, reason, target);
-  return value === undefined ? undefined : fingerprint([row.poi_id, reason, target.kind, value]);
-}
-
-function caseTarget(item: NonNullable<Awaited<ReturnType<typeof readReportCase>>>): ReportTarget {
-  return item.target_kind === 'photo' ? { kind: 'photo', media_id: item.target_media_id! } : { kind: item.target_kind };
 }
 
 function reviewedFragment(row: PoiRow, target: ReportTarget) {
@@ -240,6 +220,7 @@ export class PoiReportsService {
       }
       const target = caseTarget(item);
       const signature = subjectFingerprint(row, reason, target);
+      const photo = target.kind === 'photo' ? await readPoiReportPhoto(client, item, Boolean(signature)) : undefined;
       const currentCard = row && {
         poi_id: row.poi_id,
         category_id: row.category_id,
@@ -259,7 +240,9 @@ export class PoiReportsService {
       return {
         ...response,
         available_actions: [
-          ...(signature ? ['reject'] : []),
+          ...(signature ? ['reject', 'withdraw_publication'] : []),
+          ...(signature && item.state !== 'correction_requested' ? ['request_correction'] : []),
+          ...(signature && target.kind === 'photo' ? ['hide_photo'] : []),
           ...(signature === item.subject_fingerprint ? [] : ['close_without_action']),
         ],
         materials: {
@@ -271,7 +254,7 @@ export class PoiReportsService {
           next_reports_cursor: last && reports.length > input.limit
             ? encodeDuplicateCursor(scope, { at: last.created_at, id: last.report_id })
             : null,
-          photos: [],
+          photos: photo && target.kind === 'photo' ? [{ media_id: target.media_id, variants: ['original'], original_requires_basis: photo.sensitive }] : [],
         },
       };
     });
@@ -297,23 +280,98 @@ export class PoiReportsService {
       }
       const item = await this.requireCase(client, caseId);
       const row = await currentReportCard(client, item.poi_id);
-      const signature = subjectFingerprint(row, item.reason, caseTarget(item));
-      const { action } = input;
-      if (action !== 'reject' && action !== 'close_without_action') {
-        throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+      const target = caseTarget(item);
+      const signature = subjectFingerprint(row, item.reason, target);
+      const { action, basis } = input;
+      if (action === 'hide_photo' && (target.kind !== 'photo' || target.media_id !== input.media_id)) {
+        throw new BffProblem('NOT_FOUND');
       }
+      const correctionTarget = item.reason === 'closed_or_missing' ? { kind: 'description' } : target;
       if (item.closed_at || item.case_revision_id !== input.case_revision_id
         || (row?.report_revision_id ?? null) !== input.report_revision_id
-        || (action === 'reject' ? !signature : signature === item.subject_fingerprint)) {
+        || (action === 'close_without_action' ? signature === item.subject_fingerprint : !signature)
+        || (action === 'request_correction' && (item.state === 'correction_requested' || fingerprint(input.correction_target) !== fingerprint(correctionTarget)))) {
         throw new BffProblem('POI_REPORT_CASE_CONFLICT');
       }
-      const outcome = action === 'reject' ? 'not_confirmed' : signature ? 'already_corrected' : 'subject_unavailable';
       const reviewed = row && signature ? { revision: row.report_revision_id, fingerprint: signature } : undefined;
-      const result = await recordReportDecision(client, item, actor, action, input.basis, reviewed, outcome);
+      const feedback = 'author_reason' in input
+        ? { reason: input.author_reason, target: action === 'request_correction' ? input.correction_target : target }
+        : undefined;
+      let state: 'rejected' | 'closed_without_action' | 'resolved' | 'correction_requested';
+      let outcome: 'not_confirmed' | 'already_corrected' | 'subject_unavailable' | 'photo_hidden' | 'publication_withdrawn' | null;
+      switch (action) {
+        case 'reject':
+          state = 'rejected';
+          outcome = 'not_confirmed';
+          break;
+        case 'close_without_action':
+          state = 'closed_without_action';
+          outcome = signature ? 'already_corrected' : 'subject_unavailable';
+          break;
+        case 'request_correction':
+          state = 'correction_requested';
+          outcome = null;
+          break;
+        case 'hide_photo':
+          await hideReportedPoiPhoto(client, row!, input.media_id);
+          await markReportPhotoHidden(client, item.poi_id, input.media_id);
+          state = 'resolved';
+          outcome = 'photo_hidden';
+          break;
+        case 'withdraw_publication':
+          await withdrawReportedPoi(client, row!);
+          state = 'resolved';
+          outcome = 'publication_withdrawn';
+          break;
+      }
+      const result = await recordReportDecision(client, item, actor, {
+        action,
+        basis,
+        state,
+        outcome,
+        reviewed,
+        feedback,
+      });
       await saveReportReceipt(client, command, digest, 200, result);
       await this.requireModerator(actor);
       return result;
     });
+  }
+
+  async viewPhoto(actor: string, caseId: string, mediaId: string, input: ReturnType<typeof viewPoiReportPhotoInput>, verifySession: () => Promise<string>) {
+    await this.requireModerator(actor);
+    const read = async (client: PoolClient) => {
+      const initial = await this.requireCase(client, caseId);
+      await lockReportPoi(client, initial.poi_id, 'share');
+      if (await verifySession() !== actor) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      await this.requireModerator(actor);
+      const item = await this.requireCase(client, caseId);
+      if (item.closed_at || item.target_media_id !== mediaId || input.variant === 'redacted') {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const row = await currentReportCard(client, item.poi_id);
+      const photo = await readPoiReportPhoto(client, item, Boolean(row?.media.some(media => media.media_id === mediaId)));
+      if (!photo) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      if (item.case_revision_id !== input.case_revision_id) {
+        throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+      }
+      requireEvidenceBasis(photo.sensitive, input);
+      return { item, photo };
+    };
+    const expected = await this.database.transaction(read);
+    const bytes = await readPoiMedia(this.database, expected.photo.objectKey, expected.photo.contentType);
+    await this.database.transaction(async (client) => {
+      const current = await read(client);
+      if (fingerprint(current.photo) !== fingerprint(expected.photo)) {
+        throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+      }
+      await recordReportPhotoView(client, current.item, actor, mediaId, input, current.photo.sensitive);
+    });
+    return { bytes, contentType: expected.photo.contentType };
   }
 
   private async requireModerator(actor: string) {

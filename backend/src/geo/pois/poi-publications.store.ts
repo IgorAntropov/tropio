@@ -108,6 +108,26 @@ export async function storePublicationReceipt(client: PoolClient, command: Publi
   );
 }
 
+export async function publicationReceiptWithoutHiddenPhotos(client: PoolClient, view: PublicationView) {
+  const photos = new Set([...view.draft.media.map(photo => photo.media_id), ...(view.public_media_ids ?? [])]);
+  if (!photos.size) {
+    return view;
+  }
+  const { rows } = await client.query<{ media_id: string }>(
+    'SELECT media_id FROM geo.poi_report_hidden_media WHERE poi_id = $1 AND media_id = ANY($2::uuid[])',
+    [view.poi_id, [...photos]],
+  );
+  if (!rows.length) {
+    return view;
+  }
+  const hidden = new Set(rows.map(photo => photo.media_id));
+  return {
+    ...view,
+    draft: { ...view.draft, media: view.draft.media.filter(photo => !hidden.has(photo.media_id)) },
+    ...(view.public_media_ids ? { public_media_ids: view.public_media_ids.filter(id => !hidden.has(id)) } : {}),
+  };
+}
+
 export async function requirePublicationMedia(client: PoolClient, poiId: string, ids: string[]) {
   const { rowCount } = await client.query(
     `SELECT FROM geo.poi_media WHERE poi_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL

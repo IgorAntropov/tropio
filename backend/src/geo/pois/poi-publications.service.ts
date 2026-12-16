@@ -10,13 +10,13 @@ import { GeoDatabase } from '../geo-database.js';
 import {
   advanceHead,
   getPoiRow,
-  isPublicPoi,
   listPublicationPoiRows,
   listPublicAuthorPoiRows,
   poiView,
   storePosition,
 } from './poi-data.js';
 import type { PoiRow } from './poi-data.js';
+import { revokePoiPublication } from './poi-publication-moderation.js';
 import type {
   publicationDecisionInput,
   publicationDraftInput,
@@ -30,12 +30,17 @@ import {
   promotePublicationMedia,
   publicationDraft,
   publicationReceipt,
+  publicationReceiptWithoutHiddenPhotos,
   publicationView,
   readWorkflow,
   requirePublicationMedia,
   storePublicationReceipt,
   writeWorkflow,
 } from './poi-publications.store.js';
+import {
+  listPoiReportAuthorFeedback,
+  resolvePoiReportCorrections,
+} from './poi-reports.store.js';
 import type {
   PublicationOperation,
   PublicationRow,
@@ -95,24 +100,6 @@ function requireWorkflow(workflow: PublicationRow | undefined, ...states: Public
 
 function moved(head: PoiRow, draft: PublicationRow) {
   return draft.lon !== head.position.lon || draft.lat !== head.position.lat;
-}
-
-async function revokeHead(client: PoolClient, before: PoiRow, retirePosition: boolean) {
-  if (!isPublicPoi(before)) {
-    return before;
-  }
-  const positionId = retirePosition ? randomUUID() : before.position_revision_id;
-  if (retirePosition) {
-    await storePosition(client, before.poi_id, positionId, before.position);
-  }
-  const head = nextRevision(before, {
-    position_revision_id: positionId,
-    approved_position_revision_id: null,
-    visibility: 'private',
-    moderation_status: 'pending',
-  });
-  await advanceHead(client, head);
-  return head;
 }
 
 async function promoteHead(client: PoolClient, before: PoiRow, pending: PublicationRow) {
@@ -184,8 +171,13 @@ export class PoiPublicationsService {
         throw new BffProblem('NOT_FOUND');
       }
       const current = publicationView(head, workflow, scope === 'moderation');
-      if (scope === 'moderation' || workflow?.state === 'pending') {
+      if (scope === 'moderation') {
         return current;
+      }
+      const feedback = await listPoiReportAuthorFeedback(client, poiId);
+      const view = feedback.length ? { ...current, moderation_feedback: feedback } : current;
+      if (workflow?.state === 'pending') {
+        return view;
       }
       const { rows } = await client.query<{ media_id: string }>(
         `SELECT id AS media_id FROM geo.poi_media WHERE poi_id = $1 AND deleted_at IS NULL
@@ -194,10 +186,10 @@ export class PoiPublicationsService {
         [poiId, current.draft.media.map(photo => photo.media_id)],
       );
       if (!rows.length) {
-        return current;
+        return view;
       }
       return {
-        ...current,
+        ...view,
         unattached_media: rows.map(photo => ({
           media_id: photo.media_id,
           href: `/api/v1/pois/${poiId}/publication/draft-media/${photo.media_id}`,
@@ -222,7 +214,7 @@ export class PoiPublicationsService {
         if (moderator && workflow?.revision_id !== previous.workflow_revision_id) {
           throw new BffProblem('NOT_FOUND');
         }
-        return previous;
+        return publicationReceiptWithoutHiddenPhotos(client, previous);
       }
       if ((workflow?.revision_id ?? null) !== input.workflow_revision_id) {
         throw new BffProblem('POI_REVISION_CONFLICT');
@@ -278,7 +270,7 @@ export class PoiPublicationsService {
         || (review.items.some(item => item.kind === 'likely') && !confirmation?.reason)) {
         throw new BffProblem('POI_DUPLICATE_CONFIRMATION_REQUIRED');
       }
-      const head = moved(before, draft) ? await revokeHead(client, before, true) : before;
+      const head = moved(before, draft) ? await revokePoiPublication(client, before, true) : before;
       return {
         head,
         workflow: await writeWorkflow(client, {
@@ -296,6 +288,18 @@ export class PoiPublicationsService {
       if (input.decision === 'approved') {
         await requireCategory(client, pending.category_id);
         head = await promoteHead(client, before, pending);
+        if (input.resolve_report_cases) {
+          const approved = await getPoiRow(client, poiId);
+          if (!approved) {
+            throw new BffProblem('POI_REPORT_CASE_CONFLICT');
+          }
+          await resolvePoiReportCorrections(client, {
+            poiId,
+            reviewerId: actorId,
+            head: approved,
+            cases: input.resolve_report_cases,
+          });
+        }
         await client.query(
           `INSERT INTO geo.poi_moderation_events (poi_id, poi_revision_id, actor_user_id, decision, reason)
              VALUES ($1,$2,$3,$4,$5)`,
@@ -318,7 +322,7 @@ export class PoiPublicationsService {
   withdraw(actorId: string, poiId: string, key: string, input: ReturnType<typeof publicationRevisionInput>) {
     return this.execute(actorId, poiId, key, 'withdraw', input, async (client, before, workflow) => {
       const draft = requireWorkflow(workflow, 'draft', 'pending', 'rejected', 'published');
-      const head = await revokeHead(client, before, false);
+      const head = await revokePoiPublication(client, before, false);
       return { head, workflow: await writeWorkflow(client, transition(draft, 'draft')) };
     });
   }
