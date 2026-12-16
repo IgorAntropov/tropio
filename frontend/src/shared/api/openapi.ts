@@ -2280,6 +2280,7 @@ export interface components {
             name: string;
             description?: string;
             position: components["schemas"]["LonLat"];
+            report_revision_id?: components["schemas"]["Uuid"];
             poi_revision_id?: components["schemas"]["Uuid"];
             visibility?: "global" | "private" | "trip";
             moderation_status?: "pending" | "approved" | "rejected";
@@ -2397,6 +2398,7 @@ export interface components {
             reason: string | null;
             duplicate_reason?: string | null;
             unattached_media?: components["schemas"]["PoiMedia"][];
+            moderation_feedback?: components["schemas"]["PoiReportAuthorFeedback"][];
             updated_at: string;
         };
         PoiPublicationPage: {
@@ -2447,6 +2449,189 @@ export interface components {
         CreatePoiDuplicateReport: {
             poi_ids: components["schemas"]["Uuid"][];
             reason: components["schemas"]["PoiDuplicateReason"];
+        };
+        PoiReportReason: "inaccurate_details" | "wrong_position" | "closed_or_missing" | "content_violation" | "privacy_disclosure" | "other";
+        PoiReportText: string;
+        PoiReportPhotoTarget: {
+            kind: "photo";
+            media_id: components["schemas"]["Uuid"];
+        };
+        PoiReportTarget: {
+            kind: "name" | "category" | "description" | "position" | "place";
+        } | components["schemas"]["PoiReportPhotoTarget"];
+        CreatePoiReport: {
+            report_revision_id: components["schemas"]["Uuid"];
+            reason: "inaccurate_details";
+            target: {
+                kind: "name" | "category" | "description";
+            };
+            details?: components["schemas"]["PoiReportText"];
+        } | {
+            report_revision_id: components["schemas"]["Uuid"];
+            reason: "wrong_position";
+            target: {
+                kind: "position";
+            };
+            details?: components["schemas"]["PoiReportText"];
+        } | {
+            report_revision_id: components["schemas"]["Uuid"];
+            reason: "closed_or_missing";
+            target: {
+                kind: "place";
+            };
+            details: components["schemas"]["PoiReportText"];
+        } | {
+            report_revision_id: components["schemas"]["Uuid"];
+            reason: "content_violation";
+            target: {
+                kind: "name" | "description";
+            } | components["schemas"]["PoiReportPhotoTarget"];
+            details?: components["schemas"]["PoiReportText"];
+        } | {
+            report_revision_id: components["schemas"]["Uuid"];
+            reason: "privacy_disclosure";
+            target: {
+                kind: "name" | "description" | "position";
+            } | components["schemas"]["PoiReportPhotoTarget"];
+            details?: components["schemas"]["PoiReportText"];
+        } | {
+            report_revision_id: components["schemas"]["Uuid"];
+            reason: "other";
+            target: components["schemas"]["PoiReportTarget"];
+            details: components["schemas"]["PoiReportText"];
+        };
+        PoiReportReceipt: {
+            report_id: components["schemas"]["Uuid"];
+            status_href: string;
+            created_at: string;
+        };
+        PoiReportState: "under_review" | "correction_requested" | "resolved" | "rejected" | "closed_without_action";
+        PoiReportOutcome: "corrected" | "photo_hidden" | "publication_withdrawn" | "not_confirmed" | "already_corrected" | "subject_unavailable";
+        PoiReportStatus: {
+            report_id: components["schemas"]["Uuid"];
+            state: components["schemas"]["PoiReportState"];
+            outcome: components["schemas"]["PoiReportOutcome"] | null;
+            created_at: string;
+            updated_at: string;
+            closed_at: string | null;
+            poi_href?: string;
+        };
+        PoiReportCasePage: {
+            items: {
+                case_id: components["schemas"]["Uuid"];
+                reason: components["schemas"]["PoiReportReason"];
+                state: components["schemas"]["PoiReportState"];
+                priority: boolean;
+                updated_at: string;
+            }[];
+            next_cursor: string | null;
+        };
+        PoiReportAction: "reject" | "close_without_action" | "request_correction" | "hide_photo" | "withdraw_publication";
+        PoiReportCaseDetail: {
+            case_id: components["schemas"]["Uuid"];
+            case_revision_id: components["schemas"]["Uuid"];
+            reason: components["schemas"]["PoiReportReason"];
+            state: components["schemas"]["PoiReportState"];
+            priority: boolean;
+            updated_at: string;
+            closed_at: string | null;
+            report_revision_id: components["schemas"]["Uuid"] | null;
+            available_actions: components["schemas"]["PoiReportAction"][];
+            materials: components["schemas"]["PoiReportCaseMaterials"] | null;
+        } & (unknown & unknown);
+        PoiReportCaseMaterials: {
+            reviewed_report_revision_id: components["schemas"]["Uuid"];
+            target: components["schemas"]["PoiReportTarget"];
+            reviewed_fragment?: {
+                kind: "name" | "description";
+                excerpt: components["schemas"]["PoiReportText"];
+            } | {
+                kind: "category";
+                category_id: components["schemas"]["Uuid"];
+            };
+            current_card?: {
+                poi_id: components["schemas"]["Uuid"];
+                category_id: components["schemas"]["Uuid"];
+                name: string;
+                description?: string;
+                position: components["schemas"]["LonLat"];
+                media: components["schemas"]["PoiMedia"][];
+            };
+            reports: {
+                report_id: components["schemas"]["Uuid"];
+                reporter_user_id: components["schemas"]["Uuid"];
+                details?: components["schemas"]["PoiReportText"];
+                created_at: string;
+            }[];
+            next_reports_cursor: string | null;
+            photos: {
+                media_id: components["schemas"]["Uuid"];
+                variants: ("redacted" | "original")[];
+                original_requires_basis: boolean;
+            }[];
+        };
+        DecidePoiReportCase: {
+            action: "reject";
+            case_revision_id: components["schemas"]["Uuid"];
+            report_revision_id: components["schemas"]["Uuid"];
+            basis: components["schemas"]["PoiReportText"];
+        } | {
+            action: "close_without_action";
+            case_revision_id: components["schemas"]["Uuid"];
+            report_revision_id: components["schemas"]["Uuid"] | null;
+            basis: components["schemas"]["PoiReportText"];
+        } | {
+            action: "request_correction";
+            case_revision_id: components["schemas"]["Uuid"];
+            report_revision_id: components["schemas"]["Uuid"];
+            basis: components["schemas"]["PoiReportText"];
+            author_reason: components["schemas"]["PoiReportReason"];
+            correction_target: components["schemas"]["PoiReportTarget"];
+        } | {
+            action: "hide_photo";
+            case_revision_id: components["schemas"]["Uuid"];
+            report_revision_id: components["schemas"]["Uuid"];
+            basis: components["schemas"]["PoiReportText"];
+            author_reason: components["schemas"]["PoiReportReason"];
+            media_id: components["schemas"]["Uuid"];
+        } | {
+            action: "withdraw_publication";
+            case_revision_id: components["schemas"]["Uuid"];
+            report_revision_id: components["schemas"]["Uuid"];
+            basis: components["schemas"]["PoiReportText"];
+            author_reason: components["schemas"]["PoiReportReason"];
+        };
+        PoiReportDecisionReceipt: {
+            decision_id: components["schemas"]["Uuid"];
+            case_id: components["schemas"]["Uuid"];
+            case_revision_id: components["schemas"]["Uuid"];
+            action: components["schemas"]["PoiReportAction"];
+            state: components["schemas"]["PoiReportState"];
+            outcome: components["schemas"]["PoiReportOutcome"] | null;
+            decided_at: string;
+        };
+        PoiReportAuthorFeedback: {
+            decision_id: components["schemas"]["Uuid"];
+            action: "request_correction" | "hide_photo" | "withdraw_publication";
+            reason: components["schemas"]["PoiReportReason"];
+            target: components["schemas"]["PoiReportTarget"];
+            next_step: "edit_and_submit" | "review_remaining_photos" | "submit_for_review";
+            decided_at: string;
+        };
+        ViewPoiReportEvidencePhoto: {
+            case_revision_id: components["schemas"]["Uuid"];
+            variant: "redacted";
+        } | {
+            case_revision_id: components["schemas"]["Uuid"];
+            variant: "original";
+            basis?: components["schemas"]["PoiReportText"];
+        };
+        PoiReportConflictProblem: {
+            type: string;
+            title: string;
+            status: 409;
+            code: "POI_REVISION_CONFLICT" | "POI_REPORT_CASE_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+            request_id: components["schemas"]["Uuid"];
         };
         PoiDuplicateReason: string;
         PoiDuplicateReportReceipt: {
@@ -2950,6 +3135,44 @@ export interface components {
                     status?: 422;
                     code?: "POI_SCOPE_RESTRICTED" | "ROUTE_GEOMETRY_RESTRICTED";
                 };
+            };
+        };
+        ExistingPoiReportReceipt: {
+            headers: {
+                "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                Vary: components["headers"]["PoiReportViewerVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiReportReceipt"];
+            };
+        };
+        NewPoiReportReceipt: {
+            headers: {
+                "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                Vary: components["headers"]["PoiReportViewerVary"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["PoiReportReceipt"];
+            };
+        };
+        GeoPoiReportConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["PoiReportConflictProblem"] & {
+                    code?: "POI_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        GeoPoiReportCaseConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["PoiReportConflictProblem"];
             };
         };
         GeoPoiDuplicateCaseConflict: {
@@ -3645,6 +3868,7 @@ export interface components {
         CsrfToken: string;
         Bbox: number[];
         PoiDuplicateCaseId: components["schemas"]["Uuid"];
+        PoiReportCaseId: components["schemas"]["Uuid"];
         Cursor: string;
         Limit: number;
     };
@@ -3660,6 +3884,8 @@ export interface components {
         ConversationVary: "Cookie";
         TripFriendInvitationCacheControl: "private, no-store";
         TripFriendInvitationVary: "Cookie";
+        PoiReportPrivateCache: "private, no-store";
+        PoiReportViewerVary: "Cookie";
     };
 }
 export interface operations {
@@ -10267,6 +10493,196 @@ export interface operations {
             401: components["responses"]["GeoSessionRequired"];
             403: components["responses"]["GeoCsrfRejected"];
             422: components["responses"]["GeoPoiCreationRejected"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    createPoiReport: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                poiId: components["parameters"]["PoiId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePoiReport"];
+            };
+        };
+        responses: {
+            200: components["responses"]["ExistingPoiReportReceipt"];
+            201: components["responses"]["NewPoiReportReceipt"];
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiReportConflict"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reportId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                    Vary: components["headers"]["PoiReportViewerVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReportStatus"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    listPoiReportCases: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["PoiReportState"];
+                priority?: boolean;
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                    Vary: components["headers"]["PoiReportViewerVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReportCasePage"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    getPoiReportCase: {
+        parameters: {
+            query?: {
+                reports_cursor?: string;
+                reports_limit?: number;
+            };
+            header?: never;
+            path: {
+                caseId: components["parameters"]["PoiReportCaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                    Vary: components["headers"]["PoiReportViewerVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReportCaseDetail"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            404: components["responses"]["GeoNotFound"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    decidePoiReportCase: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                caseId: components["parameters"]["PoiReportCaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecidePoiReportCase"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                    Vary: components["headers"]["PoiReportViewerVary"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoiReportDecisionReceipt"];
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiReportCaseConflict"];
+            503: components["responses"]["GeoUnavailable"];
+        };
+    };
+    viewPoiReportEvidencePhoto: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                caseId: components["parameters"]["PoiReportCaseId"];
+                mediaId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ViewPoiReportEvidencePhoto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["PoiReportPrivateCache"];
+                    Vary: components["headers"]["PoiReportViewerVary"];
+                    "X-Content-Type-Options": "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            400: components["responses"]["GeoInvalidRequest"];
+            401: components["responses"]["GeoSessionRequired"];
+            403: components["responses"]["GeoCsrfRejected"];
+            404: components["responses"]["GeoNotFound"];
+            409: components["responses"]["GeoPoiReportCaseConflict"];
             503: components["responses"]["GeoUnavailable"];
         };
     };

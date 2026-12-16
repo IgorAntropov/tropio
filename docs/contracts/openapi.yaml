@@ -1,12 +1,13 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.62.0
+  version: 0.63.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
     Недоступные или неизвестные объекты дают одинаковый 404. Общая выдача каталога использует гостевой контекст. Приглашение по ссылке учитывает необязательную сессию для статуса участия. Адресное приглашение доступно получателю с действующей сессией.
     Центр уведомлений показывает напоминания о точном сборе текущему получателю.
+    Операции жалоб на публичное место OD-18 с пометкой x-implementation-status: planned описывают согласованный контракт перед серверной реализацией.
 servers:
   - url: /api/v1
 security:
@@ -5458,6 +5459,7 @@ paths:
       operationId: getPoiPublication
       tags: [Geo POI publication]
       summary: Прочитать черновик автора или отправленную на проверку версию
+      description: Планируемое поле moderation_feedback возвращается только действующему владельцу по умолчанию. Оно содержит безопасную причину меры и следующий шаг автора.
       parameters:
         - name: scope
           in: query
@@ -5737,6 +5739,202 @@ paths:
         '403': {$ref: '#/components/responses/GeoCsrfRejected'}
         '409': {$ref: '#/components/responses/GeoPoiConflict'}
         '422': {$ref: '#/components/responses/GeoPoiCreationRejected'}
+  /pois/{poiId}/reports:
+    parameters:
+      - {$ref: '#/components/parameters/PoiId'}
+    post:
+      operationId: createPoiReport
+      x-implementation-status: planned
+      tags: [Geo POI reports]
+      summary: Пожаловаться на публичное место
+      description: |
+        Geo проверяет доступность места и выбранного фото, сопоставляет предмет жалобы с показанной публичной ревизией. Подача не меняет публикацию.
+        Свежая команда со старым report_revision_id получает 409, даже если публичная карточка позднее вернула прежние значения.
+        Повтор заявителя об уже рассмотренном неизменном предмете возвращает прежнюю квитанцию. Существенное изменение самого предмета или возвращение подтверждённо устранённого нарушения позволяет открыть новый цикл после закрытия. Пока дело открыто, материалы новой версии рассматриваются в том же деле. Жалобы на дубли идут через /poi-duplicate-reports.
+        Точный повтор ключа возвращает сохранённый код и квитанцию после проверки принадлежности действующему аккаунту. Квитанция не содержит карточку даже после её снятия.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePoiReport'}
+      responses:
+        '200': {$ref: '#/components/responses/ExistingPoiReportReceipt'}
+        '201': {$ref: '#/components/responses/NewPoiReportReceipt'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/GeoPoiReportConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-reports/{reportId}:
+    parameters:
+      - name: reportId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    get:
+      operationId: getPoiReport
+      x-implementation-status: planned
+      tags: [Geo POI reports]
+      summary: Получить статус своей жалобы на место
+      description: Сессия подтверждает принадлежность жалобы заявителю. После снятия места доступен безопасный итог без ссылки на карточку. Истёкший и чужой статус дают общий 404.
+      responses:
+        '200':
+          description: Приватный статус жалобы.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+            Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReportStatus'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-report-cases:
+    get:
+      operationId: listPoiReportCases
+      x-implementation-status: planned
+      tags: [Geo POI reports]
+      summary: Получить очередь жалоб на места
+      description: Требуется действующее полномочие модерации POI. Geo применяет фильтры до пагинации и выделяет жалобы на раскрытие личных данных или приватного положения по признаку priority.
+      parameters:
+        - name: state
+          in: query
+          schema: {$ref: '#/components/schemas/PoiReportState'}
+        - name: priority
+          in: query
+          schema: {type: boolean}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        '200':
+          description: Страница дел с устойчивым порядком по приоритету, времени обновления и UUID дела.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+            Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReportCasePage'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-report-cases/{caseId}:
+    parameters:
+      - {$ref: '#/components/parameters/PoiReportCaseId'}
+    get:
+      operationId: getPoiReportCase
+      x-implementation-status: planned
+      tags: [Geo POI reports]
+      summary: Получить материалы дела о публичном месте
+      description: Требуется действующее полномочие модерации POI. Geo проверяет текущую публичность карточки отдельно от доступа к делу. Закрытое дело и дело после истечения срока материалов отдают минимальное состояние. Доступные фото перечисляются без URL и выдаются отдельной командой просмотра.
+      parameters:
+        - name: reports_cursor
+          in: query
+          schema: {type: string, minLength: 1, maxLength: 1024}
+        - name: reports_limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 30}
+      responses:
+        '200':
+          description: Текущее дело и разрешённые для его состояния материалы.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+            Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReportCaseDetail'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-report-cases/{caseId}/decisions:
+    parameters:
+      - {$ref: '#/components/parameters/PoiReportCaseId'}
+    post:
+      operationId: decidePoiReportCase
+      x-implementation-status: planned
+      tags: [Geo POI reports]
+      summary: Принять решение по жалобе на публичное место
+      description: |
+        Geo перепроверяет полномочие модерации POI и ожидаемые версии. Мера, решение, аудит и квитанция фиксируются в одной транзакции. Новый материал меняет ревизию дела. Точный повтор ключа возвращает безопасную квитанцию владельцу с действующим полномочием.
+        Для hide_photo Geo проверяет принадлежность media_id текущему месту и конкретному делу, а также доступность фото на проверяемой публичной карточке. Чужой UUID даёт 404. При устаревшей ревизии или изменении состояния проверяемого фото возвращается 409 без применения меры.
+        На первом серверном этапе доступны reject и close_without_action. Остальные меры становятся доступны с подключением их обработчиков и возвращаются в available_actions. При закрытии без меры проверяется текущее состояние предмета. Недоступное фото можно закрыть без меры при актуальной публичной версии места. Ожидаемое null применяется при недоступности всей карточки.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DecidePoiReportCase'}
+      responses:
+        '200':
+          description: Квитанция решения и новая ревизия дела.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+            Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoiReportDecisionReceipt'}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/GeoPoiReportCaseConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
+  /poi-report-cases/{caseId}/evidence/photos/{mediaId}/view:
+    parameters:
+      - {$ref: '#/components/parameters/PoiReportCaseId'}
+      - name: mediaId
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/Uuid'}
+    post:
+      operationId: viewPoiReportEvidencePhoto
+      x-implementation-status: planned
+      tags: [Geo POI reports]
+      summary: Просмотреть фото, связанное с открытым делом
+      description: |
+        Доступ проверяется для текущей сессии и полномочия модерации POI, конкретной связи дела и фото, допустимого варианта и срока хранения. При просмотре чувствительного оригинала обязательно обоснование. Классификацию устанавливает Geo. После чтения файла Geo повторяет проверки и фиксирует защищённый аудит перед выдачей байтов.
+        Закрытое дело, истёкший материал, чужой UUID или отзыв полномочия дают общий 404. Публичные и авторские маршруты сохраняют текущую проверку доступности фото. Каждый запрос выдачи аудируется.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - {$ref: '#/components/parameters/IdentityOrigin'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ViewPoiReportEvidencePhoto'}
+      responses:
+        '200':
+          description: Байты доступного варианта фото после аудита просмотра.
+          headers:
+            Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+            Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+            X-Content-Type-Options: {required: true, schema: {type: string, const: nosniff}}
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+        '400': {$ref: '#/components/responses/GeoInvalidRequest'}
+        '401': {$ref: '#/components/responses/GeoSessionRequired'}
+        '403': {$ref: '#/components/responses/GeoCsrfRejected'}
+        '404': {$ref: '#/components/responses/GeoNotFound'}
+        '409': {$ref: '#/components/responses/GeoPoiReportCaseConflict'}
+        '503': {$ref: '#/components/responses/GeoUnavailable'}
   /poi-duplicate-reports:
     post:
       operationId: createPoiDuplicateReport
@@ -5875,7 +6073,7 @@ paths:
       operationId: getPoi
       tags: [Geo]
       summary: Получить доступную POI
-      description: Возвращает карточку указанной POI с исходным UUID и её медиа. Для подтверждённого дубля добавляет primary_poi_id, пока глобально доступны обе карточки и действуют проверенные версии условий решения.
+      description: Возвращает карточку указанной POI с исходным UUID и её медиа. Для подтверждённого дубля добавляет primary_poi_id, пока глобально доступны обе карточки и действуют проверенные версии условий решения. Планируемое поле report_revision_id относится к видимой одобренной карточке при чтении с scope=global.
       parameters:
         - $ref: '#/components/parameters/PoiPublicScope'
       security:
@@ -7856,6 +8054,12 @@ components:
     TripFriendInvitationVary:
       required: true
       schema: {type: string, const: Cookie}
+    PoiReportPrivateCache:
+      required: true
+      schema: {type: string, const: 'private, no-store'}
+    PoiReportViewerVary:
+      required: true
+      schema: {type: string, const: Cookie}
   requestBodies:
     EmptyJsonCommand:
       required: true
@@ -8046,6 +8250,11 @@ components:
         items:
           type: number
     PoiDuplicateCaseId:
+      name: caseId
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Uuid'}
+    PoiReportCaseId:
       name: caseId
       in: path
       required: true
@@ -8498,6 +8707,37 @@ components:
                 properties:
                   status: {const: 422}
                   code: {enum: [POI_SCOPE_RESTRICTED, ROUTE_GEOMETRY_RESTRICTED]}
+    ExistingPoiReportReceipt:
+      description: Прежняя квитанция жалобы этого заявителя.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+        Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiReportReceipt'}
+    NewPoiReportReceipt:
+      description: Квитанция новой жалобы.
+      headers:
+        Cache-Control: {$ref: '#/components/headers/PoiReportPrivateCache'}
+        Vary: {$ref: '#/components/headers/PoiReportViewerVary'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PoiReportReceipt'}
+    GeoPoiReportConflict:
+      description: Публичная ревизия изменилась либо ключ повтора занят другой командой. Обновить доступную карточку до нового подтверждения.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/PoiReportConflictProblem'
+              - type: object
+                properties:
+                  code: {enum: [POI_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+    GeoPoiReportCaseConflict:
+      description: Ревизия или доступное действие изменились либо ключ повтора занят другой командой. Перечитать доступное дело до нового подтверждения.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/PoiReportConflictProblem'}
     GeoPoiDuplicateCaseConflict:
       description: Ревизия дела или POI изменилась, решение несовместимо с текущим состоянием либо ключ уже использован для другого запроса.
       content:
@@ -13479,6 +13719,10 @@ components:
         name: {type: string}
         description: {type: string}
         position: {$ref: '#/components/schemas/LonLat'}
+        report_revision_id:
+          $ref: '#/components/schemas/Uuid'
+          x-implementation-status: planned
+          description: Непрозрачная версия показанных публичных полей и доступных фото. Выдаётся в детальной карточке одобренной POI при чтении с scope=global. Меняется при смене публичной ревизии, повторном открытии публикации или изменении доступности фото. Прежний UUID не переиспользуется при возврате тех же значений. Отпечаток предмета жалобы сравнивается отдельно.
         poi_revision_id:
           $ref: '#/components/schemas/Uuid'
           description: Присутствует у автора при действующем доступе к области POI.
@@ -13716,6 +13960,11 @@ components:
           type: array
           description: Загруженные, ещё не сохранённые в черновике фотографии. Доступны при чтении карточки автором.
           items: {$ref: '#/components/schemas/PoiMedia'}
+        moderation_feedback:
+          type: array
+          x-implementation-status: planned
+          description: Доступные текущему владельцу причины мер и следующие шаги в его карточке. Поле исключается из проекции модерации.
+          items: {$ref: '#/components/schemas/PoiReportAuthorFeedback'}
         updated_at: {type: string, format: date-time}
     PoiPublicationPage:
       type: object
@@ -13823,6 +14072,380 @@ components:
           uniqueItems: true
           items: {$ref: '#/components/schemas/Uuid'}
         reason: {$ref: '#/components/schemas/PoiDuplicateReason'}
+    PoiReportReason:
+      type: string
+      enum: [inaccurate_details, wrong_position, closed_or_missing, content_violation, privacy_disclosure, other]
+    PoiReportText:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      pattern: '\S'
+      description: Обычный текст. Geo удаляет окружающие пробелы и проверяет непустое значение.
+    PoiReportPhotoTarget:
+      type: object
+      additionalProperties: false
+      required: [kind, media_id]
+      properties:
+        kind: {const: photo}
+        media_id: {$ref: '#/components/schemas/Uuid'}
+    PoiReportTarget:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind: {enum: [name, category, description, position, place]}
+        - {$ref: '#/components/schemas/PoiReportPhotoTarget'}
+    CreatePoiReport:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [report_revision_id, reason, target]
+          properties:
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {const: inaccurate_details}
+            target:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind: {enum: [name, category, description]}
+            details: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [report_revision_id, reason, target]
+          properties:
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {const: wrong_position}
+            target:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind: {const: position}
+            details: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [report_revision_id, reason, target, details]
+          properties:
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {const: closed_or_missing}
+            target:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              properties:
+                kind: {const: place}
+            details: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [report_revision_id, reason, target]
+          properties:
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {const: content_violation}
+            target:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [kind]
+                  properties:
+                    kind: {enum: [name, description]}
+                - {$ref: '#/components/schemas/PoiReportPhotoTarget'}
+            details: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [report_revision_id, reason, target]
+          properties:
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {const: privacy_disclosure}
+            target:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [kind]
+                  properties:
+                    kind: {enum: [name, description, position]}
+                - {$ref: '#/components/schemas/PoiReportPhotoTarget'}
+            details: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [report_revision_id, reason, target, details]
+          properties:
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            reason: {const: other}
+            target: {$ref: '#/components/schemas/PoiReportTarget'}
+            details: {$ref: '#/components/schemas/PoiReportText'}
+    PoiReportReceipt:
+      type: object
+      additionalProperties: false
+      required: [report_id, status_href, created_at]
+      properties:
+        report_id: {$ref: '#/components/schemas/Uuid'}
+        status_href:
+          type: string
+          format: uri-reference
+          pattern: '^/poi-reports/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          description: Относительный адрес страницы статуса. Чтение требует сессии заявителя.
+        created_at: {type: string, format: date-time}
+    PoiReportState:
+      type: string
+      enum: [under_review, correction_requested, resolved, rejected, closed_without_action]
+    PoiReportOutcome:
+      type: string
+      enum: [corrected, photo_hidden, publication_withdrawn, not_confirmed, already_corrected, subject_unavailable]
+    PoiReportStatus:
+      type: object
+      additionalProperties: false
+      required: [report_id, state, outcome, created_at, updated_at, closed_at]
+      properties:
+        report_id: {$ref: '#/components/schemas/Uuid'}
+        state: {$ref: '#/components/schemas/PoiReportState'}
+        outcome:
+          oneOf:
+            - {$ref: '#/components/schemas/PoiReportOutcome'}
+            - {type: 'null'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        closed_at: {type: [string, 'null'], format: date-time}
+        poi_href:
+          type: string
+          format: uri-reference
+          pattern: '^/pois/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          description: Относительный адрес карточки. Выдаётся при актуальной публичности места.
+    PoiReportCasePage:
+      type: object
+      additionalProperties: false
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [case_id, reason, state, priority, updated_at]
+            properties:
+              case_id: {$ref: '#/components/schemas/Uuid'}
+              reason: {$ref: '#/components/schemas/PoiReportReason'}
+              state: {$ref: '#/components/schemas/PoiReportState'}
+              priority: {type: boolean}
+              updated_at: {type: string, format: date-time}
+        next_cursor: {type: [string, 'null']}
+    PoiReportAction:
+      type: string
+      enum: [reject, close_without_action, request_correction, hide_photo, withdraw_publication]
+    PoiReportCaseDetail:
+      type: object
+      additionalProperties: false
+      required: [case_id, case_revision_id, reason, state, priority, updated_at, closed_at, report_revision_id, available_actions, materials]
+      properties:
+        case_id: {$ref: '#/components/schemas/Uuid'}
+        case_revision_id: {$ref: '#/components/schemas/Uuid'}
+        reason: {$ref: '#/components/schemas/PoiReportReason'}
+        state: {$ref: '#/components/schemas/PoiReportState'}
+        priority: {type: boolean}
+        updated_at: {type: string, format: date-time}
+        closed_at: {type: [string, 'null'], format: date-time}
+        report_revision_id:
+          description: Текущая публичная ревизия. Null, если карточка недоступна.
+          oneOf:
+            - {$ref: '#/components/schemas/Uuid'}
+            - {type: 'null'}
+        available_actions:
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/PoiReportAction'}
+        materials:
+          description: Материалы открытого дела при действующем сроке и правах. Для закрытого дела или по истечении срока возвращается null.
+          oneOf:
+            - {$ref: '#/components/schemas/PoiReportCaseMaterials'}
+            - {type: 'null'}
+      allOf:
+        - if:
+            properties:
+              state: {enum: [resolved, rejected, closed_without_action]}
+          then:
+            properties:
+              materials: {type: 'null'}
+              available_actions: {maxItems: 0}
+        - if:
+            properties:
+              report_revision_id: {type: 'null'}
+          then:
+            properties:
+              materials:
+                properties:
+                  current_card: false
+                  reviewed_fragment: false
+                  reports:
+                    items:
+                      properties:
+                        details: false
+    PoiReportCaseMaterials:
+      type: object
+      additionalProperties: false
+      required: [reviewed_report_revision_id, target, reports, next_reports_cursor, photos]
+      properties:
+        reviewed_report_revision_id: {$ref: '#/components/schemas/Uuid'}
+        target: {$ref: '#/components/schemas/PoiReportTarget'}
+        reviewed_fragment:
+          description: Относимый фрагмент на момент жалобы, если Geo может безопасно его показать. Ранее опубликованные закрытые поля и координаты исключаются.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [kind, excerpt]
+              properties:
+                kind: {enum: [name, description]}
+                excerpt: {$ref: '#/components/schemas/PoiReportText'}
+            - type: object
+              additionalProperties: false
+              required: [kind, category_id]
+              properties:
+                kind: {const: category}
+                category_id: {$ref: '#/components/schemas/Uuid'}
+        current_card:
+          type: object
+          additionalProperties: false
+          required: [poi_id, category_id, name, position, media]
+          properties:
+            poi_id: {$ref: '#/components/schemas/Uuid'}
+            category_id: {$ref: '#/components/schemas/Uuid'}
+            name: {type: string}
+            description: {type: string}
+            position: {$ref: '#/components/schemas/LonLat'}
+            media:
+              type: array
+              items: {$ref: '#/components/schemas/PoiMedia'}
+        reports:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [report_id, reporter_user_id, created_at]
+            properties:
+              report_id: {$ref: '#/components/schemas/Uuid'}
+              reporter_user_id: {$ref: '#/components/schemas/Uuid'}
+              details:
+                $ref: '#/components/schemas/PoiReportText'
+                description: Разрешённый текст пояснения без закрытых координат и других сведений, доступ к которым отозван. Поле опускается, если безопасную версию подготовить нельзя.
+              created_at: {type: string, format: date-time}
+        next_reports_cursor: {type: [string, 'null']}
+        photos:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [media_id, variants, original_requires_basis]
+            properties:
+              media_id: {$ref: '#/components/schemas/Uuid'}
+              variants:
+                type: array
+                minItems: 1
+                uniqueItems: true
+                items: {type: string, enum: [redacted, original]}
+              original_requires_basis: {type: boolean}
+    DecidePoiReportCase:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, report_revision_id, basis]
+          properties:
+            action: {const: reject}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            basis: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, report_revision_id, basis]
+          properties:
+            action: {const: close_without_action}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            report_revision_id:
+              oneOf:
+                - {$ref: '#/components/schemas/Uuid'}
+                - {type: 'null'}
+            basis: {$ref: '#/components/schemas/PoiReportText'}
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, report_revision_id, basis, author_reason, correction_target]
+          properties:
+            action: {const: request_correction}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            basis: {$ref: '#/components/schemas/PoiReportText'}
+            author_reason: {$ref: '#/components/schemas/PoiReportReason'}
+            correction_target: {$ref: '#/components/schemas/PoiReportTarget'}
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, report_revision_id, basis, author_reason, media_id]
+          properties:
+            action: {const: hide_photo}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            basis: {$ref: '#/components/schemas/PoiReportText'}
+            author_reason: {$ref: '#/components/schemas/PoiReportReason'}
+            media_id: {$ref: '#/components/schemas/Uuid'}
+        - type: object
+          additionalProperties: false
+          required: [action, case_revision_id, report_revision_id, basis, author_reason]
+          properties:
+            action: {const: withdraw_publication}
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            report_revision_id: {$ref: '#/components/schemas/Uuid'}
+            basis: {$ref: '#/components/schemas/PoiReportText'}
+            author_reason: {$ref: '#/components/schemas/PoiReportReason'}
+    PoiReportDecisionReceipt:
+      type: object
+      additionalProperties: false
+      required: [decision_id, case_id, case_revision_id, action, state, outcome, decided_at]
+      properties:
+        decision_id: {$ref: '#/components/schemas/Uuid'}
+        case_id: {$ref: '#/components/schemas/Uuid'}
+        case_revision_id: {$ref: '#/components/schemas/Uuid'}
+        action: {$ref: '#/components/schemas/PoiReportAction'}
+        state: {$ref: '#/components/schemas/PoiReportState'}
+        outcome:
+          oneOf:
+            - {$ref: '#/components/schemas/PoiReportOutcome'}
+            - {type: 'null'}
+        decided_at: {type: string, format: date-time}
+    PoiReportAuthorFeedback:
+      type: object
+      additionalProperties: false
+      required: [decision_id, action, reason, target, next_step, decided_at]
+      properties:
+        decision_id: {$ref: '#/components/schemas/Uuid'}
+        action: {enum: [request_correction, hide_photo, withdraw_publication]}
+        reason: {$ref: '#/components/schemas/PoiReportReason'}
+        target: {$ref: '#/components/schemas/PoiReportTarget'}
+        next_step: {enum: [edit_and_submit, review_remaining_photos, submit_for_review]}
+        decided_at: {type: string, format: date-time}
+    ViewPoiReportEvidencePhoto:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [case_revision_id, variant]
+          properties:
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            variant: {const: redacted}
+        - type: object
+          additionalProperties: false
+          required: [case_revision_id, variant]
+          properties:
+            case_revision_id: {$ref: '#/components/schemas/Uuid'}
+            variant: {const: original}
+            basis:
+              $ref: '#/components/schemas/PoiReportText'
+              description: Обязательно для чувствительного оригинала по классификации материала в Geo.
+    PoiReportConflictProblem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code, request_id]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string}
+        status: {const: 409}
+        code: {enum: [POI_REVISION_CONFLICT, POI_REPORT_CASE_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+        request_id: {$ref: '#/components/schemas/Uuid'}
     PoiDuplicateReason:
       type: string
       minLength: 1
