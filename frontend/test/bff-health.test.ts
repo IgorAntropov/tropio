@@ -82,6 +82,15 @@ const duplicateModerationRequests = new Map([
   [`GET ${duplicateCasePath}?reports_limit=2`, 200],
   [`POST ${duplicateCasePath}/decisions`, 201],
 ]);
+const poiReportStatusPath = `/api/v1/poi-reports/${routeId}`;
+const poiReportCasePath = `/api/v1/poi-report-cases/${dayId}`;
+const poiReportRequests = new Map([
+  [`POST /api/v1/pois/${dayId}/reports`, 201],
+  [`GET ${poiReportStatusPath}`, 200],
+  ['GET /api/v1/poi-report-cases?priority=true&limit=2', 200],
+  [`GET ${poiReportCasePath}?reports_limit=2`, 200],
+  [`POST ${poiReportCasePath}/decisions`, 200],
+]);
 const publicationPath = `/api/v1/pois/${dayId}/publication`;
 const publicationPhotoPath = `${publicationPath}/draft-media/${revision}`;
 const publicAuthorPoisPath = `/api/v1/poi-publications/author/${routeId}?limit=2`;
@@ -323,8 +332,9 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
     return;
   }
-  const duplicateStatus = duplicateModerationRequests.get(`${request.method} ${request.url}`);
-  if (duplicateStatus) {
+  const poiModerationCommand = `${request.method} ${request.url}`;
+  const moderationStatus = duplicateModerationRequests.get(poiModerationCommand) ?? poiReportRequests.get(poiModerationCommand);
+  if (moderationStatus) {
     forwarded = request.headers;
     forwardedRouteView = request.url!;
     forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
@@ -336,7 +346,7 @@ const upstream = createServer(async (request, response) => {
       response.writeHead(403, { 'content-type': 'application/problem+json' }).end('{"code":"CSRF_REJECTED"}');
       return;
     }
-    response.writeHead(duplicateStatus, { 'content-type': 'application/json' }).end('{}');
+    response.writeHead(moderationStatus, { 'content-type': 'application/json' }).end('{}');
     return;
   }
   if (request.method === 'POST' && [aiPreviewPath, aiRoadTripPath, aiConfirmPath, aiDialogPath].some(path => request.url === path)) {
@@ -1615,8 +1625,21 @@ it.each([placeSearchPath, placeSelectionPath])('proxies private place search rea
   expect((await fetch(path, { method: 'PUT' })).status).toBe(404);
 });
 
-it('proxies the five POI duplicate operations with a private response and only the permitted headers', async () => {
-  for (const [command, status] of duplicateModerationRequests) {
+it.each([
+  {
+    requests: duplicateModerationRequests,
+    name: 'POI duplicates',
+    statusPath: `${duplicateReportPath}/${routeId}`,
+    casePath: duplicateCasePath,
+  },
+  {
+    requests: poiReportRequests,
+    name: 'POI reports',
+    statusPath: poiReportStatusPath,
+    casePath: poiReportCasePath,
+  },
+])('proxies $name with a private response and only the permitted headers', async ({ requests, statusPath, casePath }) => {
+  for (const [command, status] of requests) {
     const [method, path] = command.split(' ') as [string, string];
     const headers = {
       'cookie': 'tropio_session=active; unrelated=hidden',
@@ -1625,11 +1648,12 @@ it('proxies the five POI duplicate operations with a private response and only t
       'idempotency-key': requestId,
       'x-request-id': requestId,
     };
-    const body = method === 'POST' ? JSON.stringify({ reason: 'Проверка совпадения' }) : undefined;
+    const body = method === 'POST' ? JSON.stringify({ reason: 'Проверка места' }) : undefined;
     const response = await fetch(path, { method, headers: body ? { ...headers, 'content-type': 'application/json' } : headers, body });
     expect(response.status, command).toBe(status);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(response.headers.get('vary')).toBe('Cookie');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     expect(forwardedRouteView).toBe(path);
     expect(forwarded.cookie).toBe('tropio_session=active');
     expect(forwarded['x-request-id']).toBe(requestId);
@@ -1638,18 +1662,19 @@ it('proxies the five POI duplicate operations with a private response and only t
     expect(forwarded.origin).toBe(body ? headers.origin : undefined);
     expect(forwardedBody).toBe(body ?? '');
   }
-  const guest = await fetch(`${duplicateReportPath}/${routeId}`);
+  const guest = await fetch(statusPath);
   expect(guest.status).toBe(401);
   expect(await guest.json()).toMatchObject({ code: 'SESSION_REQUIRED' });
-  const rejected = await fetch(`${duplicateCasePath}/decisions`, {
+  const rejected = await fetch(`${casePath}/decisions`, {
     method: 'POST',
     headers: { 'cookie': 'tropio_session=active', 'content-type': 'application/json' },
     body: '{}',
   });
   expect(rejected.status).toBe(403);
   expect(await rejected.json()).toMatchObject({ code: 'CSRF_REJECTED' });
-  expect((await fetch(`${duplicateCasePath}/decisions`)).status).toBe(404);
-  expect((await fetch(`${duplicateCasePath}/history`)).status).toBe(404);
+  expect((await fetch(`${casePath}/decisions`)).status).toBe(404);
+  expect((await fetch(`${casePath}/history`)).status).toBe(404);
+  expect((await fetch(`${casePath}/evidence/photos/${revision}/view`, { method: 'POST' })).status).toBe(404);
 });
 
 it('keeps POI publication drafts private and reads author listings as a guest', async () => {

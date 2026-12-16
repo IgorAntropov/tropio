@@ -20,6 +20,7 @@ const conversationPath = /^\/api\/v1\/conversations(?:\/|\?|$)/u;
 const notificationPath = /^\/api\/v1\/notifications(?:\/|\?|$)/u;
 const placeSearchPath = /^\/api\/v1\/trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?\/?$/u;
 const poiDuplicateModerationPath = /^\/api\/v1\/poi-duplicate-(?:reports|cases)(?:\/|\?|$)/u;
+const poiReportPath = /^\/api\/v1\/(?:poi-reports\/[^/]+|poi-report-cases(?:\/[^/]+(?:\/decisions)?)?|pois\/[^/]+\/reports)\/?$/u;
 const poiPublicationPath = /^\/api\/v1\/(?:poi-publications(?=\?|$)|pois\/[^/]+\/publication(?:\/|\?|$))/u;
 const poiDiscussionPath = /^\/api\/v1\/(?:admin\/poi-comment-reports|pois\/[^/]+\/(?:discussion|like|comments))(?:\/|\?|$)/u;
 const poiRatingPath = /^\/api\/v1\/(?:trips\/[^/]+\/)?pois\/[^/]+\/rating\/?$/iu;
@@ -98,7 +99,7 @@ export async function createApplication(
   adapter.setOnRequestHook((request, response, done) => {
     response.setHeader('x-request-id', randomUUID());
     if (friendInvitationPath.test(request.path) || conversationPath.test(request.path)
-      || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path)
+      || checkoutPath.test(request.path) || placeSearchPath.test(request.path) || poiDuplicateModerationPath.test(request.path) || poiReportPath.test(request.path)
       || poiPublicationPath.test(request.path) || poiDiscussionPath.test(request.path) || privatePoiListsPath.test(request.path)
       || poiRatingPath.test(request.path) || poiViewsPath.test(request.path) || poiStatisticsPath.test(request.path)
       || notificationPath.test(request.path) || routeFilePath.test(request.path)) {

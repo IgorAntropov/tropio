@@ -175,9 +175,13 @@ export async function getPoiRow(client: PoolClient, poiId: string, lock?: 'share
   return row;
 }
 
-export async function getPoiDetailRow(client: PoolClient, poiId: string) {
-  const { rows: [row] } = await client.query<PoiRow & { primary_poi_id: string | null }>(
-    `SELECT ${poiFields}, ${duplicatePrimarySql} AS primary_poi_id ${poiRevisions} ${duplicatePrimaryJoins} WHERE p.id = $1`, [poiId],
+export async function getPoiDetailRow(client: PoolClient, poiId: string, reportRevision = false) {
+  const { rows: [row] } = await client.query<PoiRow & { primary_poi_id: string | null; report_revision_id?: string | null }>(
+    `SELECT ${poiFields}, ${duplicatePrimarySql} AS primary_poi_id
+     ${reportRevision ? ', rr.revision_id AS report_revision_id' : ''}
+     ${poiRevisions} ${duplicatePrimaryJoins}
+     ${reportRevision ? 'LEFT JOIN geo.poi_report_public_revisions rr ON rr.poi_id = p.id' : ''}
+     WHERE p.id = $1`, [poiId],
   );
   return row;
 }

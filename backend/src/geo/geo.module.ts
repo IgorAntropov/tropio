@@ -15,6 +15,8 @@ import { PoiPublicationMediaService } from './pois/poi-publication-media.service
 import { PoiPublicationsController } from './pois/poi-publications.controller.js';
 import { PoiPublicationsService } from './pois/poi-publications.service.js';
 import { PoiReplacementService } from './pois/poi-replacement.service.js';
+import { PoiReportsController } from './pois/poi-reports.controller.js';
+import { PoiReportsService } from './pois/poi-reports.service.js';
 import { PoiTripActivity } from './pois/poi-trip-activity.js';
 import { PoiTripUseEvidence } from './pois/poi-trip-use-evidence.js';
 import { PoiService } from './pois/poi.service.js';
@@ -31,7 +33,7 @@ export class GeoModule {
     return {
       module: GeoModule,
       imports: [identity, travel],
-      controllers: [GeoController, PoiDuplicatesController, PoiPublicationsController, PoiPublicationMediaController],
+      controllers: [GeoController, PoiDuplicatesController, PoiPublicationsController, PoiPublicationMediaController, PoiReportsController],
       providers: [
         { provide: GEO_OPTIONS, useValue: options },
         { provide: GeoProviders, useFactory: () => new GeoProviders(options.providers) },
@@ -55,6 +57,7 @@ export class GeoModule {
         PoiPublicationsService,
         PoiPublicationMediaService,
         PoiReplacementService,
+        PoiReportsService,
         PoiTripActivity,
         PoiTripUseEvidence,
         PoiService,

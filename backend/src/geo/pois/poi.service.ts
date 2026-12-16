@@ -332,13 +332,16 @@ export class PoiService {
     }
   }
 
-  async get(actorId: string | null, poiId: string) {
+  async get(actorId: string | null, poiId: string, reportRevision = false) {
     return this.database.transaction(async (client) => {
-      const row = await getPoiDetailRow(client, poiId);
+      const row = await getPoiDetailRow(client, poiId, reportRevision);
       if (!row || !await this.poiAccess.canRead(row, actorId)) {
         throw new BffProblem('NOT_FOUND');
       }
-      return poiView(row, row.author_user_id === actorId, row.primary_poi_id);
+      return {
+        ...poiView(row, row.author_user_id === actorId, row.primary_poi_id),
+        ...(row.report_revision_id && isPublicPoi(row) ? { report_revision_id: row.report_revision_id } : {}),
+      };
     });
   }
 

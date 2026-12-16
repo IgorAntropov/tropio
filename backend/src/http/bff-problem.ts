@@ -53,6 +53,7 @@ const problems = {
   POI_SAVE_COLLECTIONS_CHANGED: [409, 'Bookmark removal confirmation required'],
   POI_DUPLICATE_CONFIRMATION_REQUIRED: [409, 'POI duplicate confirmation required'],
   POI_DUPLICATE_CASE_CONFLICT: [409, 'POI duplicate case conflict'],
+  POI_REPORT_CASE_CONFLICT: [409, 'POI report case conflict'],
   POI_MERGED: [409, 'POI is a merged duplicate'],
   POI_REPLACEMENT_PREVIEW_CHANGED: [409, 'POI replacement preview changed'],
   POI_REPLACEMENT_CONFLICT: [409, 'POI replacement conflict'],

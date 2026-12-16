@@ -3172,7 +3172,9 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/problem+json": components["schemas"]["PoiReportConflictProblem"];
+                "application/problem+json": components["schemas"]["PoiReportConflictProblem"] & {
+                    code?: "POI_REPORT_CASE_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
             };
         };
         GeoPoiDuplicateCaseConflict: {

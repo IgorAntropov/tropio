@@ -80,6 +80,7 @@ async function testService(service) {
     const companionOwners = {
       'ai-import': 'geo',
       'poi-duplicates': 'geo',
+      'poi-reports': 'geo',
       'poi-publications': 'geo',
       'poi-discussion': 'social',
       'poi-ratings': 'social',
@@ -269,6 +270,7 @@ const testCommands = {
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-poi-duplicates': 'poi-duplicates',
+  'test-poi-reports': 'poi-reports',
   'test-poi-publications': 'poi-publications',
   'test-poi-discussion': 'poi-discussion',
   'test-poi-ratings': 'poi-ratings',

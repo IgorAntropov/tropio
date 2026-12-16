@@ -324,7 +324,7 @@ export class GeoController {
 
   @Get('pois/:poiId')
   async readPoi(@Req() request: NodeRequest, @Param('poiId') poiId: string, @Query('scope') scope?: unknown) {
-    return this.pois.get(await this.poiViewer(request, scope), id(poiId));
+    return this.pois.get(await this.poiViewer(request, scope), id(poiId), scope === 'global');
   }
 
   @Post('pois')

@@ -113,7 +113,9 @@ const poiAuthorSubscriptionMigrations = [
   '0008_poi_author_subscription_order.sql', '0021_poi_author_publication_facts.sql',
   '0031_poi_author_subscriptions.sql', '0012_poi_author_subscriptions.sql',
 ];
-const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations];
+const poiReportsMigration = '0022_poi_reports.sql';
+const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration,
+  ...poiAuthorSubscriptionMigrations, poiReportsMigration];
 const decisionMigrations = [
   ...Object.values(confirmationMigrations),
   ...Object.values(declineMigrations),
@@ -843,7 +845,8 @@ function checkPoiRatingUpgrade() {
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations].includes(basename(entry)),
+        filter: entry => ![...poiRatingMigrations, poiCollectionMigration, ...poiAuthorSubscriptionMigrations,
+          poiReportsMigration].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       sql(`
@@ -912,7 +915,10 @@ function checkPoiCollectionUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-collection-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations].includes(basename(entry)) });
+      cpSync(migrationDirectory, prior, {
+        recursive: true,
+        filter: entry => ![poiCollectionMigration, ...poiAuthorSubscriptionMigrations, poiReportsMigration].includes(basename(entry)),
+      });
       applyMigrations({ database, directory: prior });
       sql(`
 SET LOCAL ROLE tropio_social_runtime;
@@ -999,7 +1005,10 @@ function checkPoiAuthorSubscriptionUpgrade() {
     const pendingCount = `SET LOCAL ROLE tropio_notification_runtime;
 COPY (SELECT count(*) FROM ${pending}) TO STDOUT;`;
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiAuthorSubscriptionMigrations.includes(basename(entry)) });
+      cpSync(migrationDirectory, prior, {
+        recursive: true,
+        filter: entry => ![...poiAuthorSubscriptionMigrations, poiReportsMigration].includes(basename(entry)),
+      });
       applyMigrations({ database, directory: prior });
       sql(`
 SET LOCAL ROLE tropio_geo_runtime;
@@ -1104,6 +1113,148 @@ SELECT notification.acknowledge_poi_author_publication_facts(ARRAY(SELECT fact_i
   });
 }
 
+function seedPoiReportsPlace(sql) {
+  sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+INSERT INTO geo.pois (id, author_user_id, head_revision_id)
+VALUES ('92200000-0000-4000-8000-000000000001', gen_random_uuid(), '92200000-0000-4000-8000-000000000002');
+INSERT INTO geo.poi_position_revisions (poi_id, id, geom)
+VALUES ('92200000-0000-4000-8000-000000000001', '92200000-0000-4000-8000-000000000003',
+    public.ST_SetSRID(public.ST_MakePoint(84.9, 56.48), 4326));
+INSERT INTO geo.poi_revisions (poi_id, id, version, position_revision_id, approved_position_revision_id,
+    category_id, name, source, visibility, moderation_status)
+VALUES ('92200000-0000-4000-8000-000000000001', '92200000-0000-4000-8000-000000000002', 1,
+    '92200000-0000-4000-8000-000000000003', '92200000-0000-4000-8000-000000000003',
+    '5d9a807f-b066-4a6b-af95-ecdb8689df01', 'Place fixture before reports', 'test', 'global', 'approved');
+INSERT INTO geo.poi_media (id, poi_id, object_key, media_type, position, moderation_status)
+VALUES ('92200000-0000-4000-8000-000000000004', '92200000-0000-4000-8000-000000000001',
+    'test/poi-reports/approved.webp', 'image/webp', 0, 'approved');
+`);
+}
+
+function checkPoiReportStorage(sql) {
+  sql(`
+SET LOCAL ROLE tropio_geo_runtime;
+DO $fixture$
+DECLARE
+    place uuid := '92200000-0000-4000-8000-000000000001';
+    media uuid := '92200000-0000-4000-8000-000000000004';
+    initial_revision uuid;
+    removed_revision uuid;
+    restored_revision uuid;
+    updated_revision uuid;
+    case_id_value uuid;
+    reporter uuid := gen_random_uuid();
+    report_id_value uuid;
+    decision_id_value uuid;
+BEGIN
+    SELECT revision_id INTO STRICT initial_revision FROM geo.poi_report_public_revisions WHERE poi_id = place;
+    UPDATE geo.poi_media SET deleted_at = clock_timestamp() WHERE id = media;
+    SELECT revision_id INTO STRICT removed_revision FROM geo.poi_report_public_revisions WHERE poi_id = place;
+    UPDATE geo.poi_media SET deleted_at = NULL WHERE id = media;
+    SELECT revision_id INTO STRICT restored_revision FROM geo.poi_report_public_revisions WHERE poi_id = place;
+    INSERT INTO geo.poi_media (poi_id, object_key, media_type, position)
+    VALUES (place, 'test/poi-reports/pending.webp', 'image/webp', 1);
+    IF initial_revision IN (removed_revision, restored_revision) OR removed_revision = restored_revision
+        OR restored_revision <> (SELECT revision_id FROM geo.poi_report_public_revisions WHERE poi_id = place) THEN
+        RAISE EXCEPTION 'Visible-photo changes must issue fresh report revisions and drafts must preserve them';
+    END IF;
+
+    INSERT INTO geo.poi_report_cases (poi_id, reason, target_kind, subject_fingerprint, reviewed_report_revision_id)
+    VALUES (place, 'wrong_position', 'position', repeat('a', 64), restored_revision) RETURNING id INTO case_id_value;
+    BEGIN
+        INSERT INTO geo.poi_report_cases (poi_id, reason, target_kind, subject_fingerprint, reviewed_report_revision_id)
+        VALUES (place, 'wrong_position', 'position', repeat('b', 64), restored_revision);
+        RAISE EXCEPTION 'The same subject accepted two active POI report cases';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO geo.poi_report_cases (poi_id, reason, target_kind, target_media_id, subject_fingerprint, reviewed_report_revision_id)
+        VALUES (place, 'content_violation', 'photo', gen_random_uuid(), repeat('a', 64), restored_revision);
+        RAISE EXCEPTION 'A POI report case accepted a photo outside the place';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+
+    INSERT INTO geo.poi_reports (case_id, reporter_user_id, report_revision_id, latest_subject_fingerprint)
+    VALUES (case_id_value, reporter, restored_revision, repeat('a', 64)) RETURNING id INTO report_id_value;
+    INSERT INTO geo.poi_report_materials (report_id, report_revision_id, details)
+    VALUES (report_id_value, restored_revision, 'Fixture report material');
+
+    INSERT INTO geo.poi_revisions (poi_id, version, position_revision_id, approved_position_revision_id,
+        category_id, name, source, visibility, moderation_status)
+    SELECT poi_id, 2, position_revision_id, approved_position_revision_id, category_id, name, source, visibility, moderation_status
+    FROM geo.poi_revisions WHERE poi_id = place AND version = 1 RETURNING id INTO updated_revision;
+    UPDATE geo.pois SET head_revision_id = updated_revision WHERE id = place;
+    updated_revision := (SELECT revision_id FROM geo.poi_report_public_revisions WHERE poi_id = place);
+    IF updated_revision IN (initial_revision, removed_revision, restored_revision) THEN
+        RAISE EXCEPTION 'A new public revision reused a report token';
+    END IF;
+
+    UPDATE geo.poi_reports SET latest_subject_fingerprint = repeat('b', 64) WHERE id = report_id_value;
+    INSERT INTO geo.poi_report_materials (report_id, report_revision_id, details)
+    VALUES (report_id_value, updated_revision, 'Fixture report follow-up');
+    IF NOT EXISTS (SELECT FROM geo.poi_reports WHERE id = report_id_value AND report_revision_id = restored_revision
+          AND latest_subject_fingerprint = repeat('b', 64))
+        OR (SELECT count(*) FROM geo.poi_report_materials WHERE report_id = report_id_value) <> 2 THEN
+        RAISE EXCEPTION 'A new material revision did not preserve the original report and material';
+    END IF;
+    INSERT INTO geo.poi_report_decisions (case_id, actor_id, action)
+    VALUES (case_id_value, gen_random_uuid(), 'reject') RETURNING id INTO decision_id_value;
+    INSERT INTO geo.poi_report_decision_materials (decision_id, basis) VALUES (decision_id_value, 'Fixture internal basis');
+    UPDATE geo.poi_report_cases SET state = 'rejected', outcome = 'not_confirmed', closed_at = clock_timestamp()
+    WHERE id = case_id_value;
+    INSERT INTO geo.poi_report_cases (poi_id, reason, target_kind, subject_fingerprint, reviewed_report_revision_id)
+    VALUES (place, 'wrong_position', 'position', repeat('b', 64), updated_revision);
+
+    IF has_table_privilege('geo.poi_report_public_revisions', 'INSERT,UPDATE,DELETE')
+        OR has_table_privilege('geo.poi_report_commands', 'UPDATE,DELETE')
+        OR has_table_privilege('geo.poi_report_decisions', 'UPDATE,DELETE')
+        OR has_column_privilege('geo.poi_report_cases', 'poi_id', 'UPDATE')
+        OR has_column_privilege('geo.poi_reports', 'report_revision_id', 'UPDATE')
+        OR has_table_privilege('geo.poi_report_materials', 'UPDATE,DELETE')
+        OR has_table_privilege('tropio_travel_runtime', 'geo.poi_report_materials', 'SELECT')
+        OR has_table_privilege('tropio_social_runtime', 'geo.poi_report_decision_materials', 'SELECT') THEN
+        RAISE EXCEPTION 'POI report privileges are too broad';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
+function checkPoiReportsUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-reports-upgrade-'));
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiReportsMigration });
+      applyMigrations({ database, directory: prior });
+      seedPoiReportsPlace(sql);
+      const currentPlace = `COPY (SELECT row_to_json(p) FROM geo.pois p WHERE id = '92200000-0000-4000-8000-000000000001') TO STDOUT;`;
+      const currentMedia = `COPY (SELECT row_to_json(m) FROM geo.poi_media m WHERE id = '92200000-0000-4000-8000-000000000004') TO STDOUT;`;
+      const before = [sql(currentPlace), sql(currentMedia)];
+      applyMigrations({ database });
+      assert.deepEqual([sql(currentPlace), sql(currentMedia)], before);
+      assert.equal(sql('COPY (SELECT count(*) FROM geo.poi_report_cases) TO STDOUT;'), '0');
+      checkPoiReportStorage(sql);
+      assert.equal(applyMigrations({ database }), '');
+      checkHistory(sql, migrationCount);
+      log('Geo 0022 сохраняет карточку и медиа, обновляет публичный токен и защищает данные жалоб.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
+if (process.argv.includes('--poi-reports')) {
+  inTestDatabase((database, sql) => {
+    applyMigrations({ database });
+    seedPoiReportsPlace(sql);
+    checkPoiReportStorage(sql);
+    checkHistory(sql, migrationCount);
+  });
+  checkPoiReportsUpgrade();
+  process.exit(0);
+}
 if (process.argv.includes('--poi-author-subscriptions')) {
   checkPoiAuthorSubscriptionUpgrade();
   process.exit(0);
@@ -1119,10 +1270,13 @@ if (process.argv.includes('--poi-integrity')) {
 checkPoiRatingUpgrade();
 checkPoiCollectionUpgrade();
 checkPoiAuthorSubscriptionUpgrade();
+checkPoiReportsUpgrade();
 
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
   sql(contract);
+  seedPoiReportsPlace(sql);
+  checkPoiReportStorage(sql);
   checkFriendInvitationNotifications(sql);
   checkChatRosterSnapshots(sql);
   checkMessaging(sql);
