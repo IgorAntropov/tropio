@@ -1135,6 +1135,7 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     context.messagingUrl,
     false,
     context.commerceUrl,
+    { aiPreview: false },
   ), { logger: false, abortOnError: false });
   const moderatorId = 'poiModerator' in version ? version.poiModerator?.id : undefined;
   const moderator = demoPoiModerator(application, moderatorId);

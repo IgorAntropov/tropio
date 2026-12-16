@@ -112,7 +112,7 @@ export async function createApplication(
   });
 
   const app = await NestFactory.create<NestNodeApplication>(
-    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl, messaging.tripConversationIntakeWorker, undefined, checkout),
+    AppModule.configure(identity, travel, geo, socialUrl, notification, messaging.databaseUrl, messaging.tripConversationIntakeWorker, undefined, { checkout }),
     adapter,
     { ...options, bodyParser: false },
   );

@@ -32,7 +32,7 @@ export class AppModule {
     messagingDatabaseUrl = process.env.TROPIO_MESSAGING_DATABASE_URL,
     tripConversationIntakeWorker = true,
     commerceUrl = process.env.TROPIO_COMMERCE_DATABASE_URL,
-    checkout: LocalCheckoutOptions = {},
+    { checkout = {}, aiPreview = true }: { checkout?: LocalCheckoutOptions; aiPreview?: boolean } = {},
   ): DynamicModule {
     if (checkout.enabled) {
       const origin = new URL(identity.browserOrigin ?? process.env.TROPIO_BROWSER_ORIGIN ?? 'http://127.0.0.1:3000');
@@ -69,7 +69,7 @@ export class AppModule {
       module: AppModule,
       imports: [
         commerceModule,
-        ...AiPreviewModule.configured(identityModule, geoModule, travelModule),
+        ...(aiPreview ? AiPreviewModule.configured(identityModule, geoModule, travelModule) : []),
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule, {
           saves: refreshPoiSaveCounts,
           tripUse: refreshPoiSaveCounts && hasTravelDatabase,

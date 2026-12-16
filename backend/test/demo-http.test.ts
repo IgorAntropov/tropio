@@ -176,9 +176,17 @@ beforeAll(async () => {
   }
   fixtureDirectory = await mkdtemp(join(tmpdir(), 'tropio-demo-test-'));
   await copyFile(new URL('../../fixtures/demo/0001-travel.json', import.meta.url), join(fixtureDirectory, '0001-travel.json'));
-  expect(await Promise.all([
-    applyLocalDemoData(databases, fixtureDirectory), applyLocalDemoData(databases, fixtureDirectory),
-  ])).toEqual([true, true]);
+  vi.stubEnv('TROPIO_AI_PREVIEW_ENABLED', '1');
+  vi.stubEnv('TROPIO_AI_PROVIDER', 'groq');
+  vi.stubEnv('GROQ_API_KEY', undefined);
+  try {
+    expect(await Promise.all([
+      applyLocalDemoData(databases, fixtureDirectory), applyLocalDemoData(databases, fixtureDirectory),
+    ])).toEqual([true, true]);
+  }
+  finally {
+    vi.unstubAllEnvs();
+  }
   app = await createApplication({ logger: false }, { databaseUrl: databases.identityUrl, browserOrigin: origin }, {
     databaseUrl: databases.travelUrl,
     publicationWorker: false,
