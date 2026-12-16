@@ -8,7 +8,7 @@ import { GeoAccess } from '../geo-access.js';
 import { GeoDatabase } from '../geo-database.js';
 import {
   getPoiDetailRow,
-  isPublicPoi,
+  isReadablePublicPoi,
 } from './poi-data.js';
 import type { PoiRow } from './poi-data.js';
 import {
@@ -63,7 +63,7 @@ type ReportReceipt = Awaited<ReturnType<typeof insertPoiReport>>;
 
 async function currentReportCard(client: PoolClient, poiId: string) {
   const row = await getPoiDetailRow(client, poiId, true);
-  return row && isPublicPoi(row) && row.report_revision_id ? { ...row, report_revision_id: row.report_revision_id } : undefined;
+  return row && isReadablePublicPoi(row) && row.report_revision_id ? { ...row, report_revision_id: row.report_revision_id } : undefined;
 }
 
 function reviewedFragment(row: PoiRow, target: ReportTarget) {
@@ -111,7 +111,7 @@ export class PoiReportsService {
       operation: 'report',
     };
     const digest = fingerprint(input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockCommand(client, command);
       const previous = await replay<ReportReceipt>(client, command, digest);
       if (previous) {
@@ -158,14 +158,14 @@ export class PoiReportsService {
   }
 
   async status(actor: string, reportId: string) {
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const row = await getReportStatus(client, actor, reportId);
       if (!row) {
         throw new BffProblem('NOT_FOUND');
       }
       const { poi_href, ...status } = row;
       return { ...status, ...(poi_href ? { poi_href } : {}) };
-    });
+    }));
   }
 
   async cases(actor: string, input: ReturnType<typeof listPoiReportInput>) {
@@ -270,7 +270,7 @@ export class PoiReportsService {
       operation: 'decision',
     };
     const digest = fingerprint(input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockCommand(client, command);
       const initial = await this.requireCase(client, caseId);
       await lockReportPoi(client, initial.poi_id, 'update');

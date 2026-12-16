@@ -6,6 +6,10 @@ export function globalPoiRevisionSql(revision: 'r' | 'primary_revision' | 'previ
     AND ${revision}.approved_position_revision_id = ${revision}.position_revision_id)`;
 }
 
+export function poiAuthorAvailableSql(poi: 'p' | 'primary_poi') {
+  return `geo.poi_author_publicly_available(${poi}.author_user_id)`;
+}
+
 export const noActiveDuplicateLinkSql = `NOT EXISTS (
   SELECT FROM geo.poi_duplicate_links duplicate_link WHERE duplicate_link.duplicate_poi_id = p.id
 )`;
@@ -17,6 +21,7 @@ export const duplicatePrimaryJoins = `
 `;
 
 export const duplicatePrimarySql = `CASE WHEN ${globalPoiRevisionSql('r')} AND ${globalPoiRevisionSql('primary_revision')}
+  AND ${poiAuthorAvailableSql('p')} AND ${poiAuthorAvailableSql('primary_poi')}
   AND p.duplicate_conditions_revision_id = duplicate_link.duplicate_conditions_revision_id
   AND primary_poi.duplicate_conditions_revision_id = duplicate_link.primary_conditions_revision_id
   THEN duplicate_link.primary_poi_id END`;

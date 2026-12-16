@@ -98,8 +98,16 @@ export class GeoPublicationService {
     });
   }
 
+  withStablePoiAuthorVisibility<T>(read: () => Promise<T>): Promise<T> {
+    return this.database.withStablePoiAuthorVisibility(read);
+  }
+
+  private publicSnapshot<T>(read: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.withStablePoiAuthorVisibility(() => this.snapshot(read));
+  }
+
   async verify(manifest: GeoManifest) {
-    return this.snapshot(async (client) => {
+    return this.publicSnapshot(async (client) => {
       const [summary] = await heldSummaries(client, [manifest], true);
       if (!summary) {
         throw new BffProblem('POI_PUBLICATION_RESTRICTED');
@@ -131,7 +139,7 @@ export class GeoPublicationService {
   }
 
   async read(manifest: GeoManifest) {
-    return this.snapshot(async (client) => {
+    return this.publicSnapshot(async (client) => {
       const [summary] = await heldSummaries(client, [manifest]);
       if (!summary) {
         return null;
@@ -143,7 +151,7 @@ export class GeoPublicationService {
   }
 
   async readRouteView(manifest: GeoManifest) {
-    return this.snapshot(async (client) => {
+    return this.publicSnapshot(async (client) => {
       const [summary] = await heldSummaries(client, [manifest]);
       if (!summary) {
         return null;
@@ -172,7 +180,7 @@ export class GeoPublicationService {
     if (!manifest.routes.some(route => route.route_id === routeId && route.route_revision_id === revisionId)) {
       return null;
     }
-    return this.snapshot(async (client) => {
+    return this.publicSnapshot(async (client) => {
       const [summary] = await heldSummaries(client, [manifest]);
       if (!summary) {
         return null;
@@ -217,20 +225,20 @@ export class GeoPublicationService {
     if (!routes.length) {
       return new Map<string, OwnedRouteSummary>();
     }
-    return this.snapshot(client => ownedRouteSummaries(client, userId, routes.map(({ trip_id, route_ids, archived }) => ({ trip_id, route_ids, archived }))));
+    return this.publicSnapshot(client => ownedRouteSummaries(client, userId, routes.map(({ trip_id, route_ids, archived }) => ({ trip_id, route_ids, archived }))));
   }
 
   async readSummaries(manifests: GeoManifest[]) {
-    return this.snapshot(client => heldSummaries(client, manifests));
+    return this.publicSnapshot(client => heldSummaries(client, manifests));
   }
 
   async readFeedMedia(manifest: GeoManifest): Promise<GeoFeedMedia[]> {
-    const rows = await this.snapshot(client => feedMediaRows(client, manifest));
+    const rows = await this.publicSnapshot(client => feedMediaRows(client, manifest));
     return rows.map(({ id, source }) => ({ id, source }));
   }
 
   async readFeedImage(manifest: GeoManifest, mediaId: string): Promise<GeoImage> {
-    const image = await this.snapshot(async (client) => {
+    const image = await this.publicSnapshot(async (client) => {
       const [row] = await feedMediaRows(client, manifest, mediaId);
       if (!row) {
         throw new BffProblem('NOT_FOUND');
@@ -248,7 +256,7 @@ export class GeoPublicationService {
       return image;
     }
     const bytes = await readPoiMedia(this.database, image.object_key, image.content_type);
-    const [current] = await this.snapshot(client => feedMediaRows(client, manifest, mediaId));
+    const [current] = await this.publicSnapshot(client => feedMediaRows(client, manifest, mediaId));
     if (current?.source !== 'poi' || current.poi_id !== image.poi_id
       || current.object_key !== image.object_key || current.content_type !== image.content_type) {
       throw new BffProblem('NOT_FOUND');

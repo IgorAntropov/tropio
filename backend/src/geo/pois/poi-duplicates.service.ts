@@ -94,7 +94,7 @@ export class PoiDuplicatesService {
 
   async report(actorId: string, key: string, input: DuplicateReportInput) {
     const hash = fingerprint(input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockDuplicateCommand(client, `geo.poi_duplicate_reports:${actorId}:${key}`);
       await lockDuplicatePois(client, input.poi_ids);
       if ((await comparisonRevisions(client, input.poi_ids)).length !== 2) {
@@ -177,7 +177,7 @@ export class PoiDuplicatesService {
   async decide(actorId: string, caseId: string, key: string, input: DuplicateDecisionInput) {
     await this.requireModerator(actorId);
     const hash = fingerprint(input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockDuplicateCommand(client, `geo.poi_duplicate_decisions:${caseId}:${actorId}:${key}`);
       const pair = await casePair(client, caseId);
       if (!pair) {

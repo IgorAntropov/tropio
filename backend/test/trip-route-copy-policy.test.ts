@@ -15,6 +15,7 @@ const trip = randomUUID();
 const position = randomUUID();
 const place = {
   author_user_id: author,
+  author_publicly_available: true,
   visibility: 'global' as const,
   moderation_status: 'approved' as const,
   deleted: false,
@@ -31,6 +32,7 @@ describe('copying a trip POI layer', () => {
       ['trip', { ...place, visibility: 'trip' as const, scope_trip_id: trip }],
       ['pending', { ...place, moderation_status: 'pending' as const }],
       ['unavailable', { ...place, deleted: true }],
+      ['withdrawn-author', { ...place, author_publicly_available: false }],
       ['foreign-private', { ...place, visibility: 'private' as const, author_user_id: other }],
       ['foreign-scope', { ...place, visibility: 'trip' as const, scope_trip_id: randomUUID() }],
     ]);

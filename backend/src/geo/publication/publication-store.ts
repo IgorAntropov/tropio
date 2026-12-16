@@ -60,7 +60,7 @@ export async function lockBatch(client: PoolClient, operationId: string, tripId:
 }
 
 export const publicPoiRevisionSql = `r.visibility = 'global' AND r.deleted_at IS NULL AND r.moderation_status = 'approved'
-  AND r.approved_position_revision_id = r.position_revision_id`;
+  AND r.approved_position_revision_id = r.position_revision_id AND geo.poi_author_publicly_available(p.author_user_id)`;
 
 function dependenciesAllowed(visibility: string) {
   return `NOT EXISTS (
@@ -263,7 +263,8 @@ export interface OwnedRouteSummary {
 export async function ownedRouteSummaries(client: PoolClient, userId: string, trips: OwnedRouteSet[]) {
   const readable = `r.deleted_at IS NULL AND ((${publicPoiRevisionSql}) OR
     (r.visibility = 'trip' AND r.scope_trip_id = owned.trip_id AND NOT owned.archived) OR
-    (r.visibility <> 'trip' AND p.author_user_id = $2))`;
+    (r.visibility <> 'trip' AND p.author_user_id = $2
+      AND (r.visibility <> 'global' OR geo.poi_author_publicly_available(p.author_user_id))))`;
   const { rows } = await client.query<OwnedRouteSummary & { trip_id: string }>(
     `WITH totals AS (
        SELECT owned.trip_id, bool_and(${dependenciesAllowed(readable)}) AS readable,

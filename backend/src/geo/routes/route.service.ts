@@ -262,22 +262,22 @@ export class RouteService {
   async read(actorId: string, routeId: string) {
     const tripId = await this.access.routeTrip(actorId, routeId);
     const routeIds = await this.access.tripRouteIds(actorId, tripId);
-    return this.database.transaction(async client =>
-      this.response(client, actorId, tripId, routeId, routeIds, await readHead(client, routeId)));
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async client =>
+      this.response(client, actorId, tripId, routeId, routeIds, await readHead(client, routeId))));
   }
 
   private async readDraftProjection<T>(
     actorId: string, routeId: string, project: (client: PoolClient, tripId: string, head: Revision | null) => Promise<T>,
   ) {
     const tripId = await this.access.routeTrip(actorId, routeId);
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       const value = await project(client, tripId, await readHead(client, routeId));
       if (await this.access.routeTrip(actorId, routeId) !== tripId) {
         throw new BffProblem('NOT_FOUND');
       }
       return value;
-    });
+    }));
   }
 
   readDraftView(actorId: string, routeId: string) {
@@ -753,7 +753,7 @@ export class RouteService {
     const { snapshot } = await calculate();
     signal.throwIfAborted();
 
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       await finalizeDistances(client, snapshot.tracks, 'reorder');
       if (await this.access.routeTrip(actorId, routeId) !== tripId) {
         throw new BffProblem('NOT_FOUND');
@@ -768,7 +768,7 @@ export class RouteService {
         points: snapshot.points.map(pointPayload),
         tracks: snapshot.tracks.map(trackPayload),
       };
-    });
+    }));
   }
 
   async reorder(actorId: string, routeId: string, key: string, body: unknown, signal: AbortSignal) {
@@ -803,7 +803,7 @@ export class RouteService {
   }
 
   private async renderOperation(command: Command, result: OperationResult) {
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const response = await this.response(
         client, command.actorId, command.tripId, command.routeId, command.tripRouteIds, result.revision,
       );
@@ -811,7 +811,7 @@ export class RouteService {
         throw new BffProblem('ROUTE_GEOMETRY_RESTRICTED');
       }
       return response;
-    });
+    }));
   }
 }
 

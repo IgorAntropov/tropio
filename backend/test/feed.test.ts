@@ -11,7 +11,9 @@ import { createApplication } from '../src/create-application.js';
 import { BffProblem } from '../src/http/bff-problem.js';
 import { IdentityService } from '../src/identity/identity.service.js';
 import { FeedTimeline } from '../src/profile/feed-timeline.js';
+import { CatalogService } from '../src/publication/catalog.service.js';
 import { feedInput } from '../src/publication/feed-input.js';
+import { FeedEntryReports } from '../src/social/feed-entry-reports.js';
 import { SocialFriendships } from '../src/social/friendships.js';
 
 let app: NestNodeApplication | undefined;
@@ -58,6 +60,7 @@ it('preserves microseconds and ties a feed cursor to the viewer and audience', (
 });
 
 it('does not return an author when the friendship ends during the request', async () => {
+  vi.spyOn(app!.get(CatalogService), 'withStableAuthorVisibility').mockImplementation(read => read());
   const identity = vi.spyOn(app!.get(IdentityService), 'authenticate').mockResolvedValue(viewerId);
   vi.spyOn(app!.get(SocialFriendships), 'activeFriendIds').mockResolvedValueOnce([friendId]).mockResolvedValue([]);
   vi.spyOn(app!.get(IdentityService), 'markSessionActive').mockResolvedValue();
@@ -104,6 +107,7 @@ it('does not return an author when the friendship ends during the request', asyn
 });
 
 it('rejects malformed input and maps an unavailable catalogue to a BFF problem', async () => {
+  vi.spyOn(app!.get(CatalogService), 'withStableAuthorVisibility').mockImplementation(read => read());
   vi.spyOn(app!.get(IdentityService), 'authenticate').mockResolvedValue(viewerId);
   vi.spyOn(app!.get(IdentityService), 'markSessionActive').mockResolvedValue();
   vi.spyOn(app!.get(FeedTimeline), 'list').mockRejectedValue(new BffProblem('DEPENDENCY_UNAVAILABLE'));
@@ -113,4 +117,22 @@ it('rejects malformed input and maps an unavailable catalogue to a BFF problem',
   const unavailable = await request('audience=world');
   expect(unavailable.status).toBe(503);
   expect(await unavailable.json()).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+});
+
+it('drops travel media when the visibility check repeats after the original bytes were loaded', async () => {
+  const catalog = app!.get(CatalogService);
+  vi.spyOn(app!.get(IdentityService), 'authenticate').mockResolvedValue(viewerId);
+  vi.spyOn(app!.get(FeedEntryReports), 'hidden').mockResolvedValue(false);
+  vi.spyOn(catalog, 'withStableAuthorVisibility').mockImplementation(async (read) => {
+    await read();
+    return read();
+  });
+  const image = vi.spyOn(catalog, 'feedImage')
+    .mockResolvedValueOnce({ bytes: Buffer.from('initial photo'), contentType: 'image/png' })
+    .mockRejectedValueOnce(new BffProblem('NOT_FOUND'));
+
+  const response = await fetch(`${endpoint}/api/v1/feed/travel-media/${tripId}/${publicationId}`, { headers: { cookie } });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ code: 'NOT_FOUND' });
+  expect(image).toHaveBeenCalledTimes(2);
 });

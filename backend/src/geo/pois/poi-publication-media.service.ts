@@ -27,7 +27,7 @@ function link(poiId: string, mediaId: string) {
 
 async function requireOwner(client: PoolClient, actorId: string, poiId: string) {
   const poi = await getPoiRow(client, poiId, 'update');
-  if (!poi || poi.deleted || poi.visibility === 'trip' || poi.author_user_id !== actorId) {
+  if (!poi || !poi.author_publicly_available || poi.deleted || poi.visibility === 'trip' || poi.author_user_id !== actorId) {
     throw new BffProblem('NOT_FOUND');
   }
 }
@@ -73,7 +73,7 @@ export class PoiPublicationMediaService {
       throw new BffProblem('INVALID_REQUEST');
     }
     const fingerprint = hash(type + body.data_base64);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await requireOwner(client, actorId, poiId);
       const previous = await readCommand(client, poiId, 'upload', key, fingerprint);
       if (previous) {
@@ -124,6 +124,7 @@ export class PoiPublicationMediaService {
          JOIN geo.pois p ON p.id = m.poi_id
          JOIN geo.poi_revisions r ON (r.poi_id,r.id) = (p.id,p.head_revision_id)
          WHERE (m.poi_id,m.id) = ($1,$2) AND m.deleted_at IS NULL AND r.deleted_at IS NULL AND r.visibility <> 'trip'
+         AND geo.poi_author_publicly_available(p.author_user_id)
          AND m.moderation_status IN ('pending', 'approved')
          AND (CASE WHEN $4::boolean THEN EXISTS (
            SELECT FROM geo.poi_publications w WHERE w.poi_id = p.id AND w.state = 'pending' AND m.id = ANY(w.media_ids)
@@ -141,7 +142,7 @@ export class PoiPublicationMediaService {
   async get(actorId: string, poiId: string, mediaId: string, moderation: boolean) {
     const expected = await this.readable(actorId, poiId, mediaId, moderation);
     const bytes = await readPoiMedia(this.database, expected.key, expected.type);
-    const current = await this.readable(actorId, poiId, mediaId, moderation);
+    const current = await this.database.withStablePoiAuthorVisibility(() => this.readable(actorId, poiId, mediaId, moderation));
     if (current.key !== expected.key || current.type !== expected.type) {
       throw new BffProblem('NOT_FOUND');
     }
@@ -150,7 +151,7 @@ export class PoiPublicationMediaService {
 
   async remove(actorId: string, poiId: string, mediaId: string, revision: string | null, key: string) {
     const fingerprint = hash(JSON.stringify([mediaId, revision]));
-    await this.database.transaction(async (client) => {
+    await this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await requireOwner(client, actorId, poiId);
       if (await readCommand(client, poiId, 'remove', key, fingerprint)) {
         return;

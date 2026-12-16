@@ -124,7 +124,7 @@ function cardIds(ctx: PoiReplacementPair, dependencies: Dependency[]) {
 function restrictsPublication(dependencies: Dependency[], cards: Cards) {
   return dependencies.some(({ poi_id, position_revision_id }) => {
     const row = cards.get(poi_id);
-    return !row || row.deleted || row.visibility !== 'global' || row.moderation_status !== 'approved'
+    return !row || row.deleted || !row.author_publicly_available || row.visibility !== 'global' || row.moderation_status !== 'approved'
       || row.position_revision_id !== position_revision_id || row.approved_position_revision_id !== position_revision_id;
   });
 }

@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
 import {
   getPoiDetailRow,
-  isPublicPoi,
+  isReadablePublicPoi,
 } from './poi-data.js';
 import type { PoiRow } from './poi-data.js';
 import type { Cursor } from './poi-duplicates.input.js';
@@ -165,7 +165,8 @@ export async function getReportStatus(client: PoolClient, actor: string, reportI
   }>(
     `SELECT r.id AS report_id, c.state, c.outcome, ${receivedAt} AS created_at, c.updated_at, c.closed_at,
        CASE WHEN v.visibility = 'global' AND v.moderation_status = 'approved' AND v.deleted_at IS NULL
-          AND v.position_revision_id = v.approved_position_revision_id THEN '/pois/' || c.poi_id END AS poi_href
+          AND v.position_revision_id = v.approved_position_revision_id AND geo.poi_author_publicly_available(p.author_user_id)
+          THEN '/pois/' || c.poi_id END AS poi_href
      FROM geo.poi_reports r JOIN geo.poi_report_cases c ON c.id = r.case_id
      JOIN geo.pois p ON p.id = c.poi_id
      LEFT JOIN geo.poi_revisions v ON (v.poi_id, v.id) = (p.id, p.head_revision_id)
@@ -314,7 +315,7 @@ export async function resolvePoiReportCorrections(
     return;
   }
   const head = await getPoiDetailRow(client, input.poiId, true);
-  if (!head?.report_revision_id || !isPublicPoi(head) || head.poi_revision_id !== input.head.poi_revision_id) {
+  if (!head?.report_revision_id || !isReadablePublicPoi(head) || head.poi_revision_id !== input.head.poi_revision_id) {
     throw new BffProblem('POI_REPORT_CASE_CONFLICT');
   }
   for (const expected of input.cases) {

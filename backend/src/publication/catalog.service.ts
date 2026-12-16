@@ -384,6 +384,14 @@ export class CatalogService {
   }
 
   async cover(id: string, coverId: string) {
+    return this.geo.withStablePoiAuthorVisibility(() => this.readCover(id, coverId));
+  }
+
+  withStableAuthorVisibility<T>(read: () => Promise<T>): Promise<T> {
+    return this.geo.withStablePoiAuthorVisibility(read);
+  }
+
+  private async readCover(id: string, coverId: string) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const candidate = await this.travel.candidate(id);
       if (!candidate || candidate.cover_id !== coverId) {
@@ -401,7 +409,13 @@ export class CatalogService {
     throw new BffProblem('DEPENDENCY_UNAVAILABLE');
   }
 
-  private async readCurrent<T extends object>(
+  private readCurrent<T extends object>(
+    id: string, read: (candidate: Candidate) => Promise<T | null>, context?: RouteContext, travel = this.travel,
+  ) {
+    return this.geo.withStablePoiAuthorVisibility(() => this.readCurrentCandidate(id, read, context, travel));
+  }
+
+  private async readCurrentCandidate<T extends object>(
     id: string, read: (candidate: Candidate) => Promise<T | null>, context?: RouteContext, travel = this.travel,
   ) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -792,7 +806,11 @@ export class CatalogService {
     })));
   }
 
-  async list(input: CatalogInput) {
+  list(input: CatalogInput) {
+    return this.geo.withStablePoiAuthorVisibility(() => this.listCurrentCandidates(input));
+  }
+
+  private async listCurrentCandidates(input: CatalogInput) {
     let after = input.after;
     const items: Summary[] = [];
     const seen = new Set<string>();

@@ -1,7 +1,8 @@
 import { BffProblem } from '../../http/bff-problem.js';
 import type { PoiRow } from '../pois/poi-data.js';
 
-type CopyPoi = Pick<PoiRow, 'deleted' | 'position_revision_id' | 'visibility' | 'moderation_status' | 'approved_position_revision_id' | 'author_user_id'>;
+type CopyPoi = Pick<PoiRow, 'deleted' | 'position_revision_id' | 'visibility' | 'moderation_status'
+  | 'approved_position_revision_id' | 'author_user_id' | 'author_publicly_available'>;
 type SourcePoi = CopyPoi & Pick<PoiRow, 'scope_trip_id'>;
 
 export type CopyPoiDependency = { poi_id: string; position_revision_id: string | null };
@@ -10,8 +11,9 @@ export function canCopyRoutePoi(row: CopyPoi, actorId: string, revisionId: strin
   if (row.deleted || row.position_revision_id !== revisionId) {
     return false;
   }
-  return (row.visibility === 'global' && row.moderation_status === 'approved' && row.approved_position_revision_id === revisionId)
-    || (row.visibility === 'private' && row.author_user_id === actorId);
+  return (row.visibility === 'global' && row.author_publicly_available && row.moderation_status === 'approved'
+    && row.approved_position_revision_id === revisionId)
+  || (row.visibility === 'private' && row.author_user_id === actorId);
 }
 
 export function assertRouteCopyPois(
@@ -39,7 +41,7 @@ export function selectTripCopyPois(
       copiedIds.push(poiId);
     }
     else if ((place.visibility === 'trip' && place.scope_trip_id === sourceTripId)
-      || (place.visibility === 'global' && place.author_user_id === actorId)) {
+      || (place.visibility === 'global' && place.author_publicly_available && place.author_user_id === actorId)) {
       omittedPoiCount++;
     }
   }

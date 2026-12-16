@@ -298,7 +298,11 @@ export class Notifications {
     };
   }
 
-  async list(recipient: string, input: ReturnType<typeof notificationPageInput>) {
+  list(recipient: string, input: ReturnType<typeof notificationPageInput>) {
+    return this.catalog.withStableAuthorVisibility(() => this.listCurrent(recipient, input));
+  }
+
+  private async listCurrent(recipient: string, input: ReturnType<typeof notificationPageInput>) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const targets = await this.targets(recipient, input);
       const access = await this.accessible(recipient, targets);

@@ -21,7 +21,7 @@ import {
   getPoiRow,
   hasVisibleTripPoiLink,
   insertRevision,
-  isPublicPoi,
+  isReadablePublicPoi,
   listOwnedPoiPublicationHistory,
   listPoiRows,
   listPublicPoiDetailRows,
@@ -31,6 +31,7 @@ import {
   lockTripPoiLayer,
   nearbyPoiRows,
   poiView,
+  requirePoiAuthorAvailable,
   searchPoiRows,
   searchPoiSelectionRow,
   storePosition,
@@ -214,6 +215,10 @@ export class PoiService {
     });
   }
 
+  withStableAuthorVisibility<T>(read: () => Promise<T>): Promise<T> {
+    return this.database.withStablePoiAuthorVisibility(read);
+  }
+
   async search(actorId: string | null, input: SearchPoiRowsInput) {
     if ((input.scope !== 'global' || input.trip_id) && !actorId) {
       throw new BffProblem('SESSION_REQUIRED');
@@ -232,7 +237,7 @@ export class PoiService {
       return permission;
     };
 
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const items: ReturnType<typeof searchHit>[] = [];
       const batch = Math.max(input.limit, 50);
       for (let offset = 0; items.length < input.limit; offset += batch) {
@@ -244,15 +249,15 @@ export class PoiService {
         }
       }
       return { items: items.slice(0, input.limit) };
-    });
+    }));
   }
 
   async duplicateCheck(actorId: string, input: PoiCreateInput) {
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       await this.requireNewScope(actorId, input);
       await requireCategory(client, input.category_id);
       return reviewDuplicates(client, actorId, input);
-    });
+    }));
   }
 
   async list(actorId: string | null, input: PoiListInput) {
@@ -261,7 +266,7 @@ export class PoiService {
       throw new BffProblem('SESSION_REQUIRED');
     }
     const signature = fingerprint([viewer, input.scope, input.trip_id, input.bbox, input.q]);
-    let after = decodeCursor(signature, input.cursor);
+    const cursor = decodeCursor(signature, input.cursor);
     const permittedTrips = new Map<string, Promise<boolean>>();
     const canReadTrip = (id: string, tripId: string) => {
       const stored = permittedTrips.get(tripId);
@@ -276,9 +281,10 @@ export class PoiService {
       throw new BffProblem('NOT_FOUND');
     }
 
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const items: PoiView[] = [];
       const batch = Math.max(input.limit + 1, 50);
+      let after = cursor;
       for (;;) {
         const candidates = await listPoiRows(client, viewer, input, after, batch);
         for (const row of candidates) {
@@ -298,7 +304,7 @@ export class PoiService {
           return { items, next_cursor: null };
         }
       }
-    });
+    }));
   }
 
   private async requireReadable(client: PoolClient, actorId: string | null, poiId: string, lock?: 'share') {
@@ -311,7 +317,7 @@ export class PoiService {
 
   private async requireEditor(client: PoolClient, actorId: string, poiId: string, allowDeleted = false) {
     const row = await getPoiRow(client, poiId, 'update');
-    if (!row || row.author_user_id !== actorId || (row.deleted && !allowDeleted)) {
+    if (!row || !row.author_publicly_available || row.author_user_id !== actorId || (row.deleted && !allowDeleted)) {
       throw new BffProblem('NOT_FOUND');
     }
     if (row.scope_trip_id) {
@@ -333,16 +339,16 @@ export class PoiService {
   }
 
   async get(actorId: string | null, poiId: string, reportRevision = false) {
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const row = await getPoiDetailRow(client, poiId, reportRevision);
       if (!row || !await this.poiAccess.canRead(row, actorId)) {
         throw new BffProblem('NOT_FOUND');
       }
       return {
         ...poiView(row, row.author_user_id === actorId, row.primary_poi_id),
-        ...(row.report_revision_id && isPublicPoi(row) ? { report_revision_id: row.report_revision_id } : {}),
+        ...(row.report_revision_id && isReadablePublicPoi(row) ? { report_revision_id: row.report_revision_id } : {}),
       };
-    });
+    }));
   }
 
   withPublicDiscussionContext<T>(poiId: string, operation: (source: PoiPublicDiscussionSource | undefined) => Promise<T>) {
@@ -354,7 +360,7 @@ export class PoiService {
   }
 
   withPublicDiscussionActivityContext<T>(poiId: string, operation: (source: PublicPoiPublicationSource | undefined) => Promise<T>) {
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockPoiRows(client, [poiId]);
       return operation((await listPublicPoiPublicationSources(client, [poiId])).get(poiId));
     });
@@ -396,23 +402,24 @@ export class PoiService {
     if (!ids.length) {
       return new Map<string, PoiView>();
     }
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const rows = await listPublicPoiDetailRows(client, ids);
       return new Map(rows.map(row => [row.poi_id, poiView(row, false, row.primary_poi_id)]));
-    });
+    }));
   }
 
   publicNotificationTargets(ids: readonly string[]) {
     if (!ids.length) {
       return Promise.resolve(new Map<string, PublicPoiPublicationSource>());
     }
-    return this.database.transaction(client => listPublicPoiPublicationSources(client, ids));
+    return this.database.withStablePoiAuthorVisibility(() =>
+      this.database.transaction(client => listPublicPoiPublicationSources(client, ids)));
   }
 
   withPublicNotificationTargets<T>(
     ids: readonly string[], operation: (sources: ReadonlyMap<string, PublicPoiPublicationSource>) => Promise<T>,
   ) {
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await client.query('SET LOCAL idle_in_transaction_session_timeout = \'10s\'');
       await client.query('SET LOCAL lock_timeout = \'2s\'');
       await lockPoiRows(client, ids);
@@ -421,7 +428,7 @@ export class PoiService {
   }
 
   withPublicEpoch<T>(poiId: string, operation: (epoch: string) => Promise<T>) {
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockPoiRows(client, [poiId]);
       const epoch = (await listPublicPoiEpochs(client, [poiId])).get(poiId);
       if (epoch === undefined) {
@@ -432,28 +439,29 @@ export class PoiService {
   }
 
   private withPublicPoi<T>(poiId: string, operation: (row: PoiRow | undefined) => Promise<T>) {
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       const row = await getPoiRow(client, poiId, 'share');
-      return operation(row && isPublicPoi(row) ? row : undefined);
+      return operation(row && isReadablePublicPoi(row) ? row : undefined);
     });
   }
 
   async selectForPlaceSearch(actorId: string, tripId: string, poiId: string, scope: PlaceSearchScope) {
     await this.access.requireTrip(actorId, tripId);
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const row = await searchPoiSelectionRow(client, actorId, tripId, poiId, scope);
       if (!row || !await this.poiAccess.canRead(row, actorId)) {
         throw new BffProblem('NOT_FOUND');
       }
       return { poi_id: row.poi_id, position: row.position, in_trip: row.in_trip };
-    });
+    }));
   }
 
   async create(actorId: string, key: string, input: PoiCreateInput) {
     const { description, ...rest } = input;
     const cmd = command(actorId, 'create', actorId, key, { ...rest, description: description ?? null });
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`geo.poi.create:${actorId}`]);
+      await requirePoiAuthorAvailable(client, actorId);
       await this.requireNewScope(actorId, input);
       const previous = await receipt<PoiView>(client, cmd);
       if (previous) {
@@ -471,6 +479,7 @@ export class PoiService {
       const row: PoiRow = {
         poi_id: randomUUID(),
         author_user_id: actorId,
+        author_publicly_available: true,
         poi_revision_id: randomUUID(),
         position_revision_id: randomUUID(),
         approved_position_revision_id: null,
@@ -500,7 +509,7 @@ export class PoiService {
 
   async edit(actorId: string, poiId: string, key: string, input: PoiEditInput) {
     const cmd = command(actorId, 'edit', poiId, key, input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       const before = await this.requireEditor(client, actorId, poiId);
       await requireLegacyMutation(client, poiId);
       const previous = await receipt<PoiView>(client, cmd);
@@ -540,7 +549,7 @@ export class PoiService {
 
   async changeVisibility(actorId: string, poiId: string, key: string, input: PoiVisibilityInput) {
     const cmd = command(actorId, 'visibility', poiId, key, input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       const before = await this.requireEditor(client, actorId, poiId);
       await requireLegacyMutation(client, poiId);
       await this.requireNewScope(actorId, input);
@@ -571,7 +580,7 @@ export class PoiService {
 
   async remove(actorId: string, poiId: string, key: string, input: PoiRemoveInput): Promise<void> {
     const cmd = command(actorId, 'remove', poiId, key, input);
-    await this.database.transaction(async (client) => {
+    await this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       const before = await this.requireEditor(client, actorId, poiId, true);
       if (await receipt<null>(client, cmd)) {
         return;
@@ -589,7 +598,7 @@ export class PoiService {
   async attach(actorId: string, tripId: string, poiId: string, key: string, expected?: PoiAttachReview): Promise<void> {
     const cmd = command(actorId, 'attach', poiId, key, expected ?? null, tripId);
     await this.access.requireTrip(actorId, tripId);
-    await this.database.transaction(async (client) => {
+    await this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       await lockTripPoiLayer(client, tripId);
       const row = await this.requireReadable(client, actorId, poiId, 'share');
       await this.access.requireTrip(actorId, tripId);
@@ -624,9 +633,10 @@ export class PoiService {
       throw new BffProblem('NOT_FOUND');
     }
     const cmd = command(actorId, 'moderate', poiId, key, input);
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       const before = await getPoiRow(client, poiId, 'update');
-      if (!before || before.deleted || before.visibility !== 'global' || !await this.access.canModerate(actorId)) {
+      if (!before || !before.author_publicly_available || before.deleted || before.visibility !== 'global'
+        || !await this.access.canModerate(actorId)) {
         throw new BffProblem('NOT_FOUND');
       }
       await requireLegacyMutation(client, poiId);
@@ -671,7 +681,7 @@ export class PoiService {
   async media(actorId: string | null, poiId: string, mediaId: string) {
     const expected = await this.approvedMedia(actorId, poiId, mediaId);
     const bytes = await readPoiMedia(this.database, expected.objectKey, expected.contentType);
-    const current = await this.approvedMedia(actorId, poiId, mediaId);
+    const current = await this.withStableAuthorVisibility(() => this.approvedMedia(actorId, poiId, mediaId));
     if (current.objectKey !== expected.objectKey || current.contentType !== expected.contentType) {
       throw new BffProblem('NOT_FOUND');
     }

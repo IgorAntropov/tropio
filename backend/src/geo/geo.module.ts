@@ -8,6 +8,7 @@ import { GeoController } from './geo.controller.js';
 import { PhotonPlaceSearch } from './place-search/photon-place-search.js';
 import { PlaceSearchService } from './place-search/place-search.service.js';
 import { PoiAccess } from './pois/poi-access.js';
+import { PoiAuthorWithdrawals } from './pois/poi-author-withdrawals.js';
 import { PoiDuplicatesController } from './pois/poi-duplicates.controller.js';
 import { PoiDuplicatesService } from './pois/poi-duplicates.service.js';
 import { PoiPublicationMediaController } from './pois/poi-publication-media.controller.js';
@@ -54,6 +55,7 @@ export class GeoModule {
         TripRouteCopies,
         AiRouteImports,
         PoiAccess,
+        PoiAuthorWithdrawals,
         PoiDuplicatesService,
         PoiPublicationsService,
         PoiPublicationMediaService,

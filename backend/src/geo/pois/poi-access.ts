@@ -5,17 +5,20 @@ import {
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
 import { GeoAccess } from '../geo-access.js';
-import { getPoiRow } from './poi-data.js';
+import {
+  getPoiRow,
+  isReadablePublicPoi,
+  isWithdrawnGlobalPoi,
+} from './poi-data.js';
 import type { PoiRow } from './poi-data.js';
 
 type TripPermission = (actorId: string, tripId: string) => Promise<boolean>;
 
 export function canReadPoi(row: PoiRow, actorId: string | null, checkTrip: TripPermission): Promise<boolean> {
-  if (row.deleted) {
+  if (row.deleted || isWithdrawnGlobalPoi(row)) {
     return Promise.resolve(false);
   }
-  if (row.visibility === 'global' && row.moderation_status === 'approved'
-    && row.position_revision_id === row.approved_position_revision_id) {
+  if (isReadablePublicPoi(row)) {
     return Promise.resolve(true);
   }
   if (!actorId) {

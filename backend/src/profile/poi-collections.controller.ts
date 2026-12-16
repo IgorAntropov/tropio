@@ -99,13 +99,15 @@ export class PoiCollectionsController {
     const id = travelUuid(rawId);
     await this.collections.get(reader.userId, id);
     const page = poiBookmarkPageInput(query, ['poi-collection-places', reader.userId, id]);
-    const result = await visiblePoiBookmarkPage(page, async (after, limit) => {
-      const rows = await this.collections.listPlaces(reader.userId, id, after ? { poi_id: after.id, added_at: after.time } : null, limit);
-      return rows.map(({ poi_id, added_at }) => ({ id: poi_id, time: added_at }));
-    }, ids => this.pois.listPublicByIds(ids));
-    const collection = await this.collections.get(reader.userId, id);
-    await reader.confirmSession();
-    return { collection, ...result };
+    return this.pois.withStableAuthorVisibility(async () => {
+      const result = await visiblePoiBookmarkPage(page, async (after, limit) => {
+        const rows = await this.collections.listPlaces(reader.userId, id, after ? { poi_id: after.id, added_at: after.time } : null, limit);
+        return rows.map(({ poi_id, added_at }) => ({ id: poi_id, time: added_at }));
+      }, ids => this.pois.listPublicByIds(ids));
+      const collection = await this.collections.get(reader.userId, id);
+      await reader.confirmSession();
+      return { collection, ...result };
+    });
   }
 
   @Put(':collectionId/places/:poiId')

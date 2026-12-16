@@ -62,6 +62,7 @@ it.each([
   const identity = app.get(IdentityService);
   const input = catalogInput({ limit: '2', near: '85,56' });
   try {
+    vi.spyOn(geo, 'withStablePoiAuthorVisibility').mockImplementation(read => read());
     vi.spyOn(travel, 'candidates').mockResolvedValueOnce([first, second, ...hidden])
       .mockResolvedValueOnce(more ? [republished, next] : [republished]);
     vi.spyOn(geo, 'readSummaries').mockResolvedValueOnce([point, secondVisible ? point : null, ...hidden.map(() => null)])

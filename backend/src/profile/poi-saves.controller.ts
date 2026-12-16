@@ -42,12 +42,14 @@ export class PoiSavesController {
   async list(@Query() query: unknown, @Req() request: NodeRequest) {
     const reader = await travelReader(request, this.identity);
     const page = poiBookmarkPageInput(query, ['saved-pois', reader.userId]);
-    const result = await visiblePoiBookmarkPage(page, async (after, limit) => {
-      const rows = await this.saves.list(reader.userId, after ? { poi_id: after.id, saved_at: after.time } : null, limit);
-      return rows.map(({ poi_id, saved_at }) => ({ id: poi_id, time: saved_at }));
-    }, ids => this.pois.listPublicByIds(ids));
-    await reader.confirmSession();
-    return result;
+    return this.pois.withStableAuthorVisibility(async () => {
+      const result = await visiblePoiBookmarkPage(page, async (after, limit) => {
+        const rows = await this.saves.list(reader.userId, after ? { poi_id: after.id, saved_at: after.time } : null, limit);
+        return rows.map(({ poi_id, saved_at }) => ({ id: poi_id, time: saved_at }));
+      }, ids => this.pois.listPublicByIds(ids));
+      await reader.confirmSession();
+      return result;
+    });
   }
 
   @Get(':poiId')
@@ -55,11 +57,11 @@ export class PoiSavesController {
     const reader = await travelReader(request, this.identity);
     fields(query, []);
     const poiId = travelUuid(rawId);
-    return this.pois.withPublicPoiAccess(poiId, async () => {
+    return this.pois.withStableAuthorVisibility(() => this.pois.withPublicPoiAccess(poiId, async () => {
       const saved = await this.saves.has(reader.userId, poiId);
       await reader.confirmSession();
       return { saved };
-    });
+    }));
   }
 
   @Put(':poiId')

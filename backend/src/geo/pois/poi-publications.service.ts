@@ -13,6 +13,7 @@ import {
   listPublicationPoiRows,
   listPublicAuthorPoiRows,
   poiView,
+  requirePoiAuthorAvailable,
   storePosition,
 } from './poi-data.js';
 import type {
@@ -175,14 +176,15 @@ export class PoiPublicationsService {
       throw new BffProblem('NOT_FOUND');
     }
     const head = await getPoiRow(client, poiId, lock);
-    if (!head || head.deleted || head.visibility === 'trip' || (scope === 'mine' && head.author_user_id !== actorId)) {
+    if (!head || !head.author_publicly_available || head.deleted || head.visibility === 'trip'
+      || (scope === 'mine' && head.author_user_id !== actorId)) {
       throw new BffProblem('NOT_FOUND');
     }
     return head;
   }
 
   async list(actorId: string, input: ReturnType<typeof publicationListInput>) {
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const moderation = input.scope === 'moderation';
       if (moderation && !await this.access.canModerate(actorId)) {
         throw new BffProblem('NOT_FOUND');
@@ -191,28 +193,31 @@ export class PoiPublicationsService {
       const rows = await listPublicationPoiRows<PublicationRow>(client, moderation ? null : actorId,
         readCursor(scope, input.cursor), input.limit + 1);
       return page(scope, rows.map(row => publicationView(row, row.workflow, moderation)), input.limit);
-    });
+    }));
   }
 
   async author(authorId: string, input: ReturnType<typeof publicAuthorPublicationListInput>) {
-    await this.access.requirePublicProfile(authorId);
-    const after = readAuthorCursor(authorId, input.cursor);
-    const { total, items } = await this.database.transaction(client =>
-      listPublicAuthorPoiRows(client, authorId, after, input.limit + 1));
-    await this.access.requirePublicProfile(authorId);
-    const visible = items.slice(0, input.limit);
-    return {
-      total,
-      items: visible.map((row) => {
-        const cover = row.media.find(item => item.media_id === row.primary_media_id) ?? row.media[0];
-        return { ...poiView(row, false), category_label: row.category_label, ...(cover ? { cover } : {}) };
-      }),
-      next_cursor: items.length > input.limit ? authorCursor(authorId, visible.at(-1)!) : null,
-    };
+    return this.database.withStablePoiAuthorVisibility(async () => {
+      await this.access.requirePublicProfile(authorId);
+      const { total, items } = await this.database.transaction(async (client) => {
+        await requirePoiAuthorAvailable(client, authorId);
+        return listPublicAuthorPoiRows(client, authorId, readAuthorCursor(authorId, input.cursor), input.limit + 1);
+      });
+      await this.access.requirePublicProfile(authorId);
+      const visible = items.slice(0, input.limit);
+      return {
+        total,
+        items: visible.map((row) => {
+          const cover = row.media.find(item => item.media_id === row.primary_media_id) ?? row.media[0];
+          return { ...poiView(row, false), category_label: row.category_label, ...(cover ? { cover } : {}) };
+        }),
+        next_cursor: items.length > input.limit ? authorCursor(authorId, visible.at(-1)!) : null,
+      };
+    });
   }
 
   async get(actorId: string, poiId: string, scope: PublicationScope = 'mine') {
-    return this.database.transaction(async (client) => {
+    return this.database.withStablePoiAuthorVisibility(() => this.database.transaction(async (client) => {
       const head = await this.requireHead(client, actorId, poiId, scope, 'share');
       const workflow = await readWorkflow(client, poiId);
       if (scope === 'moderation' && workflow?.state !== 'pending') {
@@ -247,14 +252,14 @@ export class PoiPublicationsService {
           href: `/api/v1/pois/${poiId}/publication/draft-media/${photo.media_id}`,
         })),
       };
-    });
+    }));
   }
 
   private async execute(
     actorId: string, poiId: string, key: string, operation: PublicationOperation, input: VersionedInput, update: Update,
   ) {
     const moderator = operation === 'decide';
-    return this.database.transaction(async (client) => {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
       const head = await this.requireHead(client, actorId, poiId, moderator ? 'moderation' : 'mine', 'update');
       const workflow = await readWorkflow(client, poiId);
       const command = [actorId, operation, poiId, key] as const;

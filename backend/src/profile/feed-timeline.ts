@@ -223,17 +223,28 @@ export class FeedTimeline {
   }
 
   async list(input: Input, viewerId: string, owners: string[] | null) {
-    for (;;) {
-      const { page, continuation } = await this.page(input, viewerId, owners);
-      if (page) {
-        return page;
+    const asOf = input.asOf ?? clock();
+    let snapshot = input.snapshot;
+    const freeze = async (items: FeedRankRef[]) => {
+      snapshot ??= await this.snapshots.freeze(viewerId, asOf, items);
+      return snapshot;
+    };
+    return this.catalog.withStableAuthorVisibility(async () => {
+      let current = { ...input, asOf, snapshot };
+      for (;;) {
+        const { page, continuation } = await this.page(current, viewerId, owners, freeze);
+        if (page) {
+          return page;
+        }
+        current = { ...current, ...continuation };
       }
-      input = { ...input, ...continuation };
-    }
+    });
   }
 
-  private async page(input: Input, viewerId: string, owners: string[] | null) {
-    const asOf = input.asOf ?? clock();
+  private async page(
+    input: Input & { asOf: string }, viewerId: string, owners: string[] | null, freeze: (items: FeedRankRef[]) => Promise<string>,
+  ) {
+    const { asOf } = input;
     const { entries, rank } = await this.orderedEntries(input, viewerId, owners, asOf);
     const selected = entries.slice(0, input.limit);
     const posts = selected.flatMap(entry => entry.kind === 'post' ? [entry.item] : []);
@@ -244,7 +255,7 @@ export class FeedTimeline {
       this.identity.publicOrganizers([...new Set(posts.map(post => post.author_id))]),
       this.engagement.metrics(viewerId, selected.map(({ kind, id }) => ({ kind, id }))),
       Promise.all(trips.map(({ candidate, organizer }) => this.catalog.hydrateFeedTrip(candidate, organizer))),
-      next && rank ? rank.id ?? this.snapshots.freeze(viewerId, asOf, rank.items) : undefined,
+      next && rank ? rank.id ?? freeze(rank.items) : undefined,
     ]);
     const [currentPosts, confirmedTrips, currentProgress] = await Promise.all([
       posts.length

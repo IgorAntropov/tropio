@@ -54,12 +54,13 @@ export interface DuplicateDecision {
   second_poi_revision_id: string | null;
 }
 
-function available(revision: 'r' | 'first_revision' | 'second_revision') {
+function available(revision: 'r' | 'first_revision' | 'second_revision', poi: 'p' | 'first_poi' | 'second_poi') {
   return `(${revision}.deleted_at IS NULL AND ${revision}.visibility = 'global'
-    AND ${revision}.moderation_status = 'approved' AND ${revision}.approved_position_revision_id = ${revision}.position_revision_id)`;
+    AND ${revision}.moderation_status = 'approved' AND ${revision}.approved_position_revision_id = ${revision}.position_revision_id
+    AND geo.poi_author_publicly_available(${poi}.author_user_id))`;
 }
 
-const bothAvailable = `${available('first_revision')} AND ${available('second_revision')}`;
+const bothAvailable = `${available('first_revision', 'first_poi')} AND ${available('second_revision', 'second_poi')}`;
 
 const effectiveCases = `SELECT c.id AS case_id, c.revision_id AS case_revision_id,
   pair.id AS pair_id, pair.current_case_id, pair.first_poi_id, pair.second_poi_id, c.current_decision_id,
@@ -97,7 +98,7 @@ export async function comparisonRevisions(client: PoolClient, pair: PoiPair) {
   const { rows } = await client.query<ComparisonRevision>(
     `SELECT p.id AS poi_id, r.id AS poi_revision_id, p.duplicate_conditions_revision_id
      FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
-     WHERE p.id = ANY($1::uuid[]) AND ${available('r')} ORDER BY p.id`, [pair],
+     WHERE p.id = ANY($1::uuid[]) AND ${available('r', 'p')} ORDER BY p.id`, [pair],
   );
   return rows;
 }
@@ -131,7 +132,7 @@ export async function duplicateCards(client: PoolClient, pair: PoiPair) {
        jsonb_build_object('lon', public.ST_X(pos.geom), 'lat', public.ST_Y(pos.geom)) AS position
      FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
      JOIN geo.poi_position_revisions pos ON (pos.poi_id, pos.id) = (p.id, r.position_revision_id)
-     WHERE p.id = ANY($1::uuid[]) AND ${available('r')} ORDER BY p.id`, [pair],
+     WHERE p.id = ANY($1::uuid[]) AND ${available('r', 'p')} ORDER BY p.id`, [pair],
   );
   return rows;
 }

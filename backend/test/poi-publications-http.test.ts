@@ -3,6 +3,8 @@ import {
   expect,
   it,
 } from 'vitest';
+import { GeoDatabase } from '../src/geo/geo-database.js';
+import { PoiAuthorWithdrawals } from '../src/geo/pois/poi-author-withdrawals.js';
 import {
   actor,
   approve,
@@ -14,6 +16,7 @@ import {
   owner,
   routePath,
   send,
+  server,
   trip,
   visitor,
 } from './geo-http-fixture.js';
@@ -356,3 +359,119 @@ it('reveals only approved photos, scopes pending previews and withdraws a publis
   expect((await readPublicPoi(poi.poi_id)).media).toEqual([]);
   expect((await authorPlaces()).items.find(item => item.poi_id === poi.poi_id)).not.toHaveProperty('cover');
 }, 20_000);
+
+it('AT-54 closes public POI links, media, search and showcase when Geo withdraws an author', async () => {
+  const author = await actor();
+  const point = { ...position, lon: 61.1 };
+  const name = 'Западная арка в камне';
+  const { poi, draft } = await newDraft(name, point, author);
+  const uploadPath = `${path(poi.poi_id)}/draft-media`;
+  const { media_id: mediaId } = await json<{ media_id: string }>(
+    await send('POST', uploadPath, author, await tripCover('png')), 201,
+  );
+  const mediaPath = `/pois/${poi.poi_id}/media/${mediaId}`;
+  const withMedia = await json<Publication>(await send('PUT', path(poi.poi_id), author, {
+    ...draftBody(name, point),
+    workflow_revision_id: draft.workflow_revision_id,
+    media_ids: [mediaId],
+  }), 200);
+  async function publish(item: Publication, as: Actor) {
+    const pending = await json<Publication>(await send('POST', `${path(item.poi_id)}/submit`, as, {
+      workflow_revision_id: item.workflow_revision_id,
+    }), 200);
+    await decide(pending);
+  }
+  await publish(withMedia, author);
+  const second = await newDraft('Лестница возле соснового бора', { ...point, lon: 61.2 }, author);
+  await publish(second.draft, author);
+  const duplicate = await newDraft('Каменная переправа с аркой', { ...point, lon: 61.3 }, visitor);
+  await publish(duplicate.draft, visitor);
+
+  await json(await send('POST', '/poi-duplicate-reports', owner, {
+    poi_ids: [duplicate.poi.poi_id, poi.poi_id],
+    reason: 'Обе карточки описывают один переход',
+  }), 201);
+  const { items } = await json<{ items: { case_id: string }[] }>(
+    await send('GET', '/poi-duplicate-cases?state=pending', moderator), 200,
+  );
+  expect(items).toHaveLength(1);
+  const casePath = `/poi-duplicate-cases/${items[0]!.case_id}`;
+  const details = await json<{ case_revision_id: string; pois: Pick<Poi, 'poi_id' | 'poi_revision_id'>[] }>(
+    await send('GET', casePath, moderator), 200,
+  );
+  await json(await send('POST', `${casePath}/decisions`, moderator, {
+    action: 'confirm',
+    case_revision_id: details.case_revision_id,
+    reason: 'Сверены координаты и описание перехода',
+    primary_poi_id: poi.poi_id,
+    poi_revisions: details.pois.map(({ poi_id, poi_revision_id }) => ({ poi_id, poi_revision_id })),
+  }), 201);
+
+  const showcase = `/poi-publications/author/${author.id}?limit=1`;
+  const { next_cursor: cursor, total } = await json<Showcase>(await send('GET', showcase), 200);
+  expect(total).toBe(2);
+  expect(cursor).toEqual(expect.any(String));
+  const oldShowcase = showcase + '&cursor=' + encodeURIComponent(cursor!);
+  expect((await json<Showcase>(await send('GET', oldShowcase, visitor), 200)).items[0]?.cover?.media_id).toBe(mediaId);
+  const card = `/pois/${poi.poi_id}?scope=global`;
+  const duplicatePath = `/pois/${duplicate.poi.poi_id}?scope=global`;
+  const list = '/pois?scope=global&bbox=61,54,61.25,54.4';
+  const search = '/pois/search?scope=global&q=' + encodeURIComponent(name);
+  const head = () => fetch(`${server.origin}/api/v1${mediaPath}`, { method: 'HEAD' });
+  expect(await json(await send('GET', duplicatePath), 200)).toMatchObject({ primary_poi_id: poi.poi_id });
+  expect((await send('GET', card)).status).toBe(200);
+  expect((await send('GET', mediaPath)).status).toBe(200);
+  expect((await head()).status).toBe(200);
+  expect((await json<{ items: Poi[] }>(await send('GET', list), 200)).items.map(item => item.poi_id)).toContain(poi.poi_id);
+  expect((await json<{ items: { poi: Poi }[] }>(await send('GET', search), 200)).items.map(item => item.poi.poi_id)).toContain(poi.poi_id);
+
+  const gate = server.app.get(PoiAuthorWithdrawals);
+  const operationId = randomUUID();
+  await gate.activate(operationId, author.id);
+  await gate.activate(operationId, author.id);
+  await expect(gate.activate(operationId, visitor.id)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+  expect((await send('GET', '/me', author)).status).toBe(200);
+
+  for (const as of [undefined, visitor, author]) {
+    for (const endpoint of [card, mediaPath, showcase, oldShowcase]) {
+      const error = await json(await send('GET', endpoint, as), 404);
+      expect(JSON.stringify(error)).not.toContain(author.id);
+      expect(JSON.stringify(error)).not.toContain(poi.poi_id);
+    }
+  }
+  expect((await head()).status).toBe(404);
+  expect((await json<{ items: Poi[] }>(await send('GET', list), 200)).items).toEqual([]);
+  expect((await json<{ items: { poi: Poi }[] }>(await send('GET', search), 200)).items).toEqual([]);
+  const otherCard = await json<Poi>(await send('GET', duplicatePath, visitor), 200);
+  expect(otherCard.poi_id).toBe(duplicate.poi.poi_id);
+  expect(otherCard).not.toHaveProperty('primary_poi_id');
+}, 25_000);
+
+it('repeats a public read after a committed withdrawal and gives up when the retry also races', async () => {
+  const database = server.app.get(GeoDatabase);
+  const gate = server.app.get(PoiAuthorWithdrawals);
+  const author = await actor();
+  const available = () => database.transaction(async (client) => {
+    const { rows } = await client.query<{ available: boolean }>('SELECT geo.poi_author_publicly_available($1) AS available', [author.id]);
+    return rows[0]!.available;
+  });
+  const readResults: boolean[] = [];
+  const read = () => database.withStablePoiAuthorVisibility(async () => {
+    const result = await available();
+    readResults.push(result);
+    if (readResults.length === 1) {
+      await gate.activate(randomUUID(), author.id);
+    }
+    return result;
+  });
+  expect(await read()).toBe(false);
+  expect(readResults).toEqual([true, false]);
+
+  const otherAuthors = [await actor(), await actor()];
+  let attempts = 0;
+  await expect(database.withStablePoiAuthorVisibility(async () => {
+    await gate.activate(randomUUID(), otherAuthors[attempts++]!.id);
+    return 'older snapshot';
+  })).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+  expect(attempts).toBe(2);
+});

@@ -11,6 +11,7 @@ const other = randomUUID();
 const poiRevision = randomUUID();
 const place = {
   author_user_id: owner,
+  author_publicly_available: true,
   visibility: 'global' as const,
   moderation_status: 'approved' as const,
   deleted: false,
@@ -24,6 +25,7 @@ describe('copying route POI dependencies', () => {
     expect(canCopyRoutePoi(place, owner, randomUUID())).toBe(false);
     expect(canCopyRoutePoi({ ...place, moderation_status: 'pending' }, owner, poiRevision)).toBe(false);
     expect(canCopyRoutePoi({ ...place, approved_position_revision_id: randomUUID() }, owner, poiRevision)).toBe(false);
+    expect(canCopyRoutePoi({ ...place, author_publicly_available: false }, owner, poiRevision)).toBe(false);
   });
 
   it('accepts only the actor’s private place and rejects trip-scoped and revoked places', () => {

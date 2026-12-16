@@ -1,9 +1,11 @@
 import type { PoolClient } from 'pg';
+import { BffProblem } from '../../http/bff-problem.js';
 import {
   duplicatePrimaryJoins,
   duplicatePrimarySql,
   globalPoiRevisionSql,
   noActiveDuplicateLinkSql,
+  poiAuthorAvailableSql,
 } from './poi-duplicate-policy.js';
 import type {
   PlaceSearchScope,
@@ -23,6 +25,7 @@ interface MediaLink {
 export interface PoiRow {
   poi_id: string;
   author_user_id: string;
+  author_publicly_available: boolean;
   poi_revision_id: string;
   version: string;
   position_revision_id: string;
@@ -43,6 +46,7 @@ export interface PoiRow {
 
 const poiFields = `
        p.id AS poi_id, p.author_user_id, r.id AS poi_revision_id, r.version,
+       ${poiAuthorAvailableSql('p')} AS author_publicly_available,
        r.position_revision_id, r.approved_position_revision_id, r.category_id, r.name, r.description, r.source,
        jsonb_build_object('lon', public.ST_X(pos.geom), 'lat', public.ST_Y(pos.geom)) AS position,
        r.visibility, r.scope_trip_id, r.moderation_status, r.primary_media_id, r.deleted_at IS NOT NULL AS deleted, r.created_at AS updated_at,
@@ -62,9 +66,19 @@ JOIN geo.poi_position_revisions pos ON pos.poi_id = p.id AND pos.id = r.position
 `;
 const candidate = `SELECT ${poiFields} ${poiRevisions}`;
 
-const publiclyReadable = globalPoiRevisionSql('r');
+const publiclyReadable = `(${globalPoiRevisionSql('r')} AND ${poiAuthorAvailableSql('p')})`;
 const globallyDiscoverable = `(${publiclyReadable} AND ${noActiveDuplicateLinkSql})`;
+const notWithdrawnGlobal = `(r.visibility <> 'global' OR ${poiAuthorAvailableSql('p')})`;
 const publicEpoch = 'geo.poi_publication_epoch(p.id, r.version)';
+
+export async function requirePoiAuthorAvailable(client: PoolClient, authorId: string) {
+  const { rows: [result] } = await client.query<{ available: boolean }>(
+    'SELECT geo.poi_author_publicly_available($1) AS available', [authorId],
+  );
+  if (!result?.available) {
+    throw new BffProblem('NOT_FOUND');
+  }
+}
 
 export function visibleTripPoiSql(trip: string, poi = 'p.id') {
   return `NOT EXISTS (SELECT FROM geo.trip_poi_hides h WHERE (h.trip_id, h.poi_id) = (${trip}, ${poi}))`;
@@ -94,6 +108,7 @@ export type SearchPoiRowsInput = Omit<PoiSearchInput, 'scope'> & { scope: PlaceS
 
 function searchScopeSql(scope: '$3' | '$5') {
   return `r.deleted_at IS NULL
+       AND ${notWithdrawnGlobal}
        AND ($2::uuid IS NULL OR r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
        AND ((${scope} IN ('global', 'all') AND ${globallyDiscoverable})
          OR (${scope} IN ('mine', 'all') AND p.author_user_id = $1::uuid)
@@ -140,7 +155,7 @@ export async function nearbyPoiRows(
   const { rows } = await client.query<NearbyPoiRow>(
     `SELECT ${matchingColumns}, ${poiDistance} AS distance_m
      ${matchingSource}
-     WHERE r.deleted_at IS NULL AND r.category_id = $5::uuid
+     WHERE r.deleted_at IS NULL AND ${notWithdrawnGlobal} AND r.category_id = $5::uuid
        AND (r.visibility <> 'trip' OR r.scope_trip_id = $2::uuid)
        AND (${publiclyReadable} OR ($6::uuid IS NULL AND (p.author_user_id = $1::uuid OR r.scope_trip_id = $2::uuid)))
        AND ($6::uuid IS NULL OR p.id <> $6)
@@ -294,6 +309,7 @@ export async function listPoiRows(
   const { rows } = await client.query<PoiRow>(
     `${candidate}
     WHERE r.deleted_at IS NULL
+      AND ${notWithdrawnGlobal}
       AND ($1::uuid IS NULL OR p.id > $1)
       AND (
         ($2::text = 'global' AND ${globallyDiscoverable})
@@ -315,7 +331,7 @@ export function poiView(row: PoiRow, editable: boolean, primaryPoiId?: string | 
     name: row.name,
     ...(row.description !== null ? { description: row.description } : {}),
     ...(primaryPoiId ? { primary_poi_id: primaryPoiId } : {}),
-    ...(isPublicPoi(row) ? { author_user_id: row.author_user_id } : {}),
+    ...(isReadablePublicPoi(row) ? { author_user_id: row.author_user_id } : {}),
     position: row.position,
     ...(editable
       ? {
@@ -334,11 +350,20 @@ export function isPublicPoi(row: PoiRow) {
     && row.approved_position_revision_id === row.position_revision_id;
 }
 
+export function isReadablePublicPoi(row: PoiRow) {
+  return row.author_publicly_available && isPublicPoi(row);
+}
+
+export function isWithdrawnGlobalPoi(row: PoiRow) {
+  return row.visibility === 'global' && !row.author_publicly_available;
+}
+
 export async function listPublicationPoiRows<T>(client: PoolClient, authorId: string | null, after: string | null, limit: number) {
   const { rows } = await client.query<PoiRow & { workflow: T | null }>(
     `SELECT ${poiFields}, CASE WHEN w.poi_id IS NOT NULL THEN to_jsonb(w) END AS workflow
        ${poiRevisions} LEFT JOIN geo.poi_publications w ON w.poi_id = p.id
        WHERE ($2::uuid IS NULL OR p.id > $2) AND r.visibility IN ('global', 'private') AND r.deleted_at IS NULL
+         AND ${poiAuthorAvailableSql('p')}
          AND (($1::uuid IS NOT NULL AND p.author_user_id = $1) OR ($1::uuid IS NULL AND w.state = 'pending'))
        ORDER BY p.id LIMIT $3`,
     [authorId, after, limit],

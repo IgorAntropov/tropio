@@ -26,6 +26,7 @@ const locationId = 'ff37a311-d611-45f3-8ea8-ab504df93c12';
 const poi: PoiRow = {
   poi_id: '83b4ed3a-1baa-417f-b321-2856abfbd188',
   author_user_id: authorId,
+  author_publicly_available: true,
   poi_revision_id: '12ed1ca2-a979-4302-ba71-5e416fb11870',
   version: '1',
   position_revision_id: locationId,
@@ -65,6 +66,15 @@ describe('Current POI policy', () => {
     expect(checkTrip.mock.calls).toEqual([[authorId, tripId], [otherId, tripId]]);
     expect(fitsTripScope(tripPoi, tripId)).toBe(true);
     expect(fitsTripScope(tripPoi, 'ed393842-c1a5-411c-940d-55c5165e731d')).toBe(false);
+  });
+
+  it('hides an approved publication of a withdrawn author for every viewer', async () => {
+    const checkTrip = vi.fn(async () => true);
+    const withdrawn = { ...poi, author_publicly_available: false };
+    expect(await canReadPoi(withdrawn, null, checkTrip)).toBe(false);
+    expect(await canReadPoi(withdrawn, authorId, checkTrip)).toBe(false);
+    expect(await canReadPoi(withdrawn, otherId, checkTrip)).toBe(false);
+    expect(checkTrip).not.toHaveBeenCalled();
   });
 
   it('keeps private POIs accessible only to the author', async () => {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
-import { isPublicPoi } from './poi-data.js';
+import { isReadablePublicPoi } from './poi-data.js';
 import type { PoiRow } from './poi-data.js';
 import type { PoiPosition } from './poi-input.js';
 
@@ -36,7 +36,7 @@ export function publicationDraft(head: PoiRow, workflow?: PublicationRow | null)
 }
 
 export function publicationView(head: PoiRow, workflow: PublicationRow | undefined | null, moderator = false) {
-  const published = isPublicPoi(head);
+  const published = isReadablePublicPoi(head);
   const { media_ids, ...fields } = publicationDraft(head, workflow);
   const state: PublicationState = workflow?.state ?? (published ? 'published' : 'draft');
   const route = `/api/v1/pois/${head.poi_id}`;

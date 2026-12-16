@@ -10,6 +10,8 @@ import {
   vi,
 } from 'vitest';
 import { parse } from 'yaml';
+import { GeoAccess } from '../src/geo/geo-access.js';
+import { PoiAuthorWithdrawals } from '../src/geo/pois/poi-author-withdrawals.js';
 import { GeoProviders } from '../src/geo/providers/index.js';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import { BffProblem } from '../src/http/bff-problem.js';
@@ -1706,6 +1708,55 @@ describe('GIS-06 through the BFF', () => {
     await withdraw(anchor.poi_id, visitor);
     await problem(await send('GET', card), 'GET', publicPath + '/{tripId}', 404, 'NOT_FOUND');
     await problem(await send('GET', card + '/route-view'), 'GET', routeViewPath, 404, 'NOT_FOUND');
+  }, 30_000);
+
+  it('AT-18/35 separates an optional marker from an exact route dependency after Geo withdraws an author', async () => {
+    const author = await actor();
+    const place = await createPoi(author, 'global');
+    await approve(place);
+    const anchored = await prepareTrip(place.poi_id);
+    const optional = await prepareTrip();
+    expect((await send('PUT', `${optional.path}/pois/${place.poi_id}`, owner)).status).toBe(204);
+    const anchoredPublication = await publish(anchored.path, manifest(anchored.draft, anchored.route));
+    await publish(optional.path, manifest(optional.draft, optional.route, [place.poi_id]));
+    const exact = routeReadPaths(anchored.card, anchored.route, anchoredPublication.publication_id!).exact;
+    const catalog = (item: Trip) => `${publicPath}?q=${item.trip_id}`;
+
+    expect((await send('GET', exact)).status).toBe(200);
+    expect(await json<Card>(await send('GET', optional.card), 200)).toMatchObject({ pois: [{ poi_id: place.poi_id }] });
+    expect((await json<Page>(await send('GET', catalog(anchored.draft)), 200)).items.map(item => item.trip_id)).toEqual([anchored.draft.trip_id]);
+
+    const exportApi = '/routes/{routeId}/file-export';
+    const draftExport = `${routePath(anchored.draft)}/file-export?format=geojson&route_revision_id=${anchored.route.route_revision_id}`;
+    expect(await json(await send('GET', draftExport, owner), 200)).toMatchObject({ contents: expect.any(String) });
+    const access = server.app.get(GeoAccess);
+    const routeTrip = access.routeTrip.bind(access);
+    const withdrawals = server.app.get(PoiAuthorWithdrawals);
+    let checks = 0;
+    const permission = vi.spyOn(access, 'routeTrip').mockImplementation(async (actorId, routeId) => {
+      const tripId = await routeTrip(actorId, routeId);
+      if (routeId === anchored.route.route_id && ++checks === 2) {
+        await withdrawals.activate(randomUUID(), author.id);
+      }
+      return tripId;
+    });
+    try {
+      await problem(await send('GET', draftExport, owner), 'GET', exportApi, 422, 'ROUTE_GEOMETRY_RESTRICTED');
+      expect(checks).toBeGreaterThanOrEqual(2);
+    }
+    finally {
+      permission.mockRestore();
+    }
+
+    expect(await json<Card>(await send('GET', optional.card), 200)).toMatchObject({ pois: [] });
+    expect((await json<Page>(await send('GET', catalog(optional.draft)), 200)).items.map(item => item.trip_id)).toEqual([optional.draft.trip_id]);
+    expect((await json<Page>(await send('GET', catalog(anchored.draft)), 200)).items).toEqual([]);
+    await problem(await send('GET', anchored.card, visitor), 'GET', publicPath + '/{tripId}', 404, 'NOT_FOUND');
+    await problem(await send('GET', anchored.card + '/route-view'), 'GET', routeViewPath, 404, 'NOT_FOUND');
+    expect((await send('GET', exact)).status).toBe(404);
+    const editor = await json<Route>(await send('GET', routePath(anchored.draft), owner), 200);
+    expect(editor).toMatchObject({ availability: 'geometry_restricted' });
+    expect(JSON.stringify(editor)).not.toContain(place.poi_id);
   }, 30_000);
 
   it('withdraws the active snapshot on closing, republishing requires a new explicit command', async () => {

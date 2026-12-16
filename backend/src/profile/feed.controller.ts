@@ -37,6 +37,10 @@ export class FeedController {
     const viewerId = await this.identity.authenticate(token);
     const input = feedInput(query, viewerId);
     await this.identity.markSessionActive(token);
+    return this.catalog.withStableAuthorVisibility(() => this.readPage(token, viewerId, input));
+  }
+
+  private async readPage(token: string, viewerId: string, input: ReturnType<typeof feedInput>) {
     const friendsFeed = input.audience === 'friends' && !input.authorId;
     for (let attempt = 0; attempt < 2; attempt++) {
       const friends = friendsFeed ? await this.friendships.activeFriendIds(viewerId) : [];
@@ -80,11 +84,14 @@ export class FeedController {
     const token = requireSession(request);
     await this.identity.authenticate(token);
     const target = { kind: 'trip' as const, id: travelUuid(id) };
-    const file = await this.catalog.feedImage(target.id, travelUuid(mediaId));
-    await this.identity.authenticate(token);
-    if (await this.reports.hidden(target)) {
-      throw new BffProblem('NOT_FOUND');
-    }
-    return new StreamableFile(file.bytes, { type: file.contentType, length: file.bytes.length });
+    const fileId = travelUuid(mediaId);
+    return this.catalog.withStableAuthorVisibility(async () => {
+      const file = await this.catalog.feedImage(target.id, fileId);
+      await this.identity.authenticate(token);
+      if (await this.reports.hidden(target)) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      return new StreamableFile(file.bytes, { type: file.contentType, length: file.bytes.length });
+    });
   }
 }
