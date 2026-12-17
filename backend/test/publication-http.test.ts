@@ -1732,11 +1732,12 @@ describe('GIS-06 through the BFF', () => {
     const access = server.app.get(GeoAccess);
     const routeTrip = access.routeTrip.bind(access);
     const withdrawals = server.app.get(PoiAuthorWithdrawals);
+    const preview = await withdrawals.preview(author.id);
     let checks = 0;
     const permission = vi.spyOn(access, 'routeTrip').mockImplementation(async (actorId, routeId) => {
       const tripId = await routeTrip(actorId, routeId);
       if (routeId === anchored.route.route_id && ++checks === 2) {
-        await withdrawals.activate(randomUUID(), author.id);
+        expect(await withdrawals.withdrawAuthorPublications(randomUUID(), author.id, preview)).toBe('committed');
       }
       return tripId;
     });
@@ -2308,8 +2309,8 @@ describe('GIS-06 through the BFF', () => {
     for (const { target, spec } of routeReads) {
       await problem(await send('GET', target), 'GET', spec, 404, 'NOT_FOUND');
     }
-    const invitations = new Set(declaredErrors('Travel invitations'));
-    expect([...seen].filter(error => !invitations.has(error)).sort()).toEqual([
+    const separatelyChecked = new Set([...declaredErrors('Travel invitations'), ...declaredErrors('Geo')]);
+    expect([...seen].filter(error => !separatelyChecked.has(error)).sort()).toEqual([
       ...declaredErrors('Travel publications'), ...declaredErrors('Travel participation'), ...declaredErrors('Account trips'),
     ].sort());
   }, 30_000);

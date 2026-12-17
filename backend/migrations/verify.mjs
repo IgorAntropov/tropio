@@ -118,9 +118,11 @@ const poiReportModerationMigration = '0023_poi_report_moderation.sql';
 const poiReportPhotoNumbersMigration = '0024_poi_report_photo_numbers.sql';
 const poiAuthorShowcaseMigration = '0025_poi_author_showcase.sql';
 const poiAuthorWithdrawalsMigration = '0026_poi_author_withdrawals.sql';
+const poiAuthorWithdrawalReceiptsMigration = '0027_poi_author_withdrawal_receipts.sql';
+const poiAuthorWithdrawalMigrations = [poiAuthorWithdrawalsMigration, poiAuthorWithdrawalReceiptsMigration];
 const poiReportsAndAuthorMigrations = [
   poiReportsMigration, poiReportModerationMigration, poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration,
-  poiAuthorWithdrawalsMigration,
+  ...poiAuthorWithdrawalMigrations,
 ];
 const laterPoiMigrations = [...poiIntegrityMigrations, ...poiRatingMigrations, poiCollectionMigration,
   ...poiAuthorSubscriptionMigrations, ...poiReportsAndAuthorMigrations];
@@ -1242,7 +1244,7 @@ function checkPoiReportsUpgrade() {
       const before = [sql(currentPlace), sql(currentMedia)];
       cpSync(migrationDirectory, beforePhotoNumbers, {
         recursive: true,
-        filter: entry => ![poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration, poiAuthorWithdrawalsMigration].includes(basename(entry)),
+        filter: entry => ![poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration, ...poiAuthorWithdrawalMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: beforePhotoNumbers });
       assert.deepEqual([sql(currentPlace), sql(currentMedia)], before);
@@ -1392,7 +1394,7 @@ function checkPoiReportModerationUpgrade() {
     try {
       cpSync(migrationDirectory, prior, {
         recursive: true,
-        filter: entry => ![poiReportModerationMigration, poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration, poiAuthorWithdrawalsMigration].includes(basename(entry)),
+        filter: entry => ![poiReportModerationMigration, poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration, ...poiAuthorWithdrawalMigrations].includes(basename(entry)),
       });
       applyMigrations({ database, directory: prior });
       seedPoiReportsPlace(sql);
@@ -1460,18 +1462,36 @@ $fixture$;
 `);
 }
 
+function checkPoiAuthorWithdrawalReceiptStorage(sql) {
+  sql(`
+DO $fixture$
+BEGIN
+    IF NOT has_table_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_receipts', 'SELECT')
+        OR NOT has_column_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_receipts', 'outcome', 'INSERT')
+        OR has_column_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_receipts', 'created_at', 'INSERT')
+        OR has_any_column_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_receipts', 'UPDATE')
+        OR has_table_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_receipts', 'DELETE,TRUNCATE')
+        OR has_any_column_privilege('tropio_identity_runtime', 'geo.poi_author_withdrawal_receipts', 'SELECT,INSERT') THEN
+        RAISE EXCEPTION 'Unexpected author withdrawal receipt privileges';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
 function checkPoiAuthorWithdrawalUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-author-withdrawals-upgrade-'));
     try {
-      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => basename(entry) !== poiAuthorWithdrawalsMigration });
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiAuthorWithdrawalMigrations.includes(basename(entry)) });
       applyMigrations({ database, directory: prior });
-      checkHistory(sql, migrationCount - 1);
+      checkHistory(sql, migrationCount - 2);
       seedPoiReportsPlace(sql);
       const existing = 'COPY (SELECT row_to_json(p) FROM geo.pois p ORDER BY id) TO STDOUT;';
       const before = sql(existing);
-      applyMigrations({ database });
-      checkHistory(sql, migrationCount);
+      cpSync(join(migrationDirectory, 'geo', poiAuthorWithdrawalsMigration), join(prior, 'geo', poiAuthorWithdrawalsMigration));
+      applyMigrations({ database, directory: prior });
+      checkHistory(sql, migrationCount - 1);
       assert.equal(sql(existing), before);
       checkPoiAuthorWithdrawalStorage(sql);
 
@@ -1497,9 +1517,17 @@ BEGIN
 END;
 $fixture$;
 `);
+      const withdrawals = 'COPY (SELECT row_to_json(w) FROM geo.poi_author_withdrawals w ORDER BY operation_id) TO STDOUT;';
+      const generation = 'COPY (SELECT generation FROM geo.poi_author_withdrawal_generation) TO STDOUT;';
+      const savedWithdrawal = sql(withdrawals);
+      const savedGeneration = sql(generation);
+      applyMigrations({ database });
+      assert.equal(sql(withdrawals), savedWithdrawal);
+      assert.equal(sql(generation), savedGeneration);
+      checkPoiAuthorWithdrawalReceiptStorage(sql);
       assert.equal(applyMigrations({ database }), '');
       checkHistory(sql, migrationCount);
-      log('Geo 0026 сохраняет публикации при обновлении, закрывает уведомления и оценки после запрета и проверяет права.');
+      log('Geo 0026–0027 сохраняют публикации, запреты и поколение при обновлении и защищают квитанции.');
     }
     finally {
       rmSync(prior, { recursive: true, force: true });
@@ -1511,6 +1539,7 @@ if (process.argv.includes('--poi-author-withdrawals')) {
   inTestDatabase((database, sql) => {
     applyMigrations({ database });
     checkPoiAuthorWithdrawalStorage(sql);
+    checkPoiAuthorWithdrawalReceiptStorage(sql);
     checkHistory(sql, migrationCount);
   });
   checkPoiAuthorWithdrawalUpgrade();
@@ -1556,6 +1585,7 @@ inTestDatabase((database, sql) => {
   seedPoiReportsPlace(sql);
   checkPoiReportStorage(sql);
   checkPoiAuthorWithdrawalStorage(sql);
+  checkPoiAuthorWithdrawalReceiptStorage(sql);
   checkFriendInvitationNotifications(sql);
   checkChatRosterSnapshots(sql);
   checkMessaging(sql);

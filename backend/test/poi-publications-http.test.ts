@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import {
   expect,
   it,
+  vi,
 } from 'vitest';
+import { GeoAccess } from '../src/geo/geo-access.js';
 import { GeoDatabase } from '../src/geo/geo-database.js';
 import { PoiAuthorWithdrawals } from '../src/geo/pois/poi-author-withdrawals.js';
 import {
@@ -52,6 +54,14 @@ const position = { lon: 74.4, lat: 54.2 };
 const path = (poiId: string) => `/pois/${poiId}/publication`;
 const composeSqlPath = '../migrations/compose-sql.mjs';
 const fixtureUuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
+
+function deferredSignal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
 
 function draftBody(name: string, point = position) {
   return {
@@ -427,9 +437,16 @@ it('AT-54 closes public POI links, media, search and showcase when Geo withdraws
 
   const gate = server.app.get(PoiAuthorWithdrawals);
   const operationId = randomUUID();
-  await gate.activate(operationId, author.id);
-  await gate.activate(operationId, author.id);
-  await expect(gate.activate(operationId, visitor.id)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+  const preview = await gate.preview(author.id);
+  expect(preview.map(item => item.poi_id)).toEqual([poi.poi_id, second.poi.poi_id].sort());
+  expect(await gate.preview(visitor.id)).toContainEqual(expect.objectContaining({ poi_id: duplicate.poi.poi_id }));
+  const results = await Promise.all([
+    gate.withdrawAuthorPublications(operationId, author.id, preview),
+    gate.withdrawAuthorPublications(operationId, author.id, preview),
+  ]);
+  expect(results).toEqual(['committed', 'committed']);
+  await expect(gate.withdrawAuthorPublications(operationId, visitor.id, preview)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+  await expect(gate.withdrawAuthorPublications(operationId, author.id, [])).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
   expect((await send('GET', '/me', author)).status).toBe(200);
 
   for (const as of [undefined, visitor, author]) {
@@ -447,6 +464,78 @@ it('AT-54 closes public POI links, media, search and showcase when Geo withdraws
   expect(otherCard).not.toHaveProperty('primary_poi_id');
 }, 25_000);
 
+it('requires a new confirmation when the public revision or the place changes without changing the count', async () => {
+  const author = await actor();
+  const gate = server.app.get(PoiAuthorWithdrawals);
+  const point = { ...position, lon: 63.1 };
+  const first = await newDraft('Каменная обсерватория', point, author);
+  const requestApproval = async (item: Publication) => json<Publication>(
+    await send('POST', `${path(item.poi_id)}/submit`, author, { workflow_revision_id: item.workflow_revision_id }), 200,
+  );
+  const published = await decide(await requestApproval(first.draft));
+  const revisionPreview = await gate.preview(author.id);
+  expect(revisionPreview).toEqual([{ poi_id: first.poi.poi_id, public_revision_id: expect.any(String) }]);
+
+  const edited = await save(first.poi.poi_id, 'Каменная обсерватория на холме', published.workflow_revision_id, point, author);
+  const pending = await requestApproval(edited);
+  expect(await gate.preview(author.id)).toEqual(revisionPreview);
+  const access = server.app.get(GeoAccess);
+  const canModerate = access.canModerate.bind(access);
+  const approvalStarted = deferredSignal();
+  const resumeApproval = deferredSignal();
+  const pause = vi.spyOn(access, 'canModerate').mockImplementationOnce(async (actorId) => {
+    approvalStarted.resolve();
+    await resumeApproval.promise;
+    return canModerate(actorId);
+  });
+  const approval = decide(pending);
+  const staleRevisionId = randomUUID();
+  let withdrawal: ReturnType<PoiAuthorWithdrawals['withdrawAuthorPublications']> | undefined;
+  let waiting: Promise<void> | undefined;
+  try {
+    await Promise.race([approvalStarted.promise, approval]);
+    withdrawal = gate.withdrawAuthorPublications(staleRevisionId, author.id, revisionPreview);
+    waiting = vi.waitFor(async () => {
+      const { rows } = await geoPool.query(
+        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ExclusiveLock' AND NOT granted
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+      );
+      expect(rows).toHaveLength(1);
+    });
+    await Promise.race([waiting, withdrawal.then(() => {
+      throw new Error('Withdrawal finished before waiting for the publication lock');
+    })]);
+  }
+  finally {
+    resumeApproval.resolve();
+    pause.mockRestore();
+    await Promise.allSettled([approval, withdrawal, waiting]);
+  }
+  const revised = await approval;
+  expect(await withdrawal).toBe('stale');
+  const placePreview = await gate.preview(author.id);
+  expect(placePreview).toHaveLength(1);
+  expect(placePreview[0]?.public_revision_id).not.toBe(revisionPreview[0]?.public_revision_id);
+  await readPublicPoi(first.poi.poi_id);
+
+  const second = await newDraft('Беседка у старой насыпи', { ...point, lon: 63.2 }, author);
+  const secondPending = await requestApproval(second.draft);
+  expect(await gate.preview(author.id)).toEqual(placePreview);
+  await json(await send('POST', `${path(first.poi.poi_id)}/withdraw`, author, { workflow_revision_id: revised.workflow_revision_id }), 200);
+  await decide(secondPending);
+  const current = await gate.preview(author.id);
+  expect(current).toEqual([{ poi_id: second.poi.poi_id, public_revision_id: expect.any(String) }]);
+  const stalePlaceId = randomUUID();
+  expect(await gate.withdrawAuthorPublications(stalePlaceId, author.id, placePreview)).toBe('stale');
+  await expect(gate.withdrawAuthorPublications(stalePlaceId, author.id, current)).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+  await readPublicPoi(second.poi.poi_id);
+
+  expect(await gate.withdrawAuthorPublications(randomUUID(), author.id, current)).toBe('committed');
+  expect(await gate.withdrawAuthorPublications(staleRevisionId, author.id, revisionPreview)).toBe('stale');
+  expect(await gate.withdrawAuthorPublications(stalePlaceId, author.id, placePreview)).toBe('stale');
+  await readPublicPoi(second.poi.poi_id, 404);
+}, 25_000);
+
 it('repeats a public read after a committed withdrawal and gives up when the retry also races', async () => {
   const database = server.app.get(GeoDatabase);
   const gate = server.app.get(PoiAuthorWithdrawals);
@@ -460,7 +549,7 @@ it('repeats a public read after a committed withdrawal and gives up when the ret
     const result = await available();
     readResults.push(result);
     if (readResults.length === 1) {
-      await gate.activate(randomUUID(), author.id);
+      expect(await gate.withdrawAuthorPublications(randomUUID(), author.id, [])).toBe('committed');
     }
     return result;
   });
@@ -470,7 +559,7 @@ it('repeats a public read after a committed withdrawal and gives up when the ret
   const otherAuthors = [await actor(), await actor()];
   let attempts = 0;
   await expect(database.withStablePoiAuthorVisibility(async () => {
-    await gate.activate(randomUUID(), otherAuthors[attempts++]!.id);
+    expect(await gate.withdrawAuthorPublications(randomUUID(), otherAuthors[attempts++]!.id, [])).toBe('committed');
     return 'older snapshot';
   })).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
   expect(attempts).toBe(2);
