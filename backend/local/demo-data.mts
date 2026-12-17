@@ -337,6 +337,10 @@ function readDemoVersions(directory: string) {
       }
     }
     if ('organizer' in data) {
+      if ('standalonePoiOwner' in data && (data.standalonePoiOwner !== 'organizer' || !('standalonePoiPublications' in data)
+        || !canonicalDemoUuid(data.organizer.id) || users.has(data.organizer.id))) {
+        throw new Error(`Некорректный автор демонстрационных POI: ${filename}`);
+      }
       users.add(data.organizer.id);
     }
     const moderator = 'poiModerator' in data ? data.poiModerator : undefined;
@@ -661,7 +665,16 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
         }
         if ('organizer' in data) {
           const { id, email, displayName } = data.organizer;
-          await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
+          const signIn = 'standalonePoiOwner' in data && data.standalonePoiOwner === 'organizer';
+          await ensureLocalDemoAccount(databases.identityUrl, signIn
+            ? {
+                id,
+                email,
+                displayName,
+                password: demoAccount.password,
+                preserveExistingPassword: true,
+              }
+            : { id, email, displayName });
         }
         if ('friendInvitations' in data) {
           for (const profile of data.friendInvitations.travelers) {

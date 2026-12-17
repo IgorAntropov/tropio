@@ -1,0 +1,41 @@
+{
+  "version": 70,
+  "organizer": {
+    "id": "7ed2ce8f-b4f4-41a8-be8c-5aa5ee4b3022",
+    "email": "place-expert@tropio.test",
+    "displayName": "Вера Берестова"
+  },
+  "poiModerator": {
+    "id": "082a623c-87fd-4e71-9c73-d62ebd5048ae",
+    "email": "place-expert-moderator@tropio.test",
+    "displayName": "Модератор мест в Томске"
+  },
+  "trips": [],
+  "standalonePoiOwner": "organizer",
+  "standalonePoiPublications": [
+    {
+      "id": "27b2f3b1-3155-4cb3-8749-94a58b900c33",
+      "name": "Тропинка к берегу Басандайки",
+      "description": "Начало пешего спуска к реке со стороны лесной тропы.",
+      "category": "viewpoint",
+      "position": { "lon": 84.96527, "lat": 56.43214 },
+      "state": "approved"
+    },
+    {
+      "id": "d9200e34-ddb4-49a0-8e97-3a02f622781f",
+      "name": "Смотровая у тропы к Черемошникам",
+      "description": "Открытый участок тропы, откуда виден изгиб Томи.",
+      "category": "viewpoint",
+      "position": { "lon": 84.92954, "lat": 56.53378 },
+      "state": "approved"
+    },
+    {
+      "id": "7ae483a5-2e92-436d-95f6-2110312ef70a",
+      "name": "Открытая поляна у тропы в Академгородке",
+      "description": "Ровная поляна на опушке, удобный ориентир для встречи перед прогулкой.",
+      "category": "viewpoint",
+      "position": { "lon": 85.05346, "lat": 56.48762 },
+      "state": "approved"
+    }
+  ]
+}

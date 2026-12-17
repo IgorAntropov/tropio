@@ -109,6 +109,7 @@ interface TravelVersion {
   organizer: { id: string; email: string; displayName: string };
   trips: DemoTrip[];
   poiModerator?: TravelVersion['organizer'];
+  standalonePoiOwner?: 'organizer';
   standalonePoiPublications?: {
     id: string;
     name: string;
@@ -1285,7 +1286,8 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
     }
     if ('standalonePoiPublications' in version && moderatorId) {
       await moderator.grant();
-      await seedStandalonePoiPublications(application, version, context.travelerId, moderatorId);
+      const ownerId = version.standalonePoiOwner === 'organizer' ? version.organizer.id : context.travelerId;
+      await seedStandalonePoiPublications(application, version, ownerId, moderatorId);
       return;
     }
     if ('partnerVerification' in version) {
