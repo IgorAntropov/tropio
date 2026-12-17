@@ -87,6 +87,7 @@ async function testService(service) {
       'poi-discussion': 'social',
       'poi-ratings': 'social',
       'poi-collections': 'social',
+      'poi-expert': 'social',
       'poi-author-subscriptions': 'notification',
       'poi-saves': 'social',
       'poi-save-count': 'social',
@@ -279,6 +280,7 @@ const testCommands = {
   'test-poi-discussion': 'poi-discussion',
   'test-poi-ratings': 'poi-ratings',
   'test-poi-collections': 'poi-collections',
+  'test-poi-expert': 'poi-expert',
   'test-poi-author-subscriptions': 'poi-author-subscriptions',
   'test-poi-saves': 'poi-saves',
   'test-poi-save-count': 'poi-save-count',
@@ -325,7 +327,7 @@ else if (command === 'events') {
 else if (Object.hasOwn(testCommands, command)) {
   const service = testCommands[command];
   const companionSuites = {
-    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion', 'poi-ratings', 'poi-collections', 'poi-author-subscriptions', 'poi-saves', 'poi-save-count', 'poi-trip-use-count', 'poi-views', 'poi-notifications', 'poi-statistics'],
+    geo: ['poi-duplicates', 'poi-publications', 'poi-discussion', 'poi-ratings', 'poi-collections', 'poi-author-subscriptions', 'poi-saves', 'poi-save-count', 'poi-trip-use-count', 'poi-views', 'poi-notifications', 'poi-statistics', 'poi-expert'],
     publication: ['feed-actions', 'feed-rank', 'feed-progress', 'completion-progress-shadow'],
   };
   const suites = [service, ...(companionSuites[service] ?? [])];

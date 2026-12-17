@@ -7,6 +7,7 @@ import type { GeoOptions } from './geo.config.js';
 import { GeoController } from './geo.controller.js';
 import { PhotonPlaceSearch } from './place-search/photon-place-search.js';
 import { PlaceSearchService } from './place-search/place-search.service.js';
+import { PlaceExpertGeo } from './pois/place-expert-geo.js';
 import { PoiAccess } from './pois/poi-access.js';
 import { PoiAuthorWithdrawals } from './pois/poi-author-withdrawals.js';
 import { PoiDuplicatesController } from './pois/poi-duplicates.controller.js';
@@ -54,6 +55,7 @@ export class GeoModule {
         RouteService,
         TripRouteCopies,
         AiRouteImports,
+        PlaceExpertGeo,
         PoiAccess,
         PoiAuthorWithdrawals,
         PoiDuplicatesService,
@@ -66,7 +68,7 @@ export class GeoModule {
         PoiTripUseEvidence,
         PoiService,
       ],
-      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PoiAuthorWithdrawals, PoiService, PoiTripActivity, PoiTripUseEvidence, RouteDayCopies, TripRouteCopies],
+      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PlaceExpertGeo, PoiAuthorWithdrawals, PoiService, PoiTripActivity, PoiTripUseEvidence, RouteDayCopies, TripRouteCopies],
     };
   }
 }

@@ -25,6 +25,7 @@ import { ProfileTrips } from '../travel/profile-trips.js';
 
 import { travelActor } from '../travel/travel-command-context.js';
 import { CompletionProgressShadow } from './completion-progress-shadow.js';
+import { ProfilePlaceExpert } from './profile-place-expert.js';
 
 @Controller()
 export class ProfileController {
@@ -37,6 +38,7 @@ export class ProfileController {
     @Inject(FeedProgress) private readonly milestones: FeedProgress,
     @Inject(IDENTITY_SETTINGS) private readonly identitySettings: IdentitySettings,
     @Inject(CompletionProgressShadow) private readonly completionShadow: CompletionProgressShadow,
+    @Inject(ProfilePlaceExpert) private readonly placeExpert: ProfilePlaceExpert,
   ) {}
 
   @Get('trips/:id/completion')
@@ -70,12 +72,13 @@ export class ProfileController {
   async overview(@Req() request: NodeRequest) {
     const token = requireSession(request);
     const userId = await this.identity.authenticate(token);
-    const [summary] = await Promise.all([
+    const [summary, poi_expert_progress] = await Promise.all([
       this.ownOverview(userId),
+      this.placeExpert.ownProgress(userId),
       this.identity.markSessionActive(token),
     ]);
     await this.identity.authenticate(token);
-    return { viewer_id: userId, ...summary };
+    return { viewer_id: userId, ...summary, poi_expert_progress };
   }
 
   private async ownOverview(userId: string) {
@@ -97,7 +100,7 @@ export class ProfileController {
   @Get('users/:id/overview')
   @Header('Cache-Control', 'no-store')
   async publicOverview(@Param('id') id: string) {
-    return (await this.visitorView(uuid(id))).overview;
+    return (await this.visitorView(uuid(id).toLowerCase())).overview;
   }
 
   @Get('me/visiting/:id')
@@ -122,11 +125,13 @@ export class ProfileController {
       this.milestones.publicTravelCount(userId),
     ]);
     const summary = await this.social.publicOverview(userId, visibleIds, { ...progress, travel });
-    const friend = viewerId && await this.social.areFriends(userId, viewerId);
     const active = viewerId ? await this.identity.activeTravelers([userId]) : undefined;
-    const initialAccess = await this.identity.getVisitingProfile(userId, friend ? 'friends' : 'public');
-    const revoked = friend && !await this.social.areFriends(userId, viewerId);
-    const access = revoked ? await this.identity.getVisitingProfile(userId, 'public') : initialAccess;
+    const initialAccess = await this.visitingAccess(userId, viewerId);
+    const observed = initialAccess.achievements ? await this.placeExpert.publicGrade(userId) : undefined;
+    const access = initialAccess.achievements ? await this.visitingAccess(userId, viewerId) : initialAccess;
+    const poiExpert = access.achievements && observed && await this.placeExpert.confirmsPublicGrade(userId, observed.sourceVersion)
+      ? observed.value
+      : undefined;
     const presence = active ? active.has(userId) ? 'online' : 'offline' : undefined;
     return {
       profile: access.profile,
@@ -136,7 +141,17 @@ export class ProfileController {
         rating: summary.rating,
         level: access.achievements ? summary.level : null,
         achievements: access.achievements ? summary.achievements : null,
+        ...(poiExpert ? { poi_expert: poiExpert } : {}),
       },
     };
+  }
+
+  private async visitingAccess(userId: string, viewerId?: string) {
+    const friend = viewerId && await this.social.areFriends(userId, viewerId);
+    const access = await this.identity.getVisitingProfile(userId, friend ? 'friends' : 'public');
+    if (friend && !await this.social.areFriends(userId, viewerId)) {
+      return this.identity.getVisitingProfile(userId, 'public');
+    }
+    return access;
   }
 }

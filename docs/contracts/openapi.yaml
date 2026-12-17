@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.68.0
+  version: 0.69.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -9,6 +9,7 @@ info:
     Центр уведомлений показывает напоминания о точном сборе текущему получателю.
     OD-18 принимает жалобы на публичное место, возвращает приватный статус и даёт модератору очередь и серверные операции исправления, скрытия фото и отзыва публикации.
     Выдача материалов закрытого дела прекращается сразу, статус доступен до 12 месяцев. Geo удаляет материалы дела по срокам хранения и сохраняет запрет публикации скрытого фото после очистки.
+    CONTRIB-01 добавляет личный прогресс и публичный грейд «Знатока мест» в обзоры профиля.
 servers:
   - url: /api/v1
 security:
@@ -1221,7 +1222,7 @@ paths:
       operationId: getPublicProfileOverview
       tags: [Identity]
       summary: Прочитать доступные посетителю показатели профиля
-      description: Анонимная проекция по действующим публичным поездкам организатора. Доступность поездки и её маршрутов проверяют Travel и Geo. Скрытая группа полей возвращается как null. Отзывы учитываются по выездам, доступным посетителю.
+      description: Анонимная проекция по действующим публичным поездкам организатора. Доступность поездки и её маршрутов проверяют Travel и Geo. Скрытая группа полей возвращается как null. Отзывы учитываются по выездам, доступным посетителю. Поле poi_expert присутствует, когда подтверждён текущий грейд по публичным местам и аудитория достижений разрешает показ.
       security: []
       parameters:
         - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
@@ -1261,7 +1262,7 @@ paths:
       operationId: getVisitingProfile
       tags: [Identity]
       summary: Посмотреть профиль с учётом отношений с текущим зрителем
-      description: Требует действующую сессию. Поля с аудиторией друзей видны при действующей взаимной связи. Закрытые источники поездок и достижений посторонним и друзьям не выдаются. Статус присутствия передаётся для другого доступного пользователя независимо от дружбы. Владелец получает собственные данные без поля присутствия.
+      description: Требует действующую сессию. Поля с аудиторией друзей видны при действующей взаимной связи. Закрытые источники поездок и достижений посторонним и друзьям не выдаются. Статус присутствия и разрешённый грейд Знатока мест передаются при открытии чужого профиля. Личный прогресс Знатока мест доступен в /me/overview.
       parameters:
         - {name: id, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
       responses:
@@ -12607,6 +12608,7 @@ components:
         rating: {$ref: '#/components/schemas/OrganizerRating'}
         level: {$ref: '#/components/schemas/TravelerLevel'}
         achievements: {$ref: '#/components/schemas/ProfileAchievementGroups'}
+        poi_expert_progress: {$ref: '#/components/schemas/PoiExpertProgress'}
     VisitingProfile:
       type: object
       additionalProperties: false
@@ -12634,6 +12636,36 @@ components:
           anyOf:
             - $ref: '#/components/schemas/ProfileAchievementGroups'
             - type: 'null'
+        poi_expert: {$ref: '#/components/schemas/PublicPoiExpertGrade'}
+    PublicPoiExpertGrade:
+      type: object
+      additionalProperties: false
+      required: [code, grade]
+      properties:
+        code: {type: string, const: poi_expert}
+        grade: {type: integer, enum: [1, 2, 3]}
+    PoiExpertProgress:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [code, state, progress, grade, next_threshold, calculated_at]
+          properties:
+            code: {type: string, const: poi_expert}
+            state: {type: string, enum: [current, stale]}
+            progress: {type: integer, minimum: 0}
+            grade: {type: [integer, 'null'], enum: [1, 2, 3, null]}
+            next_threshold: {type: [integer, 'null'], enum: [3, 10, 25, null]}
+            calculated_at: {type: string, format: date-time}
+        - type: object
+          additionalProperties: false
+          required: [code, state, progress, grade, next_threshold, calculated_at]
+          properties:
+            code: {type: string, const: poi_expert}
+            state: {type: string, enum: [pending, unavailable]}
+            progress: {type: 'null'}
+            grade: {type: 'null'}
+            next_threshold: {type: 'null'}
+            calculated_at: {type: 'null'}
     ProfileTripCounts:
       type: object
       description: В личном профиле учитываются собственные поездки и доступные поездки с подтверждённым участием. В публичном профиле учитываются только доступные публикации организатора, значение archived всегда равно нулю.

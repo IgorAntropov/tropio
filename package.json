@@ -28,6 +28,7 @@
     "db:test:messaging": "node backend/migrations/run-identity.mjs test-messaging",
     "db:test:geo": "node backend/migrations/run-identity.mjs test-geo",
     "db:test:poi-reports": "node backend/migrations/run-identity.mjs test-poi-reports",
+    "db:test:poi-expert": "node backend/migrations/run-identity.mjs test-poi-expert",
     "db:test:poi-report-moderation": "node backend/migrations/run-identity.mjs test-poi-report-moderation",
     "db:test:ai-import": "node backend/migrations/run-identity.mjs test-ai-import",
     "db:test:publication": "node backend/migrations/run-identity.mjs test-publication",

@@ -1532,6 +1532,7 @@ export interface components {
             rating: components["schemas"]["OrganizerRating"];
             level: components["schemas"]["TravelerLevel"];
             achievements: components["schemas"]["ProfileAchievementGroups"];
+            poi_expert_progress?: components["schemas"]["PoiExpertProgress"];
         };
         VisitingProfile: {
             viewer_id: components["schemas"]["Uuid"];
@@ -1544,6 +1545,26 @@ export interface components {
             rating: components["schemas"]["OrganizerRating"];
             level: components["schemas"]["TravelerLevel"] | null;
             achievements: components["schemas"]["ProfileAchievementGroups"] | null;
+            poi_expert?: components["schemas"]["PublicPoiExpertGrade"];
+        };
+        PublicPoiExpertGrade: {
+            code: "poi_expert";
+            grade: 1 | 2 | 3;
+        };
+        PoiExpertProgress: {
+            code: "poi_expert";
+            state: "current" | "stale";
+            progress: number;
+            grade: 1 | 2 | 3 | null;
+            next_threshold: 3 | 10 | 25 | null;
+            calculated_at: string;
+        } | {
+            code: "poi_expert";
+            state: "pending" | "unavailable";
+            progress: null;
+            grade: null;
+            next_threshold: null;
+            calculated_at: null;
         };
         ProfileTripCounts: {
             created: number;

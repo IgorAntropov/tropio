@@ -67,7 +67,7 @@ JOIN geo.poi_position_revisions pos ON pos.poi_id = p.id AND pos.id = r.position
 const candidate = `SELECT ${poiFields} ${poiRevisions}`;
 
 const publiclyReadable = `(${globalPoiRevisionSql('r')} AND ${poiAuthorAvailableSql('p')})`;
-const globallyDiscoverable = `(${publiclyReadable} AND ${noActiveDuplicateLinkSql})`;
+export const globallyDiscoverable = `(${publiclyReadable} AND ${noActiveDuplicateLinkSql})`;
 const notWithdrawnGlobal = `(r.visibility <> 'global' OR ${poiAuthorAvailableSql('p')})`;
 const publicEpoch = 'geo.poi_publication_epoch(p.id, r.version)';
 
