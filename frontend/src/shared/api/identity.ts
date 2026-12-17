@@ -11,10 +11,13 @@ import {
 
 type Schemas = components['schemas'];
 type RegistrationDocuments = operations['readIdentityRegistrationDocuments']['responses'][200]['content']['application/json'];
+type AccountDeletionConfirmation = operations['confirmIdentityAccountDeletion']['responses'][200 | 202]['content']['application/json'];
 
 export type AdminUserList = Schemas['AdminUserList'];
 export type AdminUserStatus = Schemas['AdminUserStatus'];
 export type IdentityProfile = Schemas['IdentityProfile'];
+export type IdentityDeletionPreview = Schemas['IdentityAccountDeletionPreview'];
+export type IdentityDeletionStatus = Schemas['IdentityDeletionStatus'];
 export type AccountOverview = Schemas['AccountOverview'];
 export type PublicProfileOverview = Schemas['PublicProfileOverview'];
 export type VisitingProfile = Schemas['VisitingProfile'];
@@ -52,6 +55,9 @@ async function call<T>(path: string, options: {
   csrf?: string;
   key?: string;
   signal?: AbortSignal;
+  credentials?: 'same-origin' | 'omit';
+  acceptedJson?: boolean;
+  ignoreSessionFailure?: boolean;
   mapProblem?: (status: number, code: string, problem: unknown) => IdentityResponseError | undefined;
 } = {}): Promise<T> {
   const headers = new Headers({ accept: 'application/json, application/problem+json' });
@@ -74,7 +80,7 @@ async function call<T>(path: string, options: {
     headers,
     signal: options.signal,
     cache: 'no-store',
-    credentials: 'same-origin',
+    credentials: options.credentials ?? 'same-origin',
   });
   if (!response.ok) {
     const problem: unknown = await response.json().catch(() => null);
@@ -83,12 +89,14 @@ async function call<T>(path: string, options: {
       ? problem.code
       : '';
     options.signal?.throwIfAborted();
-    reportSessionFailure(response.status, code, revision);
+    if (!options.ignoreSessionFailure) {
+      reportSessionFailure(response.status, code, revision);
+    }
     const retryAfter = Number(response.headers.get('retry-after'));
     throw options.mapProblem?.(response.status, code, problem)
       ?? new IdentityResponseError(response.status, code, Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
   }
-  return response.status === 202 || response.status === 204
+  return response.status === 204 || (response.status === 202 && !options.acceptedJson)
     ? undefined as T
     : await response.json() as T;
 }
@@ -165,6 +173,31 @@ export const identityApi = {
   me: (signal: AbortSignal) => browserSession
     ? browserSession.read(readMe, signal, () => new IdentityResponseError(401, 'SESSION_REQUIRED'))
     : readMe(signal),
+  deletionPreview: (csrf: string, signal: AbortSignal) =>
+    call<IdentityDeletionPreview>('/me/deletion-preview', {
+      method: 'POST',
+      body: {},
+      csrf,
+      signal,
+    }),
+  confirmDeletion: (body: Schemas['ConfirmIdentityDeletionRequest'], csrf: string, key: string, signal: AbortSignal) =>
+    call<AccountDeletionConfirmation>('/me/deletion', {
+      method: 'POST',
+      body,
+      csrf,
+      key,
+      signal,
+      acceptedJson: true,
+      ignoreSessionFailure: true,
+    }),
+  deletionStatus: (body: Schemas['IdentityDeletionStatusRequest'], signal: AbortSignal) =>
+    call<IdentityDeletionStatus>('/account-deletion/status', {
+      method: 'POST',
+      body,
+      signal,
+      credentials: 'omit',
+      ignoreSessionFailure: true,
+    }),
   checkAdminAccess: (signal: AbortSignal) => call<undefined>('/admin/access', { signal }),
   listAdminUsers({ q, status, page }: { q: string; status?: AdminUserStatus; page: number }, signal: AbortSignal) {
     const params = new URLSearchParams({ page: String(page) });

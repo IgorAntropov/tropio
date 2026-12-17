@@ -41,6 +41,7 @@ import {
 import { UiIcon } from '@fsd/shared/ui/icon';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page/index';
+import AccountDeletionPanel from './AccountDeletionPanel.vue';
 import ProfileAvatarPicker from './ProfileAvatarPicker.vue';
 import ProfileFriendsPanel from './ProfileFriendsPanel.vue';
 import '@fsd/shared/ui/account-panel/account-form.css';
@@ -547,6 +548,7 @@ async function saveProfile() {
           <ProfileTripStats :trips="overview?.trips" />
           <ProfileAchievements :overview="overview" />
         </div>
+        <AccountDeletionPanel v-if="profile" :profile="profile" />
       </template>
       <template #footer>
         <Teleport :disabled="!mobileProfile" :to="'#' + inlineActionsId">

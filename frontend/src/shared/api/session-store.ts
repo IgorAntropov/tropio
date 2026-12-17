@@ -76,10 +76,10 @@ export const sessionEvents = new EventTarget();
 
 export function reportSessionFailure(status: number, code: string, revision: number | undefined) {
   if (browserSession && browserSession.revision() === revision && status === 401 && code === 'SESSION_REQUIRED' && browserSession.profile.value !== null) {
-    const hadProfile = !!browserSession.profile.value;
+    const profile = browserSession.profile.value;
     browserSession.replace(null);
-    if (hadProfile) {
-      sessionEvents.dispatchEvent(new Event('expired'));
+    if (profile) {
+      sessionEvents.dispatchEvent(new CustomEvent('expired', { detail: profile.id }));
     }
   }
 }

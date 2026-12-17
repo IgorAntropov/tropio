@@ -9,6 +9,7 @@ import {
   workspaceMemberOf,
 } from '@fsd/shared/session';
 import type { WorkspaceMember } from '@fsd/shared/session';
+import { hasDeletionReceiptFor } from '@fsd/shared/session/account-deletion-receipt';
 
 export default defineNuxtPlugin(() => {
   if (!browserSession) {
@@ -24,8 +25,12 @@ export default defineNuxtPlugin(() => {
     member.value = profile ? workspaceMemberOf(profile) : null;
   }, { flush: 'sync' });
 
-  function sessionExpired() {
+  function sessionExpired(event: Event) {
     const { path, query, hash, meta } = router.currentRoute.value;
+    if (/^\/profile\/?$/u.test(path) && event instanceof CustomEvent && hasDeletionReceiptFor(event.detail)) {
+      void router.replace('/account-deletion');
+      return;
+    }
     if (meta.layout === 'workspace' && !meta.publicWorkspace) {
       void router.replace({
         path,
