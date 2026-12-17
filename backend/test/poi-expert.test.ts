@@ -57,6 +57,7 @@ function profileFixture() {
     {},
     {},
     expert,
+    {},
   ] as unknown as ConstructorParameters<typeof ProfileController>);
   const request = { headers: { cookie: `tropio_session=${'v'.repeat(43)}` } } as NodeRequest;
   return {

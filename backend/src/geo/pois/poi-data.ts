@@ -68,6 +68,7 @@ const candidate = `SELECT ${poiFields} ${poiRevisions}`;
 
 const publiclyReadable = `(${globalPoiRevisionSql('r')} AND ${poiAuthorAvailableSql('p')})`;
 export const globallyDiscoverable = `(${publiclyReadable} AND ${noActiveDuplicateLinkSql})`;
+export const poiAuthorSourceVersionSql = `coalesce((SELECT source_version FROM geo.place_expert_sources WHERE author_id = $1), 0)::text`;
 const notWithdrawnGlobal = `(r.visibility <> 'global' OR ${poiAuthorAvailableSql('p')})`;
 const publicEpoch = 'geo.poi_publication_epoch(p.id, r.version)';
 

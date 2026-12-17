@@ -25,6 +25,10 @@ import {
 import { PoiAuthorSubscriptionsController } from './poi-author-subscriptions.controller.js';
 import { PoiCollectionsController } from './poi-collections.controller.js';
 import { PoiDiscussionsController } from './poi-discussions.controller.js';
+import {
+  POI_FAVORITE_REFRESH_ENABLED,
+  PoiFavoriteRefreshWorker,
+} from './poi-favorite-refresh-worker.js';
 import { PoiRatingsController } from './poi-ratings.controller.js';
 import {
   POI_SAVE_COUNT_REFRESH_ENABLED,
@@ -40,6 +44,7 @@ import {
 import { PoiTripUseCountsController } from './poi-trip-use-counts.controller.js';
 import { PoiViewsController } from './poi-views.controller.js';
 import { ProfilePlaceExpert } from './profile-place-expert.js';
+import { ProfilePoiFavorite } from './profile-poi-favorite.js';
 import { ProfileController } from './profile.controller.js';
 import { TripReviewDiscussionsController } from './trip-review-discussions.controller.js';
 import { TripReviewsController } from './trip-reviews.controller.js';
@@ -54,8 +59,9 @@ export class ProfileModule {
       module: ProfileModule,
       imports: [identity, travel, geo, publication, social],
       controllers: [ProfileController, FriendshipsController, FeedController, FeedActionsController, FeedPeopleController, AdminTripCompletionController, AdminFeedCommentReportsController, AdminFeedEntryReportsController, AdminTripReviewReportsController, TripReviewsController, TripReviewDiscussionsController, PoiDiscussionsController, AdminPoiCommentReportsController, PoiAuthorSubscriptionsController, PoiCollectionsController, PoiRatingsController, PoiSavesController, PoiSaveCountsController, PoiStatisticsController, PoiTripUseCountsController, PoiViewsController],
-      providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow, ProfilePlaceExpert,
+      providers: [ProfileSocial, AchievementFeedIndex, FeedContent, FeedEngagement, FeedRankSnapshots, FeedAchievements, FeedProgress, FeedTimeline, CompletionProgressShadow, ProfilePlaceExpert, ProfilePoiFavorite,
         { provide: PLACE_EXPERT_REFRESH_ENABLED, useValue: countRefresh.saves }, PlaceExpertRefreshWorker,
+        { provide: POI_FAVORITE_REFRESH_ENABLED, useValue: countRefresh.saves }, PoiFavoriteRefreshWorker,
         { provide: POI_SAVE_COUNT_REFRESH_ENABLED, useValue: countRefresh.saves }, PoiSaveCountRefreshWorker,
         { provide: POI_TRIP_USE_COUNT_REFRESH_ENABLED, useValue: countRefresh.tripUse }, PoiTripUseCountRefreshWorker],
     };

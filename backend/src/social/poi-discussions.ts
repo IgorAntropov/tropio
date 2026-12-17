@@ -13,6 +13,7 @@ import {
   recordPoiDiscussionActivity,
 } from './poi-discussion-activity.js';
 import type { PoiActivityDiscussionScope } from './poi-discussion-activity.js';
+import { markPoiFavoriteReactionChanged } from './poi-favorite-social.js';
 import { SocialDatabase } from './profile-social.js';
 
 export type PoiDiscussionScope = { poiId: string; positionRevisionId: string };
@@ -99,6 +100,9 @@ export class PoiDiscussions {
       [...scopeValues(scope), actorId]);
       if (rowCount) {
         await (liked ? recordPoiDiscussionActivity(client, scope, actorId) : cancelPendingPoiLike(client, scope, actorId));
+        if (actorId !== scope.recipientId) {
+          await markPoiFavoriteReactionChanged(client, scope.recipientId);
+        }
       }
       return metrics(client, scope, actorId, [...authors.keys()]);
     });

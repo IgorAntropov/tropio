@@ -12,6 +12,7 @@ import { PoiAccess } from './pois/poi-access.js';
 import { PoiAuthorWithdrawals } from './pois/poi-author-withdrawals.js';
 import { PoiDuplicatesController } from './pois/poi-duplicates.controller.js';
 import { PoiDuplicatesService } from './pois/poi-duplicates.service.js';
+import { PoiFavoriteGeo } from './pois/poi-favorite-geo.js';
 import { PoiPublicationMediaController } from './pois/poi-publication-media.controller.js';
 import { PoiPublicationMediaService } from './pois/poi-publication-media.service.js';
 import { PoiPublicationsController } from './pois/poi-publications.controller.js';
@@ -59,6 +60,7 @@ export class GeoModule {
         PoiAccess,
         PoiAuthorWithdrawals,
         PoiDuplicatesService,
+        PoiFavoriteGeo,
         PoiPublicationsService,
         PoiPublicationMediaService,
         PoiReplacementService,
@@ -68,7 +70,7 @@ export class GeoModule {
         PoiTripUseEvidence,
         PoiService,
       ],
-      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PlaceExpertGeo, PoiAuthorWithdrawals, PoiService, PoiTripActivity, PoiTripUseEvidence, RouteDayCopies, TripRouteCopies],
+      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PlaceExpertGeo, PoiAuthorWithdrawals, PoiFavoriteGeo, PoiService, PoiTripActivity, PoiTripUseEvidence, RouteDayCopies, TripRouteCopies],
     };
   }
 }

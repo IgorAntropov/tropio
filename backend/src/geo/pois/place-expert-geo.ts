@@ -5,7 +5,10 @@ import {
 import type { PoolClient } from 'pg';
 import { BffProblem } from '../../http/bff-problem.js';
 import { GeoDatabase } from '../geo-database.js';
-import { globallyDiscoverable } from './poi-data.js';
+import {
+  globallyDiscoverable,
+  poiAuthorSourceVersionSql,
+} from './poi-data.js';
 
 export interface PlaceExpertObservation {
   author_id: string;
@@ -13,8 +16,6 @@ export interface PlaceExpertObservation {
   source_version: string;
   observed_at: string;
 }
-
-const sourceVersionSql = `coalesce((SELECT source_version FROM geo.place_expert_sources WHERE author_id = $1), 0)::text`;
 
 @Injectable()
 export class PlaceExpertGeo {
@@ -33,7 +34,7 @@ export class PlaceExpertGeo {
     return this.readStable(async (client) => {
       const { rows: [result] } = await client.query<Omit<PlaceExpertObservation, 'observed_at'> & { observed_at: Date }>(
         `SELECT $1::uuid AS author_id, count(*)::int AS eligible_count,
-            ${sourceVersionSql} AS source_version, statement_timestamp() AS observed_at
+            ${poiAuthorSourceVersionSql} AS source_version, statement_timestamp() AS observed_at
          FROM geo.pois p JOIN geo.poi_revisions r ON (r.poi_id, r.id) = (p.id, p.head_revision_id)
          WHERE p.author_user_id = $1 AND ${globallyDiscoverable}`,
         [authorId],
@@ -48,7 +49,7 @@ export class PlaceExpertGeo {
   readPlaceExpertVersion(authorId: string): Promise<string> {
     return this.readStable(async (client) => {
       const { rows: [result] } = await client.query<{ source_version: string }>(
-        `SELECT ${sourceVersionSql} AS source_version`,
+        `SELECT ${poiAuthorSourceVersionSql} AS source_version`,
         [authorId],
       );
       if (!result) {

@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.69.0
+  version: 0.70.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -10,6 +10,7 @@ info:
     OD-18 принимает жалобы на публичное место, возвращает приватный статус и даёт модератору очередь и серверные операции исправления, скрытия фото и отзыва публикации.
     Выдача материалов закрытого дела прекращается сразу, статус доступен до 12 месяцев. Geo удаляет материалы дела по срокам хранения и сохраняет запрет публикации скрытого фото после очистки.
     CONTRIB-01 добавляет личный прогресс и публичный грейд «Знатока мест» в обзоры профиля.
+    Личный обзор также включает прогресс «Любимца путешественников» по действующим лайкам на текущем одобренном положении места.
 servers:
   - url: /api/v1
 security:
@@ -12609,6 +12610,7 @@ components:
         level: {$ref: '#/components/schemas/TravelerLevel'}
         achievements: {$ref: '#/components/schemas/ProfileAchievementGroups'}
         poi_expert_progress: {$ref: '#/components/schemas/PoiExpertProgress'}
+        poi_favorite_progress: {$ref: '#/components/schemas/PoiFavoriteProgress'}
     VisitingProfile:
       type: object
       additionalProperties: false
@@ -12661,6 +12663,29 @@ components:
           required: [code, state, progress, grade, next_threshold, calculated_at]
           properties:
             code: {type: string, const: poi_expert}
+            state: {type: string, enum: [pending, unavailable]}
+            progress: {type: 'null'}
+            grade: {type: 'null'}
+            next_threshold: {type: 'null'}
+            calculated_at: {type: 'null'}
+    PoiFavoriteProgress:
+      description: Личный прогресс по действующим лайкам других пользователей. Состояние stale означает последний полный результат, ожидающий подтверждения актуальности.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [code, state, progress, grade, next_threshold, calculated_at]
+          properties:
+            code: {type: string, const: poi_favorite}
+            state: {type: string, enum: [current, stale]}
+            progress: {type: integer, minimum: 0}
+            grade: {type: [integer, 'null'], enum: [1, 2, 3, null]}
+            next_threshold: {type: [integer, 'null'], enum: [10, 50, 150, null]}
+            calculated_at: {type: string, format: date-time}
+        - type: object
+          additionalProperties: false
+          required: [code, state, progress, grade, next_threshold, calculated_at]
+          properties:
+            code: {type: string, const: poi_favorite}
             state: {type: string, enum: [pending, unavailable]}
             progress: {type: 'null'}
             grade: {type: 'null'}
