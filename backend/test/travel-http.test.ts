@@ -412,7 +412,6 @@ describe('Travel HTTP contract', () => {
     expect(Buffer.from(await image.arrayBuffer()).toString('base64')).toEqual(cover.data_base64);
     expect((await send(path)).status).toBe(401);
     await expectProblem(await send(path, { session: visitor }), readCover, 404, 'NOT_FOUND');
-    expect((await send(`/catalog/trips/${draft.trip_id}/covers/${draft.cover_id}`)).status).toBe(404);
     const patched = await draftResponse(await edit(patchTrip, draft, { description: 'С обложкой' }));
     expect(patched.cover_id).toEqual(draft.cover_id);
     const key = randomUUID();

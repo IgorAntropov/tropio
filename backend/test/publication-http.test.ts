@@ -1555,7 +1555,7 @@ describe('GIS-06 through the BFF', () => {
     const equipment = [{ label: 'Фонарь', required: true }];
     const withCover = await json<Draft>(await send('PATCH', path, owner, { trip_revision_id: draft.trip_revision_id, cover, equipment }), 200);
     const imagePath = `${card}/covers/${withCover.cover_id}`;
-    expect((await send('GET', imagePath)).status).toBe(404);
+    await problem(await send('GET', imagePath), 'GET', publicCoverPath, 404, 'NOT_FOUND');
     await publish(path, manifest(withCover, route));
     expect(await json<Card>(await send('GET', card), 200)).toMatchObject({ cover_id: withCover.cover_id, equipment });
     const visible = await send('GET', imagePath);
