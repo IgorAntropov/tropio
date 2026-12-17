@@ -3,6 +3,10 @@ import {
   identityRequest,
 } from './identity';
 import type { components } from './openapi';
+import {
+  browserSession,
+  sessionEvents,
+} from './session-store';
 
 type Schemas = components['schemas'];
 export type PoiPublication = Schemas['PoiPublication'];
@@ -35,6 +39,15 @@ async function write<T>(path: string, method: 'PUT' | 'POST' | 'DELETE', body: o
   });
 }
 
+async function writeEligibility(path: string, body: object, key: string, signal?: AbortSignal) {
+  const revision = browserSession?.revision();
+  const result = await write<PoiPublication>(path, 'POST', body, key, signal);
+  if (browserSession && browserSession.revision() === revision) {
+    sessionEvents.dispatchEvent(new Event('overview-changed'));
+  }
+  return result;
+}
+
 async function encodePhoto(file: File): Promise<Schemas['PoiPublicationPhotoUpload']> {
   const contentType = file.type;
   if ((contentType !== 'image/png' && contentType !== 'image/jpeg' && contentType !== 'image/webp')
@@ -64,11 +77,11 @@ export const poiPublicationsApi = {
   checkDuplicates: (id: string, signal?: AbortSignal) =>
     write<PoiPublicationDuplicateCheck>(`${publication(id)}/duplicate-check`, 'POST', undefined, undefined, signal),
   submit: (id: string, body: SubmitPoiPublication, key: string, signal?: AbortSignal) =>
-    write<PoiPublication>(`${publication(id)}/submit`, 'POST', body, key, signal),
+    writeEligibility(`${publication(id)}/submit`, body, key, signal),
   decide: (id: string, body: DecidePoiPublication, key: string, signal?: AbortSignal) =>
-    write<PoiPublication>(`${publication(id)}/decide`, 'POST', body, key, signal),
+    writeEligibility(`${publication(id)}/decide`, body, key, signal),
   withdraw: (id: string, revision: string, key: string, signal?: AbortSignal) =>
-    write<PoiPublication>(`${publication(id)}/withdraw`, 'POST', { workflow_revision_id: revision }, key, signal),
+    writeEligibility(`${publication(id)}/withdraw`, { workflow_revision_id: revision }, key, signal),
   cancel: (id: string, revision: string, key: string, signal?: AbortSignal) =>
     write<PoiPublication>(`${publication(id)}/cancel`, 'POST', { workflow_revision_id: revision }, key, signal),
   uploadPhoto: async (id: string, file: File, key: string, signal?: AbortSignal) =>

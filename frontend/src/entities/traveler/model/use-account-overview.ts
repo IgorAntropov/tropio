@@ -1,6 +1,7 @@
 import type { NuxtApp } from '#app';
 import {
   effectScope,
+  onBeforeUnmount,
   onMounted,
   onScopeDispose,
   shallowRef,
@@ -19,23 +20,39 @@ import type { WorkspaceMember } from '@fsd/shared/session';
 import { useAccountSessionRecovery } from './use-account-session-recovery';
 
 const stores = new WeakMap<NuxtApp, ReturnType<typeof createAccountOverviewStore>>();
+const placeExpertRefreshInterval = 5_000;
 
 export function createAccountOverviewStore(viewer: () => string | undefined, recoverSession: () => void, changes?: EventTarget) {
   const overview = shallowRef<AccountOverview>();
   const error = shallowRef<number>();
   let pending: AbortController | undefined;
   const version = shallowRef(0);
+  let loadedVersion = -1;
 
-  function clear() {
+  function cancelRead() {
     pending?.abort();
     pending = undefined;
+  }
+
+  function clear() {
+    cancelRead();
+    loadedVersion = -1;
     overview.value = undefined;
     error.value = undefined;
   }
 
-  async function load(retry = false) {
+  function markPlaceExpertStale() {
+    const previous = overview.value;
+    const progress = previous?.poi_expert_progress;
+    if (previous && progress?.state === 'current') {
+      overview.value = { ...previous, poi_expert_progress: { ...progress, state: 'stale' } };
+    }
+  }
+
+  async function load(retry = false, force = false) {
     const id = viewer();
-    if (!id || pending || overview.value || (error.value && !retry)) {
+    const requestedVersion = version.value;
+    if (!id || pending || (!force && loadedVersion === requestedVersion) || (error.value && !retry)) {
       return;
     }
     const controller = new AbortController();
@@ -46,6 +63,7 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
       controller.signal.throwIfAborted();
       if (result.viewer_id === id) {
         overview.value = result;
+        loadedVersion = requestedVersion;
       }
       else {
         clear();
@@ -54,9 +72,17 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
     }
     catch (failure) {
       if (!controller.signal.aborted) {
-        error.value = readFailureStatus(failure);
-        if (error.value === 401) {
+        const status = readFailureStatus(failure);
+        if (status === 401) {
+          clear();
+          error.value = status;
           recoverSession();
+        }
+        else if (!overview.value) {
+          error.value = status;
+        }
+        else {
+          markPlaceExpertStale();
         }
       }
     }
@@ -68,14 +94,16 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
   }
 
   function invalidate() {
-    clear();
+    cancelRead();
+    error.value = undefined;
+    markPlaceExpertStale();
     version.value++;
   }
 
-  function observe(active: MaybeRefOrGetter<boolean>) {
+  function observe(active: MaybeRefOrGetter<boolean>, freshOnOpen = false) {
     watch([viewer, () => toValue(active), version], ([id, visible]) => {
       if (id && visible) {
-        void load();
+        void load(freshOnOpen, freshOnOpen);
       }
     }, { immediate: true });
   }
@@ -93,10 +121,11 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
     error,
     load,
     observe,
+    refresh: () => load(true, true),
   };
 }
 
-export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true) {
+export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true, { refreshPlaceExpert = false } = {}) {
   const app = useNuxtApp();
   const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
   const viewer = () => member.value?.id;
@@ -108,7 +137,38 @@ export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true) {
     app.vueApp.onUnmount(() => scope.stop());
     stores.set(app, store);
   }
-  const { overview, error, load, observe } = store;
-  onMounted(() => observe(active));
-  return { overview, error, reload: () => load(true) };
+  const { overview, error, load, refresh, observe } = store;
+  const readWhenVisible = () => {
+    if (toValue(active) && document.visibilityState === 'visible') {
+      void refresh();
+    }
+  };
+  const restore = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      readWhenVisible();
+    }
+  };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  onMounted(() => {
+    observe(active, refreshPlaceExpert);
+    if (!refreshPlaceExpert) {
+      return;
+    }
+    window.addEventListener('focus', readWhenVisible);
+    window.addEventListener('pageshow', restore);
+    timer = setInterval(() => {
+      const state = overview.value?.poi_expert_progress?.state;
+      if (state === 'stale' || state === 'pending') {
+        readWhenVisible();
+      }
+    }, placeExpertRefreshInterval);
+  });
+  onBeforeUnmount(() => {
+    clearInterval(timer);
+    if (import.meta.client && refreshPlaceExpert) {
+      window.removeEventListener('focus', readWhenVisible);
+      window.removeEventListener('pageshow', restore);
+    }
+  });
+  return { overview, error, reload: refreshPlaceExpert ? refresh : () => load(true) };
 }

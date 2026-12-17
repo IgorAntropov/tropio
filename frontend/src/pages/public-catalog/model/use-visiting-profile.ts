@@ -66,19 +66,38 @@ export function useVisitingProfile(target: Ref<string>, viewer: Ref<string | und
 
   function restored(event: PageTransitionEvent) {
     if (event.persisted) {
+      refreshVisible();
+    }
+  }
+
+  function refreshVisible() {
+    if (document.visibilityState === 'visible' && !pending.value) {
       void refresh();
+    }
+  }
+
+  function visibilityChanged() {
+    if (document.visibilityState === 'hidden') {
+      clear();
+    }
+    else {
+      refreshVisible();
     }
   }
 
   onMounted(() => {
     watch([viewer, target], refresh, { immediate: true, flush: 'sync' });
+    window.addEventListener('focus', refreshVisible);
     window.addEventListener('pagehide', clear);
     window.addEventListener('pageshow', restored);
+    document.addEventListener('visibilitychange', visibilityChanged);
   });
   onBeforeUnmount(() => {
     clear();
+    window.removeEventListener('focus', refreshVisible);
     window.removeEventListener('pagehide', clear);
     window.removeEventListener('pageshow', restored);
+    document.removeEventListener('visibilitychange', visibilityChanged);
   });
   return {
     data,

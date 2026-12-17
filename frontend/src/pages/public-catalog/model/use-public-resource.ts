@@ -5,7 +5,11 @@ import {
 } from 'vue';
 import { readFailureStatus } from '@fsd/shared/api';
 
-export function usePublicResource<T>(key: string, load: (signal: AbortSignal) => Promise<T>, options: { live?: boolean } = {}) {
+export function usePublicResource<T>(
+  key: string,
+  load: (signal: AbortSignal) => Promise<T>,
+  options: { live?: boolean; refreshOnVisible?: boolean } = {},
+) {
   const hidden = ref(false);
   const resource = useAsyncData(key, async (_app, { signal }) => {
     try {
@@ -44,9 +48,11 @@ export function usePublicResource<T>(key: string, load: (signal: AbortSignal) =>
   onMounted(() => {
     window.addEventListener('pagehide', suspend);
     window.addEventListener('pageshow', show);
-    if (options.live !== false) {
+    if (options.live !== false || options.refreshOnVisible) {
       window.addEventListener('focus', check);
       document.addEventListener('visibilitychange', visibility);
+    }
+    if (options.live !== false) {
       timer = setInterval(check, 30_000);
     }
   });

@@ -31,6 +31,7 @@ import {
   UiSkeleton,
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
+import { publicOrganizerPoiExpert } from '../model/public-organizer-poi-expert';
 import { usePublicResource } from '../model/use-public-resource';
 import { useVisitingProfile } from '../model/use-visiting-profile';
 import CatalogFrame from './CatalogFrame.vue';
@@ -108,13 +109,52 @@ async function readPublic<T>(suffix: string, signal: AbortSignal) {
 }
 
 const identity = usePublicResource('public-organizer-' + props.id, signal => readPublic<PublicIdentityProfile>('', signal), { live: false });
-const summary = usePublicResource('public-organizer-overview-' + props.id, signal => readPublic<PublicProfileOverview>('/overview', signal), { live: false });
+const summary = usePublicResource('public-organizer-overview-' + props.id, signal => readPublic<PublicProfileOverview>('/overview', signal), { live: false, refreshOnVisible: true });
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
 const viewer = computed(() => props.sessionConfirmed ? member.value?.id : undefined);
 const visit = useVisitingProfile(computed(() => props.id.toLowerCase()), viewer);
 const profile = computed(() => visit.data.value?.profile ?? identity.value.value);
 const presence = computed(() => visit.data.value?.presence);
 const overview = computed(() => visit.data.value?.overview ?? summary.value.value);
+const poiExpert = computed(() => publicOrganizerPoiExpert(
+  props.sessionConfirmed,
+  visit.data.value?.overview,
+  summary.pending.value ? undefined : summary.value.value,
+));
+const awards = useTemplateRef<HTMLElement>('awards');
+const profileHeading = useTemplateRef<HTMLElement>('profileHeading');
+
+watch(() => props.sessionConfirmed, (confirmed, previous) => {
+  if (confirmed === false && previous === true) {
+    summary.clear();
+    summary.refresh();
+  }
+}, { flush: 'sync' });
+
+function suspendAwards() {
+  if (awards.value) {
+    awards.value.hidden = true;
+  }
+}
+
+async function restoreAwards(event: PageTransitionEvent) {
+  if (event.persisted) {
+    await nextTick();
+    if (awards.value) {
+      awards.value.hidden = false;
+    }
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('pagehide', suspendAwards);
+  window.addEventListener('pageshow', restoreAwards);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', suspendAwards);
+  window.removeEventListener('pageshow', restoreAwards);
+});
+
 const overviewStatus = computed(() => visit.status.value ?? (visit.data.value ? 200 : summary.status.value));
 const publicError = computed(() => {
   if (identity.status.value && identity.status.value !== 200) {
@@ -145,8 +185,17 @@ function refreshUnavailablePlacesProfile() {
   if (viewer.value) {
     void visit.refresh();
   }
+  else {
+    summary.clear();
+    summary.refresh();
+  }
 }
-const showAchievements = computed(() => !overview.value || Boolean(overview.value.level || overview.value.achievements?.length));
+const showAchievements = computed(() => !overview.value || Boolean(poiExpert.value || overview.value.level || overview.value.achievements?.length));
+watch([showAchievements, overviewStatus], ([shown, status]) => {
+  if ((!shown || (status && status !== 200)) && awards.value?.contains(document.activeElement)) {
+    void nextTick(() => profileHeading.value?.focus({ preventScroll: true }));
+  }
+});
 const loadingProfile = computed(() => identity.pending.value || summary.pending.value || visit.pending.value);
 const visible = computed(() => publicError.value ? null : identity.value.value);
 const title = computed(() => visible.value?.display_name ?? t('catalog.profileUnavailable'));
@@ -196,7 +245,7 @@ if (import.meta.server) {
                 :src="profile.avatar?.url"
               />
               <div>
-                <h1>{{ profile.display_name }}</h1>
+                <h1 ref="profileHeading" tabindex="-1">{{ profile.display_name }}</h1>
                 <TravelerRating v-if="overview" :rating="overview.rating" />
                 <UiSkeleton v-else-if="!overviewStatus" class="public-rating-placeholder" />
               </div>
@@ -228,7 +277,9 @@ if (import.meta.server) {
                 >{{ t('catalog.retry') }}</button>
               </SystemErrorState>
             </div>
-            <ProfileAchievements v-else-if="showAchievements" :overview="overview ?? undefined" visitor />
+            <div v-else-if="showAchievements" ref="awards">
+              <ProfileAchievements :overview="overview ?? undefined" :poi-expert="poiExpert" visitor />
+            </div>
             <PublicOrganizerPois v-if="profile" :author-id="profile.id" @unavailable="refreshUnavailablePlacesProfile" />
           </div>
         </template>

@@ -1282,6 +1282,20 @@
     },
     "maxLevel": "Достигнут высший уровень",
     "nextGrade": "Следующее достижение",
+    "poiExpert": {
+      "title": "Знаток мест",
+      "grade": "{grade} грейд",
+      "locked": "До I грейда",
+      "nextGrade": "Следующий грейд · {grade}",
+      "criteria": "Уникальные одобренные публичные места — {count}.",
+      "progressLabel": "Места до следующего грейда",
+      "progressCount": "{current} из {total} мест",
+      "creditedCount": "Мест в зачёте: {count}",
+      "refreshing": "Прогресс обновляется",
+      "lastCalculated": "Последний расчёт: {date}",
+      "pending": "Первый расчёт готовится",
+      "unavailable": "Прогресс временно недоступен"
+    },
     "earned": "Получено",
     "openAward": "Открыть достижение «{name}»",
     "openAwardCondition": "Узнать условие «{name}»",
@@ -1297,7 +1311,8 @@
       "travel": "Путешествия",
       "friends": "Друзья",
       "cartography": "Картография",
-      "organizing": "Организация"
+      "organizing": "Организация",
+      "places": "Места"
     },
     "criteria": {
       "travel": "Уникальные поездки с подтверждённым завершением — {count}.",
