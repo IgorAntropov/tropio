@@ -20,7 +20,7 @@ import type { WorkspaceMember } from '@fsd/shared/session';
 import { useAccountSessionRecovery } from './use-account-session-recovery';
 
 const stores = new WeakMap<NuxtApp, ReturnType<typeof createAccountOverviewStore>>();
-const placeExpertRefreshInterval = 5_000;
+const placeAchievementsRefreshInterval = 5_000;
 
 export function createAccountOverviewStore(viewer: () => string | undefined, recoverSession: () => void, changes?: EventTarget) {
   const overview = shallowRef<AccountOverview>();
@@ -41,11 +41,22 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
     error.value = undefined;
   }
 
-  function markPlaceExpertStale() {
+  function markPlaceAchievementsStale() {
     const previous = overview.value;
-    const progress = previous?.poi_expert_progress;
-    if (previous && progress?.state === 'current') {
-      overview.value = { ...previous, poi_expert_progress: { ...progress, state: 'stale' } };
+    if (!previous) {
+      return;
+    }
+    const expert = previous.poi_expert_progress;
+    const favorite = previous.poi_favorite_progress;
+    if (expert?.state === 'current' || favorite?.state === 'current') {
+      const stale = { ...previous };
+      if (expert?.state === 'current') {
+        stale.poi_expert_progress = { ...expert, state: 'stale' };
+      }
+      if (favorite?.state === 'current') {
+        stale.poi_favorite_progress = { ...favorite, state: 'stale' };
+      }
+      overview.value = stale;
     }
   }
 
@@ -82,7 +93,7 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
           error.value = status;
         }
         else {
-          markPlaceExpertStale();
+          markPlaceAchievementsStale();
         }
       }
     }
@@ -96,7 +107,7 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
   function invalidate() {
     cancelRead();
     error.value = undefined;
-    markPlaceExpertStale();
+    markPlaceAchievementsStale();
     version.value++;
   }
 
@@ -125,7 +136,7 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
   };
 }
 
-export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true, { refreshPlaceExpert = false } = {}) {
+export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true, { refreshPlaceAchievements = false } = {}) {
   const app = useNuxtApp();
   const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
   const viewer = () => member.value?.id;
@@ -150,25 +161,28 @@ export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true, { r
   };
   let timer: ReturnType<typeof setInterval> | undefined;
   onMounted(() => {
-    observe(active, refreshPlaceExpert);
-    if (!refreshPlaceExpert) {
+    observe(active, refreshPlaceAchievements);
+    if (!refreshPlaceAchievements) {
       return;
     }
     window.addEventListener('focus', readWhenVisible);
     window.addEventListener('pageshow', restore);
+    document.addEventListener('visibilitychange', readWhenVisible);
     timer = setInterval(() => {
-      const state = overview.value?.poi_expert_progress?.state;
-      if (state === 'stale' || state === 'pending') {
+      const account = overview.value;
+      const expertState = account?.poi_expert_progress?.state;
+      if (account?.poi_favorite_progress || expertState === 'stale' || expertState === 'pending') {
         readWhenVisible();
       }
-    }, placeExpertRefreshInterval);
+    }, placeAchievementsRefreshInterval);
   });
   onBeforeUnmount(() => {
     clearInterval(timer);
-    if (import.meta.client && refreshPlaceExpert) {
+    if (refreshPlaceAchievements) {
       window.removeEventListener('focus', readWhenVisible);
       window.removeEventListener('pageshow', restore);
+      document.removeEventListener('visibilitychange', readWhenVisible);
     }
   });
-  return { overview, error, reload: refreshPlaceExpert ? refresh : () => load(true) };
+  return { overview, error, reload: refreshPlaceAchievements ? refresh : () => load(true) };
 }

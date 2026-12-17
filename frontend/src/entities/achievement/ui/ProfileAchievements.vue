@@ -15,33 +15,39 @@ import ProfileTravelerLevel from './ProfileTravelerLevel.vue';
 
 type AchievementGroup = NonNullable<PublicProfileOverview['achievements']>[number];
 type Award = AchievementGroup['earned'][number];
+type PlaceProgress = NonNullable<AccountOverview['poi_expert_progress'] | AccountOverview['poi_favorite_progress']>;
+type PlaceGrade = NonNullable<PlaceProgress['grade']>;
 const props = defineProps<{
   overview?: Pick<PublicProfileOverview, 'achievements' | 'level'>;
   visitor?: boolean;
   poiExpertProgress?: NonNullable<AccountOverview['poi_expert_progress']>;
+  poiFavoriteProgress?: NonNullable<AccountOverview['poi_favorite_progress']>;
   poiExpert?: NonNullable<PublicProfileOverview['poi_expert']>;
 }>();
 const { t, n, locale } = useI18n();
 const groups = ['travel', 'friends', 'cartography', 'organizing'] as const;
+const placeGrades = [1, 2, 3] as const;
 const gradeNumbers = { 1: 'I', 2: 'II', 3: 'III' } as const;
-const gradeThresholds = { 1: 3, 2: 10, 3: 25 } as const;
-const gradesByThreshold = { 3: 1, 10: 2, 25: 3 } as const;
+const placeDefinitions = {
+  poiExpert: { art: 'poi_knower', thresholds: { 1: 3, 2: 10, 3: 25 } },
+  poiFavorite: { art: 'poi_favorite', thresholds: { 1: 10, 2: 50, 3: 150 } },
+} as const;
+type PlaceKind = keyof typeof placeDefinitions;
 const selected = ref<string>('travel');
-const ownPlaceExpert = computed(() => props.visitor ? undefined : props.poiExpertProgress);
-const placeSnapshot = computed(() => ownPlaceExpert.value?.progress != null ? ownPlaceExpert.value : undefined);
-const placeGrade = computed(() => props.visitor ? props.poiExpert?.grade : placeSnapshot.value?.grade);
-const hasPlaces = computed(() => Boolean(props.visitor ? placeGrade.value : ownPlaceExpert.value));
-const nextThreshold = computed(() => placeSnapshot.value?.next_threshold);
-const placeGradeLabel = computed(() => placeGrade.value
-  ? t('profileOverview.poiExpert.grade', { grade: gradeNumbers[placeGrade.value] })
-  : t('profileOverview.poiExpert.locked'));
-const placeName = computed(() => t('profileOverview.poiExpert.title'));
-const placeIsStale = computed(() => placeSnapshot.value?.state === 'stale');
-const placeCalculatedAt = computed(() => {
-  if (!placeIsStale.value || !placeSnapshot.value?.calculated_at) {
-    return undefined;
+const placeAwards = computed(() => {
+  if (props.visitor) {
+    return props.poiExpert ? [placeAward('poiExpert', undefined, props.poiExpert.grade)] : [];
   }
-  const timestamp = new Date(placeSnapshot.value.calculated_at);
+  return [
+    ...(props.poiExpertProgress ? [placeAward('poiExpert', props.poiExpertProgress)] : []),
+    ...(props.poiFavoriteProgress ? [placeAward('poiFavorite', props.poiFavoriteProgress)] : []),
+  ];
+});
+const placeTiles = computed(() => placeAwards.value.filter(award => award.grade || award.snapshot));
+const hasPlaces = computed(() => placeAwards.value.length > 0);
+
+function latestCalculation(date: string) {
+  const timestamp = new Date(date);
   if (Number.isNaN(timestamp.getTime())) {
     return undefined;
   }
@@ -52,15 +58,41 @@ const placeCalculatedAt = computed(() => {
     minute: '2-digit',
     timeZoneName: 'short',
   }).format(timestamp);
-});
+}
+
+function placeAward(kind: PlaceKind, progress?: PlaceProgress, publicGrade?: PlaceGrade) {
+  const definition = placeDefinitions[kind];
+  const snapshot = progress?.progress != null ? progress : undefined;
+  const grade = publicGrade ?? snapshot?.grade;
+  const prefix = 'profileOverview.' + kind;
+  const gradeLabel = grade
+    ? t('profileOverview.placeAward.grade', { grade: gradeNumbers[grade] })
+    : t('profileOverview.placeAward.locked');
+  const nextThreshold = snapshot?.next_threshold;
+  const nextGrade = placeGrades.find(grade => definition.thresholds[grade] === nextThreshold);
+  return {
+    kind,
+    art: definition.art,
+    prefix,
+    name: t(prefix + '.title'),
+    grade,
+    gradeLabel,
+    currentThreshold: definition.thresholds[grade ?? 1],
+    nextThreshold,
+    nextGrade,
+    snapshot,
+    state: progress?.state,
+    calculatedAt: snapshot?.state === 'stale' ? latestCalculation(snapshot.calculated_at) : undefined,
+  };
+}
 const options = computed(() => {
   const legacy = props.overview ? props.overview.achievements?.map(item => item.group) ?? [] : groups;
   return [...legacy, ...(hasPlaces.value ? ['places'] : [])].map(value => ({ value, label: t('profileOverview.groups.' + value) }));
 });
 const earnedCounts = computed(() => {
   const counts = new Map<string, string>(props.overview?.achievements?.map(item => [item.group, n(item.earned.length)]));
-  if (hasPlaces.value && (props.visitor || placeSnapshot.value)) {
-    counts.set('places', n(placeGrade.value ? 1 : 0));
+  if (placeTiles.value.length) {
+    counts.set('places', n(placeTiles.value.filter(award => award.grade).length));
   }
   return counts;
 });
@@ -77,9 +109,14 @@ const emptyLabel = computed(() => {
 
 const dialogOpen = ref(false);
 const album = useTemplateRef('album');
-const chosen = ref<{ group: AchievementGroup['group']; code: Award['code'] } | { group: 'places' }>();
-const activePlace = computed(() => chosen.value?.group === 'places' && selected.value === 'places'
-  && Boolean(placeGrade.value || placeSnapshot.value));
+const chosen = ref<{ group: AchievementGroup['group']; code: Award['code'] } | { group: 'places'; kind: PlaceKind }>();
+const activePlace = computed(() => {
+  const selection = chosen.value;
+  if (selection?.group === 'places' && selected.value === 'places') {
+    return placeTiles.value.find(award => award.kind === selection.kind);
+  }
+  return undefined;
+});
 const activeAward = computed(() => {
   const current = group.value;
   const selection = chosen.value;
@@ -114,15 +151,24 @@ watch([activeAward, activePlace], ([award, place]) => {
   }
 });
 
+watch(placeTiles, (tiles) => {
+  if (import.meta.client && hasPlaces.value && !dialogOpen.value) {
+    const focused = document.activeElement?.getAttribute('data-place-award');
+    if (focused && album.value?.contains(document.activeElement) && !tiles.some(award => award.kind === focused)) {
+      void nextTick(() => selectedCategoryFocusTarget()?.focus({ preventScroll: true }));
+    }
+  }
+});
+
 function openAward(event: MouseEvent, award: Award, currentGroup: AchievementGroup['group']) {
   opener = event.currentTarget as HTMLButtonElement;
   chosen.value = { group: currentGroup, code: award.code };
   dialogOpen.value = true;
 }
 
-function openPlaceAward(event: MouseEvent) {
+function openPlaceAward(event: MouseEvent, kind: PlaceKind) {
   opener = event.currentTarget as HTMLButtonElement;
-  chosen.value = { group: 'places' };
+  chosen.value = { group: 'places', kind };
   dialogOpen.value = true;
 }
 
@@ -197,24 +243,30 @@ function closeAward() {
       />
     </template>
     <template v-else-if="selected === 'places' && hasPlaces">
-      <div v-if="placeIsStale" class="profile-place-status">
-        <UiStatus tone="pending">{{ t('profileOverview.poiExpert.refreshing') }}</UiStatus>
-        <small v-if="placeCalculatedAt">{{ t('profileOverview.poiExpert.lastCalculated', { date: placeCalculatedAt }) }}</small>
-      </div>
-      <div v-if="placeGrade || placeSnapshot" class="profile-album profile-place-album">
+      <template v-for="award in placeAwards" :key="award.kind">
+        <div v-if="award.state && award.state !== 'current'" class="profile-place-status">
+          <strong v-if="placeAwards.length > 1">{{ award.name }}</strong>
+          <UiStatus v-if="award.state === 'stale'" tone="pending">{{ t('profileOverview.placeAward.refreshing') }}</UiStatus>
+          <UiStatus v-else-if="award.state === 'pending'" tone="pending">{{ t('profileOverview.placeAward.pending') }}</UiStatus>
+          <UiStatus v-else tone="warning">{{ t('profileOverview.placeAward.unavailable') }}</UiStatus>
+          <small v-if="award.calculatedAt">{{ t('profileOverview.placeAward.lastCalculated', { date: award.calculatedAt }) }}</small>
+        </div>
+      </template>
+      <div v-if="placeTiles.length" class="profile-album profile-place-album">
         <button
+          v-for="award in placeTiles"
+          :key="award.kind"
           class="profile-album-award profile-place-award"
-          :class="{ 'profile-album-award-locked': !placeGrade }"
+          :class="{ 'profile-album-award-locked': !award.grade }"
+          :data-place-award="award.kind"
           type="button"
-          @click="openPlaceAward"
+          @click="openPlaceAward($event, award.kind)"
         >
-          <AchievementArtwork code="poi_knower" sizes="(max-width: 800px) 50vw, 144px" />
-          <strong>{{ placeName }}</strong>
-          <span>{{ placeGradeLabel }}</span>
+          <AchievementArtwork :code="award.art" sizes="(max-width: 800px) 50vw, 144px" />
+          <strong>{{ award.name }}</strong>
+          <span>{{ award.gradeLabel }}</span>
         </button>
       </div>
-      <UiStatus v-else-if="ownPlaceExpert?.state === 'pending'" tone="pending">{{ t('profileOverview.poiExpert.pending') }}</UiStatus>
-      <UiStatus v-else tone="warning">{{ t('profileOverview.poiExpert.unavailable') }}</UiStatus>
     </template>
     <div
       v-else-if="!overview"
@@ -226,8 +278,8 @@ function closeAward() {
       v-model="dialogOpen"
       layout="compact"
       size="small"
-      :subtitle="activePlace ? placeGradeLabel : activeAward ? t(activeAward.earned ? 'profileOverview.earned' : 'profileOverview.nextGrade') : undefined"
-      :title="activePlace ? placeName : activeAward ? t('profileOverview.grades.' + activeAward.award.code) : t('profileOverview.achievements')"
+      :subtitle="activePlace ? activePlace.gradeLabel : activeAward ? t(activeAward.earned ? 'profileOverview.earned' : 'profileOverview.nextGrade') : undefined"
+      :title="activePlace ? activePlace.name : activeAward ? t('profileOverview.grades.' + activeAward.award.code) : t('profileOverview.achievements')"
       @closed="closeAward"
       @keydown.esc.stop
     >
@@ -257,18 +309,18 @@ function closeAward() {
       </template>
       <template v-else-if="activePlace">
         <div class="profile-award-detail">
-          <AchievementArtwork code="poi_knower" sizes="108px" />
-          <p>{{ t('profileOverview.poiExpert.criteria', { count: n(gradeThresholds[placeGrade || 1]) }) }}</p>
+          <AchievementArtwork :code="activePlace.art" sizes="108px" />
+          <p>{{ t(activePlace.prefix + '.criteria', { count: n(activePlace.currentThreshold) }) }}</p>
         </div>
-        <div v-if="placeSnapshot" class="profile-award-progress">
-          <UiStatus v-if="placeIsStale" tone="pending">{{ t('profileOverview.poiExpert.refreshing') }}</UiStatus>
-          <template v-if="nextThreshold">
-            <strong>{{ t(placeGrade ? 'profileOverview.poiExpert.nextGrade' : 'profileOverview.poiExpert.grade', { grade: gradeNumbers[gradesByThreshold[nextThreshold]] }) }}</strong>
-            <progress :aria-label="t('profileOverview.poiExpert.progressLabel')" :max="nextThreshold" :value="placeSnapshot.progress" />
-            <p class="profile-award-progress-count">{{ t('profileOverview.poiExpert.progressCount', { current: n(placeSnapshot.progress), total: n(nextThreshold) }) }}</p>
+        <div v-if="activePlace.snapshot" class="profile-award-progress">
+          <UiStatus v-if="activePlace.state === 'stale'" tone="pending">{{ t('profileOverview.placeAward.refreshing') }}</UiStatus>
+          <template v-if="activePlace.nextThreshold && activePlace.nextGrade">
+            <strong>{{ t(activePlace.grade ? 'profileOverview.placeAward.nextGrade' : 'profileOverview.placeAward.grade', { grade: gradeNumbers[activePlace.nextGrade] }) }}</strong>
+            <progress :aria-label="t(activePlace.prefix + '.progressLabel')" :max="activePlace.nextThreshold" :value="activePlace.snapshot.progress" />
+            <p class="profile-award-progress-count">{{ t(activePlace.prefix + '.progressCount', { current: n(activePlace.snapshot.progress), total: n(activePlace.nextThreshold) }) }}</p>
           </template>
-          <p v-else class="profile-award-progress-count">{{ t('profileOverview.poiExpert.creditedCount', { count: n(placeSnapshot.progress) }) }}</p>
-          <small v-if="placeCalculatedAt">{{ t('profileOverview.poiExpert.lastCalculated', { date: placeCalculatedAt }) }}</small>
+          <p v-else class="profile-award-progress-count">{{ t(activePlace.prefix + '.creditedCount', { count: n(activePlace.snapshot.progress) }) }}</p>
+          <small v-if="activePlace.calculatedAt">{{ t('profileOverview.placeAward.lastCalculated', { date: activePlace.calculatedAt }) }}</small>
         </div>
       </template>
     </UiDialog>
@@ -291,6 +343,7 @@ function closeAward() {
 .profile-album-award-locked :deep(img) { filter: grayscale(.85); opacity: .65; }
 .profile-place-album { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .profile-place-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--tk-space-2) var(--tk-space-3); }
+.profile-place-status strong { font-size: var(--tk-text-sm); }
 .profile-place-status small, .profile-award-progress small { color: var(--tk-muted); }
 .profile-place-award { align-content: center; gap: var(--tk-space-1); max-block-size: none; aspect-ratio: auto; padding-block-end: var(--tk-space-3); overflow-wrap: anywhere; }
 .profile-place-award :deep(img) { max-inline-size: 9rem; }

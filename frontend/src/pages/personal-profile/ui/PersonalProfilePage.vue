@@ -161,7 +161,7 @@ function moveSectionFocus(event: KeyboardEvent, index: number) {
   document.getElementById(sectionId + '-tab-' + next)?.focus({ preventScroll: true });
 }
 
-const { overview, error: overviewError, reload: reloadOverview } = useAccountOverview(true, { refreshPlaceExpert: true });
+const { overview, error: overviewError, reload: reloadOverview } = useAccountOverview(true, { refreshPlaceAchievements: true });
 const recoverSession = useAccountSessionRecovery();
 const profile = shallowRef<IdentityProfile>();
 const member = useState<WorkspaceMember | null>(workspaceMemberKey, () => null);
@@ -546,7 +546,11 @@ async function saveProfile() {
         </SystemErrorState>
         <div v-else class="profile-statistics">
           <ProfileTripStats :trips="overview?.trips" />
-          <ProfileAchievements :overview="overview" :poi-expert-progress="overview?.poi_expert_progress" />
+          <ProfileAchievements
+            :overview="overview"
+            :poi-expert-progress="overview?.poi_expert_progress"
+            :poi-favorite-progress="overview?.poi_favorite_progress"
+          />
         </div>
         <AccountDeletionPanel v-if="profile" :profile="profile" />
       </template>
