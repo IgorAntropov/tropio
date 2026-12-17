@@ -77,6 +77,24 @@ export function resetInput(value: unknown) {
   return { token: string(input.token, 1, 256), password: string(input.password, 12, 128) };
 }
 
+export function deletionPreviewInput(value: unknown): void {
+  fields(value, [], true);
+}
+
+export function accountDeletionInput(value: unknown) {
+  const input = fields(value, ['operation_id', 'password']);
+  return { operationId: uuid(input.operation_id).toLowerCase(), password: string(input.password, 1, 128) };
+}
+
+export function accountDeletionStatusInput(value: unknown) {
+  const input = fields(value, ['operation_id', 'status_token']);
+  const statusToken = string(input.status_token, 1, 256);
+  if (!/^[a-zA-Z0-9_-]{43}$/u.test(statusToken)) {
+    throw new BffProblem('NOT_FOUND');
+  }
+  return { operationId: uuid(input.operation_id).toLowerCase(), statusToken };
+}
+
 export type AdminUserStatus = 'active' | 'blocked' | 'unverified';
 
 export function adminUsersInput(value: unknown) {

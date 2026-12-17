@@ -78,6 +78,7 @@ async function testService(service) {
       args.push('test/messaging-publication-http.test.ts', 'test/messaging-socket-http.test.ts', 'test/messaging-search-http.test.ts', 'test/messaging-media-http.test.ts', 'test/messaging-attachments-http.test.ts');
     }
     const companionOwners = {
+      'account-deletion': 'geo',
       'ai-import': 'geo',
       'poi-duplicates': 'geo',
       'poi-reports': 'geo',
@@ -258,6 +259,7 @@ async function runCheckoutDemo() {
 const command = process.argv[2];
 const testCommands = {
   'test': 'identity',
+  'test-account-deletion': 'account-deletion',
   'test-travel': 'travel',
   'test-organization-achievements': 'organization-achievements',
   'test-organization-profile': 'organization-profile',

@@ -66,7 +66,7 @@ export class GeoModule {
         PoiTripUseEvidence,
         PoiService,
       ],
-      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PoiService, PoiTripActivity, PoiTripUseEvidence, RouteDayCopies, TripRouteCopies],
+      exports: [AiRouteImports, GeoPublicationService, GeoProviders, PoiAuthorWithdrawals, PoiService, PoiTripActivity, PoiTripUseEvidence, RouteDayCopies, TripRouteCopies],
     };
   }
 }

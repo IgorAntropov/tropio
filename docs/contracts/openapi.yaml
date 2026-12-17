@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.67.0
+  version: 0.68.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -962,6 +962,134 @@ paths:
           $ref: '#/components/responses/IdentityCsrfRejected'
         '422':
           $ref: '#/components/responses/IdentityAvatarUnavailable'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
+  /me/deletion-preview:
+    post:
+      operationId: previewIdentityAccountDeletion
+      tags: [Identity]
+      summary: Получить предпросмотр удаления своего аккаунта
+      description: На 15 минут связывает операцию с текущей сессией и точным составом публикаций Geo. Для аккаунта с внешним входом без локального пароля доступен запрос через поддержку.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Предпросмотр и приватная квитанция статуса.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IdentityAccountDeletionPreview'}
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '401':
+          $ref: '#/components/responses/IdentitySessionRequired'
+        '403':
+          $ref: '#/components/responses/IdentityCsrfRejected'
+        '409':
+          $ref: '#/components/responses/IdentityDeletionPreviewConflict'
+        '429':
+          $ref: '#/components/responses/IdentityRateLimited'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
+  /me/deletion:
+    post:
+      operationId: confirmIdentityAccountDeletion
+      tags: [Identity]
+      summary: Подтвердить удаление аккаунта текущим паролем
+      description: Подтверждение относится к UUID предпросмотра в той же сессии. После смены точного состава или завершения срока получи новый предпросмотр. Принятая операция продолжается после истечения срока. Ответ сохраняет cookie браузера.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmIdentityDeletionRequest'}
+      responses:
+        '200':
+          description: Identity закрыл профиль и отозвал сессии после запрета Geo.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [operation_id, state]
+                properties:
+                  operation_id: {$ref: '#/components/schemas/Uuid'}
+                  state: {type: string, const: completed}
+        '202':
+          description: Намерение сохранено и операция продолжается.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [operation_id, state]
+                properties:
+                  operation_id: {$ref: '#/components/schemas/Uuid'}
+                  state: {type: string, const: processing}
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '401':
+          $ref: '#/components/responses/IdentityDeletionUnauthorized'
+        '403':
+          $ref: '#/components/responses/IdentityCsrfRejected'
+        '404':
+          $ref: '#/components/responses/IdentityDeletionNotFound'
+        '409':
+          $ref: '#/components/responses/IdentityDeletionConflict'
+        '429':
+          $ref: '#/components/responses/IdentityRateLimited'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
+  /account-deletion/status:
+    post:
+      operationId: readIdentityAccountDeletionStatus
+      tags: [Identity]
+      summary: Получить состояние удаления по приватной квитанции
+      description: Квитанция читается после отзыва сессии. Секрет передаётся только в JSON. После принятия он действует до конца операции и ещё 24 часа после итога. Для неиспользованного предпросмотра действует срок в 15 минут. Ответ сохраняет cookie браузера.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IdentityDeletionStatusRequest'}
+      responses:
+        '200':
+          description: UUID операции и её состояние.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IdentityDeletionStatus'}
+        '400':
+          $ref: '#/components/responses/IdentityInvalidRequest'
+        '403':
+          $ref: '#/components/responses/IdentityCsrfRejected'
+        '404':
+          $ref: '#/components/responses/IdentityDeletionNotFound'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
   /me/equipment:
@@ -9333,6 +9461,50 @@ components:
                 properties:
                   status: {const: 404}
                   code: {const: NOT_FOUND}
+    IdentityDeletionUnauthorized:
+      description: Истекла сессия или текущий пароль не прошёл проверку.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 401}
+                  code: {enum: [SESSION_REQUIRED, INVALID_CREDENTIALS]}
+    IdentityDeletionNotFound:
+      description: Операция недоступна с этой сессией или квитанция отсутствует либо истекла.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 404}
+                  code: {const: NOT_FOUND}
+    IdentityDeletionPreviewConflict:
+      description: Удаление уже идёт или для аккаунта требуется обращение в поддержку.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [ACCOUNT_DELETION_IN_PROGRESS, ACCOUNT_DELETION_SUPPORT_REQUIRED]}
+    IdentityDeletionConflict:
+      description: Предпросмотр устарел, ключ уже использован для другой команды, удаление уже идёт или для аккаунта требуется поддержка.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [ACCOUNT_DELETION_PREVIEW_STALE, IDEMPOTENCY_KEY_REUSED, ACCOUNT_DELETION_IN_PROGRESS, ACCOUNT_DELETION_SUPPORT_REQUIRED]}
     AdminTripCompletionNotFound:
       description: Подтверждение отсутствует, полномочия недостаточны или новый отзыв выключен.
       content:
@@ -10262,6 +10434,36 @@ components:
       required: [token]
       properties:
         token: {type: string, minLength: 1, maxLength: 256, writeOnly: true}
+    IdentityAccountDeletionPreview:
+      type: object
+      additionalProperties: false
+      required: [operation_id, published_place_count, expires_at, status_token]
+      properties:
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        published_place_count: {type: integer, minimum: 0}
+        expires_at: {type: string, format: date-time}
+        status_token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+    ConfirmIdentityDeletionRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, password]
+      properties:
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        password: {type: string, minLength: 1, maxLength: 128, writeOnly: true}
+    IdentityDeletionStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, status_token]
+      properties:
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        status_token: {type: string, pattern: '^[A-Za-z0-9_-]{43}$', writeOnly: true}
+    IdentityDeletionStatus:
+      type: object
+      additionalProperties: false
+      required: [operation_id, state]
+      properties:
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        state: {type: string, enum: [awaiting_confirmation, processing, confirmation_required, completed]}
     ResetIdentityPasswordRequest:
       type: object
       additionalProperties: false

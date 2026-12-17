@@ -175,6 +175,17 @@ export async function getReportStatus(client: PoolClient, actor: string, reportI
   return row;
 }
 
+export async function authorDeletionWithdrewReportPlace(client: PoolClient, poiId: string) {
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM geo.pois p
+     JOIN geo.poi_author_withdrawals w ON w.author_user_id = p.author_user_id
+     JOIN geo.poi_author_withdrawal_receipts r ON (r.operation_id, r.author_user_id) = (w.operation_id, w.author_user_id)
+     WHERE p.id = $1 AND r.outcome = 'committed'
+       AND r.expected_preview @> jsonb_build_array(jsonb_build_object('poi_id', p.id))`, [poiId],
+  );
+  return Boolean(rowCount);
+}
+
 export async function listReportCaseRows(
   client: PoolClient, state: ReportState | undefined, priorityFilter: boolean | undefined, cursor: (Cursor & { priority: boolean }) | undefined, limit: number,
 ) {

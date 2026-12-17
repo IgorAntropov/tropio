@@ -25,6 +25,9 @@ const identitySchemas = [
 
 const editorOperations = [
   'readIdentityRegistrationDocuments',
+  'previewIdentityAccountDeletion',
+  'confirmIdentityAccountDeletion',
+  'readIdentityAccountDeletionStatus',
   'listEquipmentLibrary',
   'createPersonalEquipment',
   'listMyTripDrafts',

@@ -39,6 +39,7 @@ export interface IdentityOptions {
   registrationDocuments?: RegistrationDocuments;
   mailer?: IdentityMailer;
   rateLimit?: { source: number; email: number };
+  accountDeletionWorker?: boolean;
   oauth?: OAuthLaunch;
   oauthFetch?: typeof fetch;
 }

@@ -39,6 +39,9 @@ const requestId = 'baf65e50-9760-4ca7-9d3f-09f71db01b05';
 const routeId = '6933c278-1263-4f4e-a23e-d49572b0bc4d';
 const dayId = '1b3f80cd-f580-4164-9d3c-71e5e058ba95';
 const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
+const deletionPreviewPath = '/api/v1/me/deletion-preview';
+const deletionConfirmationPath = '/api/v1/me/deletion';
+const deletionStatusPath = '/api/v1/account-deletion/status';
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
@@ -215,6 +218,26 @@ let catalogStatus = 200;
 let catalogDates: Pick<PublicTripSummary, 'start_date' | 'end_date'> | undefined;
 
 const upstream = createServer(async (request, response) => {
+  if (request.method === 'POST' && request.url
+    && [deletionPreviewPath, deletionConfirmationPath, deletionStatusPath].includes(request.url)) {
+    forwarded = request.headers;
+    forwardedRouteView = request.url;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    const body = request.url === deletionPreviewPath
+      ? {
+          operation_id: revision,
+          published_place_count: 2,
+          expires_at: '2026-12-17T11:15:00Z',
+          status_token: ownerProof,
+        }
+      : { operation_id: revision, state: request.url === deletionConfirmationPath ? 'processing' : 'completed' };
+    response.writeHead(request.url === deletionConfirmationPath ? 202 : 200, {
+      'content-type': 'application/json',
+      'cache-control': 'public, max-age=60',
+      'set-cookie': 'tropio_session=; Max-Age=0; Path=/',
+    }).end(JSON.stringify(body));
+    return;
+  }
   if (request.url === poiOwnStatisticsPath) {
     forwarded = request.headers;
     forwardedRouteView = request.url;
@@ -1309,6 +1332,48 @@ it('forwards Identity cookies and Origin through the Nuxt proxy with an empty 20
   expect(forwarded['x-forwarded-for']).toBeUndefined();
   expect(forwarded['x-tropio-client-ip']).toMatch(/^(?:::ffff:)?127\.0\.0\.1$/);
   expect(forwarded['x-tropio-proxy-secret']).toBe('identity-proxy-test-only');
+});
+
+it('preserves account deletion responses while isolating the receipt from browser credentials', async () => {
+  const origin = 'http://127.0.0.1:3000';
+  const headers = {
+    'content-type': 'application/json',
+    'origin': origin,
+    'cookie': 'tropio_session=active; ignored=secret',
+    'x-csrf-token': 'local-token',
+    'idempotency-key': requestId,
+  };
+  const post = (path: string, body: object) => fetch(path, { method: 'POST', headers, body: JSON.stringify(body) });
+
+  const preview = await post(deletionPreviewPath, {});
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toMatchObject({ operation_id: revision, published_place_count: 2, status_token: ownerProof });
+  expect(preview.headers.get('cache-control')).toBe('no-store');
+  expect(preview.headers.getSetCookie()).toEqual([]);
+
+  const command = { operation_id: revision, password: 'current-test-password' };
+  const accepted = await post(deletionConfirmationPath, command);
+  expect(accepted.status).toBe(202);
+  expect(await accepted.json()).toEqual({ operation_id: revision, state: 'processing' });
+  expect(accepted.headers.get('cache-control')).toBe('no-store');
+  expect(accepted.headers.getSetCookie()).toEqual([]);
+  expect(JSON.parse(forwardedBody)).toEqual(command);
+  expect(forwarded['idempotency-key']).toBe(requestId);
+  expect(forwarded['x-csrf-token']).toBe('local-token');
+  expect(forwarded.cookie).toBe('tropio_session=active');
+
+  const proof = { operation_id: revision, status_token: ownerProof };
+  const status = await post(deletionStatusPath, proof);
+  expect(status.status).toBe(200);
+  expect(await status.json()).toEqual({ operation_id: revision, state: 'completed' });
+  expect(status.headers.get('cache-control')).toBe('no-store');
+  expect(status.headers.getSetCookie()).toEqual([]);
+  expect(forwardedRouteView).toBe(deletionStatusPath);
+  expect(JSON.parse(forwardedBody)).toEqual(proof);
+  expect(forwarded.origin).toBe(origin);
+  expect(forwarded.cookie).toBeUndefined();
+  expect(forwarded['x-csrf-token']).toBeUndefined();
+  expect(forwarded['idempotency-key']).toBeUndefined();
 });
 
 it('preserves an empty 204 response and the expired session cookie', async () => {

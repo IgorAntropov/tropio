@@ -23,6 +23,7 @@
         <li><a href="#workspace">Главная страница и навигация</a></li>
         <li><a href="#install">Установка Тру-ла-ла на смартфон</a></li>
         <li><a href="#profile">Профиль и аватар</a></li>
+        <li><a href="#account-deletion">Удаление аккаунта</a></li>
         <li><a href="#overview">Статистика, рейтинг и достижения</a></li>
         <li><a href="#visitor">Профиль другого путешественника</a></li>
         <li><a href="#local">Локальный запуск и письма</a></li>
@@ -179,6 +180,18 @@
       <p>При первом запуске с чистой базой <code>pnpm dev:all</code> или <code>pnpm start:all</code> создаёт подтверждённого тестового путешественника. Открой локальную форму входа и нажми «Войти». Почта и пароль уже заполнены. Для входа в другую учётную запись замени оба значения. <a href="http://127.0.0.1:3000/login">Локальная форма входа</a> · <a href="../contracts/postgres-migrations.html#commands">Команды запуска</a></p>
       <p>Identity открывает обычную сессию. Аккаунт и профиль сохраняются в PostgreSQL после перезапуска Docker с тем же томом. В «Моих путешествиях» доступны личные поездки тестового путешественника. <a href="../travel/catalog.html#demo">Поездки демостенда</a></p>
       <p>В локальном приложении загрузка демоданных и заполнение формы включаются, только если базы Identity, Travel, Geo и Social, BFF и адрес сайта используют loopback. При внешнем адресе приложение запускается с обычной формой входа, а отдельная команда <code>pnpm db:demo</code> завершает работу с ошибкой. <a href="../../backend/local/demo-account.mts">Проверка адресов тестового окружения</a></p>
+    </section>
+
+    <section aria-labelledby="account-deletion">
+      <h2 id="account-deletion">Удаление аккаунта</h2>
+      <p class="document-note">Серверный сценарий реализован в OpenAPI 0.68.0. Интерфейс профиля ожидает отдельной приёмки. <a href="../contracts/openapi.yaml">OpenAPI</a> · <a href="../../backend/migrations/identity/0007_account_deletion.sql">Identity 0007</a> · <a href="../route-editor/poi-authorship.html#author-account-deletion">Места после удаления</a></p>
+      <p>Предпросмотр привязан к аккаунту и текущей сессии и действует 15 минут от выдачи сервером. Владелец подтверждает текущий локальный пароль. Для входа только через OAuth и системного владельца доступно обращение на help@tru-la-la.ru.</p>
+      <p>После подтверждения Identity сохраняет одно намерение и ожидает запрета Geo. При изменении состава публикаций требуется новый предпросмотр. После запрета Identity закрывает профиль, отзывает все сессии и записывает итоговое событие. Приватная квитанция доступна до завершения и ещё 24 часа после итога. Ответы сохраняют cookie браузера без заголовка Set-Cookie.</p>
+      <ul>
+        <li><code>POST /me/deletion-preview</code> · <code>previewIdentityAccountDeletion</code> выдаёт предпросмотр владельцу с действующей сессией и CSRF.</li>
+        <li><code>POST /me/deletion</code> · <code>confirmIdentityAccountDeletion</code> принимает UUID предпросмотра, подтверждение и <code>Idempotency-Key</code>. При устаревшем составе возвращает <code>409 ACCOUNT_DELETION_PREVIEW_STALE</code>.</li>
+        <li><code>POST /account-deletion/status</code> · <code>readIdentityAccountDeletionStatus</code> принимает UUID и секрет квитанции в JSON. Неверная пара получает общий <code>404</code>.</li>
+      </ul>
     </section>
 
     <section aria-labelledby="api">

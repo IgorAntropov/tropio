@@ -125,7 +125,7 @@ async function avatarWebp(upload: ImageUpload) {
   }
 }
 
-async function loadSession(client: PoolClient, token: string): Promise<SessionRow> {
+export async function loadSession(client: PoolClient, token: string): Promise<SessionRow> {
   const { rows: [session] } = await client.query<SessionRow>(
     `SELECT u.id, u.display_name, u.bio, a.id AS avatar_id, a.object_key, custom.id AS custom_avatar_id,
             s.id AS session_id, s.expires_at
@@ -142,7 +142,7 @@ async function loadSession(client: PoolClient, token: string): Promise<SessionRo
   return session;
 }
 
-async function lockAccount(client: PoolClient, id: string): Promise<void> {
+export async function lockAccount(client: PoolClient, id: string): Promise<void> {
   await client.query('SELECT id FROM identity.users WHERE id = $1 FOR UPDATE', [id]);
 }
 
@@ -172,7 +172,14 @@ export class IdentityService {
     if (email) {
       entries.push({ key: tokenHash(`${flow}:email:${email}`), limit: this.settings.rateLimit.email });
     }
+    await this.checkRateLimits(entries);
+  }
 
+  async limitAccountDeletion(userId: string, operation: 'preview' | 'confirm'): Promise<void> {
+    await this.checkRateLimits([{ key: tokenHash(`account-deletion:${operation}:${userId}`), limit: this.settings.rateLimit.email }]);
+  }
+
+  private async checkRateLimits(entries: { key: string; limit: number }[]): Promise<void> {
     const retryAfter = await this.database.transaction(async (client) => {
       await client.query('DELETE FROM identity.auth_rate_windows WHERE expires_at <= now()');
       let retryAfter = 0;

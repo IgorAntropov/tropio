@@ -35,6 +35,7 @@ import type {
   viewPoiReportPhotoInput,
 } from './poi-reports.input.js';
 import {
+  authorDeletionWithdrewReportPlace,
   caseTarget,
   findActiveCase,
   findPreviousReport,
@@ -306,10 +307,12 @@ export class PoiReportsService {
           state = 'rejected';
           outcome = 'not_confirmed';
           break;
-        case 'close_without_action':
-          state = 'closed_without_action';
-          outcome = signature ? 'already_corrected' : 'subject_unavailable';
+        case 'close_without_action': {
+          const withdrawn = !signature && await authorDeletionWithdrewReportPlace(client, item.poi_id);
+          state = withdrawn ? 'resolved' : 'closed_without_action';
+          outcome = withdrawn ? 'publication_withdrawn' : signature ? 'already_corrected' : 'subject_unavailable';
           break;
+        }
         case 'request_correction':
           state = 'correction_requested';
           outcome = null;

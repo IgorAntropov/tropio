@@ -1,5 +1,6 @@
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { IdentityAccountDeletion } from './identity-account-deletion.js';
 import { IdentityDatabase } from './identity-database.js';
 import { IdentityOAuthService } from './identity-oauth.service.js';
 import {
@@ -16,9 +17,10 @@ export class IdentityModule {
     return {
       module: IdentityModule,
       controllers: [IdentityController],
-      exports: [IDENTITY_SETTINGS, IdentityService],
+      exports: [IDENTITY_SETTINGS, IdentityAccountDeletion, IdentityService],
       providers: [
         { provide: IDENTITY_SETTINGS, useValue: identitySettings(options) },
+        IdentityAccountDeletion,
         IdentityDatabase,
         IdentityOAuthService,
         IdentityService,

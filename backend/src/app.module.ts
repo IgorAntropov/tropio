@@ -1,6 +1,7 @@
 import process from 'node:process';
 import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { AccountDeletionModule } from './account-deletion/account-deletion.module.js';
 import { AiPreviewModule } from './ai/ai-preview.module.js';
 import { CommerceModule } from './commerce/commerce.module.js';
 import type { GeoOptions } from './geo/geo.config.js';
@@ -44,6 +45,8 @@ export class AppModule {
     const commerceModule = CommerceModule.configure(identityModule, commerceUrl, checkout.enabled === true);
     const travelModule = TravelModule.configure(travel, identityModule, commerceModule);
     const geoModule = GeoModule.configure(geo, identityModule, travelModule);
+    const accountDeletionWorker = identity.accountDeletionWorker !== false
+      && Boolean((identity.databaseUrl ?? process.env.TROPIO_IDENTITY_DATABASE_URL) && (geo.databaseUrl ?? process.env.TROPIO_GEO_DATABASE_URL));
     const socialModule = SocialModule.configure(socialUrl);
     const refreshPoiSaveCounts = Boolean(socialUrl && (geo.databaseUrl ?? process.env.TROPIO_GEO_DATABASE_URL));
     const hasTravelDatabase = Boolean(travelDatabaseUrl(travel));
@@ -69,6 +72,7 @@ export class AppModule {
       module: AppModule,
       imports: [
         commerceModule,
+        AccountDeletionModule.configure(identityModule, geoModule, accountDeletionWorker),
         ...(aiPreview ? AiPreviewModule.configured(identityModule, geoModule, travelModule) : []),
         ProfileModule.configure(identityModule, travelModule, geoModule, publication, socialModule, {
           saves: refreshPoiSaveCounts,

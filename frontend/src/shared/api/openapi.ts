@@ -388,6 +388,24 @@ export interface components {
         IdentityTokenRequest: {
             token: string;
         };
+        IdentityAccountDeletionPreview: {
+            operation_id: components["schemas"]["Uuid"];
+            published_place_count: number;
+            expires_at: string;
+            status_token: string;
+        };
+        ConfirmIdentityDeletionRequest: {
+            operation_id: components["schemas"]["Uuid"];
+            password: string;
+        };
+        IdentityDeletionStatusRequest: {
+            operation_id: components["schemas"]["Uuid"];
+            status_token: string;
+        };
+        IdentityDeletionStatus: {
+            operation_id: components["schemas"]["Uuid"];
+            state: "awaiting_confirmation" | "processing" | "confirmation_required" | "completed";
+        };
         ResetIdentityPasswordRequest: {
             token: string;
             password: string;
@@ -3732,6 +3750,50 @@ export interface components {
                 };
             };
         };
+        IdentityDeletionUnauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 401;
+                    code?: "SESSION_REQUIRED" | "INVALID_CREDENTIALS";
+                };
+            };
+        };
+        IdentityDeletionNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 404;
+                    code?: "NOT_FOUND";
+                };
+            };
+        };
+        IdentityDeletionPreviewConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "ACCOUNT_DELETION_IN_PROGRESS" | "ACCOUNT_DELETION_SUPPORT_REQUIRED";
+                };
+            };
+        };
+        IdentityDeletionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "ACCOUNT_DELETION_PREVIEW_STALE" | "IDEMPOTENCY_KEY_REUSED" | "ACCOUNT_DELETION_IN_PROGRESS" | "ACCOUNT_DELETION_SUPPORT_REQUIRED";
+                };
+            };
+        };
         AdminTripCompletionNotFound: {
             headers: {
                 [name: string]: unknown;
@@ -3952,6 +4014,117 @@ export interface operations {
                 };
             };
             404: components["responses"]["IdentityNotFound"];
+        };
+    };
+    previewIdentityAccountDeletion: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityAccountDeletionPreview"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentitySessionRequired"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            409: components["responses"]["IdentityDeletionPreviewConflict"];
+            429: components["responses"]["IdentityRateLimited"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    confirmIdentityAccountDeletion: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIdentityDeletionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        operation_id: components["schemas"]["Uuid"];
+                        state: "completed";
+                    };
+                };
+            };
+            202: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        operation_id: components["schemas"]["Uuid"];
+                        state: "processing";
+                    };
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            401: components["responses"]["IdentityDeletionUnauthorized"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["IdentityDeletionNotFound"];
+            409: components["responses"]["IdentityDeletionConflict"];
+            429: components["responses"]["IdentityRateLimited"];
+            503: components["responses"]["IdentityUnavailable"];
+        };
+    };
+    readIdentityAccountDeletionStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityDeletionStatusRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityDeletionStatus"];
+                };
+            };
+            400: components["responses"]["IdentityInvalidRequest"];
+            403: components["responses"]["IdentityCsrfRejected"];
+            404: components["responses"]["IdentityDeletionNotFound"];
+            503: components["responses"]["IdentityUnavailable"];
         };
     };
     listEquipmentLibrary: {

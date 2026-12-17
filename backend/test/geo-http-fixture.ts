@@ -165,6 +165,7 @@ async function start(databaseUrl: string, identityUrl: string, travelUrl: string
   const workers = routing !== 'down' && !travelUrl.includes('127.0.0.1:1/');
   const app = await createApplication({ logger: false }, {
     databaseUrl: identityUrl,
+    accountDeletionWorker: workers,
     browserOrigin,
     secureCookies: false,
     mailer: { send: async (item) => {

@@ -119,7 +119,9 @@ const poiReportPhotoNumbersMigration = '0024_poi_report_photo_numbers.sql';
 const poiAuthorShowcaseMigration = '0025_poi_author_showcase.sql';
 const poiAuthorWithdrawalsMigration = '0026_poi_author_withdrawals.sql';
 const poiAuthorWithdrawalReceiptsMigration = '0027_poi_author_withdrawal_receipts.sql';
-const poiAuthorWithdrawalMigrations = [poiAuthorWithdrawalsMigration, poiAuthorWithdrawalReceiptsMigration];
+const poiAuthorWithdrawalJobsMigration = '0028_poi_author_withdrawal_jobs.sql';
+const identityAccountDeletionMigration = '0007_account_deletion.sql';
+const poiAuthorWithdrawalMigrations = [poiAuthorWithdrawalsMigration, poiAuthorWithdrawalReceiptsMigration, poiAuthorWithdrawalJobsMigration];
 const poiReportsAndAuthorMigrations = [
   poiReportsMigration, poiReportModerationMigration, poiReportPhotoNumbersMigration, poiAuthorShowcaseMigration,
   ...poiAuthorWithdrawalMigrations,
@@ -1479,19 +1481,94 @@ $fixture$;
 `);
 }
 
+function checkAccountDeletionStorage(sql) {
+  sql(`
+DO $fixture$
+BEGIN
+    IF NOT has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_operations', 'status_token_hash', 'INSERT,SELECT')
+        OR NOT has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_operations', 'state', 'UPDATE')
+        OR has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_operations', 'user_id', 'UPDATE')
+        OR has_table_privilege('tropio_identity_runtime', 'identity.account_deletion_operations', 'DELETE,TRUNCATE')
+        OR has_any_column_privilege('tropio_geo_runtime', 'identity.account_deletion_operations', 'SELECT,INSERT,UPDATE')
+        OR NOT has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_outbox', 'operation_id', 'INSERT')
+        OR NOT has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_outbox', 'acknowledged_at', 'UPDATE')
+        OR has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_outbox', 'event_type', 'INSERT,UPDATE')
+        OR has_column_privilege('tropio_identity_runtime', 'identity.account_deletion_outbox', 'author_user_id', 'UPDATE')
+        OR has_any_column_privilege('tropio_geo_runtime', 'identity.account_deletion_outbox', 'SELECT,INSERT,UPDATE')
+        OR has_any_column_privilege('tropio_analytics_runtime', 'identity.account_deletion_outbox', 'SELECT')
+        OR NOT has_column_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_jobs', 'operation_id', 'INSERT')
+        OR NOT has_column_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_jobs', 'completed_at', 'UPDATE')
+        OR has_column_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_jobs', 'operation_id', 'UPDATE')
+        OR has_table_privilege('tropio_geo_runtime', 'geo.poi_author_withdrawal_jobs', 'DELETE,TRUNCATE')
+        OR has_any_column_privilege('tropio_identity_runtime', 'geo.poi_author_withdrawal_jobs', 'SELECT,INSERT,UPDATE') THEN
+        RAISE EXCEPTION 'Unexpected account deletion privileges';
+    END IF;
+END;
+$fixture$;
+`);
+}
+
+function checkAccountDeletionUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-account-deletion-upgrade-'));
+    try {
+      const newMigrations = [identityAccountDeletionMigration, poiAuthorWithdrawalJobsMigration];
+      cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !newMigrations.includes(basename(entry)) });
+      applyMigrations({ database, directory: prior });
+      checkHistory(sql, migrationCount - newMigrations.length);
+      sql(`
+INSERT INTO identity.users (id, display_name) VALUES ('a2800000-0000-4000-8000-000000000001', 'Account before upgrade');
+INSERT INTO identity.sessions (id, user_id, refresh_token_hash, expires_at) VALUES
+    ('a2800000-0000-4000-8000-000000000002', 'a2800000-0000-4000-8000-000000000001', 'fixture-session-hash', now() + interval '1 day');
+INSERT INTO geo.poi_author_withdrawals (operation_id, author_user_id) VALUES
+    ('a2800000-0000-4000-8000-000000000003', 'a2800000-0000-4000-8000-000000000001');
+INSERT INTO geo.poi_author_withdrawal_receipts (operation_id, author_user_id, expected_preview, outcome) VALUES
+    ('a2800000-0000-4000-8000-000000000003', 'a2800000-0000-4000-8000-000000000001', '[]', 'committed'),
+    ('a2800000-0000-4000-8000-000000000004', 'a2800000-0000-4000-8000-000000000001', '[]', 'stale');
+`);
+      const account = 'COPY (SELECT row_to_json(u) FROM identity.users u WHERE id = \'a2800000-0000-4000-8000-000000000001\') TO STDOUT;';
+      const session = 'COPY (SELECT row_to_json(s) FROM identity.sessions s WHERE id = \'a2800000-0000-4000-8000-000000000002\') TO STDOUT;';
+      const priorAccount = sql(account);
+      const priorSession = sql(session);
+      applyMigrations({ database });
+      checkHistory(sql, migrationCount);
+      assert.equal(sql(account), priorAccount);
+      assert.equal(sql(session), priorSession);
+      sql(`
+DO $fixture$
+BEGIN
+    IF EXISTS (SELECT FROM identity.account_deletion_operations) OR EXISTS (SELECT FROM identity.account_deletion_outbox)
+        OR NOT EXISTS (SELECT FROM geo.poi_author_withdrawal_jobs
+            WHERE operation_id = 'a2800000-0000-4000-8000-000000000003' AND after_poi_id IS NULL AND completed_at IS NULL)
+        OR EXISTS (SELECT FROM geo.poi_author_withdrawal_jobs WHERE operation_id = 'a2800000-0000-4000-8000-000000000004') THEN
+        RAISE EXCEPTION 'Unexpected account deletion state after upgrade';
+    END IF;
+END;
+$fixture$;
+`);
+      checkAccountDeletionStorage(sql);
+      assert.equal(applyMigrations({ database }), '');
+      log('Identity 0007 и Geo 0028 сохраняют прежние аккаунты и сессии, восстанавливают только подтверждённые задачи и защищают хранилища.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
 function checkPoiAuthorWithdrawalUpgrade() {
   inTestDatabase((database, sql) => {
     const prior = mkdtempSync(join(tmpdir(), 'tropio-poi-author-withdrawals-upgrade-'));
     try {
       cpSync(migrationDirectory, prior, { recursive: true, filter: entry => !poiAuthorWithdrawalMigrations.includes(basename(entry)) });
       applyMigrations({ database, directory: prior });
-      checkHistory(sql, migrationCount - 2);
+      checkHistory(sql, migrationCount - poiAuthorWithdrawalMigrations.length);
       seedPoiReportsPlace(sql);
       const existing = 'COPY (SELECT row_to_json(p) FROM geo.pois p ORDER BY id) TO STDOUT;';
       const before = sql(existing);
       cpSync(join(migrationDirectory, 'geo', poiAuthorWithdrawalsMigration), join(prior, 'geo', poiAuthorWithdrawalsMigration));
       applyMigrations({ database, directory: prior });
-      checkHistory(sql, migrationCount - 1);
+      checkHistory(sql, migrationCount - (poiAuthorWithdrawalMigrations.length - 1));
       assert.equal(sql(existing), before);
       checkPoiAuthorWithdrawalStorage(sql);
 
@@ -1533,6 +1610,16 @@ $fixture$;
       rmSync(prior, { recursive: true, force: true });
     }
   });
+}
+
+if (process.argv.includes('--account-deletion')) {
+  inTestDatabase((database, sql) => {
+    applyMigrations({ database });
+    checkAccountDeletionStorage(sql);
+    checkHistory(sql, migrationCount);
+  });
+  checkAccountDeletionUpgrade();
+  process.exit(0);
 }
 
 if (process.argv.includes('--poi-author-withdrawals')) {
@@ -1578,6 +1665,7 @@ checkPoiAuthorSubscriptionUpgrade();
 checkPoiReportsUpgrade();
 checkPoiReportModerationUpgrade();
 checkPoiAuthorWithdrawalUpgrade();
+checkAccountDeletionUpgrade();
 
 inTestDatabase((database, sql) => {
   applyMigrations({ database });
@@ -1586,6 +1674,7 @@ inTestDatabase((database, sql) => {
   checkPoiReportStorage(sql);
   checkPoiAuthorWithdrawalStorage(sql);
   checkPoiAuthorWithdrawalReceiptStorage(sql);
+  checkAccountDeletionStorage(sql);
   checkFriendInvitationNotifications(sql);
   checkChatRosterSnapshots(sql);
   checkMessaging(sql);

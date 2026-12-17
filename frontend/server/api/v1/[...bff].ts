@@ -26,6 +26,10 @@ const identityRoutes = new Set([
   'GET admin/users',
 ]);
 
+const accountDeletionConfirmation = 'POST me/deletion';
+const accountDeletionStatus = 'POST account-deletion/status';
+const accountDeletionRoutes = new Set(['POST me/deletion-preview', accountDeletionConfirmation, accountDeletionStatus]);
+
 const aiDialogPost = 'POST ai/dialog/interpret';
 const aiAvoidBordersPost = 'POST ai/preview/avoid-borders';
 const aiPreviewPost = 'POST ai/preview';
@@ -405,6 +409,8 @@ export default defineEventHandler(async (event) => {
   const incomingId = getRequestHeader(event, 'x-request-id');
   const requestId = incomingId && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(incomingId) ? incomingId : randomUUID();
   const methodPath = `${method} ${path}`;
+  const accountDeletion = accountDeletionRoutes.has(methodPath);
+  const deletionStatus = methodPath === accountDeletionStatus;
   const oauthRedirect = methodPath.match(oauthRedirectPath);
   const oauth = Boolean(oauthRedirect || path === 'auth/oauth/registration');
   const draftRouteRead = draftRouteReadPath.test(methodPath);
@@ -436,20 +442,20 @@ export default defineEventHandler(async (event) => {
   const poiRating = poiRatingPath.test(methodPath);
   const poiCollections = poiCollectionsPath.test(methodPath);
   const account = ai || checkout || feed || routeMedia || tripCompletion || tripReviews || notifications || conversations || organizationDepartures || organizationProgress || path === 'me/overview' || path === 'me/trips' || path.startsWith('me/visiting/') || path.startsWith('me/favorites/') || /^trips\/[^/]+\/roster(?:\/|$)/.test(path) || invitation || social;
-  const privateResponse = account || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiRating || poiSavesPath.test(methodPath) || poiCollections || poiViewsPath.test(methodPath) || poiStatistics || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
+  const privateResponse = account || accountDeletion || draftRouteRead || adminUsers || moderation || poiDiscussionPath.test(methodPath) || poiRating || poiSavesPath.test(methodPath) || poiCollections || poiViewsPath.test(methodPath) || poiStatistics || partnerVerification || placeSearchRead || routeFileRead || routeFileWrite;
   if (privateResponse) {
-    setResponseHeader(event, 'cache-control', 'private, no-store');
+    setResponseHeader(event, 'cache-control', accountDeletion ? 'no-store' : 'private, no-store');
   }
   if (participation || privateResponse) {
     setResponseHeader(event, 'vary', 'Cookie');
   }
-  if (ai || checkout || invitation || oauth || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || poiStatistics || partnerVerification) {
+  if (ai || checkout || invitation || oauth || accountDeletion || adminUsers || moderation || notifications || conversations || organizationDepartures || organizationProgress || poiStatistics || partnerVerification) {
     setResponseHeader(event, 'referrer-policy', 'no-referrer');
   }
   const avatarImage = /^GET users\/[^/]+\/avatars\/[^/]+$/.test(methodPath);
   const publicProfile = /^GET users\/[^/]+(?:\/overview)?$/.test(methodPath);
   const publicOrganization = /^GET organizations\/[^/]+\/profile$/u.test(methodPath);
-  const identity = identityRoutes.has(methodPath) || !!oauthRedirect || avatarImage || publicProfile;
+  const identity = identityRoutes.has(methodPath) || accountDeletion || !!oauthRedirect || avatarImage || publicProfile;
   const catalog = methodPath === 'GET catalog/filter-options' || catalogPath.test(methodPath) || publicOrganization;
   const publicRead = catalog || avatarImage || publicProfile || publicPoiAuthorPath.test(methodPath) || publicPoiCountPath.test(methodPath) || methodPath === 'GET auth/registration-documents';
   if (!identity && !catalog && !editorRoutes.has(methodPath) && !editorPaths.some(pattern => pattern.test(methodPath))) {
@@ -475,7 +481,8 @@ export default defineEventHandler(async (event) => {
     || ((invitation || notifications || conversations || poiDuplicateModeration || poiReport || poiPublicationPath.test(methodPath)
       || poiRating || poiCollections || poiAuthorSubscriptionsPath.test(methodPath)) && method === 'GET')
     ? []
-    : ['content-type', 'origin', 'x-csrf-token', ...(!identity && !ai && !poiReportPhoto ? ['idempotency-key'] : [])];
+    : ['content-type', 'origin', ...(!deletionStatus ? ['x-csrf-token'] : []),
+        ...(methodPath === accountDeletionConfirmation || (!identity && !ai && !poiReportPhoto) ? ['idempotency-key'] : [])];
   for (const name of allowedHeaders) {
     const value = getRequestHeader(event, name);
     if (value) {
@@ -489,7 +496,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const cookieNames = publicRead ? [] : oauth ? oauthCookies : identity ? identityCookies : editorCookies;
+  const cookieNames = publicRead || deletionStatus ? [] : oauth ? oauthCookies : identity ? identityCookies : editorCookies;
   const cookies = cookieNames.flatMap((name) => {
     const value = getCookie(event, name);
     return value && /^[\w.-]{1,256}$/.test(value) ? [`${name}=${value}`] : [];
@@ -565,7 +572,7 @@ export default defineEventHandler(async (event) => {
       url.search = rawQuery;
     }
     const routeTimeout = [aiPreviewPost, aiRoadTripPost, aiAvoidBordersPost].includes(methodPath) ? 155_000 : aiRouting ? 90_000 : methodPath === aiConfirmationPost || routeCalculation ? 45_000 : undefined;
-    const deadline = AbortSignal.timeout(routeTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect ? 5000 : 20_000));
+    const deadline = AbortSignal.timeout(routeTimeout ?? (binaryTransfer ? 180_000 : identity && !oauthRedirect && !accountDeletion ? 5000 : 20_000));
     const request: RequestInit & { duplex?: 'half' } = {
       method,
       headers,
@@ -598,7 +605,7 @@ export default defineEventHandler(async (event) => {
       await response.body?.cancel();
       return unavailable();
     }
-    const payload = image || binary || oauthRedirectResponse || response.status === 204 || (identity && response.status === 202) ? null : await response.text();
+    const payload = image || binary || oauthRedirectResponse || response.status === 204 || (identity && !accountDeletion && response.status === 202) ? null : await response.text();
     setResponseStatus(event, response.status);
     setResponseHeader(event, 'x-request-id', response.headers.get('x-request-id') ?? requestId);
     if (type) {
@@ -623,7 +630,7 @@ export default defineEventHandler(async (event) => {
       setResponseHeader(event, 'retry-after', Number(retryAfter));
     }
 
-    if (identity && !publicRead) {
+    if (identity && !publicRead && !accountDeletion) {
       const setCookies = oauth ? oauthResponseCookies : identityResponseCookies;
       for (const cookie of response.headers.getSetCookie()) {
         if (setCookies.some(name => cookie.startsWith(`${name}=`))) {
