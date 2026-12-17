@@ -13,6 +13,7 @@ import { PoiCommentReports } from './poi-comment-reports.js';
 import { PoiDiscussionActivity } from './poi-discussion-activity.js';
 import { PoiDiscussions } from './poi-discussions.js';
 import { PoiFavoriteSocial } from './poi-favorite-social.js';
+import { PoiGuideSocial } from './poi-guide-social.js';
 import { PoiRatings } from './poi-ratings.js';
 import { PoiSaveCounts } from './poi-save-counts.js';
 import { PoiSaves } from './poi-saves.js';
@@ -32,8 +33,8 @@ export class SocialModule {
   static configure(databaseUrl?: string): DynamicModule {
     return {
       module: SocialModule,
-      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, PlaceExpertSocial, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiAuthorSubscriptions, PoiCollections, PoiFavoriteSocial, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
-      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, PlaceExpertSocial, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiAuthorSubscriptions, PoiCollections, PoiFavoriteSocial, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
+      providers: [{ provide: SOCIAL_DATABASE_URL, useValue: databaseUrl }, SocialDatabase, SocialFriendships, FeedMediaRetention, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, PlaceExpertSocial, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiAuthorSubscriptions, PoiCollections, PoiFavoriteSocial, PoiGuideSocial, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews, PoiViewRetention],
+      exports: [SocialDatabase, SocialFriendships, CompletionProgressProjection, FeedCommentReports, FeedEntryReports, OrganizationAchievements, PlaceExpertSocial, TripReviews, TripReviewReports, TripReviewDiscussions, PoiDiscussions, PoiCommentReports, PoiDiscussionActivity, PoiAuthorSubscriptions, PoiCollections, PoiFavoriteSocial, PoiGuideSocial, PoiRatings, PoiSaves, PoiSaveCounts, PoiTripUseCounts, PoiViews],
     };
   }
 }

@@ -27,6 +27,7 @@ import { travelActor } from '../travel/travel-command-context.js';
 import { CompletionProgressShadow } from './completion-progress-shadow.js';
 import { ProfilePlaceExpert } from './profile-place-expert.js';
 import { ProfilePoiFavorite } from './profile-poi-favorite.js';
+import { ProfilePoiGuide } from './profile-poi-guide.js';
 
 @Controller()
 export class ProfileController {
@@ -41,6 +42,7 @@ export class ProfileController {
     @Inject(CompletionProgressShadow) private readonly completionShadow: CompletionProgressShadow,
     @Inject(ProfilePlaceExpert) private readonly placeExpert: ProfilePlaceExpert,
     @Inject(ProfilePoiFavorite) private readonly poiFavorite: ProfilePoiFavorite,
+    @Inject(ProfilePoiGuide) private readonly poiGuide: ProfilePoiGuide,
   ) {}
 
   @Get('trips/:id/completion')
@@ -74,10 +76,11 @@ export class ProfileController {
   async overview(@Req() request: NodeRequest) {
     const token = requireSession(request);
     const userId = await this.identity.authenticate(token);
-    const [summary, poi_expert_progress, poi_favorite_progress] = await Promise.all([
+    const [summary, poi_expert_progress, poi_favorite_progress, poi_guide_progress] = await Promise.all([
       this.ownOverview(userId),
       this.placeExpert.ownProgress(userId),
       this.poiFavorite.ownProgress(userId),
+      this.poiGuide.ownProgress(userId),
       this.identity.markSessionActive(token),
     ]);
     await this.identity.authenticate(token);
@@ -86,6 +89,7 @@ export class ProfileController {
       ...summary,
       poi_expert_progress,
       poi_favorite_progress,
+      poi_guide_progress,
     };
   }
 

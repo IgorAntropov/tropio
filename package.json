@@ -30,6 +30,7 @@
     "db:test:poi-reports": "node backend/migrations/run-identity.mjs test-poi-reports",
     "db:test:poi-expert": "node backend/migrations/run-identity.mjs test-poi-expert",
     "db:test:poi-favorite": "node backend/migrations/run-identity.mjs test-poi-favorite",
+    "db:test:poi-guide": "node backend/migrations/run-identity.mjs test-poi-guide",
     "db:test:poi-report-moderation": "node backend/migrations/run-identity.mjs test-poi-report-moderation",
     "db:test:ai-import": "node backend/migrations/run-identity.mjs test-ai-import",
     "db:test:publication": "node backend/migrations/run-identity.mjs test-publication",

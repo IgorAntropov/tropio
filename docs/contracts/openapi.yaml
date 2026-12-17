@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.70.0
+  version: 0.71.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -12611,6 +12611,7 @@ components:
         achievements: {$ref: '#/components/schemas/ProfileAchievementGroups'}
         poi_expert_progress: {$ref: '#/components/schemas/PoiExpertProgress'}
         poi_favorite_progress: {$ref: '#/components/schemas/PoiFavoriteProgress'}
+        poi_guide_progress: {$ref: '#/components/schemas/PoiGuideProgress'}
     VisitingProfile:
       type: object
       additionalProperties: false
@@ -12686,6 +12687,29 @@ components:
           required: [code, state, progress, grade, next_threshold, calculated_at]
           properties:
             code: {type: string, const: poi_favorite}
+            state: {type: string, enum: [pending, unavailable]}
+            progress: {type: 'null'}
+            grade: {type: 'null'}
+            next_threshold: {type: 'null'}
+            calculated_at: {type: 'null'}
+    PoiGuideProgress:
+      description: Личный прогресс по полному срезу UTC. Состояние stale означает последний полный результат за предыдущий день UTC или более ранний день.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [code, state, progress, grade, next_threshold, calculated_at]
+          properties:
+            code: {type: string, const: poi_guide}
+            state: {type: string, enum: [current, stale]}
+            progress: {type: integer, minimum: 0}
+            grade: {type: [integer, 'null'], enum: [1, 2, 3, null]}
+            next_threshold: {type: [integer, 'null'], enum: [5, 20, 50, null]}
+            calculated_at: {type: string, format: date-time}
+        - type: object
+          additionalProperties: false
+          required: [code, state, progress, grade, next_threshold, calculated_at]
+          properties:
+            code: {type: string, const: poi_guide}
             state: {type: string, enum: [pending, unavailable]}
             progress: {type: 'null'}
             grade: {type: 'null'}

@@ -7,14 +7,14 @@ import { BffProblem } from '../../http/bff-problem.js';
 import { TravelService } from '../../travel/travel.service.js';
 import { GeoDatabase } from '../geo-database.js';
 
-interface ReadyInterval {
+export interface ReadyInterval {
   readyFrom: string;
   readyUntil: string | null;
 }
 
 type ResolveReadiness = (tripIds: readonly string[]) => Promise<ReadonlyMap<string, readonly ReadyInterval[]>>;
 
-interface TripPoiInterval {
+export interface TripPoiInterval {
   id: string;
   poi_id: string;
   trip_id: string;
@@ -23,7 +23,7 @@ interface TripPoiInterval {
   visible_until: string | null;
 }
 
-interface Interval {
+export interface Interval {
   from: string;
   until: string | null;
 }
@@ -37,11 +37,11 @@ interface AccountWindow {
 const placePageSize = 64;
 const linkPageSize = 512;
 
-function timestampSql(expression: string) {
+export function poiTripUseTimestampSql(expression: string) {
   return `to_char(${expression} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 }
 
-async function assertSnapshot(client: PoolClient, asOf: string, minimumActiveFrom: string | null = null) {
+export async function assertPoiTripUseSnapshot(client: PoolClient, asOf: string, minimumActiveFrom: string | null = null) {
   const { rowCount } = await client.query(
     `SELECT FROM geo.poi_integrity_watermark
      WHERE singleton AND confirmed_through >= $1::timestamptz AND $1::timestamptz >= geo.poi_integrity_cutover_at()
@@ -71,7 +71,7 @@ async function linkPage(
   const since = 'COALESCE(NULLIF(link.visible_from, \'-infinity\'::timestamptz), geo.poi_integrity_cutover_at())';
   const { rows } = await client.query<TripPoiInterval>(
     `SELECT link.id, link.poi_id, link.trip_id, link.added_by_user_id,
-       ${timestampSql(since)} AS visible_from, ${timestampSql('link.visible_until')} AS visible_until
+       ${poiTripUseTimestampSql(since)} AS visible_from, ${poiTripUseTimestampSql('link.visible_until')} AS visible_until
      FROM geo.poi_trip_visibility_intervals link
      WHERE link.poi_id = ANY($1::uuid[])
        AND ($2::uuid IS NULL OR (link.poi_id, link.added_by_user_id, link.id) > ($2, $3::uuid, $4::uuid))
@@ -82,7 +82,7 @@ async function linkPage(
   return rows;
 }
 
-function appendIntersections(target: Interval[], link: TripPoiInterval, readiness: readonly ReadyInterval[]) {
+export function appendPoiTripUseIntersections(target: Interval[], link: TripPoiInterval, readiness: readonly ReadyInterval[]) {
   for (const { readyFrom, readyUntil } of readiness) {
     const from = readyFrom > link.visible_from ? readyFrom : link.visible_from;
     const until = readyUntil && (!link.visible_until || readyUntil < link.visible_until) ? readyUntil : link.visible_until;
@@ -92,7 +92,7 @@ function appendIntersections(target: Interval[], link: TripPoiInterval, readines
   }
 }
 
-function coversWindow(intervals: Interval[], from: string, through: string) {
+export function coversPoiTripUseWindow(intervals: Interval[], from: string, through: string) {
   intervals.sort((first, second) => first.from.localeCompare(second.from));
   let coveredUntil = from;
   for (const interval of intervals) {
@@ -114,7 +114,7 @@ async function countAccounts(
   resolveReadiness: ResolveReadiness,
 ) {
   const { rows: [window] } = await client.query<{ from: string; through: string }>(
-    `SELECT ${timestampSql('$1::timestamptz')} AS from, ${timestampSql('$2::timestamptz')} AS through
+    `SELECT ${poiTripUseTimestampSql('$1::timestamptz')} AS from, ${poiTripUseTimestampSql('$2::timestamptz')} AS through
      WHERE $1::timestamptz <= $2::timestamptz`,
     [minimumActiveFrom, asOf],
   );
@@ -127,7 +127,7 @@ async function countAccounts(
   let cursor: TripPoiInterval | null = null;
   let account: AccountWindow | undefined;
   const countAccount = (candidate: AccountWindow) => {
-    if (coversWindow(candidate.intervals, window.from, window.through)) {
+    if (coversPoiTripUseWindow(candidate.intervals, window.from, window.through)) {
       const count = (counts.get(candidate.poiId) ?? 0) + 1;
       counts.set(candidate.poiId, count);
       if (count === maximum) {
@@ -156,7 +156,7 @@ async function countAccounts(
       }
       if (remaining.has(link.poi_id)) {
         account ??= { poiId: link.poi_id, accountId: link.added_by_user_id, intervals: [] };
-        appendIntersections(account.intervals, link, trip);
+        appendPoiTripUseIntersections(account.intervals, link, trip);
       }
     }
     if (links.length < linkPageSize) {
@@ -191,7 +191,7 @@ export class PoiTripUseEvidence {
 
   publicEpochPage(asOf: string, after: string | null, limit: number) {
     return this.database.transaction(async (client) => {
-      await assertSnapshot(client, asOf);
+      await assertPoiTripUseSnapshot(client, asOf);
       return publicEpochs(client, asOf, after, limit);
     });
   }
@@ -199,7 +199,7 @@ export class PoiTripUseEvidence {
   page(after: string | null, minimum: number, maximum: number, asOf: string, minimumActiveFrom: string) {
     return this.database.transaction(async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      await assertSnapshot(client, asOf, minimumActiveFrom);
+      await assertPoiTripUseSnapshot(client, asOf, minimumActiveFrom);
       const { items, nextPoiId } = await publicEpochs(client, asOf, after, placePageSize);
       const counts = await countAccounts(client, items.map(item => item.poiId), asOf, minimumActiveFrom, maximum,
         ids => this.travel.poiTripReadiness(asOf, ids, minimumActiveFrom));

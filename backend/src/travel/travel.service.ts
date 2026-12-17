@@ -317,6 +317,17 @@ export class TravelService {
   poiTripReadiness(asOf: string, tripIds: readonly string[], minimumActiveFrom: string) {
     return this.database.transaction(async (client) => {
       await client.query('SELECT travel.confirm_poi_integrity_snapshot($1)', [asOf]);
+      const readiness = new Map<string, { readyFrom: string; readyUntil: string | null }[]>();
+      if (!tripIds.length) {
+        const { rowCount } = await client.query(
+          'SELECT FROM travel.poi_integrity_watermark WHERE singleton AND retained_from <= $1::timestamptz',
+          [minimumActiveFrom],
+        );
+        if (!rowCount) {
+          throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+        }
+        return readiness;
+      }
       const { rows } = await client.query<{ id: string; readyFrom: string | null; readyUntil: string | null }>(
         `WITH intervals AS (
            SELECT trip_id, COALESCE(NULLIF(ready_from, '-infinity'::timestamptz), travel.poi_integrity_cutover_at()) AS ready_from,
@@ -332,7 +343,6 @@ export class TravelService {
          WHERE EXISTS (SELECT FROM travel.poi_integrity_watermark WHERE singleton AND retained_from <= $3::timestamptz)`,
         [asOf, tripIds, minimumActiveFrom],
       );
-      const readiness = new Map<string, { readyFrom: string; readyUntil: string | null }[]>();
       for (const { id, readyFrom, readyUntil } of rows) {
         const intervals = readiness.get(id) ?? [];
         if (readyFrom) {

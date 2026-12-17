@@ -1534,6 +1534,7 @@ export interface components {
             achievements: components["schemas"]["ProfileAchievementGroups"];
             poi_expert_progress?: components["schemas"]["PoiExpertProgress"];
             poi_favorite_progress?: components["schemas"]["PoiFavoriteProgress"];
+            poi_guide_progress?: components["schemas"]["PoiGuideProgress"];
         };
         VisitingProfile: {
             viewer_id: components["schemas"]["Uuid"];
@@ -1576,6 +1577,21 @@ export interface components {
             calculated_at: string;
         } | {
             code: "poi_favorite";
+            state: "pending" | "unavailable";
+            progress: null;
+            grade: null;
+            next_threshold: null;
+            calculated_at: null;
+        };
+        PoiGuideProgress: {
+            code: "poi_guide";
+            state: "current" | "stale";
+            progress: number;
+            grade: 1 | 2 | 3 | null;
+            next_threshold: 5 | 20 | 50 | null;
+            calculated_at: string;
+        } | {
+            code: "poi_guide";
             state: "pending" | "unavailable";
             progress: null;
             grade: null;
