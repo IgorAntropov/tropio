@@ -33,6 +33,8 @@ export interface PaymentAttemptView {
   order_id: string;
   provider_request_key: string;
   provider_state: ProviderPaymentState;
+  payment_url?: string;
+  expires_at?: string;
 }
 
 export type StartDeparturePaymentResult = PaymentAttemptView
@@ -68,6 +70,10 @@ interface StoredAttempt extends ProviderPaymentRequest {
   provider_state: ProviderPaymentState;
   credit_state: 'uncredited' | 'credited' | 'needs_reconciliation';
   reconciliation_reason: ReconciliationReason | null;
+  created_at: Date;
+  requested_expires_at: Date | null;
+  payment_link_url: string | null;
+  payment_link_expires_at: Date | null;
 }
 
 interface StoredProviderEvent extends VerifiedProviderEvent {
@@ -83,15 +89,19 @@ interface EventProcessingOutcome {
 type Inventory = NonNullable<Awaited<ReturnType<typeof lockOrderInventory>>>;
 
 const attemptColumns = `id AS attempt_id, order_id, idempotency_key, provider, provider_request_key,
-  provider_payment_id, amount_minor::float8 AS amount_minor, currency, provider_state, credit_state, reconciliation_reason`;
+  provider_payment_id, amount_minor::float8 AS amount_minor, currency, provider_state, credit_state, reconciliation_reason,
+  recipient_id, created_at, requested_expires_at, payment_link_url, payment_link_expires_at`;
 
-function paymentRequest(attempt: ProviderPaymentRequest): ProviderPaymentRequest {
+function paymentRequest(attempt: StoredAttempt): ProviderPaymentRequest {
   return {
     attempt_id: attempt.attempt_id,
     order_id: attempt.order_id,
     provider_request_key: attempt.provider_request_key,
     amount_minor: attempt.amount_minor,
     currency: attempt.currency,
+    ...(attempt.recipient_id && attempt.requested_expires_at
+      ? { recipient_id: attempt.recipient_id, expires_at: attempt.requested_expires_at.toISOString() }
+      : {}),
   };
 }
 
@@ -109,7 +119,27 @@ function matchesRequest(attempt: StoredAttempt, snapshot: ProviderPaymentRequest
     && attempt.order_id === snapshot.order_id
     && attempt.provider_request_key === snapshot.provider_request_key
     && attempt.amount_minor === snapshot.amount_minor
-    && attempt.currency === snapshot.currency;
+    && attempt.currency === snapshot.currency
+    && (attempt.recipient_id ?? null) === (snapshot.recipient_id ?? null);
+}
+
+const providerStates = new Set<ProviderPaymentState>(['pending', 'succeeded', 'failed', 'cancelled']);
+
+function eligibleAttempt(attempt: StoredAttempt, adapter: PaymentAdapter): boolean {
+  return attempt.provider === adapter.provider && Boolean(attempt.recipient_id) === (adapter.method === 'sbp');
+}
+
+function paymentLink(attempt: StoredAttempt, snapshot: ProviderPaymentSnapshot) {
+  if (!attempt.requested_expires_at || typeof snapshot.payment_url !== 'string' || typeof snapshot.expires_at !== 'string') {
+    return;
+  }
+  const url = URL.parse(snapshot.payment_url);
+  const expiresAt = new Date(snapshot.expires_at);
+  if (url?.protocol !== 'https:' || url.username || url.password || !Number.isFinite(expiresAt.getTime())
+    || expiresAt.toISOString() !== snapshot.expires_at || expiresAt <= attempt.created_at || expiresAt > attempt.requested_expires_at) {
+    return;
+  }
+  return { url: url.href, expiresAt };
 }
 
 function declined(state: ProviderPaymentState | undefined): state is 'failed' | 'cancelled' {
@@ -121,7 +151,8 @@ function normalizeEvent(event: VerifiedProviderEvent, provider: string): Verifie
     || typeof event.provider_payment_id !== 'string' || !event.provider_payment_id
     || typeof event.occurred_at !== 'string' || !Number.isFinite(Date.parse(event.occurred_at))
     || !Number.isSafeInteger(event.amount_minor) || event.amount_minor < 0 || typeof event.currency !== 'string'
-    || !['pending', 'succeeded', 'failed', 'cancelled'].includes(event.provider_state)) {
+    || (event.recipient_id !== undefined && (typeof event.recipient_id !== 'string' || !event.recipient_id.trim()))
+    || !providerStates.has(event.provider_state)) {
     throw new BffProblem('INVALID_REQUEST');
   }
   return {
@@ -139,9 +170,14 @@ async function findAttempt(client: PoolClient, id: string): Promise<StoredAttemp
   return attempt;
 }
 
-async function bindSnapshot(client: PoolClient, attempt: StoredAttempt, snapshot: ProviderPaymentSnapshot) {
-  if (!matchesRequest(attempt, snapshot) || !snapshot.provider_payment_id
+async function bindSnapshot(client: PoolClient, attempt: StoredAttempt, snapshot: ProviderPaymentSnapshot, requireLink = false) {
+  if (!matchesRequest(attempt, snapshot) || typeof snapshot.provider_payment_id !== 'string' || !snapshot.provider_payment_id
+    || !providerStates.has(snapshot.provider_state)
     || (attempt.provider_payment_id && attempt.provider_payment_id !== snapshot.provider_payment_id)) {
+    return;
+  }
+  const link = snapshot.provider_state === 'pending' ? paymentLink(attempt, snapshot) : undefined;
+  if (requireLink && attempt.requested_expires_at && snapshot.provider_state === 'pending' && !link) {
     return;
   }
   if (!attempt.provider_payment_id) {
@@ -158,9 +194,10 @@ async function bindSnapshot(client: PoolClient, attempt: StoredAttempt, snapshot
   const knownDecline = declined(snapshot.provider_state) ? snapshot.provider_state : null;
   const { rows: [bound] } = await client.query<StoredAttempt>(
     `UPDATE commerce.departure_payment_attempts SET provider_payment_id = $2,
-       provider_state = CASE WHEN provider_state = 'pending' THEN coalesce($3, provider_state) ELSE provider_state END
+       provider_state = CASE WHEN provider_state = 'pending' THEN coalesce($3, provider_state) ELSE provider_state END,
+       payment_link_url = coalesce(payment_link_url, $4), payment_link_expires_at = coalesce(payment_link_expires_at, $5)
      WHERE id = $1 RETURNING ${attemptColumns}`,
-    [attempt.attempt_id, snapshot.provider_payment_id, knownDecline],
+    [attempt.attempt_id, snapshot.provider_payment_id, knownDecline, link?.url ?? null, link?.expiresAt ?? null],
   );
   return bound;
 }
@@ -171,11 +208,11 @@ async function claimEvent(
   const { rowCount } = await client.query(
     `INSERT INTO commerce.departure_payment_provider_events
        (provider, provider_event_id, fingerprint, attempt_id, order_id, provider_request_key,
-        provider_payment_id, amount_minor, currency, provider_state, occurred_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        provider_payment_id, amount_minor, currency, provider_state, occurred_at, recipient_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (provider, provider_event_id) DO NOTHING`,
     [event.provider, event.provider_event_id, fingerprint, event.attempt_id, event.order_id, event.provider_request_key,
-      event.provider_payment_id, event.amount_minor, event.currency, event.provider_state, event.occurred_at],
+      event.provider_payment_id, event.amount_minor, event.currency, event.provider_state, event.occurred_at, event.recipient_id ?? null],
   );
   if (rowCount) {
     return 'new';
@@ -300,45 +337,88 @@ export class DeparturePayments {
       );
       const payable = order.status === 'awaiting_payment' && !inventory.sales_closed;
       if (previous?.idempotency_key === commandKey) {
-        return { attempt: previous, created: false, payable };
+        return {
+          attempt: previous,
+          created: false,
+          payable,
+          now,
+        };
       }
       if (!payable) {
         return { code: 'ORDER_NOT_PAYABLE' } as const;
       }
       if (previous) {
         return publishedOnly
-          ? { attempt: previous, created: false, payable }
+          ? {
+              attempt: previous,
+              created: false,
+              payable,
+              now,
+            }
           : { code: 'PAYMENT_ATTEMPT_PENDING', attempt_id: previous.attempt_id } as const;
+      }
+
+      if (this.adapter.method === 'sbp' && Date.parse(order.expires_at) <= Date.parse(now)) {
+        return { code: 'ORDER_NOT_PAYABLE' } as const;
+      }
+
+      const { rows: [recipient] } = this.adapter.method === 'sbp'
+        ? await client.query<{ recipient_id: string }>(
+            `SELECT recipient_id FROM commerce.departure_payment_recipients
+             WHERE (organization_id, provider) = ($1, $2)`,
+            [inventory.organization_id, this.adapter.provider],
+          )
+        : { rows: [] };
+      if (this.adapter.method === 'sbp' && (!recipient || order.currency !== 'RUB')) {
+        return { code: 'ORDER_NOT_PAYABLE' } as const;
       }
 
       await buyer.confirmSession();
       const { rows: [attempt] } = await client.query<StoredAttempt>(
-        `INSERT INTO commerce.departure_payment_attempts (order_id, idempotency_key, provider, amount_minor, currency, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${attemptColumns}`,
-        [id, commandKey, this.adapter.provider, order.amount_minor, order.currency, now],
+        `INSERT INTO commerce.departure_payment_attempts
+           (order_id, idempotency_key, provider, amount_minor, currency, created_at, recipient_id, requested_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${attemptColumns}`,
+        [id, commandKey, this.adapter.provider, order.amount_minor, order.currency, now,
+          recipient?.recipient_id ?? null, recipient ? order.expires_at : null],
       );
       if (!attempt) {
         throw new BffProblem('DEPENDENCY_UNAVAILABLE');
       }
-      return { attempt, created: true, payable };
+      return {
+        attempt,
+        created: true,
+        payable,
+        now,
+      };
     });
 
     if ('code' in reservation && reservation.code) {
       return reservation;
     }
-    const { attempt, created, payable } = reservation;
-    if (attempt.provider !== this.adapter.provider) {
+    const { attempt, created, payable, now } = reservation;
+    if (!eligibleAttempt(attempt, this.adapter)) {
       throw new BffProblem('DEPENDENCY_UNAVAILABLE');
     }
-    if (!attempt.provider_payment_id) {
+    const expiredLink = payable && attempt.provider_state === 'pending' && attempt.payment_link_expires_at
+      && attempt.payment_link_expires_at.getTime() <= Date.parse(now);
+    if (expiredLink) {
+      await this.reconcile(attempt.attempt_id);
+    }
+    else if (!attempt.provider_payment_id || (payable && attempt.requested_expires_at && attempt.provider_state === 'pending' && !attempt.payment_link_url)) {
       const existing = created ? null : await this.adapter.lookup(attempt.provider_request_key);
-      const snapshot = existing ?? (payable ? await this.adapter.create(paymentRequest(attempt)) : null);
+      const canCreate = !existing && payable && !attempt.provider_payment_id
+        && (!attempt.requested_expires_at || await this.canCreateSbpPayment(buyer, attempt));
+      const snapshot = existing ?? (canCreate ? await this.adapter.create(paymentRequest(attempt)) : null);
       if (snapshot) {
         await this.database.transaction(async (client) => {
-          await lockOrderInventory(client, id);
+          const inventory = await lockOrderInventory(client, id);
           const current = await findAttempt(client, attempt.attempt_id);
-          if (!current || !await bindSnapshot(client, current, snapshot)) {
+          const bound = inventory && current && await bindSnapshot(client, current, snapshot, true);
+          if (!bound) {
             throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+          }
+          if (inventory && current?.requested_expires_at && snapshot.provider_state === 'succeeded') {
+            await this.applyProviderState(client, inventory, bound, snapshot);
           }
         });
       }
@@ -354,11 +434,24 @@ export class DeparturePayments {
       await this.resume(attempt.provider, provider_event_id);
     }
 
-    const current = await this.database.transaction(client => findAttempt(client, attempt.attempt_id));
-    if (!current) {
-      throw new BffProblem('DEPENDENCY_UNAVAILABLE');
-    }
-    return attemptView(current);
+    return this.database.transaction(async (client) => {
+      const inventory = attempt.requested_expires_at ? await lockOrderInventory(client, id, buyerId) : undefined;
+      const current = await findAttempt(client, attempt.attempt_id);
+      if (!current) {
+        throw new BffProblem('DEPENDENCY_UNAVAILABLE');
+      }
+      const view = attemptView(current);
+      if (!inventory || inventory.sales_closed || current.provider_state !== 'pending'
+        || !current.payment_link_url || !current.payment_link_expires_at) {
+        return view;
+      }
+      const now = await this.clock(client);
+      const order = await getOrder(client, buyerId, id, now);
+      await buyer.confirmSession();
+      return order.status === 'awaiting_payment' && current.payment_link_expires_at.getTime() > Date.parse(now)
+        ? { ...view, payment_url: current.payment_link_url, expires_at: current.payment_link_expires_at.toISOString() }
+        : view;
+    });
   }
 
   async receive(input: SignedProviderEvent): Promise<ProviderEventResult> {
@@ -381,6 +474,30 @@ export class DeparturePayments {
       throw new BffProblem('NOT_FOUND');
     }
     return this.verifyStoredEvent(provider, eventId, await this.processEvent(provider, eventId));
+  }
+
+  async reconcile(attemptId: string): Promise<ProviderEventResult> {
+    const id = organizationUuid(attemptId);
+    const attempt = await this.database.transaction(client => findAttempt(client, id));
+    if (!attempt || !eligibleAttempt(attempt, this.adapter) || !attempt.requested_expires_at) {
+      throw new BffProblem('NOT_FOUND');
+    }
+    const snapshot = await this.adapter.lookup(attempt.provider_request_key);
+    if (!snapshot) {
+      return { status: 'awaiting_verification' };
+    }
+    return this.database.transaction(async (client) => {
+      const inventory = await lockOrderInventory(client, attempt.order_id);
+      const current = await findAttempt(client, id);
+      if (!inventory || !current) {
+        throw new BffProblem('NOT_FOUND');
+      }
+      const bound = await bindSnapshot(client, current, snapshot);
+      if (!bound) {
+        return { status: 'rejected', reason: 'PAYMENT_DETAILS_MISMATCH' };
+      }
+      return this.applyProviderState(client, inventory, bound, snapshot);
+    });
   }
 
   async status(buyer: BuyerSession, orderId: string): Promise<PaymentOrderStatus> {
@@ -425,6 +542,19 @@ export class DeparturePayments {
     });
   }
 
+  private canCreateSbpPayment(buyer: BuyerSession, attempt: StoredAttempt) {
+    return this.database.transaction(async (client) => {
+      const inventory = await lockOrderInventory(client, attempt.order_id, organizationUuid(buyer.userId));
+      await buyer.confirmSession();
+      if (!inventory || inventory.sales_closed || !attempt.requested_expires_at) {
+        return false;
+      }
+      const now = await this.clock(client);
+      const order = await getOrder(client, organizationUuid(buyer.userId), attempt.order_id, now);
+      return order.status === 'awaiting_payment' && attempt.requested_expires_at.getTime() > Date.parse(now);
+    });
+  }
+
   private async participationStatus(client: PoolClient, order: OrderView): Promise<PaymentOrderStatus> {
     if (order.status !== 'paid') {
       return { order, participation: 'none' };
@@ -455,7 +585,7 @@ export class DeparturePayments {
     return this.database.transaction(async (client) => {
       const { rows: [event] } = await client.query<StoredProviderEvent>(
         `SELECT provider, provider_event_id, attempt_id, order_id, provider_request_key, provider_payment_id,
-           amount_minor::float8 AS amount_minor, currency, provider_state, occurred_at::text AS occurred_at, state, reason
+           amount_minor::float8 AS amount_minor, currency, provider_state, occurred_at::text AS occurred_at, state, reason, recipient_id
          FROM commerce.departure_payment_provider_events WHERE (provider, provider_event_id) = ($1, $2) FOR UPDATE`,
         [provider, eventId],
       );
@@ -474,7 +604,7 @@ export class DeparturePayments {
 
       const inventory = await lockOrderInventory(client, event.order_id);
       let attempt = await findAttempt(client, event.attempt_id);
-      if (!inventory || !attempt || attempt.provider !== provider || !matchesRequest(attempt, event)) {
+      if (!inventory || !attempt || !eligibleAttempt(attempt, this.adapter) || !matchesRequest(attempt, event)) {
         return { result: await rejected() };
       }
       if (snapshot && (!matchesRequest(attempt, snapshot) || snapshot.provider_payment_id !== event.provider_payment_id)) {
@@ -495,16 +625,16 @@ export class DeparturePayments {
       if (event.provider_state === 'succeeded' && declined(attempt.provider_state) && snapshot?.provider_state !== 'succeeded') {
         return awaiting('CONTRADICTORY_SUCCESS');
       }
-      const result = await this.applyEvent(client, inventory, attempt, event);
+      const result = await this.applyProviderState(client, inventory, attempt, event);
       return { result: await recordEvent(client, event, result) };
     });
   }
 
-  private async applyEvent(
+  private async applyProviderState(
     client: PoolClient,
     inventory: Inventory,
     attempt: StoredAttempt,
-    event: StoredProviderEvent,
+    event: ProviderPaymentSnapshot,
   ): Promise<ProviderEventResult> {
     if (event.provider_state !== 'succeeded') {
       if (declined(event.provider_state) && attempt.provider_state === 'pending') {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
+import { URL } from 'node:url';
 import {
   beforeAll,
   beforeEach,
@@ -15,6 +16,7 @@ import type {
   OrderView,
 } from '../src/commerce/departure-orders.js';
 import { DeparturePayments } from '../src/commerce/departure-payments.js';
+import { PublishedDepartureOffers } from '../src/commerce/published-departure-offers.js';
 import { SeatConfirmationOutbox } from '../src/commerce/seat-confirmation-outbox.js';
 import type { SeatReservationConfirmed } from '../src/contracts/seat-reservation-confirmed.js';
 import { LocalSeatConfirmationDelivery } from '../src/events/local-seat-confirmation-delivery.js';
@@ -52,11 +54,14 @@ const beforeExpiry = '2027-06-05T10:14:59.999Z';
 const expiry = '2027-06-05T10:15:00.000Z';
 const salesEnd = '2027-06-05T11:00:00.000Z';
 const price = 890000;
+const recipientId = 'merchant-registered-for-the-organizer';
+const otherRecipient = 'merchant-of-another-organizer';
+const composeSqlPath = new URL('../migrations/compose-sql.mjs', import.meta.url).href;
 
 interface Offer {
   inventoryId: string;
   tripId: string;
-  body: { offer_revision_id: string; quantity: 1 };
+  body: { offer_revision_id: string; quantity: 1; publication_id?: string };
 }
 
 function buyerSession(account: Actor) {
@@ -86,7 +91,7 @@ function acceptedAttempt(result: Awaited<ReturnType<DeparturePayments['start']>>
   return result;
 }
 
-describe('COM-02 test payment and paid participation', () => {
+describe('COM-02 SBP payment and paid participation', () => {
   let commerce: CommerceDatabase;
   let organizationId: string;
   let adapter: CommerceTestPaymentAdapter;
@@ -106,6 +111,18 @@ describe('COM-02 test payment and paid participation', () => {
       owner_user_id: owner.id,
     }), 201);
     organizationId = organization.id;
+    if (!database || !/^tropio_commerce_payment_test_[0-9a-f]{16}$/u.test(database.name)
+      || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(organizationId)) {
+      throw new Error('Recipient setup requires a temporary Commerce payment database and organization UUID');
+    }
+    const { composeSql } = await import(composeSqlPath) as {
+      composeSql(sql: string, options: { database: string; transaction: boolean }): string;
+    };
+    composeSql(
+      `INSERT INTO commerce.departure_payment_recipients (organization_id, provider, recipient_id)
+       VALUES ('${organizationId}', 'test_sbp', '${recipientId}');`,
+      { database: database.name, transaction: true },
+    );
   });
 
   function paymentService() {
@@ -119,7 +136,7 @@ describe('COM-02 test payment and paid participation', () => {
     payments = paymentService();
   });
 
-  async function offer(): Promise<Offer> {
+  async function offer(until = salesEnd, publicationId?: string): Promise<Offer> {
     const templates = `/organizations/${organizationId}/templates`;
     const template = await json<{ id: string; template_revision_id: string }>(await send('POST', templates, owner, {
       title: 'Платный выезд на Томь',
@@ -139,11 +156,15 @@ describe('COM-02 test payment and paid participation', () => {
     const inventoryId = randomUUID();
     await commerce.transaction(client => client.query(
       `INSERT INTO commerce.departure_inventory
-        (id, organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until, active)
-       VALUES ($1, $2, $3, $4, 1, $5, 'RUB', $6, $7, true)`,
-      [inventoryId, organizationId, departure.id, departure.trip_revision_id, price, initialTime, salesEnd],
+        (id, organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until, active, publication_id)
+       VALUES ($1, $2, $3, $4, 1, $5, 'RUB', $6, $7, true, $8)`,
+      [inventoryId, organizationId, departure.id, departure.trip_revision_id, price, initialTime, until, publicationId ?? null],
     ));
-    return { inventoryId, tripId: departure.id, body: { offer_revision_id: departure.trip_revision_id, quantity: 1 } };
+    return {
+      inventoryId,
+      tripId: departure.id,
+      body: { offer_revision_id: departure.trip_revision_id, quantity: 1, ...(publicationId ? { publication_id: publicationId } : {}) },
+    };
   }
 
   function checkout(item: Offer, account = visitor) {
@@ -182,6 +203,8 @@ describe('COM-02 test payment and paid participation', () => {
         provider_request_key: attempt.provider_request_key,
         amount_minor: price,
         currency: 'RUB',
+        recipient_id: recipientId,
+        expires_at: expiry,
       });
     }
     expect(await payments.start(buyer, order.id, randomUUID())).toEqual({
@@ -192,6 +215,157 @@ describe('COM-02 test payment and paid participation', () => {
       'SELECT count(*)::int AS attempts FROM commerce.departure_payment_attempts WHERE order_id = $1', [order.id],
     ));
     expect(count?.attempts).toBe(1);
+  });
+
+  it('only starts SBP payment for an organizer registered with the adapter', async () => {
+    const order = await reserve(await offer());
+    const unregisteredAdapter = new CommerceTestPaymentAdapter('unregistered_sbp');
+    const unregisteredPayments = new DeparturePayments(commerce, unregisteredAdapter, async () => currentTime);
+    expect(await unregisteredPayments.start(buyerSession(visitor), order.id, randomUUID()))
+      .toEqual({ code: 'ORDER_NOT_PAYABLE' });
+    expect(unregisteredAdapter.requests).toEqual([]);
+    expect(await orderStatus(order.id)).toMatchObject({ order: { status: 'awaiting_payment' }, participation: 'none' });
+  });
+
+  it('caps the payment link at the end of sales and hides it at expiry', async () => {
+    const earlySalesEnd = '2027-06-05T10:04:00.000Z';
+    const order = await reserve(await offer(earlySalesEnd));
+    const buyer = buyerSession(visitor);
+    const key = randomUUID();
+    const started = acceptedAttempt(await payments.start(buyer, order.id, key));
+    expect(adapter.requests).toEqual([expect.objectContaining({ recipient_id: recipientId, expires_at: earlySalesEnd })]);
+    expect(started).toMatchObject({ payment_url: expect.stringMatching(/^https:\/\/sbp\.invalid\/pay\//u), expires_at: earlySalesEnd });
+    payments = paymentService();
+    expect(await payments.start(buyer, order.id, key)).toEqual(started);
+    currentTime = earlySalesEnd;
+    const expired = acceptedAttempt(await payments.start(buyer, order.id, key));
+    expect(expired.id).toBe(started.id);
+    expect(expired.payment_url).toBeUndefined();
+    expect(adapter.requests).toHaveLength(1);
+  });
+
+  it('preserves the original attempt and hides its link after cancellation', async () => {
+    const order = await reserve(await offer());
+    const buyer = buyerSession(visitor);
+    const key = randomUUID();
+    const attempt = acceptedAttempt(await payments.start(buyer, order.id, key));
+    await orders.cancel(buyer, order.id, randomUUID());
+    const repeated = acceptedAttempt(await payments.start(buyer, order.id, key));
+    expect(repeated.id).toBe(attempt.id);
+    expect(repeated.payment_url).toBeUndefined();
+    expect(adapter.requests).toHaveLength(1);
+  });
+
+  it('uses the shorter deadline reported by the provider', async () => {
+    const bankDeadline = '2027-06-05T10:03:00.000Z';
+    const order = await reserve(await offer());
+    const key = randomUUID();
+    const buyer = buyerSession(visitor);
+    adapter.prepareSnapshot = snapshot => ({ ...snapshot, expires_at: bankDeadline });
+    const started = acceptedAttempt(await payments.start(buyer, order.id, key));
+    expect(adapter.requests[0]?.expires_at).toBe(expiry);
+    expect(started.expires_at).toBe(bankDeadline);
+    expect(started.payment_url).toBeDefined();
+    currentTime = bankDeadline;
+    const repeated = acceptedAttempt(await payments.start(buyer, order.id, key));
+    expect(repeated.id).toBe(started.id);
+    expect(repeated.payment_url).toBeUndefined();
+    expect(adapter.requests).toHaveLength(1);
+    expect(await orderStatus(order.id)).toMatchObject({ order: { status: 'awaiting_payment' }, participation: 'none' });
+  });
+
+  it('keeps an unresolved attempt after link expiry and starts another after a confirmed cancellation', async () => {
+    const bankDeadline = '2027-06-05T10:03:00.000Z';
+    const order = await reserve(await offer());
+    const buyer = buyerSession(visitor);
+    const firstKey = randomUUID();
+    const secondKey = randomUUID();
+    adapter.prepareSnapshot = snapshot => ({ ...snapshot, expires_at: bankDeadline });
+    const first = acceptedAttempt(await payments.start(buyer, order.id, firstKey));
+    currentTime = bankDeadline;
+    vi.spyOn(adapter, 'lookup').mockResolvedValueOnce(null);
+    const unknown = acceptedAttempt(await payments.start(buyer, order.id, firstKey));
+    expect(unknown).toMatchObject({ id: first.id, provider_state: 'pending' });
+    expect(unknown.payment_url).toBeUndefined();
+    expect(await payments.start(buyer, order.id, secondKey)).toEqual({ code: 'PAYMENT_ATTEMPT_PENDING', attempt_id: first.id });
+    expect(adapter.requests).toHaveLength(1);
+
+    adapter.event(first.provider_request_key, 'cancelled', currentTime);
+    const cancelled = acceptedAttempt(await payments.start(buyer, order.id, firstKey));
+    expect(cancelled).toMatchObject({ id: first.id, provider_state: 'cancelled' });
+    expect(cancelled.payment_url).toBeUndefined();
+    adapter.prepareSnapshot = undefined;
+    const second = acceptedAttempt(await payments.start(buyer, order.id, secondKey));
+    expect(second.id).not.toBe(first.id);
+    expect(second.provider_request_key).not.toBe(first.provider_request_key);
+    expect(second).toMatchObject({ provider_state: 'pending', payment_url: expect.any(String), expires_at: expiry });
+    expect(await payments.start(buyer, order.id, secondKey)).toEqual(second);
+    expect(adapter.requests).toEqual([
+      expect.objectContaining({ provider_request_key: first.provider_request_key, expires_at: expiry }),
+      expect.objectContaining({ provider_request_key: second.provider_request_key, expires_at: expiry }),
+    ]);
+  });
+
+  it('recovers the active link by lookup after a lost pending create response', async () => {
+    const order = await reserve(await offer());
+    const buyer = buyerSession(visitor);
+    const key = randomUUID();
+    adapter.afterCreate = async () => {
+      throw new Error('Pending payment response lost');
+    };
+    await expect(payments.start(buyer, order.id, key)).rejects.toThrow('Pending payment response lost');
+    const [request] = adapter.requests;
+    expect(request).toBeDefined();
+    const lookup = vi.spyOn(adapter, 'lookup');
+
+    payments = paymentService();
+    const recovered = acceptedAttempt(await payments.start(buyer, order.id, key));
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(request?.provider_request_key);
+    expect(recovered).toMatchObject({
+      id: request?.attempt_id,
+      provider_request_key: request?.provider_request_key,
+      provider_state: 'pending',
+      payment_url: expect.stringMatching(/^https:\/\/sbp\.invalid\/pay\//u),
+      expires_at: expiry,
+    });
+    expect(await payments.start(buyer, order.id, key)).toEqual(recovered);
+    expect(adapter.requests).toHaveLength(1);
+    expect(await orderStatus(order.id)).toMatchObject({ order: { status: 'awaiting_payment' }, participation: 'none' });
+    expect(await pendingEvent(order)).toBeUndefined();
+  });
+
+  it('withholds the link if the reservation expires during the provider call', async () => {
+    const item = await offer();
+    const order = await reserve(item);
+    adapter.afterCreate = async () => {
+      currentTime = expiry;
+    };
+    const attempt = acceptedAttempt(await payments.start(buyerSession(visitor), order.id, randomUUID()));
+    expect(attempt.payment_url).toBeUndefined();
+    expect(await payments.receive(signedSuccess(attempt))).toEqual({
+      status: 'needs_reconciliation',
+      reason: 'RESERVATION_EXPIRED',
+    });
+    expect(await storedOrders(item)).toMatchObject([{ state: 'needs_reconciliation', credited_payment_id: null, reserve_state: 'expired' }]);
+    expect(await pendingEvent(order)).toBeUndefined();
+  });
+
+  it.each([
+    ['a different recipient', { recipient_id: otherRecipient }],
+    ['a deadline past the reservation', { expires_at: '2027-06-05T10:15:00.001Z' }],
+    ['an expired deadline', { expires_at: initialTime }],
+    ['a non-HTTPS URL', { payment_url: 'http://sbp.invalid/pay' }],
+  ])('rejects a provider create response with %s and keeps the original request', async (_label, changes) => {
+    const order = await reserve(await offer());
+    const key = randomUUID();
+    const buyer = buyerSession(visitor);
+    adapter.prepareSnapshot = snapshot => ({ ...snapshot, ...changes });
+    await expect(payments.start(buyer, order.id, key)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    payments = paymentService();
+    await expect(payments.start(buyer, order.id, key)).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(adapter.requests).toHaveLength(1);
+    expect(await orderStatus(order.id)).toMatchObject({ order: { status: 'awaiting_payment' }, participation: 'none' });
+    expect(await pendingEvent(order)).toBeUndefined();
   });
 
   it.each(['start', 'callback'] as const)('recovers an early callback after a lost create response by repeating %s', async (recovery) => {
@@ -532,7 +706,13 @@ describe('COM-02 test payment and paid participation', () => {
     expect(await orderStatus(order.id)).toMatchObject(unpaid);
     const serverEvent = adapter.event(attempt.provider_request_key, 'succeeded', currentTime);
     const valid = adapter.signed(serverEvent);
-    for (const mismatch of [{ order_id: randomUUID() }, { amount_minor: price + 1 }, { currency: 'USD' as const }, { provider_payment_id: randomUUID() }]) {
+    for (const mismatch of [
+      { order_id: randomUUID() },
+      { amount_minor: price + 1 },
+      { currency: 'USD' as const },
+      { provider_payment_id: randomUUID() },
+      { recipient_id: otherRecipient },
+    ]) {
       const wrong = adapter.signed({ ...serverEvent, ...mismatch, provider_event_id: randomUUID() });
       expect(await payments.receive(wrong)).toMatchObject({ status: 'rejected', reason: 'PAYMENT_DETAILS_MISMATCH' });
       expect(await orderStatus(order.id)).toMatchObject(unpaid);
@@ -561,6 +741,56 @@ describe('COM-02 test payment and paid participation', () => {
     expect(rows).toEqual([{ kind: 'trip_participant_confirmed', recipient_user_id: visitor.id, participant_entry_id: participantId }]);
     expect(await storedOrders(item)).toMatchObject([{ state: 'paid', credited_payment_id: attempt.id, reserve_state: 'committed' }]);
     expect(await orderStatus(order.id)).toMatchObject({ order: { status: 'paid' }, participation: 'confirmed', participant_id: participantId });
+  });
+
+  it('AT-58 reconciles a verified SBP lookup without a notification and rejects another recipient', async () => {
+    const item = await offer();
+    const { order, attempt } = await attemptedOrder(item);
+    const succeeded = adapter.event(attempt.provider_request_key, 'succeeded', currentTime);
+    const unpaid = { order: { status: 'awaiting_payment' }, participation: 'none' };
+    expect(await orderStatus(order.id)).toMatchObject(unpaid);
+    vi.spyOn(adapter, 'lookup').mockResolvedValueOnce({ ...succeeded, recipient_id: otherRecipient });
+    expect(await payments.reconcile(attempt.id)).toMatchObject({ status: 'rejected', reason: 'PAYMENT_DETAILS_MISMATCH' });
+    expect(await orderStatus(order.id)).toMatchObject(unpaid);
+    expect(await pendingEvent(order)).toBeUndefined();
+
+    payments = paymentService();
+    const [first, repeated] = await Promise.all([payments.reconcile(attempt.id), payments.reconcile(attempt.id)]);
+    expect(first).toMatchObject({ status: 'processed' });
+    expect(repeated).toEqual(first);
+    expect(await payments.receive(adapter.signed(succeeded))).toEqual(first);
+    const outbox = await pendingEvent(order);
+    expect(outbox).toBeDefined();
+    const { rows } = await commerce.transaction(client => client.query(
+      'SELECT event_id FROM commerce.seat_confirmation_outbox WHERE order_id = $1', [order.id],
+    ));
+    expect(rows).toEqual([{ event_id: outbox?.event_id }]);
+    await deliverOrder(item, order);
+  });
+
+  it('AT-09 credits one payment when a notification arrives during lookup', async () => {
+    const item = await offer();
+    const { order, attempt } = await attemptedOrder(item);
+    const succeeded = adapter.event(attempt.provider_request_key, 'succeeded', currentTime);
+    let releaseLookup!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    const lookupStatus = vi.spyOn(adapter, 'lookup').mockImplementationOnce(async () => {
+      await gate;
+      return succeeded;
+    });
+    const lookup = payments.reconcile(attempt.id);
+    try {
+      await expect.poll(() => lookupStatus.mock.calls.length).toBe(1);
+      expect(await payments.receive(adapter.signed(succeeded))).toEqual({ status: 'processed' });
+    }
+    finally {
+      releaseLookup();
+      expect(await lookup).toEqual({ status: 'processed' });
+    }
+    expect(await storedOrders(item)).toMatchObject([{ state: 'paid', credited_payment_id: attempt.id, reserve_state: 'committed' }]);
+    await deliverOrder(item, order);
   });
 
   async function raceForLastSeat(item: Offer, attempt: ReturnType<typeof acceptedAttempt>, releaseTime: string) {
@@ -644,5 +874,36 @@ describe('COM-02 test payment and paid participation', () => {
       },
     ]);
     await deliverOrder(item, replacement, moderator);
+  });
+
+  it.each(['credit', 'closure'] as const)('AT-08 preserves the outcome when %s takes the inventory lock first', async (first) => {
+    const publicationId = randomUUID();
+    const item = await offer(salesEnd, publicationId);
+    const { order, attempt } = await attemptedOrder(item);
+    const signed = signedSuccess(attempt);
+    const closeSales = () => server.app.get(PublishedDepartureOffers).close({
+      trip_id: item.tripId,
+      publication_id: publicationId,
+      offer_revision_id: item.body.offer_revision_id,
+      organization_id: organizationId,
+      capacity: 1,
+      price_minor: price,
+      currency: 'RUB',
+      sales_from: initialTime,
+      sales_until: salesEnd,
+    });
+    if (first === 'credit') {
+      expect(await payments.receive(signed)).toEqual({ status: 'processed' });
+      await closeSales();
+      expect(await payments.receive(signed)).toEqual({ status: 'processed' });
+      expect(await storedOrders(item)).toMatchObject([{ state: 'paid', credited_payment_id: attempt.id, reserve_state: 'committed' }]);
+      expect(await pendingEvent(order)).toMatchObject({ payload: { order_id: order.id } });
+      return;
+    }
+    await closeSales();
+    expect(await payments.receive(signed)).toEqual({ status: 'needs_reconciliation', reason: 'SALES_CLOSED' });
+    expect(await storedOrders(item)).toMatchObject([{ state: 'needs_reconciliation', credited_payment_id: null }]);
+    expect(await pendingEvent(order)).toBeUndefined();
+    expect(await participants(item)).toEqual([]);
   });
 });

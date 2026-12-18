@@ -8,11 +8,14 @@ export interface ProviderPaymentRequest {
   provider_request_key: string;
   amount_minor: number;
   currency: OrderView['currency'];
+  recipient_id?: string;
+  expires_at?: string;
 }
 
 export interface ProviderPaymentSnapshot extends ProviderPaymentRequest {
   provider_payment_id: string;
   provider_state: ProviderPaymentState;
+  payment_url?: string;
 }
 
 export interface SignedProviderEvent {
@@ -28,6 +31,7 @@ export interface VerifiedProviderEvent extends ProviderPaymentSnapshot {
 
 export interface PaymentAdapter {
   readonly provider: string;
+  readonly method?: 'sbp';
   create(request: ProviderPaymentRequest): Promise<ProviderPaymentSnapshot>;
   lookup(providerRequestKey: string): Promise<ProviderPaymentSnapshot | null>;
   verify(input: SignedProviderEvent): Promise<VerifiedProviderEvent>;

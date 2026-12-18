@@ -82,6 +82,7 @@ const paidParticipationMigrations = ['0004_departure_payments.sql', '0034_paid_p
 const paidPublicationMigrations = ['0005_paid_departure_publications.sql', '0035_paid_departure_publications.sql'];
 const checkoutMigration = '0006_catalog_checkout_orders.sql';
 const partnerVerificationMigration = '0007_partner_verifications.sql';
+const departureSbpPaymentMigration = '0009_departure_sbp_payments.sql';
 const verifiedFerryMigration = '0010_verified_vehicle_ferry.sql';
 const poiReplacementMigration = '0011_poi_replacements.sql';
 const routeElevationMigration = '0012_route_elevation_receipts.sql';
@@ -1653,6 +1654,23 @@ if (process.argv.includes('--poi-author-subscriptions')) {
 }
 if (process.argv.includes('--poi-collections')) {
   checkPoiCollectionUpgrade();
+  process.exit(0);
+}
+if (process.argv.includes('--departure-sbp')) {
+  inTestDatabase((database, sql) => {
+    applyMigrations({ database });
+    checkHistory(sql, migrationCount);
+    assert.equal(sql(`COPY (SELECT
+      has_table_privilege('tropio_commerce_runtime', 'commerce.departure_payment_recipients', 'SELECT')
+      AND NOT has_table_privilege('tropio_commerce_runtime', 'commerce.departure_payment_recipients', 'INSERT,UPDATE,DELETE')
+      AND NOT has_table_privilege('tropio_travel_runtime', 'commerce.departure_payment_recipients', 'SELECT')
+      AND NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_payment_attempts', 'recipient_id', 'UPDATE')
+      AND NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_payment_attempts', 'requested_expires_at', 'UPDATE')
+      AND NOT has_column_privilege('tropio_commerce_runtime', 'commerce.departure_payment_provider_events', 'recipient_id', 'UPDATE')
+    ) TO STDOUT;`), 't');
+    log('Commerce 0009 применяется на чистой базе и сохраняет границы доступа к получателю и сроку оплаты.');
+  });
+  checkDepartureSbpUpgrade();
   process.exit(0);
 }
 checkPoiIntegrityUpgrade();
@@ -3464,6 +3482,81 @@ $fixture$;
     rmSync(prior, { recursive: true, force: true });
   }
 });
+
+function checkDepartureSbpUpgrade() {
+  inTestDatabase((database, sql) => {
+    const prior = mkdtempSync(join(tmpdir(), 'tropio-departure-sbp-upgrade-'));
+    try {
+      cpSync(migrationDirectory, prior, { recursive: true, filter: path => basename(path) !== departureSbpPaymentMigration });
+      applyMigrations({ database, directory: prior });
+      checkHistory(sql, countMigrations(prior));
+      sql(`
+SET LOCAL ROLE tropio_commerce_runtime;
+WITH organizer AS (
+    INSERT INTO commerce.organizations (name) VALUES ('Организатор до СБП') RETURNING id
+), inventory AS (
+    INSERT INTO commerce.departure_inventory
+        (organization_id, trip_id, offer_revision_id, capacity, price_minor, currency, sales_from, sales_until)
+    SELECT id, gen_random_uuid(), gen_random_uuid(), 2, 890000, 'RUB', now(), now() + interval '1 day' FROM organizer
+    RETURNING id, offer_revision_id, price_minor, currency
+), reservations AS (
+    INSERT INTO commerce.seat_reservations (inventory_id, buyer_user_id, created_at, expires_at)
+    SELECT id, gen_random_uuid(), now(), now() + interval '15 minutes' FROM inventory CROSS JOIN generate_series(1, 2)
+    RETURNING id, inventory_id, buyer_user_id
+), orders AS (
+    INSERT INTO commerce.departure_orders
+        (inventory_id, buyer_user_id, reservation_id, offer_revision_id, amount_minor, currency)
+    SELECT r.inventory_id, r.buyer_user_id, r.id, i.offer_revision_id, i.price_minor, i.currency
+    FROM reservations r JOIN inventory i ON i.id = r.inventory_id
+    RETURNING id, amount_minor, currency
+)
+INSERT INTO commerce.departure_payment_attempts (order_id, idempotency_key, provider, provider_payment_id, amount_minor, currency)
+SELECT id, gen_random_uuid(), 'local_checkout', gen_random_uuid()::text, amount_minor, currency FROM orders;
+
+DO $fixture$
+DECLARE
+    paid_attempt commerce.departure_payment_attempts%ROWTYPE;
+    paid_reservation uuid;
+BEGIN
+    SELECT * INTO STRICT paid_attempt FROM commerce.departure_payment_attempts ORDER BY id LIMIT 1;
+    SELECT reservation_id INTO STRICT paid_reservation FROM commerce.departure_orders WHERE id = paid_attempt.order_id;
+    UPDATE commerce.departure_payment_attempts SET provider_state = 'succeeded', credit_state = 'credited' WHERE id = paid_attempt.id;
+    UPDATE commerce.seat_reservations SET state = 'committed', closed_at = now() WHERE id = paid_reservation;
+    UPDATE commerce.departure_orders SET state = 'paid', credited_payment_id = paid_attempt.id, closed_at = clock_timestamp()
+    WHERE id = paid_attempt.order_id;
+    INSERT INTO commerce.departure_payment_provider_events
+        (provider, provider_event_id, fingerprint, attempt_id, order_id, provider_request_key,
+         provider_payment_id, amount_minor, currency, provider_state, occurred_at, state)
+    VALUES (paid_attempt.provider, gen_random_uuid()::text, repeat('a', 64), paid_attempt.id, paid_attempt.order_id,
+        paid_attempt.provider_request_key, paid_attempt.provider_payment_id, paid_attempt.amount_minor,
+        paid_attempt.currency, 'succeeded', now(), 'processed');
+    INSERT INTO commerce.seat_confirmation_outbox (event_id, order_id, reservation_id, envelope)
+    VALUES (gen_random_uuid(), paid_attempt.order_id, paid_reservation, '{"event_type":"seat.reservation.confirmed"}');
+END;
+$fixture$;
+`);
+      const snapshots = [
+        ['departure_payment_attempts', 'id', '- ARRAY[\'recipient_id\', \'requested_expires_at\', \'payment_link_url\', \'payment_link_expires_at\']'],
+        ['departure_payment_provider_events', 'provider_event_id', '- \'recipient_id\''],
+        ['departure_orders', 'id', ''],
+        ['seat_reservations', 'id', ''],
+        ['seat_confirmation_outbox', 'order_id', ''],
+      ].map(([table, key, newColumns]) => `COPY (SELECT to_jsonb(row) ${newColumns} FROM commerce.${table} row ORDER BY ${key}) TO STDOUT;`);
+      const before = snapshots.map(snapshot => sql(snapshot));
+      applyMigrations({ database });
+      checkHistory(sql, migrationCount);
+      assert.deepEqual(snapshots.map(snapshot => sql(snapshot)), before);
+      assert.equal(sql(`COPY (SELECT count(*) FROM commerce.departure_payment_recipients) TO STDOUT;`), '0');
+      assert.equal(applyMigrations({ database }), '');
+      log('Commerce 0009 сохраняет ожидающие и зачтённые попытки, резервы, события оплаты и очередь подтверждения участия.');
+    }
+    finally {
+      rmSync(prior, { recursive: true, force: true });
+    }
+  });
+}
+
+checkDepartureSbpUpgrade();
 
 inTestDatabase((database, sql) => {
   const prior = mkdtempSync(join(tmpdir(), 'tropio-paid-publication-upgrade-'));

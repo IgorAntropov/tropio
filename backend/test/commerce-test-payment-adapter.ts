@@ -15,17 +15,27 @@ import type {
 import { BffProblem } from '../src/http/bff-problem.js';
 
 export class CommerceTestPaymentAdapter implements PaymentAdapter {
-  readonly provider = 'test';
+  readonly method = 'sbp';
   readonly requests: ProviderPaymentRequest[] = [];
   afterCreate?: (snapshot: ProviderPaymentSnapshot) => Promise<void>;
+  prepareSnapshot?: (snapshot: ProviderPaymentSnapshot) => ProviderPaymentSnapshot;
   private readonly secret = randomBytes(32);
   private readonly payments = new Map<string, ProviderPaymentSnapshot>();
+
+  constructor(readonly provider = 'test_sbp') {}
 
   async create(request: ProviderPaymentRequest): Promise<ProviderPaymentSnapshot> {
     this.requests.push(request);
     let snapshot = this.payments.get(request.provider_request_key);
     if (!snapshot) {
-      snapshot = { ...request, provider_payment_id: randomUUID(), provider_state: 'pending' };
+      const providerPaymentId = randomUUID();
+      const pending: ProviderPaymentSnapshot = {
+        ...request,
+        provider_payment_id: providerPaymentId,
+        provider_state: 'pending',
+        payment_url: `https://sbp.invalid/pay/${providerPaymentId}`,
+      };
+      snapshot = this.prepareSnapshot?.(pending) ?? pending;
       this.payments.set(request.provider_request_key, snapshot);
       await this.afterCreate?.(snapshot);
     }
