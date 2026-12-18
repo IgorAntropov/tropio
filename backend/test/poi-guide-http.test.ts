@@ -80,7 +80,11 @@ async function publishPlace(author: Actor, name: string, lon: number) {
   const body = { name, category_id: categoryId, position: { lon, lat: 54.2 } };
   const { poi_id } = await json<Publication>(await send('POST', '/pois', author, { ...body, visibility: 'private' }), 201);
   const path = `/pois/${poi_id}/publication`;
-  const draft = await json<Publication>(await send('PUT', path, author, { ...body, workflow_revision_id: null }), 200);
+  const draft = await json<Publication>(await send('PUT', path, author, {
+    ...body,
+    description: null,
+    workflow_revision_id: null,
+  }), 200);
   const pending = await json<Publication>(await send('POST', `${path}/submit`, author, {
     workflow_revision_id: draft.workflow_revision_id,
   }), 200);

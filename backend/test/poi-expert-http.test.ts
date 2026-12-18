@@ -50,6 +50,7 @@ async function publishPlace(author: Actor, name: string, lon: number) {
   const { poi_id } = await json<Poi>(await send('POST', '/pois', author, { ...body, visibility: 'private' }), 201);
   const draft = await json<Publication>(await send('PUT', publicationPath(poi_id), author, {
     ...body,
+    description: null,
     workflow_revision_id: null,
   }), 200);
   return approvePlace(author, draft);
