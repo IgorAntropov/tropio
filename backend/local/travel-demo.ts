@@ -276,6 +276,19 @@ export interface OrganizationDepartureVersion {
   organizationDepartures: OrganizationVersion['organizations'][number]['departure'] & { organizationId: string };
 }
 
+export interface DepartureChangesVersion {
+  version: number;
+  departureChanges: {
+    organizationId: string;
+    organizationName: string;
+    owner: TravelVersion['organizer'];
+    editor: TravelVersion['organizer'];
+    applicant: TravelVersion['organizer'];
+    template: OrganizationVersion['organizations'][number]['template'];
+    startDates: string[];
+  };
+}
+
 export interface PartnerVerificationVersion {
   version: number;
   partnerVerification: { organizationId: string; decisionId: string; verifierId: string; durationDays: number };
@@ -338,7 +351,7 @@ interface PoiReportModerationVersion {
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
   | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion | PoiAuthorSubscriptionVersion
-  | PoiReportModerationVersion | PoiAuthorShowcaseVersion | PoiGuideVersion;
+  | PoiReportModerationVersion | PoiAuthorShowcaseVersion | PoiGuideVersion | DepartureChangesVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -620,7 +633,9 @@ async function prepareTripSeeder(application: INestApplicationContext, version: 
 }
 
 async function seedJourneyRelations(
-  database: TravelDatabase, catalog: CatalogService, journey: Journey, travelerId: string, owner: (id: string) => TravelEditor,
+  database: TravelDatabase, catalog: CatalogService,
+  journey: Pick<Journey, 'id' | 'ownerId' | 'admissionMode' | 'confirmed' | 'declined' | 'pending' | 'removed' | 'favorite'>,
+  travelerId: string, owner: (id: string) => TravelEditor,
 ) {
   const history = await database.transaction(async (client) => {
     const { rows } = await client.query<{ user_id: string; state: 'finished' | 'removed' | 'pending' | 'favorite'; id: string | null }>(
@@ -678,6 +693,79 @@ async function seedJourneyRelations(
   }
   if (journey.favorite && !history.some(item => item.state === 'favorite')) {
     await catalog.setFavorite(journey.id, owner(travelerId), true);
+  }
+}
+
+async function seedDepartureChanges(application: INestApplicationContext, context: DemoContext, version: DepartureChangesVersion) {
+  const { organizationId, organizationName, owner, editor, applicant, template: program, startDates } = version.departureChanges;
+  const organizations = application.get(Organizations);
+  const organizationTravel = application.get(OrganizationTravel);
+  const identity = application.get(IdentityService);
+  const actor = (userId: string): TravelEditor => ({ userId, confirmSession: async () => {
+    await identity.getPublicProfile(userId);
+  } });
+  const organizer = actor(owner.id);
+  const key = (action: string) => commandKey(organizationId, version.version, action);
+  const org = await organizations.create(organizer, key('organization'), { name: organizationName, owner_user_id: owner.id }, organizationId);
+  const membership = await organizations.listMembers(organizer, org.id);
+  if (!membership.items.some(member => member.user_id === editor.id)) {
+    await organizations.setMember(organizer, org.id, editor.id, true);
+  }
+  const template = await organizationTravel.createTemplate(organizer, org.id, key('template'), createOrganizationTemplateInput(program));
+  const travel = application.get(TravelService);
+  const catalog = application.get(CatalogService);
+  const cover = await demoPhoto(context.assetsDirectory, 'places/grove.webp');
+  const timezone = 'Asia/Tomsk';
+  for (const start of startDates) {
+    const trip = await organizationTravel.createDeparture(organizer, org.id, template.id, key(`departure/${start}`), createOrganizationDepartureInput({
+      template_revision_id: template.template_revision_id,
+      start_date: start,
+      end_date: localDate(start, 1),
+      capacity: 8,
+      price_minor: 0,
+      currency: 'RUB',
+    }));
+    const current = await travel.readDraft(owner.id, trip.id);
+    if (current.lifecycle !== 'planned' || current.start_date !== start) {
+      continue;
+    }
+    const tripKey = (action: string) => commandKey(trip.id, version.version, action);
+    if (!current.publication_id) {
+      let draft = await travel.updateTrip(organizer, trip.id, tripKey('public'), updateTripInput({
+        trip_revision_id: trip.trip_revision_id,
+        visibility: 'public',
+        admission_mode: 'request',
+        timezone,
+        difficulty: 'Легко',
+        cover: { content_type: cover.contentType, data_base64: cover.bytes.toString('base64') },
+      }));
+      const routes: ReturnType<typeof publishInput>['routes'] = [];
+      for (const [index, day] of draft.days.entries()) {
+        draft = await travel.bindRoute(organizer, day.day_id, tripKey(`route/${index}`), { trip_revision_id: draft.trip_revision_id });
+        const routeId = draft.days[index]!.route_id!;
+        const geometry = await application.get(RouteService).replace(owner.id, routeId, tripKey(`geometry/${index}`), {
+          route_revision_id: null,
+          points: [
+            { name: index ? 'Сосновый бор' : 'Место сбора', position: { lon: 84.926, lat: 56.456 }, schedule: { local_date: localDate(start, index), local_time: '09:30', timezone } },
+            { name: 'Берег Томи', position: { lon: 84.911, lat: 56.427 } },
+          ],
+          tracks: [{ build_mode: 'straight', transport_mode: 'foot' }],
+        });
+        routes.push({ day_id: day.day_id, route_id: routeId, route_revision_id: geometry.route_revision_id! });
+      }
+      await publishDemoTrip(application.get(PublicationService), application.get(PublicationWorker), organizer, trip.id, publishInput({
+        trip_revision_id: draft.trip_revision_id,
+        routes,
+        poi_ids: [],
+      }), tripKey('publish'));
+    }
+    await seedJourneyRelations(application.get(TravelDatabase), catalog, {
+      id: trip.id,
+      ownerId: owner.id,
+      admissionMode: 'request',
+      confirmed: [context.travelerId],
+      pending: [applicant.id],
+    }, context.travelerId, actor);
   }
 }
 
@@ -1279,6 +1367,10 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('departureChanges' in version) {
+      await seedDepartureChanges(application, context, version);
+      return;
+    }
     if ('poiGuide' in version) {
       await seedPoiGuide(application, version);
       return;

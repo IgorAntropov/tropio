@@ -307,10 +307,12 @@ function createNotificationCenter() {
     if (isResourceId(item.trip_id) && await markRead(item) && active && viewer.value === userId) {
       const tripId = item.trip_id.toLowerCase();
       const currentTripId = route.params.tripId;
-      const updatesParticipation = item.kind === 'trip_participant_confirmed'
+      const updatesTrip = item.kind === 'trip_participant_confirmed'
         || item.kind === 'trip_application_declined'
-        || item.kind === 'trip_participant_removed';
-      if (updatesParticipation && /^\/catalog\/[^/]+\/?$/i.test(route.path)
+        || item.kind === 'trip_participant_removed'
+        || item.kind === 'trip_departure_rescheduled'
+        || item.kind === 'trip_departure_cancelled';
+      if (updatesTrip && /^\/catalog\/[^/]+\/?$/i.test(route.path)
         && typeof currentTripId === 'string' && currentTripId.toLowerCase() === tripId) {
         void nuxt.hooks.callHook('catalog:participation:refresh', tripId);
         return true;

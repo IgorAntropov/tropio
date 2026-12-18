@@ -1,10 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import {
+  mkdtemp,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
+import {
   beforeAll,
   expect,
   it,
   vi,
 } from 'vitest';
+import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' };
+import departureChangesVersion from '../../fixtures/demo/0072-departure-changes.json' with { type: 'json' };
+import { applyLocalDemoData } from '../local/demo-data.mjs';
 import { GeoDatabase } from '../src/geo/geo-database.js';
 import { GeoPublicationService } from '../src/geo/publication/geo-publication.service.js';
 import {
@@ -665,3 +676,83 @@ it.each([
   expect(await rescheduleNotifications(applicant)).toEqual([]);
   expect(await rescheduleNotifications(replacement)).toEqual([]);
 }, 30_000);
+
+it('loads the free departure demo independently and preserves real rescheduling and cancellation on replay', async () => {
+  const { organizationId, owner: demoOwner, editor: demoEditor, startDates } = departureChangesVersion.departureChanges;
+  const databases = {
+    identityUrl: process.env.TROPIO_IDENTITY_TEST_DATABASE_URL!,
+    travelUrl: process.env.TROPIO_TRAVEL_TEST_DATABASE_URL!,
+    geoUrl: process.env.TROPIO_GEO_TEST_DATABASE_URL!,
+    socialUrl: process.env.TROPIO_SOCIAL_TEST_DATABASE_URL!,
+    messagingUrl: process.env.TROPIO_MESSAGING_TEST_DATABASE_URL!,
+    commerceUrl: process.env.TROPIO_COMMERCE_TEST_DATABASE_URL!,
+  };
+  const profiles = async (profile: { id: string; email: string }): Promise<Actor> => {
+    const response = await send('POST', '/auth/login', undefined, { email: profile.email, password: demoAccount.password });
+    const { id, csrf_token: csrf } = await json<{ id: string; csrf_token: string }>(response, 200);
+    const cookie = response.headers.getSetCookie().find(value => value.startsWith('tropio_session='))?.split(';')[0];
+    expect(id).toBe(profile.id);
+    expect(cookie).toBeTruthy();
+    return { id, csrf, cookie: cookie! };
+  };
+  const directory = await mkdtemp(join(tmpdir(), 'tropio-departure-demo-'));
+  try {
+    await writeFile(join(directory, '0001-departure-changes.json'), JSON.stringify({ ...departureChangesVersion, version: 1 }));
+    expect(await applyLocalDemoData(databases, directory)).toBe(true);
+    const [organizer, editor, traveler] = await Promise.all([profiles(demoOwner), profiles(demoEditor), profiles(demoAccount)]);
+    const templates = templatePath(organizationId);
+    const { items: [template] } = await json<{ items: Template[] }>(await send('GET', templates, organizer), 200);
+    const list = async () => (await json<{ items: Departure[] }>(
+      await send('GET', `${templates}/${template!.id}/departures`, organizer), 200,
+    )).items;
+    const departures = await list();
+    expect(departures.map(({ start_date }) => start_date)).toEqual(startDates);
+    for (const departure of departures) {
+      expect(departure).toMatchObject({
+        lifecycle: 'planned',
+        price_minor: 0,
+        occupied_slots: 1,
+        pending_applications: 1,
+        available_actions: ['cancel', 'reschedule'],
+      });
+      expect(await card(departure.id)).toMatchObject({
+        meeting: { timezone: 'Asia/Tomsk' },
+        days: [{ local_date: departure.start_date }, { local_date: departure.end_date }],
+      });
+    }
+    const [first, second] = departures;
+    const path = (departureId: string) => changes({ organization: organizationId, template: template!.id, departure: departureId });
+    const proposed = await preview(path(first!.id), editor, previewBody('2027-06-08'));
+    const operation = await accepted(path(first!.id), proposed.preview_token, editor, randomUUID());
+    await server.app.get(DepartureRescheduleWorker).runOnce();
+    expect(await status(path(first!.id), operation.operation_id, organizer)).toMatchObject({ status: 'succeeded' });
+    const cancellation = await json<Preview>(await send('POST', path(second!.id) + '/preview', editor, { action: 'cancel' }), 200);
+    expect(await json(await confirm(path(second!.id), cancellation.preview_token, editor), 200)).toMatchObject({ lifecycle: 'cancelled' });
+    const changed = await list();
+    expect(changed.slice(0, 2)).toMatchObject([
+      {
+        id: first!.id,
+        start_date: '2027-06-08',
+        end_date: '2027-06-09',
+        lifecycle: 'planned',
+      },
+      {
+        id: second!.id,
+        start_date: startDates[1],
+        lifecycle: 'cancelled',
+        available_actions: [],
+      },
+    ]);
+    expect(changed.slice(2)).toEqual(departures.slice(2));
+    expect(await json(await send('GET', '/me/trips?status=cancelled', traveler), 200)).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ trip_id: second!.id, lifecycle: 'cancelled' })]),
+    });
+    await server.app.get(TravelDatabase).transaction(client =>
+      client.query('UPDATE travel.local_demo_versions SET applied_at = NULL WHERE version = 1'));
+    expect(await applyLocalDemoData(databases, directory)).toBe(true);
+    expect(await list()).toEqual(changed);
+  }
+  finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 120_000);

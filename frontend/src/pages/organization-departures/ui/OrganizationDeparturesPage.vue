@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   PhArrowLeft,
+  PhCalendarMinus,
   PhCalendarPlus,
   PhCaretRight,
   PhTicket,
@@ -15,6 +16,7 @@ import {
   organizationsApi,
 } from '@fsd/shared/api';
 import type {
+  DepartureChangeResult,
   OrganizationDeparture,
   OrganizationTemplate,
 } from '@fsd/shared/api';
@@ -30,9 +32,15 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import { WorkspacePage } from '@fsd/shared/ui/workspace-page';
+import {
+  clearChangeAttempts,
+  readChangeAttempt,
+} from '../model/change-attempt';
+import type { DepartureChangeAction } from '../model/change-attempt';
 import { useOrganizationRead } from '../model/read';
 import { clearStoredAttempts } from '../model/series';
 import { organizationsPath } from '../paths';
+import OrganizationDepartureChangeDialog from './OrganizationDepartureChangeDialog.vue';
 import OrganizationDepartureDialog from './OrganizationDepartureDialog.vue';
 import OrganizationDeparturePriceDialog from './OrganizationDeparturePriceDialog.vue';
 import OrganizationSeriesDialog from './OrganizationSeriesDialog.vue';
@@ -50,6 +58,12 @@ const priceOpen = ref(false);
 const priceDepartureId = ref<string>();
 const seriesOpen = ref(false);
 const seriesSourceId = ref<string>();
+const changeOpen = ref(false);
+const changeDepartureId = ref<string>();
+const changeAction = ref<DepartureChangeAction>('reschedule');
+const attemptsVersion = ref(0);
+const departureHeading = ref<HTMLElement>();
+const localDepartureResults = new WeakSet<OrganizationDeparture>();
 const scope = () => `${props.organizationId}:${props.templateId}`;
 const template = useOrganizationRead(scope, (_, signal) =>
   organizationsApi.template(props.organizationId, props.templateId, signal));
@@ -66,6 +80,14 @@ const calendarItems = computed(() => (departures.data.value?.items ?? []).toSort
 const seriesSource = computed(() => departures.data.value?.items.find(item => item.id === seriesSourceId.value));
 const priceDeparture = computed(() => departures.data.value?.items.find(item => item.id === priceDepartureId.value));
 const selected = computed(() => calendarItems.value.find(item => item.id === activeId.value) ?? calendarItems.value[0]);
+const changeNeedsRefresh = computed(() => selected.value !== undefined && localDepartureResults.has(selected.value));
+const changeDeparture = computed(() => calendarItems.value.find(item => item.id === changeDepartureId.value));
+const selectedAttempt = computed(() => {
+  if (!import.meta.client || !attemptsVersion.value || !selected.value || !member.value?.id) {
+    return undefined;
+  }
+  return readChangeAttempt(member.value.id, selected.value);
+});
 const selectedDates = computed(() => selected.value && calendarEntry(selected.value));
 const unpublishedChanges = computed(() => {
   const draft = selected.value;
@@ -83,12 +105,16 @@ function closeDialogs() {
   priceDepartureId.value = undefined;
   seriesOpen.value = false;
   seriesSourceId.value = undefined;
+  changeOpen.value = false;
+  changeDepartureId.value = undefined;
 }
 
 watch(status, (problem) => {
   if (problem && [401, 403, 404].includes(problem)) {
     if (member.value?.id) {
       clearStoredAttempts(member.value.id, props.organizationId, props.templateId);
+      clearChangeAttempts(member.value.id, props.organizationId, props.templateId);
+      attemptsVersion.value++;
     }
     closeDialogs();
   }
@@ -96,9 +122,11 @@ watch(status, (problem) => {
 watch([scope, () => member.value?.id], ([, viewer], [, previous]) => {
   if (previous && viewer !== previous) {
     clearStoredAttempts(previous);
+    clearChangeAttempts(previous);
   }
   closeDialogs();
 }, { flush: 'sync' });
+onMounted(() => attemptsVersion.value++);
 
 function retry() {
   void template.load();
@@ -155,6 +183,24 @@ function editPrice(departure: OrganizationDeparture) {
   priceOpen.value = true;
 }
 
+function displayStatus(departure: OrganizationDeparture) {
+  return t(departure.lifecycle === 'cancelled'
+    ? 'organizations.change.cancelledStatus'
+    : departure.status === 'published' ? 'organizations.published' : 'organizations.draft');
+}
+
+function openChange(departure: OrganizationDeparture, action: DepartureChangeAction) {
+  changeDepartureId.value = departure.id;
+  changeAction.value = action;
+  changeOpen.value = true;
+}
+
+function restoreDepartureFocus() {
+  if (document.activeElement === document.body) {
+    departureHeading.value?.focus();
+  }
+}
+
 function acceptTemplate(saved: OrganizationTemplate) {
   template.commit(saved);
 }
@@ -169,6 +215,31 @@ function receiveDeparture(departure: OrganizationDeparture) {
 function acceptDeparture(departure: OrganizationDeparture) {
   receiveDeparture(departure);
   void router.push(chooseDeparture(departure.id));
+}
+
+function receiveChange(result: DepartureChangeResult) {
+  const current = calendarItems.value.find(departure => departure.id === result.departure_id);
+  if (!current) {
+    return;
+  }
+  const { start_date, end_date, lifecycle } = result;
+  const updated: OrganizationDeparture = {
+    ...current,
+    lifecycle,
+    available_actions: [],
+    active_publication: { start_date, end_date, capacity: calendarEntry(current).capacity },
+  };
+  if (result.action === 'reschedule') {
+    updated.start_date = start_date;
+    updated.end_date = end_date;
+    updated.trip_revision_id = result.trip_revision_id;
+    updated.active_publication_id = result.publication_id;
+  }
+  else {
+    updated.pending_applications = 0;
+  }
+  localDepartureResults.add(updated);
+  receiveDeparture(updated);
 }
 </script>
 
@@ -208,7 +279,7 @@ function acceptDeparture(departure: OrganizationDeparture) {
               >
                 <span class="organization-date-label">
                   <strong>{{ calendarDates(departure) }}</strong>
-                  <span class="tk-muted">{{ t(departure.status === 'published' ? 'organizations.published' : 'organizations.draft') }} · {{ places(departure) }}</span>
+                  <span class="tk-muted">{{ displayStatus(departure) }}<template v-if="departure.lifecycle !== 'cancelled'"> · {{ places(departure) }}</template></span>
                 </span>
                 <PhCaretRight aria-hidden="true" class="organization-date-caret" />
               </NuxtLink>
@@ -230,8 +301,8 @@ function acceptDeparture(departure: OrganizationDeparture) {
             <PhArrowLeft aria-hidden="true" />{{ t('organizations.backToDates') }}
           </UiBackLink>
           <header>
-            <h2>{{ dates(selectedDates.start_date, selectedDates.end_date) }}</h2>
-            <UiStatus :tone="selected.status === 'published' ? 'success' : 'muted'">{{ t(selected.status === 'published' ? 'organizations.published' : 'organizations.draft') }}</UiStatus>
+            <h2 ref="departureHeading" tabindex="-1">{{ dates(selectedDates.start_date, selectedDates.end_date) }}</h2>
+            <UiStatus :tone="selected.lifecycle === 'cancelled' ? 'danger' : selected.status === 'published' ? 'success' : 'muted'">{{ displayStatus(selected) }}</UiStatus>
           </header>
           <dl class="organization-departure-facts">
             <div>
@@ -257,6 +328,14 @@ function acceptDeparture(departure: OrganizationDeparture) {
             <UiButton @click="openSeries(selected)">
               <template #leading><PhCalendarPlus aria-hidden="true" /></template>{{ t('organizations.seriesTitle') }}
             </UiButton>
+            <UiButton v-if="selectedAttempt" @click="openChange(selected, selectedAttempt.action)">{{ t('organizations.change.checkResult') }}</UiButton>
+            <UiButton v-else-if="changeNeedsRefresh" @click="departures.load">{{ t('organizations.change.refreshDeparture') }}</UiButton>
+            <template v-else>
+              <UiButton v-if="selected.available_actions?.includes('reschedule')" @click="openChange(selected, 'reschedule')">{{ t('organizations.change.moveAction') }}</UiButton>
+              <UiButton v-if="selected.available_actions?.includes('cancel')" @click="openChange(selected, 'cancel')">
+                <template #leading><PhCalendarMinus aria-hidden="true" /></template>{{ t('organizations.change.cancelAction') }}
+              </UiButton>
+            </template>
           </div>
         </section>
       </div>
@@ -292,6 +371,20 @@ function acceptDeparture(departure: OrganizationDeparture) {
           :template-title="template.data.value.title"
           @access-lost="accessLost"
           @refresh="retry"
+        />
+        <OrganizationDepartureChangeDialog
+          v-if="changeDeparture"
+          :key="changeDeparture.id"
+          v-model="changeOpen"
+          :action="changeAction"
+          :departure="changeDeparture"
+          :template-title="template.data.value.title"
+          :viewer="member?.id"
+          @access-lost="accessLost"
+          @attempt-changed="attemptsVersion++"
+          @changed="receiveChange"
+          @closed="restoreDepartureFocus"
+          @refresh="departures.load"
         />
       </template>
     </section>

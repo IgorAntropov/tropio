@@ -1,12 +1,12 @@
 import { identityRequest } from './identity';
 import type { components } from './openapi';
 
-export type NotificationItem = Exclude<components['schemas']['NotificationItem'], { kind: 'trip_departure_cancelled' | 'trip_departure_rescheduled' }>;
-export type NotificationPage = Omit<components['schemas']['NotificationPage'], 'items'> & { items: NotificationItem[] };
+export type NotificationItem = components['schemas']['NotificationItem'];
+export type NotificationPage = components['schemas']['NotificationPage'];
 type PoiActivityPreferences = components['schemas']['PoiActivityPreferences'];
 type PoiAuthorSubscriptionPreferences = components['schemas']['PoiAuthorSubscriptionPreferences'];
 
-const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true&include_poi_author_subscriptions=true';
+const notificationKindQuery = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true&include_poi_author_subscriptions=true&include_departure_cancellations=true&include_departure_reschedules=true';
 const poiActivityPreferencesPath = '/notifications/poi-activity/preferences';
 const poiAuthorSubscriptionPreferencesPath = '/notifications/poi-author-subscriptions/preferences';
 

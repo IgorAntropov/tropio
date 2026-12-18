@@ -2,6 +2,7 @@
 import { TripMeeting } from '@fsd/entities/public-trip';
 import { browserSession } from '@fsd/shared/api';
 import type { NotificationItem } from '@fsd/shared/api';
+import { formatCalendarPeriod } from '@fsd/shared/i18n/format-calendar-period';
 import { notificationInvitationOriginKey } from '@fsd/shared/session';
 import type { NotificationInvitationOrigin } from '@fsd/shared/session';
 import { UiEmptyState } from '@fsd/shared/ui/empty-state';
@@ -16,6 +17,7 @@ import {
 } from '@fsd/shared/ui/kit';
 import { SystemErrorState } from '@fsd/shared/ui/page-error';
 import {
+  PhCalendarCheck,
   PhChatCircle,
   PhCheckCircle,
   PhEnvelopeSimple,
@@ -50,6 +52,8 @@ const notificationPresentation = {
   trip_participant_confirmed: { title: 'notificationCenter.participationConfirmed', icon: PhCheckCircle },
   trip_application_declined: { title: 'notificationCenter.applicationDeclined', icon: PhXCircle },
   trip_participant_removed: { title: 'notificationCenter.participationRemoved', icon: PhUserMinus },
+  trip_departure_cancelled: { title: 'notificationCenter.departureCancelled', icon: PhXCircle },
+  trip_departure_rescheduled: { title: 'notificationCenter.departureRescheduled', icon: PhCalendarCheck },
   trip_friend_invitation: { title: 'tripFriendInvitation.title', icon: PhEnvelopeSimple },
   poi_comment: { title: 'notificationCenter.poiActivity.comment', icon: PhChatCircle },
   poi_likes: { title: 'notificationCenter.poiActivity.likes', icon: PhHeart },
@@ -61,6 +65,10 @@ const tabs = computed(() => [
   { value: 'all', label: t('notificationCenter.all') },
   { value: 'unread', label: t('notificationCenter.unread') },
 ]);
+
+function dates(start: string, end: string) {
+  return formatCalendarPeriod(t, new Date(`${start}T00:00:00Z`), new Date(`${end}T00:00:00Z`));
+}
 
 function showSettings(target?: typeof props.emailTarget) {
   settingsTarget.value = target;
@@ -216,11 +224,19 @@ onBeforeUnmount(deactivate);
                 {{ item.author_name || t('notificationCenter.poiAuthorSubscriptions.unknownAuthor') }}
               </span>
               <TripMeeting v-if="item.kind === 'trip_meeting_reminder'" :meeting="item.meeting" />
+              <div v-if="item.kind === 'trip_departure_cancelled' || item.kind === 'trip_departure_rescheduled'" :id="item.id + '-change'" class="notifications-departure-change">
+                <span v-if="item.kind === 'trip_departure_rescheduled'">
+                  {{ t('notificationCenter.departureRescheduledDates', { previous: dates(item.start_date, item.end_date), next: dates(item.new_start_date, item.new_end_date) }) }}
+                </span>
+                <span v-else>{{ dates(item.start_date, item.end_date) }}</span>
+                <span v-if="item.explanation" class="notifications-departure-explanation">{{ item.explanation }}</span>
+              </div>
               <time class="notifications-item-date" :datetime="item.created_at">{{ date.format(new Date(item.created_at)) }}</time>
             </div>
             <span v-show="!item.read_at" aria-hidden="true" class="notifications-item-unread" />
             <span v-if="!item.read_at" :id="item.id + '-unread'" class="tk-sr-only">{{ t('notificationCenter.unreadItem') }}</span>
             <button
+              :aria-describedby="item.kind === 'trip_departure_cancelled' || item.kind === 'trip_departure_rescheduled' ? item.id + '-change' : undefined"
               :aria-disabled="writing || undefined"
               :aria-labelledby="item.id + '-title' + ('trip_title' in item || item.kind === 'poi_author_first_publication' ? ` ${item.id}-kind` : '') + (item.read_at ? '' : ` ${item.id}-unread`)"
               class="notifications-item-open"
@@ -416,6 +432,16 @@ onBeforeUnmount(deactivate);
 
 .notifications-item-copy .trip-meeting {
   margin-block-start: 0;
+}
+
+.notifications-departure-change {
+  display: grid;
+  gap: var(--tk-space-1);
+  font-size: var(--tk-text-sm);
+}
+
+.notifications-departure-explanation {
+  white-space: pre-line;
 }
 
 .notifications-item-kind,

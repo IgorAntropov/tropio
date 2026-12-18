@@ -1,0 +1,19 @@
+{
+  "version": 72,
+  "departureChanges": {
+    "organizationId": "a5d19ed1-cfbc-4ac7-a076-15d8f917fa7e",
+    "organizationName": "Походы по Томи",
+    "owner": { "id": "e4509193-4723-4267-acee-8ec2af58467e", "email": "departure-organizer@tropio.test", "displayName": "Вера Зорина" },
+    "editor": { "id": "55449200-05d4-46f7-8704-33738b56723a", "email": "departure-editor@tropio.test", "displayName": "Илья Волков" },
+    "applicant": { "id": "87064abb-10dd-4672-91fa-d3d46505f5ae", "email": "departure-applicant@tropio.test", "displayName": "Анна Соколова" },
+    "template": {
+      "title": "Тропы над Томью",
+      "description": "Выходные в сосновом бору и пешая прогулка по берегу Томи.",
+      "days": [
+        { "description": "Сбор у Лагерного сада и тропа над Томью" },
+        { "description": "Прогулка по сосновому бору и привал у воды" }
+      ]
+    },
+    "startDates": ["2027-06-05", "2027-06-12", "2027-07-03", "2027-07-10", "2027-08-07", "2027-08-14"]
+  }
+}

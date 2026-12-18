@@ -49,6 +49,14 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('departureChanges' in data) {
+    const item = data.departureChanges;
+    return filename.endsWith('-departure-changes.json') && Object.keys(data).every(key => ['version', 'departureChanges'].includes(key))
+      && item && canonicalDemoUuid(item.organizationId) && typeof item.organizationName === 'string' && item.organizationName.trim()
+      && typeof item.template?.title === 'string' && item.template.days?.length === 2
+      && Array.isArray(item.startDates) && item.startDates.length === 6 && new Set(item.startDates).size === item.startDates.length
+      && item.startDates.every(value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
+  }
   if ('poiGuide' in data) {
     return filename.endsWith('-poi-guide.json')
       && Object.keys(data).every(key => ['version', 'poiGuide'].includes(key))
@@ -519,6 +527,21 @@ function readDemoVersions(directory: string) {
         organizationIds.add(org.id);
       }
     }
+    if ('departureChanges' in data) {
+      const { organizationId, owner, editor, applicant } = data.departureChanges;
+      if (organizationIds.has(organizationId)) {
+        throw new Error(`Повтор UUID демонстрационной организации: ${filename}`);
+      }
+      organizationIds.add(organizationId);
+      for (const profile of [owner, editor, applicant]) {
+        if (!profile || !canonicalDemoUuid(profile.id) || users.has(profile.id) || 'password' in profile
+          || typeof profile.email !== 'string' || !profile.email.endsWith('.test')
+          || typeof profile.displayName !== 'string' || !profile.displayName.trim()) {
+          throw new Error(`Некорректный участник демонстрационного выезда: ${filename}`);
+        }
+        users.add(profile.id);
+      }
+    }
     if ('organizationDepartures' in data && !organizationIds.has(data.organizationDepartures.organizationId)) {
       throw new Error(`Не найдена организация для демонстрационного выезда: ${filename}`);
     }
@@ -724,6 +747,12 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
             await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
           }
         }
+        if ('departureChanges' in data) {
+          const { owner, editor, applicant } = data.departureChanges;
+          for (const profile of [owner, editor, applicant]) {
+            await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
+          }
+        }
         const organizationSeed = 'organizationDepartures' in data
           ? organizationSeeds.find(item => item.organization.id === data.organizationDepartures.organizationId)
           : undefined;
@@ -756,7 +785,7 @@ export async function applyLocalDemoData(
   if (!messagingUrl && versions.some(({ data }) => 'chats' in data)) {
     throw new Error('Для демонстрационных бесед нужен локальный адрес базы Messaging.');
   }
-  if (!commerceUrl && versions.some(({ data }) => 'organizations' in data || 'partnerVerification' in data)) {
+  if (!commerceUrl && versions.some(({ data }) => 'organizations' in data || 'partnerVerification' in data || 'departureChanges' in data)) {
     throw new Error('Для демонстрационных организаций нужен локальный адрес базы Commerce.');
   }
   const client = new pg.Client({ connectionString: databases.travelUrl, connectionTimeoutMillis: 5000 });

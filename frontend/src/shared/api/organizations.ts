@@ -16,12 +16,17 @@ export type DepartureSeriesSelection = Schemas['DepartureSeriesSelection'];
 export type DepartureSeriesPreview = Schemas['DepartureSeriesPreview'];
 export type DepartureSeriesConfirmation = Schemas['DepartureSeriesConfirmation'];
 export type DepartureSeriesResult = Schemas['DepartureSeriesResult'];
+export type DepartureChangeRequest = Schemas['DepartureCancellationRequest'] | Schemas['DepartureRescheduleRequest'];
+export type DepartureChangePreview = Schemas['DepartureCancellationPreview'] | Schemas['DepartureReschedulePreview'];
+export type DepartureChangeResult = Schemas['DepartureCancellationResult'] | Schemas['DepartureRescheduleSucceeded'];
+export type DepartureChangeStatus = Schemas['DepartureReschedulePending'] | Schemas['DepartureRescheduleSucceeded'] | Schemas['DepartureRescheduleFailed'];
 
 const templatesPath = (organizationId: string) => `/organizations/${encodeURIComponent(organizationId)}/templates`;
 const templatePath = (organizationId: string, templateId: string) => `${templatesPath(organizationId)}/${encodeURIComponent(templateId)}`;
 const departurePath = ({ organization_id, template_id, id }: OrganizationDeparture) =>
   `${templatePath(organization_id, template_id)}/departures/${encodeURIComponent(id)}`;
 const seriesPath = (source: OrganizationDeparture) => departurePath(source) + '/series';
+const changesPath = (source: OrganizationDeparture) => departurePath(source) + '/changes';
 
 export const organizationsApi = {
   memberships: (signal: AbortSignal) => identityRequest<OrganizationMembershipList>('/organizations', { signal }),
@@ -45,4 +50,15 @@ export const organizationsApi = {
     identityRequest<DepartureSeriesResult>(seriesPath(source), { ...mutation, method: 'POST', body }),
   seriesResult: (source: OrganizationDeparture, key: string, signal: AbortSignal) =>
     identityRequest<DepartureSeriesResult>(`${seriesPath(source)}/${encodeURIComponent(key)}`, { signal }),
+  previewChange: (source: OrganizationDeparture, body: DepartureChangeRequest, options: Omit<Mutation, 'key'>) =>
+    identityRequest<DepartureChangePreview>(changesPath(source) + '/preview', { ...options, method: 'POST', body }),
+  confirmChange: (source: OrganizationDeparture, token: string, mutation: Mutation) =>
+    identityRequest<Schemas['DepartureCancellationResult'] | Schemas['DepartureReschedulePending']>(changesPath(source), {
+      ...mutation,
+      method: 'POST',
+      body: { preview_token: token },
+      acceptedJson: true,
+    }),
+  changeStatus: (source: OrganizationDeparture, operation: string, signal: AbortSignal) =>
+    identityRequest<DepartureChangeStatus>(`${changesPath(source)}/${encodeURIComponent(operation)}`, { signal }),
 };

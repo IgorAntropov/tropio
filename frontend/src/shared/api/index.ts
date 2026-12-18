@@ -226,6 +226,10 @@ export { organizationsApi } from './organizations';
 export type {
   CreateOrganizationDeparture,
   CreateOrganizationTemplate,
+  DepartureChangePreview,
+  DepartureChangeRequest,
+  DepartureChangeResult,
+  DepartureChangeStatus,
   DepartureSeriesConfirmation,
   DepartureSeriesPreview,
   DepartureSeriesResult,

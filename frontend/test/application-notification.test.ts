@@ -70,6 +70,24 @@ const removal = {
   created_at: '2026-12-01T11:00:00Z',
   read_at: null,
 } satisfies NotificationItem;
+const cancellation = {
+  id: '00b1c01e-9223-4996-95bf-067855ea6e7c',
+  kind: 'trip_departure_cancelled',
+  trip_id: '055923ca-a387-42a8-9320-3fc54ad213aa',
+  trip_title: 'Из Томска к скалам',
+  start_date: '2027-06-05',
+  end_date: '2027-06-06',
+  explanation: 'Изменился уровень воды',
+  created_at: '2026-12-01T11:10:00Z',
+  read_at: null,
+} satisfies NotificationItem;
+const reschedule = {
+  ...cancellation,
+  id: '054f1f88-bff7-4185-8eec-a6cdd46fdce8',
+  kind: 'trip_departure_rescheduled',
+  new_start_date: '2027-06-08',
+  new_end_date: '2027-06-09',
+} satisfies NotificationItem;
 const reminder = {
   id: 'd2a61105-e07d-4c89-87e3-f1dbb30151d3',
   kind: 'trip_meeting_reminder',
@@ -119,8 +137,8 @@ const poiAuthorPublication = {
   author_name: 'Анна Лебедева',
 } satisfies NotificationItem;
 const poiNotifications = [poiComment, poiLikes, poiTripAdditions, poiAuthorPublication];
-const decisions = [confirmation, decline, removal];
-const mixedInbox = [...poiNotifications, removal, decline, confirmation, application, reminder];
+const decisions = [confirmation, decline, removal, cancellation, reschedule];
+const mixedInbox = [...poiNotifications, reschedule, cancellation, removal, decline, confirmation, application, reminder];
 
 const renderer = createRenderer<object, object>({
   createElement: () => ({}),
@@ -201,7 +219,7 @@ afterEach(() => {
 });
 
 it('requests the mixed notification contract for list, read and read all', async () => {
-  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true&include_poi_author_subscriptions=true';
+  const kinds = 'include_applications=true&include_confirmations=true&include_declines=true&include_removals=true&include_friend_invitations=true&include_poi_activity=true&include_poi_author_subscriptions=true&include_departure_cancellations=true&include_departure_reschedules=true';
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ items: [invitation, ...mixedInbox] }))
     .mockResolvedValue(new Response(null, { status: 204 }));
