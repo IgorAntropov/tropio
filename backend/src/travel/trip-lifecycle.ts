@@ -23,7 +23,7 @@ const dueTransitionsSql = `SELECT t.id AS trip_id, t.trip_revision_id,
     AND ((t.lifecycle = 'planned' AND schedule.starts_at <= tick.at)
       OR (t.lifecycle = 'in_progress' AND schedule.ends_at <= tick.at))`;
 
-async function applyLifecycle(
+export async function applyLifecycle(
   client: PoolClient, transition: LifecycleTransition, actor: string | null, key: string | null,
 ) {
   const { trip_id: tripId, trip_revision_id: revision, lifecycle } = transition;

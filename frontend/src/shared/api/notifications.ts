@@ -1,8 +1,8 @@
 import { identityRequest } from './identity';
 import type { components } from './openapi';
 
-export type NotificationItem = components['schemas']['NotificationItem'];
-export type NotificationPage = components['schemas']['NotificationPage'];
+export type NotificationItem = Exclude<components['schemas']['NotificationItem'], { kind: 'trip_departure_cancelled' }>;
+export type NotificationPage = Omit<components['schemas']['NotificationPage'], 'items'> & { items: NotificationItem[] };
 type PoiActivityPreferences = components['schemas']['PoiActivityPreferences'];
 type PoiAuthorSubscriptionPreferences = components['schemas']['PoiAuthorSubscriptionPreferences'];
 

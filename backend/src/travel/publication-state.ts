@@ -27,7 +27,7 @@ export const tripManagementSql = '(($3::uuid IS NULL AND t.owner_user_id = $2) O
 
 export const tripOrganizerSql = 'COALESCE(t.owner_user_id, t.organization_representative_user_id)';
 
-export const organizationPublicationSql = `COALESCE(t.departure_series_ready AND t.departure_price_minor = 0, false)
+export const organizationPublicationSql = `COALESCE(t.departure_series_ready AND t.departure_price_minor = 0 AND t.lifecycle <> 'cancelled', false)
   AND NOT EXISTS (SELECT FROM travel.paid_departure_publications paid WHERE paid.trip_id = t.id)`;
 
 export const organizationPaidPublicationSql = `COALESCE(t.departure_series_ready AND t.departure_price_minor > 0

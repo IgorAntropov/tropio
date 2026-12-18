@@ -9,6 +9,7 @@ import {
 import type { PoolClient } from 'pg';
 import { Organizations } from '../commerce/organizations.js';
 import { BffProblem } from '../http/bff-problem.js';
+import { departureCancellationAvailableSql } from './departure-changes.js';
 import {
   lockOrganizationDepartureDates,
   organizationDepartureDatesOccupied,
@@ -20,6 +21,7 @@ import type {
 import { paidPublicationVisibleSql } from './paid-departure-publication.js';
 import { TravelDatabase } from './travel-database.js';
 import type { TravelEditor } from './travel.service.js';
+import type { TripLifecycle } from './trip-lifecycle.js';
 
 type Action = 'template.create' | 'template.update' | 'departure.create' | 'departure.series' | 'departure.price';
 
@@ -40,16 +42,23 @@ export type OrganizationDeparture = OrganizationDepartureInput & {
   active_publication?: Pick<OrganizationDepartureInput, 'start_date' | 'end_date' | 'capacity'> | null;
 };
 
+type ListedOrganizationDeparture = OrganizationDeparture & {
+  lifecycle: TripLifecycle;
+  active_publication_id: string | null;
+  pending_applications: number;
+  available_actions: 'cancel'[];
+};
+
 const templateColumns = 't.id, t.organization_id, r.id AS template_revision_id, r.title, r.description, r.days';
 const currentTemplate = `travel.trip_templates t
   JOIN travel.trip_template_revisions r ON (t.id, t.current_revision_id) = (r.template_id, r.id)`;
-const departureColumns = `id, organization_id, template_id, template_revision_id, trip_revision_id,
-  to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date,
-  free_capacity AS capacity, departure_price_minor::float8 AS price_minor, departure_currency AS currency,
-  to_char(sales_start_date, 'YYYY-MM-DD') AS sales_start_date, to_char(sales_end_date, 'YYYY-MM-DD') AS sales_end_date,
-  CASE WHEN visibility = 'public' AND publication_id IS NOT NULL
+const departureColumns = `t.id, t.organization_id, t.template_id, t.template_revision_id, t.trip_revision_id,
+  to_char(t.start_date, 'YYYY-MM-DD') AS start_date, to_char(t.end_date, 'YYYY-MM-DD') AS end_date,
+  t.free_capacity AS capacity, t.departure_price_minor::float8 AS price_minor, t.departure_currency AS currency,
+  to_char(t.sales_start_date, 'YYYY-MM-DD') AS sales_start_date, to_char(t.sales_end_date, 'YYYY-MM-DD') AS sales_end_date,
+  CASE WHEN t.visibility = 'public' AND t.publication_id IS NOT NULL
     AND ${paidPublicationVisibleSql('t.publication_id')} THEN 'published' ELSE 'draft' END AS status,
-  (visibility = 'private' AND lifecycle = 'planned') AS price_editable`;
+  (t.visibility = 'private' AND t.lifecycle = 'planned') AS price_editable`;
 
 const occupiedSlots = `(SELECT count(*)::integer FROM travel.trip_participants p
   WHERE p.trip_id = t.id AND p.status = 'confirmed' AND p.user_id IS DISTINCT FROM t.organization_representative_user_id) AS occupied_slots`;
@@ -184,13 +193,16 @@ export class OrganizationTravel {
   async listDepartures(actorId: string, organizationId: string, templateId: string) {
     return this.organizations.withDepartureAccess(organizationId, actorId, () => this.database.transaction(async (client) => {
       await getTemplate(client, organizationId, templateId);
-      const { rows: items } = await client.query<OrganizationDeparture>(
+      const { rows: items } = await client.query<ListedOrganizationDeparture>(
         `SELECT ${departureColumns}, ${occupiedSlots},
-           (SELECT jsonb_build_object('start_date', v.snapshot->'start_date', 'end_date', v.snapshot->'end_date',
-              'capacity', v.snapshot->'free_capacity') FROM travel.trip_versions v
-            WHERE (v.trip_id, v.publication_id) = (t.id, t.publication_id) AND t.visibility = 'public'
-              AND ${paidPublicationVisibleSql('v.publication_id')}) AS active_publication
+           CASE WHEN v.publication_id IS NOT NULL THEN jsonb_build_object('start_date', v.snapshot->'start_date',
+             'end_date', v.snapshot->'end_date', 'capacity', v.snapshot->'free_capacity') END AS active_publication,
+           t.lifecycle, v.publication_id AS active_publication_id,
+           (SELECT count(*)::int FROM travel.trip_applications a WHERE a.trip_id = t.id AND a.status = 'pending') AS pending_applications,
+           CASE WHEN ${departureCancellationAvailableSql} THEN ARRAY['cancel'] ELSE ARRAY[]::text[] END AS available_actions
          FROM travel.trips t
+         LEFT JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
+           AND t.visibility = 'public' AND ${paidPublicationVisibleSql('v.publication_id')}
          WHERE (organization_id, template_id) = ($1, $2) AND archived_at IS NULL AND departure_series_ready
          ORDER BY start_date, end_date, id`,
         [organizationId, templateId],

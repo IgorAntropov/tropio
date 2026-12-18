@@ -44,6 +44,8 @@ const editorOperations = [
   'listOrganizationDepartures',
   'createOrganizationDeparture',
   'updateOrganizationDeparturePrice',
+  'previewDepartureCancellation',
+  'confirmDepartureCancellation',
   'previewDepartureSeries',
   'confirmDepartureSeries',
   'readDepartureSeries',

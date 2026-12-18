@@ -150,6 +150,7 @@ const editorPaths = [
   /^PUT organizations\/[^/]+\/members\/[^/]+$/u,
   /^POST organizations\/[^/]+\/templates\/[^/]+\/departures$/u,
   /^PATCH organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+$/u,
+  /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/changes(?:\/preview)?$/u,
   /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/series(?:\/preview)?$/u,
   /^GET organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/series\/[^/]+$/u,
   /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,

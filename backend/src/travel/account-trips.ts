@@ -80,18 +80,24 @@ export class AccountTrips {
     return this.database.transaction(async (client) => {
       const { rows } = await client.query<CollectionCandidate>(
         `SELECT candidate.*, f.user_id IS NOT NULL AS saved,
-           CASE WHEN p.user_id IS NOT NULL THEN 'joined' WHEN a.applicant_user_id IS NOT NULL THEN 'pending' END AS participation_status
+           CASE WHEN candidate.current_lifecycle <> 'cancelled' THEN
+             CASE WHEN p.user_id IS NOT NULL THEN 'joined' WHEN a.applicant_user_id IS NOT NULL THEN 'pending' END
+           END AS participation_status
          FROM (${candidateQuery()}) candidate
          LEFT JOIN travel.trip_favorites f ON (f.user_id, f.trip_id) = ($1, candidate."tripId")
          LEFT JOIN travel.trip_participants p ON (p.user_id, p.trip_id) = ($1, candidate."tripId") AND p.status = 'confirmed'
          LEFT JOIN travel.trip_applications a ON (a.applicant_user_id, a.trip_id) = ($1, candidate."tripId") AND a.status = 'pending'
+         CROSS JOIN LATERAL (SELECT candidate.current_lifecycle = 'cancelled' AND EXISTS (
+           SELECT FROM travel.trip_applications closed WHERE (closed.applicant_user_id, closed.trip_id) = ($1, candidate."tripId")
+             AND closed.status = 'cancelled'
+         ) AS cancelled) history
          WHERE candidate."ownerId" <> $1 AND ($2::uuid IS NULL OR candidate."tripId" > $2)
            AND CASE $3::text
              WHEN 'favorites' THEN f.user_id IS NOT NULL
              WHEN 'joined' THEN p.user_id IS NOT NULL
              WHEN 'pending' THEN a.applicant_user_id IS NOT NULL
-             WHEN 'participation' THEN p.user_id IS NOT NULL OR a.applicant_user_id IS NOT NULL
-             ELSE f.user_id IS NOT NULL OR p.user_id IS NOT NULL OR a.applicant_user_id IS NOT NULL END
+             WHEN 'participation' THEN p.user_id IS NOT NULL OR a.applicant_user_id IS NOT NULL OR history.cancelled
+             ELSE f.user_id IS NOT NULL OR p.user_id IS NOT NULL OR a.applicant_user_id IS NOT NULL OR history.cancelled END
            AND ($4::text = 'all' OR ($4 = 'published' AND candidate.current_lifecycle = 'planned' AND NOT candidate.starting_soon)
                 OR ($4 = 'starting_soon' AND candidate.starting_soon) OR $4 = candidate.current_lifecycle)
            AND ($5 = '' OR strpos(lower(concat_ws(' ', candidate.snapshot->>'title', candidate.snapshot->>'description') COLLATE pg_catalog."unicode"), lower($5::text COLLATE pg_catalog."unicode")) > 0)

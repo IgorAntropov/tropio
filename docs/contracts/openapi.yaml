@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.71.0
+  version: 0.72.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2212,6 +2212,7 @@ paths:
         - $ref: '#/components/parameters/IncludeFriendInvitations'
         - $ref: '#/components/parameters/IncludePoiActivity'
         - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
+        - $ref: '#/components/parameters/IncludeDepartureCancellations'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -2247,6 +2248,7 @@ paths:
         - $ref: '#/components/parameters/IncludeFriendInvitations'
         - $ref: '#/components/parameters/IncludePoiActivity'
         - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
+        - $ref: '#/components/parameters/IncludeDepartureCancellations'
         - in: query
           name: expected_invitation_id
           description: UUID приглашения для одиночной отметки доступной записи вида trip_friend_invitation.
@@ -2278,6 +2280,7 @@ paths:
         - $ref: '#/components/parameters/IncludeFriendInvitations'
         - $ref: '#/components/parameters/IncludePoiActivity'
         - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
+        - $ref: '#/components/parameters/IncludeDepartureCancellations'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -2852,6 +2855,75 @@ paths:
         '403': {$ref: '#/components/responses/TravelCsrfRejected'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/OrganizationDepartureConflict'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/changes/preview:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: previewDepartureCancellation
+      tags: [Commerce]
+      summary: Предпросмотреть отмену бесплатного выезда
+      description: Возвращает исходные даты, последствия, число получателей по группам и токен. Токен привязан к действующей сессии, выезду, ревизиям и точному составу получателей.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DepartureCancellationRequest'}
+      responses:
+        '200':
+          description: Предпросмотр последствий отмены.
+          headers:
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DepartureCancellationPreview'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/DepartureCancellationPreconditionFailed'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/changes:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    post:
+      operationId: confirmDepartureCancellation
+      tags: [Commerce]
+      summary: Отменить бесплатный выезд
+      description: Закрывает набор, приглашения и ожидающие заявки. Сохраняет историю, аудит и уведомления. Точный повтор возвращает сохранённый результат при действующем доступе.
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: '#/components/parameters/IdentityOrigin'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DepartureCancellationConfirmation'}
+      responses:
+        '200':
+          description: Зафиксированный результат отмены.
+          headers:
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DepartureCancellationResult'}
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '403': {$ref: '#/components/responses/TravelCsrfRejected'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/DepartureCancellationConflict'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
   /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/series/preview:
     parameters:
@@ -8260,6 +8332,11 @@ components:
       in: query
       description: Включает новые места авторов из личных подписок в список, счётчик и операции прочтения. Действующий доступ проверяется по исходному публичному периоду места.
       schema: {type: boolean, default: false}
+    IncludeDepartureCancellations:
+      name: include_departure_cancellations
+      in: query
+      description: Включает уведомления об отмене выезда для его участников и ожидавших заявителей при действующем доступе к карточке.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -9645,6 +9722,28 @@ components:
                 properties:
                   status: {const: 409}
                   code: {enum: [TRIP_REVISION_CONFLICT, TRIP_DEPARTURE_DATES_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+    DepartureCancellationConflict:
+      description: Требуется новый предпросмотр или использован ключ команды с другими параметрами.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 409}
+                  code: {enum: [TRIP_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+    DepartureCancellationPreconditionFailed:
+      description: Выезд пока недоступен для отмены или уже начался.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - type: object
+                properties:
+                  status: {const: 422}
+                  code: {const: PUBLICATION_PRECONDITION_FAILED}
     Conflict:
       description: Изменилась ожидаемая ревизия или уже использован ключ команды
       content:
@@ -9802,6 +9901,13 @@ components:
         status: {type: string, enum: [draft, published]}
         occupied_slots: {type: integer, minimum: 0}
         price_editable: {type: boolean}
+        lifecycle: {type: string, enum: [planned, in_progress, completed, cancelled]}
+        active_publication_id:
+          anyOf:
+            - $ref: '#/components/schemas/Uuid'
+            - {type: 'null'}
+        pending_applications: {type: integer, minimum: 0}
+        available_actions: {type: array, items: {const: cancel}}
         active_publication:
           description: Даты и вместимость из действующей публикации. Поля выезда верхнего уровня содержат текущие параметры редактора.
           type: [object, 'null']
@@ -9817,6 +9923,50 @@ components:
       required: [items]
       properties:
         items: {type: array, items: {$ref: '#/components/schemas/OrganizationDeparture'}}
+    DepartureCancellationRequest:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: {const: cancel}
+        explanation: {type: string, minLength: 1, maxLength: 500}
+    DepartureCancellationConfirmation:
+      type: object
+      additionalProperties: false
+      required: [preview_token]
+      properties:
+        preview_token: {$ref: '#/components/schemas/Uuid'}
+    DepartureCancellationPreview:
+      type: object
+      additionalProperties: false
+      required: [action, departure_id, start_date, end_date, closes_enrollment, recipients, notification_text, preview_token]
+      properties:
+        action: {const: cancel}
+        departure_id: {$ref: '#/components/schemas/Uuid'}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        closes_enrollment: {const: true}
+        recipients:
+          type: object
+          additionalProperties: false
+          required: [confirmed, pending]
+          properties:
+            confirmed: {type: integer, minimum: 0}
+            pending: {type: integer, minimum: 0}
+        notification_text: {type: string}
+        preview_token: {$ref: '#/components/schemas/Uuid'}
+    DepartureCancellationResult:
+      type: object
+      additionalProperties: false
+      required: [action, departure_id, lifecycle, start_date, end_date, enrollment_closed, notifications_queued]
+      properties:
+        action: {const: cancel}
+        departure_id: {$ref: '#/components/schemas/Uuid'}
+        lifecycle: {const: cancelled}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        enrollment_closed: {const: true}
+        notifications_queued: {type: integer, minimum: 0}
     DepartureSeriesSelection:
       type: object
       additionalProperties: false
@@ -12330,6 +12480,7 @@ components:
         - $ref: '#/components/schemas/TripParticipationConfirmationNotificationItem'
         - $ref: '#/components/schemas/TripApplicationDeclineNotificationItem'
         - $ref: '#/components/schemas/TripParticipationRemovalNotificationItem'
+        - $ref: '#/components/schemas/TripDepartureCancellationNotificationItem'
         - $ref: '#/components/schemas/TripFriendInvitationNotificationItem'
         - $ref: '#/components/schemas/PoiCommentNotificationItem'
         - $ref: '#/components/schemas/PoiActivitySummaryNotificationItem'
@@ -12390,6 +12541,20 @@ components:
         kind: {const: trip_participant_removed}
         trip_id: {$ref: '#/components/schemas/Uuid'}
         trip_title: {type: string}
+        created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    TripDepartureCancellationNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, trip_id, trip_title, start_date, end_date, explanation, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: trip_departure_cancelled}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        trip_title: {type: string}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        explanation: {type: [string, 'null']}
         created_at: {type: string, format: date-time}
         read_at: {type: [string, 'null'], format: date-time}
     TripFriendInvitationNotificationItem:

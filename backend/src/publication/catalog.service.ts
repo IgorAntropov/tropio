@@ -43,7 +43,7 @@ function accountFields({ tripId, publication_id, cover_id, snapshot, confirmed_p
     start_date: snapshot.start_date,
     end_date: snapshot.end_date,
     day_count: snapshot.days.length,
-    free_capacity: snapshot.free_capacity,
+    free_capacity: current_lifecycle === 'cancelled' ? null : snapshot.free_capacity,
     difficulty: snapshot.difficulty,
     trip_type: snapshot.trip_type,
     lifecycle: current_lifecycle,
@@ -366,10 +366,10 @@ export class CatalogService {
     for (const [index, candidate] of candidates.entries()) {
       const current = confirmed.get(candidate.tripId);
       if (summaries[index] && current && matches(candidate, current)) {
-        if (candidate.pending) {
+        if (candidate.pending && current.current_lifecycle !== 'cancelled') {
           trip_ids.push(candidate.tripId);
         }
-        if (candidate.joined) {
+        if (candidate.joined && current.current_lifecycle !== 'cancelled') {
           joined_trip_ids.push(candidate.tripId);
         }
         if (candidate.ownerId === userId) {
@@ -804,6 +804,18 @@ export class CatalogService {
       trip_id: candidate.tripId,
       trip_title: candidate.snapshot.title,
     })));
+  }
+
+  async departureCancellationTrips(ids: string[]) {
+    const { visible } = await this.visibleCandidates(
+      () => this.travel.departureCancellationCandidates(ids),
+      { skipOrganizerProfiles: true },
+    );
+    return visible.map(({ candidate }) => ({
+      trip_id: candidate.tripId,
+      publication_id: candidate.publication_id,
+      access_generation: candidate.access_generation,
+    }));
   }
 
   list(input: CatalogInput) {

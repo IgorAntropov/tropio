@@ -85,6 +85,10 @@ export interface components {
             status: "draft" | "published";
             occupied_slots: number;
             price_editable: boolean;
+            lifecycle?: "planned" | "in_progress" | "completed" | "cancelled";
+            active_publication_id?: components["schemas"]["Uuid"] | null;
+            pending_applications?: number;
+            available_actions?: "cancel"[];
             active_publication?: {
                 start_date: string;
                 end_date: string;
@@ -93,6 +97,35 @@ export interface components {
         };
         OrganizationDepartureList: {
             items: components["schemas"]["OrganizationDeparture"][];
+        };
+        DepartureCancellationRequest: {
+            action: "cancel";
+            explanation?: string;
+        };
+        DepartureCancellationConfirmation: {
+            preview_token: components["schemas"]["Uuid"];
+        };
+        DepartureCancellationPreview: {
+            action: "cancel";
+            departure_id: components["schemas"]["Uuid"];
+            start_date: string;
+            end_date: string;
+            closes_enrollment: true;
+            recipients: {
+                confirmed: number;
+                pending: number;
+            };
+            notification_text: string;
+            preview_token: components["schemas"]["Uuid"];
+        };
+        DepartureCancellationResult: {
+            action: "cancel";
+            departure_id: components["schemas"]["Uuid"];
+            lifecycle: "cancelled";
+            start_date: string;
+            end_date: string;
+            enrollment_closed: true;
+            notifications_queued: number;
         };
         DepartureSeriesSelection: {
             interval_days: 7 | 14;
@@ -1361,7 +1394,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"] | components["schemas"]["PoiAuthorPublicationNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripDepartureCancellationNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"] | components["schemas"]["PoiAuthorPublicationNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -1402,6 +1435,17 @@ export interface components {
             kind: "trip_participant_removed";
             trip_id: components["schemas"]["Uuid"];
             trip_title: string;
+            created_at: string;
+            read_at: string | null;
+        };
+        TripDepartureCancellationNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_departure_cancelled";
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
+            start_date: string;
+            end_date: string;
+            explanation: string | null;
             created_at: string;
             read_at: string | null;
         };
@@ -3968,6 +4012,28 @@ export interface components {
                 };
             };
         };
+        DepartureCancellationConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 409;
+                    code?: "TRIP_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                };
+            };
+        };
+        DepartureCancellationPreconditionFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"] & {
+                    status?: 422;
+                    code?: "PUBLICATION_PRECONDITION_FAILED";
+                };
+            };
+        };
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -4004,6 +4070,7 @@ export interface components {
         IncludeFriendInvitations: boolean;
         IncludePoiActivity: boolean;
         IncludePoiAuthorSubscriptions: boolean;
+        IncludeDepartureCancellations: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -4636,6 +4703,79 @@ export interface operations {
             403: components["responses"]["TravelCsrfRejected"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["OrganizationDepartureConflict"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    previewDepartureCancellation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartureCancellationRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureCancellationPreview"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["DepartureCancellationPreconditionFailed"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    confirmDepartureCancellation: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["IdentityOrigin"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartureCancellationConfirmation"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureCancellationResult"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            403: components["responses"]["TravelCsrfRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["DepartureCancellationConflict"];
             503: components["responses"]["TravelUnavailable"];
         };
     };
@@ -6998,6 +7138,7 @@ export interface operations {
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
+                include_departure_cancellations?: components["parameters"]["IncludeDepartureCancellations"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -7032,6 +7173,7 @@ export interface operations {
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
+                include_departure_cancellations?: components["parameters"]["IncludeDepartureCancellations"];
                 expected_invitation_id?: components["schemas"]["Uuid"];
             };
             header: {
@@ -7067,6 +7209,7 @@ export interface operations {
                 include_friend_invitations?: components["parameters"]["IncludeFriendInvitations"];
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
+                include_departure_cancellations?: components["parameters"]["IncludeDepartureCancellations"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];

@@ -315,17 +315,17 @@ export class TripApplications {
 
   submit(candidate: Candidate, applicant: TravelEditor, mode: AdmissionMode, confirmPublicRoute: () => Promise<void>, invitationId?: string) {
     return this.database.transaction(async (client) => {
-      const current = await client.query(
-        `SELECT FROM travel.trips t WHERE id = $1 AND publication_id = $2 AND access_generation = $3 AND ${tripOrganizerSql} = $4
+      const { rows: [current] } = await client.query<{ lifecycle: Candidate['current_lifecycle'] }>(
+        `SELECT lifecycle FROM travel.trips t WHERE id = $1 AND publication_id = $2 AND access_generation = $3 AND ${tripOrganizerSql} = $4
            AND visibility = 'public' AND archived_at IS NULL FOR UPDATE`,
         [candidate.tripId, candidate.publication_id, candidate.access_generation, candidate.ownerId],
       );
-      if (!current.rowCount) {
+      if (!current) {
         return null;
       }
       await applicant.confirmSession();
       await confirmPublicRoute();
-      if (candidate.ownerId === applicant.userId) {
+      if (current.lifecycle === 'cancelled' || candidate.ownerId === applicant.userId) {
         throw new BffProblem('TRIP_APPLICATION_UNAVAILABLE');
       }
       const { rows: [state] } = await client.query<{ open: boolean; pending: boolean; joined: boolean; invitation_open: boolean }>(

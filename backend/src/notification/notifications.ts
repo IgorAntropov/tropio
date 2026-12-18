@@ -62,6 +62,13 @@ interface FriendInvitationNotification extends NotificationEntry {
   organizer_user_id: string;
 }
 
+interface DepartureCancellationNotification extends NotificationEntry {
+  kind: 'trip_departure_cancelled';
+  start_date: string;
+  end_date: string;
+  explanation: string | null;
+}
+
 interface PoiNotification extends NotificationPosition {
   kind: 'poi_comment' | 'poi_likes' | 'poi_trip_additions';
   poi_id: string;
@@ -76,12 +83,13 @@ interface PoiAuthorNotification extends Omit<PoiNotification, 'kind' | 'comment_
 }
 
 type InboxNotification = MeetingNotification | ApplicationNotification | ParticipationConfirmationNotification | ApplicationDeclineNotification
-  | ParticipantRemovalNotification | FriendInvitationNotification | PoiNotification | PoiAuthorNotification;
+  | ParticipantRemovalNotification | FriendInvitationNotification | DepartureCancellationNotification | PoiNotification | PoiAuthorNotification;
 type ReminderTrip = Awaited<ReturnType<CatalogService['meetingReminderTrips']>>[number];
 type ApplicationTarget = Awaited<ReturnType<TripApplications['applicationNotificationAccess']>>[number];
 type ParticipationTarget = Awaited<ReturnType<CatalogService['participationConfirmationTrips']>>[number];
 type DeclineTarget = Awaited<ReturnType<CatalogService['applicationDeclineTrips']>>[number];
 type FriendInvitationTarget = Awaited<ReturnType<FriendInvitationCatalog['notificationTrips']>>[number];
+type DepartureCancellationTarget = Awaited<ReturnType<CatalogService['departureCancellationTrips']>>[number];
 
 interface TravelNotificationTargets {
   trip_ids: string[];
@@ -90,6 +98,7 @@ interface TravelNotificationTargets {
   decline_ids: string[];
   removal_ids: string[];
   invitation_ids: string[];
+  cancellation_trip_ids: string[];
 }
 
 interface NotificationTargets extends TravelNotificationTargets {
@@ -103,6 +112,7 @@ interface NotificationAccess {
   declines: DeclineTarget[];
   removals: ParticipationTarget[];
   invitations: FriendInvitationTarget[];
+  cancellations: DepartureCancellationTarget[];
   poiActivity: AccessiblePoiActivity[];
 }
 
@@ -110,50 +120,57 @@ const accessibleNotifications = `
   SELECT n.id, n.kind, n.trip_id, current_trip.trip_title, n.created_at, n.read_at, n.lead_hours, NULL::uuid AS applicant_user_id,
     jsonb_build_object('at', to_char(n.meeting_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'timezone', current_trip.meeting_timezone) AS meeting, NULL::uuid AS invitation_id, NULL::uuid AS organizer_user_id,
-    NULL::uuid AS poi_id, NULL::text AS poi_name, NULL::uuid AS comment_id
+    NULL::uuid AS poi_id, NULL::text AS poi_name, NULL::uuid AS comment_id, NULL::jsonb AS cancellation_details
   FROM notification.notifications n JOIN jsonb_to_recordset($2::jsonb) AS current_trip(
     trip_id uuid, trip_title text, participant_entry_id uuid, meeting_at timestamptz, meeting_timezone text
   ) ON (n.trip_id, n.meeting_at, n.participant_entry_id) = (current_trip.trip_id, current_trip.meeting_at, current_trip.participant_entry_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_meeting_reminder'
   UNION ALL
-  SELECT n.id, n.kind, n.trip_id, application.trip_title, n.created_at, n.read_at, NULL, application.applicant_user_id, NULL, NULL, NULL, NULL, NULL, NULL
+  SELECT n.id, n.kind, n.trip_id, application.trip_title, n.created_at, n.read_at, NULL, application.applicant_user_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM notification.notifications n JOIN jsonb_to_recordset($3::jsonb) AS application(
     application_id uuid, applicant_user_id uuid, trip_id uuid, trip_title text
   ) ON (n.application_id, n.trip_id) = (application.application_id, application.trip_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_application_created'
   UNION ALL
-  SELECT n.id, n.kind, n.trip_id, confirmation.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+  SELECT n.id, n.kind, n.trip_id, confirmation.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM notification.notifications n JOIN jsonb_to_recordset($4::jsonb) AS confirmation(
     participant_entry_id uuid, trip_id uuid, trip_title text
   ) ON (n.participant_entry_id, n.trip_id) = (confirmation.participant_entry_id, confirmation.trip_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_participant_confirmed'
   UNION ALL
-  SELECT n.id, n.kind, n.trip_id, decline.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+  SELECT n.id, n.kind, n.trip_id, decline.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM notification.notifications n JOIN jsonb_to_recordset($5::jsonb) AS decline(
     application_id uuid, trip_id uuid, trip_title text
   ) ON (n.application_id, n.trip_id) = (decline.application_id, decline.trip_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_application_declined'
   UNION ALL
-  SELECT n.id, n.kind, n.trip_id, removal.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+  SELECT n.id, n.kind, n.trip_id, removal.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
   FROM notification.notifications n JOIN jsonb_to_recordset($6::jsonb) AS removal(
     participant_entry_id uuid, trip_id uuid, trip_title text
   ) ON (n.participant_entry_id, n.trip_id) = (removal.participant_entry_id, removal.trip_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_participant_removed'
   UNION ALL
   SELECT n.id, n.kind, n.trip_id, invitation.trip_title, n.created_at, n.read_at, NULL, NULL, NULL, n.invitation_id, n.organizer_user_id,
-    NULL, NULL, NULL
+    NULL, NULL, NULL, NULL
   FROM notification.notifications n JOIN jsonb_to_recordset($7::jsonb) AS invitation(
     invitation_id uuid, trip_id uuid, trip_title text, organizer_user_id uuid
   ) ON (n.invitation_id, n.trip_id, n.organizer_user_id) = (invitation.invitation_id, invitation.trip_id, invitation.organizer_user_id)
   WHERE n.recipient_user_id = $1 AND n.kind = 'trip_friend_invitation'
   UNION ALL
-  SELECT n.id, n.kind, NULL, NULL, n.created_at, n.read_at, NULL, NULL, NULL, NULL, n.author_user_id, n.poi_id, activity.poi_name, n.comment_id
+  SELECT n.id, n.kind, NULL, NULL, n.created_at, n.read_at, NULL, NULL, NULL, NULL, n.author_user_id, n.poi_id, activity.poi_name, n.comment_id, NULL
   FROM notification.poi_notifications n JOIN jsonb_to_recordset($8::jsonb) AS activity(id uuid, poi_name text) USING (id)
-  WHERE n.recipient_user_id = $1`;
+  WHERE n.recipient_user_id = $1
+  UNION ALL
+  SELECT n.id, n.kind, n.trip_id, n.departure_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    jsonb_build_object('start_date', to_char(n.departure_start_date, 'YYYY-MM-DD'),
+      'end_date', to_char(n.departure_end_date, 'YYYY-MM-DD'), 'explanation', n.departure_explanation)
+  FROM notification.notifications n
+  WHERE n.recipient_user_id = $1 AND n.kind = 'trip_departure_cancelled' AND n.trip_id = ANY ($9::uuid[])`;
 
 function notificationAccessParameters(recipient: string, access: NotificationAccess) {
   return [recipient, JSON.stringify(access.trips), JSON.stringify(access.applications), JSON.stringify(access.confirmations),
-    JSON.stringify(access.declines), JSON.stringify(access.removals), JSON.stringify(access.invitations), JSON.stringify(access.poiActivity)];
+    JSON.stringify(access.declines), JSON.stringify(access.removals), JSON.stringify(access.invitations), JSON.stringify(access.poiActivity),
+    access.cancellations.map(cancellation => cancellation.trip_id)];
 }
 
 function matchesPoiActivity(previous: AccessiblePoiActivity[], current: AccessiblePoiActivity[]) {
@@ -200,6 +217,14 @@ function matchesFriendInvitations(previous: FriendInvitationTarget[], current: F
   return previous.length === current.length && previous.every((invitation) => {
     const next = byId.get(invitation.invitation_id);
     return next && next.publication_id === invitation.publication_id && next.access_generation === invitation.access_generation;
+  });
+}
+
+function matchesDepartureCancellations(previous: DepartureCancellationTarget[], current: DepartureCancellationTarget[]) {
+  const byId = new Map(current.map(cancellation => [cancellation.trip_id, cancellation]));
+  return previous.length === current.length && previous.every((cancellation) => {
+    const next = byId.get(cancellation.trip_id);
+    return next && next.publication_id === cancellation.publication_id && next.access_generation === cancellation.access_generation;
   });
 }
 
@@ -259,15 +284,17 @@ export class Notifications {
          COALESCE(array_agg(DISTINCT participant_entry_id) FILTER (WHERE kind = 'trip_participant_confirmed'), '{}') AS confirmation_ids,
          COALESCE(array_agg(DISTINCT application_id) FILTER (WHERE kind = 'trip_application_declined'), '{}') AS decline_ids,
          COALESCE(array_agg(DISTINCT participant_entry_id) FILTER (WHERE kind = 'trip_participant_removed'), '{}') AS removal_ids,
-         COALESCE(array_agg(DISTINCT invitation_id) FILTER (WHERE kind = 'trip_friend_invitation'), '{}') AS invitation_ids
+         COALESCE(array_agg(DISTINCT invitation_id) FILTER (WHERE kind = 'trip_friend_invitation'), '{}') AS invitation_ids,
+         COALESCE(array_agg(DISTINCT trip_id) FILTER (WHERE kind = 'trip_departure_cancelled'), '{}') AS cancellation_trip_ids
        FROM notification.notifications WHERE recipient_user_id = $1 AND ($2::uuid IS NULL OR id = $2)
          AND (kind = 'trip_meeting_reminder' OR ($3::boolean AND kind = 'trip_application_created')
            OR ($4::boolean AND kind = 'trip_participant_confirmed') OR ($5::boolean AND kind = 'trip_application_declined')
-           OR ($6::boolean AND kind = 'trip_participant_removed') OR ($7::boolean AND kind = 'trip_friend_invitation'))
+           OR ($6::boolean AND kind = 'trip_participant_removed') OR ($7::boolean AND kind = 'trip_friend_invitation')
+           OR ($9::boolean AND kind = 'trip_departure_cancelled'))
          AND ($2::uuid IS NULL OR ($8::uuid IS NULL AND kind <> 'trip_friend_invitation')
            OR (kind = 'trip_friend_invitation' AND invitation_id = $8))`,
         [recipient, id, scope.includeApplications, scope.includeConfirmations, scope.includeDeclines, scope.includeRemovals,
-          scope.includeFriendInvitations, expectedInvitationId],
+          scope.includeFriendInvitations, expectedInvitationId, scope.includeDepartureCancellations],
       )).rows[0]!),
       (scope.includePoiActivity || scope.includePoiAuthorSubscriptions) && expectedInvitationId === null
         ? this.poiActivity.targets(recipient, id, scope.includePoiActivity, scope.includePoiAuthorSubscriptions)
@@ -277,14 +304,15 @@ export class Notifications {
   }
 
   private async accessible(recipient: string, targets: NotificationTargets): Promise<NotificationAccess> {
-    const { trip_ids, application_ids, confirmation_ids, decline_ids, removal_ids, invitation_ids } = targets;
-    const [trips, applications, confirmations, declines, removals, invitations, poiActivity] = await Promise.all([
+    const { trip_ids, application_ids, confirmation_ids, decline_ids, removal_ids, invitation_ids, cancellation_trip_ids } = targets;
+    const [trips, applications, confirmations, declines, removals, invitations, cancellations, poiActivity] = await Promise.all([
       trip_ids.length ? this.catalog.meetingReminderTrips(recipient, trip_ids) : [],
       application_ids.length ? this.applications.applicationNotificationAccess(recipient, application_ids) : [],
       confirmation_ids.length ? this.catalog.participationConfirmationTrips(recipient, confirmation_ids) : [],
       decline_ids.length ? this.catalog.applicationDeclineTrips(recipient, decline_ids) : [],
       removal_ids.length ? this.catalog.participantRemovalTrips(recipient, removal_ids) : [],
       invitation_ids.length ? this.friendInvitations.notificationTrips(recipient, invitation_ids) : [],
+      cancellation_trip_ids.length ? this.catalog.departureCancellationTrips(cancellation_trip_ids) : [],
       this.poiActivity.accessible(recipient, targets.poiActivity),
     ]);
     return {
@@ -294,6 +322,7 @@ export class Notifications {
       declines,
       removals,
       invitations,
+      cancellations,
       poiActivity,
     };
   }
@@ -315,7 +344,7 @@ export class Notifications {
       if (matchesTrips(access.trips, current.trips) && matchesApplications(access.applications, current.applications)
         && matchesParticipationEntries(access.confirmations, current.confirmations) && matchesDeclines(access.declines, current.declines)
         && matchesParticipationEntries(access.removals, current.removals) && matchesFriendInvitations(access.invitations, current.invitations)
-        && matchesPoiActivity(access.poiActivity, current.poiActivity)) {
+        && matchesDepartureCancellations(access.cancellations, current.cancellations) && matchesPoiActivity(access.poiActivity, current.poiActivity)) {
         return { items: namedItems, ...page };
       }
     }
@@ -351,7 +380,7 @@ export class Notifications {
   }
 
   private async readPage(recipient: string, input: ReturnType<typeof notificationPageInput>, access: NotificationAccess) {
-    const { after, unreadOnly, limit, includePoiActivity, includePoiAuthorSubscriptions } = input;
+    const { after, unreadOnly, limit } = input;
     const { items, unread_count } = await this.database.transaction(async (client) => {
       const { rows: [page] } = await client.query<{ items: InboxNotification[]; unread_count: number }>(
         `WITH accessible AS MATERIALIZED (${accessibleNotifications})
@@ -368,19 +397,20 @@ export class Notifications {
                    CASE kind WHEN 'trip_meeting_reminder' THEN jsonb_build_object('lead_hours', lead_hours, 'meeting', meeting)
                      WHEN 'trip_application_created' THEN jsonb_build_object('applicant_user_id', applicant_user_id)
                      WHEN 'trip_friend_invitation' THEN jsonb_build_object('invitation_id', invitation_id, 'organizer_user_id', organizer_user_id)
+                     WHEN 'trip_departure_cancelled' THEN cancellation_details
                      ELSE '{}'::jsonb END
                  END AS data
                FROM accessible
-               WHERE (NOT $9::boolean OR read_at IS NULL)
-                 AND ($10::timestamptz IS NULL OR (created_at, id) < ($10::timestamptz, $11::uuid))
-               ORDER BY created_at DESC, id DESC LIMIT $12
+               WHERE (NOT $10::boolean OR read_at IS NULL)
+                 AND ($11::timestamptz IS NULL OR (created_at, id) < ($11::timestamptz, $12::uuid))
+               ORDER BY created_at DESC, id DESC LIMIT $13
              ) item), '[]') AS items`,
         [...notificationAccessParameters(recipient, access), unreadOnly, after?.created_at ?? null, after?.id ?? null, limit + 1],
       );
       return page!;
     });
     const page = items.slice(0, limit);
-    return { items: page, unread_count, next_cursor: items.length > limit ? notificationCursor(page.at(-1)!, includePoiActivity, includePoiAuthorSubscriptions) : null };
+    return { items: page, unread_count, next_cursor: items.length > limit ? notificationCursor(page.at(-1)!, input) : null };
   }
 
   async markRead(recipient: string, id: string | null, scope: ReturnType<typeof notificationReadInput>, confirmSession: () => Promise<unknown>) {
@@ -393,12 +423,12 @@ export class Notifications {
          travel_updates AS (
            UPDATE notification.notifications n SET read_at = COALESCE(n.read_at, greatest(n.created_at, statement_timestamp()))
            FROM accessible WHERE n.id = accessible.id AND accessible.poi_id IS NULL
-             AND (($9::uuid IS NULL AND n.read_at IS NULL) OR n.id = $9::uuid) RETURNING n.id
+             AND (($10::uuid IS NULL AND n.read_at IS NULL) OR n.id = $10::uuid) RETURNING n.id
          ), poi_updates AS (
            UPDATE notification.poi_notifications n SET read_at = COALESCE(n.read_at, greatest(n.created_at, statement_timestamp()))
            FROM accessible WHERE n.id = accessible.id AND accessible.poi_id IS NOT NULL
              AND (n.author_user_id IS NULL OR notification.lock_poi_author_notification_target(n.poi_id, n.author_user_id, n.public_epoch))
-             AND (($9::uuid IS NULL AND n.read_at IS NULL) OR n.id = $9::uuid) RETURNING n.id
+             AND (($10::uuid IS NULL AND n.read_at IS NULL) OR n.id = $10::uuid) RETURNING n.id
          )
          SELECT EXISTS (SELECT FROM travel_updates) OR EXISTS (SELECT FROM poi_updates) AS updated`,
         [...notificationAccessParameters(recipient, access), id],

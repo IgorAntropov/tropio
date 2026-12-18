@@ -42,6 +42,7 @@ const revision = 'a927c255-8f67-4f16-b9b7-5d3922350956';
 const deletionPreviewPath = '/api/v1/me/deletion-preview';
 const deletionConfirmationPath = '/api/v1/me/deletion';
 const deletionStatusPath = '/api/v1/account-deletion/status';
+const departureChangesPath = `/api/v1/organizations/${routeId}/templates/${dayId}/departures/${revision}/changes`;
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
@@ -802,6 +803,13 @@ const upstream = createServer(async (request, response) => {
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status: 'joined' }));
     return;
   }
+  if (request.method === 'POST' && (request.url === departureChangesPath || request.url === `${departureChangesPath}/preview`)) {
+    forwarded = request.headers;
+    forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    const body = request.url.endsWith('/preview') ? { preview_token: revision } : { lifecycle: 'cancelled' };
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    return;
+  }
   if (request.url === `/api/v1/trips/${routeId}/archive` && request.method === 'POST') {
     forwarded = request.headers;
     request.resume();
@@ -1332,6 +1340,41 @@ it('forwards Identity cookies and Origin through the Nuxt proxy with an empty 20
   expect(forwarded['x-forwarded-for']).toBeUndefined();
   expect(forwarded['x-tropio-client-ip']).toMatch(/^(?:::ffff:)?127\.0\.0\.1$/);
   expect(forwarded['x-tropio-proxy-secret']).toBe('identity-proxy-test-only');
+});
+
+it('forwards departure cancellation preview and confirmation with private session and command headers', async () => {
+  const origin = 'http://127.0.0.1:3000';
+  const headers = {
+    'content-type': 'application/json',
+    'origin': origin,
+    'cookie': 'tropio_session=active; ignored=secret',
+    'x-csrf-token': 'local-token',
+  };
+  const preview = await fetch(`${departureChangesPath}/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'cancel' }),
+  });
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toEqual({ preview_token: revision });
+  expect(preview.headers.get('cache-control')).toBe('private, no-store');
+  expect(preview.headers.get('vary')).toBe('Cookie');
+  expect(JSON.parse(forwardedBody)).toEqual({ action: 'cancel' });
+  expect(forwarded.cookie).toBe('tropio_session=active');
+  expect(forwarded.origin).toBe(origin);
+  expect(forwarded['x-csrf-token']).toBe('local-token');
+
+  const confirmation = await fetch(departureChangesPath, {
+    method: 'POST',
+    headers: { ...headers, 'idempotency-key': requestId },
+    body: JSON.stringify({ preview_token: revision }),
+  });
+  expect(confirmation.status).toBe(200);
+  expect(await confirmation.json()).toEqual({ lifecycle: 'cancelled' });
+  expect(confirmation.headers.get('cache-control')).toBe('private, no-store');
+  expect(JSON.parse(forwardedBody)).toEqual({ preview_token: revision });
+  expect(forwarded['idempotency-key']).toBe(requestId);
+  expect((await fetch(departureChangesPath, { headers })).status).toBe(404);
 });
 
 it('preserves account deletion responses while isolating the receipt from browser credentials', async () => {

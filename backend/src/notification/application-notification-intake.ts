@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import { DepartureChanges } from '../travel/departure-changes.js';
 import { TripApplications } from '../travel/trip-applications.js';
 import { TripFriendInvitations } from '../travel/trip-friend-invitations.js';
 import { NotificationDatabase } from './notification-database.js';
@@ -12,6 +13,7 @@ export class ApplicationNotificationIntake {
     @Inject(NotificationDatabase) private readonly database: NotificationDatabase,
     @Inject(TripApplications) private readonly applications: TripApplications,
     @Inject(TripFriendInvitations) private readonly friendInvitations: TripFriendInvitations,
+    @Inject(DepartureChanges) private readonly departureChanges: DepartureChanges,
   ) {}
 
   async run() {
@@ -21,12 +23,36 @@ export class ApplicationNotificationIntake {
       this.importApplicationDeclines(),
       this.importParticipantRemovals(),
       this.importFriendInvitations(),
+      this.importDepartureCancellations(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') {
         throw result.reason;
       }
     }
+  }
+
+  private async importDepartureCancellations() {
+    const facts = await this.departureChanges.pendingCancellationFacts();
+    if (!facts.length) {
+      return;
+    }
+    await this.database.transaction(async (client) => {
+      await client.query(
+        `INSERT INTO notification.notifications
+           (kind, departure_change_id, recipient_user_id, trip_id, created_at, departure_title,
+            departure_start_date, departure_end_date, departure_explanation)
+         SELECT 'trip_departure_cancelled', operation_id, recipient_user_id, trip_id, date_trunc('milliseconds', occurred_at),
+           departure_title, start_date, end_date, explanation
+         FROM jsonb_to_recordset($1::jsonb) AS f
+           (event_id uuid, operation_id uuid, recipient_user_id uuid, trip_id uuid, occurred_at timestamptz,
+            departure_title text, start_date date, end_date date, explanation text)
+         ORDER BY occurred_at, event_id
+         ON CONFLICT (recipient_user_id, departure_change_id) WHERE kind = 'trip_departure_cancelled' DO NOTHING`,
+        [JSON.stringify(facts)],
+      );
+    });
+    await this.departureChanges.acknowledgeCancellationFacts(facts.map(fact => fact.event_id));
   }
 
   private async importApplications() {
