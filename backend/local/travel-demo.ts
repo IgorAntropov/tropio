@@ -290,6 +290,16 @@ interface PoiRatingVersion {
   };
 }
 
+interface PoiGuideVersion {
+  version: number;
+  poiGuide: {
+    publicationVersion: number;
+    authorId: string;
+    placeId: string;
+    contributors: (TravelVersion['organizer'] & { tripId: string })[];
+  };
+}
+
 interface PoiCollectionVersion {
   version: number;
   poiCollections: {
@@ -328,7 +338,7 @@ interface PoiReportModerationVersion {
 export type DemoVersion = EquipmentVersion | TravelVersion | AccountTripsVersion | TravelersVersion | JourneysVersion | AvatarsVersion | FriendsVersion
   | FeedVersion | FriendInvitationVersion | ChatVersion | TripReviewsVersion | TripReviewReportsVersion | TripReviewDiscussionsVersion
   | OrganizationVersion | OrganizationDepartureVersion | PartnerVerificationVersion | PoiRatingVersion | PoiCollectionVersion | PoiAuthorSubscriptionVersion
-  | PoiReportModerationVersion | PoiAuthorShowcaseVersion;
+  | PoiReportModerationVersion | PoiAuthorShowcaseVersion | PoiGuideVersion;
 
 interface DemoContext {
   identityUrl: string;
@@ -1146,8 +1156,7 @@ async function seedPoiDemoTrips(
   }
 }
 
-async function seedPoiRatings(application: INestApplicationContext, version: PoiRatingVersion, travelerId: string) {
-  const { publicationVersion, placeId, votes } = version.poiRatings;
+async function findSeededPublicPoi(application: INestApplicationContext, authorId: string, placeId: string, publicationVersion: number) {
   const database = application.get(GeoDatabase);
   const { rows: [source] } = await database.transaction(client => client.query<{ poi_id: string; position_revision_id: string }>(
     `SELECT created.poi_id, r.position_revision_id FROM geo.poi_commands created
@@ -1158,8 +1167,29 @@ async function seedPoiRatings(application: INestApplicationContext, version: Poi
        AND decided.operation = 'decide' AND decided.idempotency_key = $3
        AND decided.response->>'workflow_revision_id' = publication.revision_id::text
      WHERE (created.actor_id, created.operation, created.idempotency_key) = ($1, 'create', $2)`,
-    [travelerId, commandKey(placeId, publicationVersion, 'create'), commandKey(placeId, publicationVersion, 'decide')],
+    [authorId, commandKey(placeId, publicationVersion, 'create'), commandKey(placeId, publicationVersion, 'decide')],
   ));
+  return source;
+}
+
+async function seedPoiGuide(application: INestApplicationContext, version: PoiGuideVersion) {
+  const { publicationVersion, authorId, placeId, contributors } = version.poiGuide;
+  const source = await findSeededPublicPoi(application, authorId, placeId, publicationVersion);
+  if (!source) {
+    return;
+  }
+  const pois = application.get(PoiService);
+  const place = await unlessTripChanged(pois.get(null, source.poi_id), ['NOT_FOUND']);
+  if (place && !place.primary_poi_id) {
+    await seedPoiDemoTrips(application.get(TravelService), pois, place.name, source.poi_id,
+      contributors.map(({ id, tripId }) => ({ ownerId: id, tripId })),
+      action => commandKey(placeId, version.version, action));
+  }
+}
+
+async function seedPoiRatings(application: INestApplicationContext, version: PoiRatingVersion, travelerId: string) {
+  const { publicationVersion, placeId, votes } = version.poiRatings;
+  const source = await findSeededPublicPoi(application, travelerId, placeId, publicationVersion);
   if (!source) {
     return;
   }
@@ -1249,6 +1279,10 @@ export async function applyTravelDemoVersion(context: DemoContext, version: Excl
   const moderator = demoPoiModerator(application, moderatorId);
   try {
     const identity = application.get(IdentityService);
+    if ('poiGuide' in version) {
+      await seedPoiGuide(application, version);
+      return;
+    }
     if ('poiRatings' in version) {
       await seedPoiRatings(application, version, context.travelerId);
       return;

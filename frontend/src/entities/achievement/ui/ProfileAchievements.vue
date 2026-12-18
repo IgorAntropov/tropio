@@ -15,12 +15,13 @@ import ProfileTravelerLevel from './ProfileTravelerLevel.vue';
 
 type AchievementGroup = NonNullable<PublicProfileOverview['achievements']>[number];
 type Award = AchievementGroup['earned'][number];
-type PlaceProgress = NonNullable<AccountOverview['poi_expert_progress'] | AccountOverview['poi_favorite_progress']>;
+type PlaceProgress = NonNullable<AccountOverview['poi_expert_progress' | 'poi_guide_progress' | 'poi_favorite_progress']>;
 type PlaceGrade = NonNullable<PlaceProgress['grade']>;
 const props = defineProps<{
   overview?: Pick<PublicProfileOverview, 'achievements' | 'level'>;
   visitor?: boolean;
   poiExpertProgress?: NonNullable<AccountOverview['poi_expert_progress']>;
+  poiGuideProgress?: NonNullable<AccountOverview['poi_guide_progress']>;
   poiFavoriteProgress?: NonNullable<AccountOverview['poi_favorite_progress']>;
   poiExpert?: NonNullable<PublicProfileOverview['poi_expert']>;
 }>();
@@ -30,6 +31,7 @@ const placeGrades = [1, 2, 3] as const;
 const gradeNumbers = { 1: 'I', 2: 'II', 3: 'III' } as const;
 const placeDefinitions = {
   poiExpert: { art: 'poi_knower', thresholds: { 1: 3, 2: 10, 3: 25 } },
+  poiGuide: { art: 'poi_guide', thresholds: { 1: 5, 2: 20, 3: 50 } },
   poiFavorite: { art: 'poi_favorite', thresholds: { 1: 10, 2: 50, 3: 150 } },
 } as const;
 type PlaceKind = keyof typeof placeDefinitions;
@@ -40,6 +42,7 @@ const placeAwards = computed(() => {
   }
   return [
     ...(props.poiExpertProgress ? [placeAward('poiExpert', props.poiExpertProgress)] : []),
+    ...(props.poiGuideProgress ? [placeAward('poiGuide', props.poiGuideProgress)] : []),
     ...(props.poiFavoriteProgress ? [placeAward('poiFavorite', props.poiFavoriteProgress)] : []),
   ];
 });
@@ -372,12 +375,16 @@ function closeAward() {
 }
 @container (max-width: 27rem) {
   .profile-place-album { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profile-place-award { padding-inline: var(--tk-space-1); }
 }
 @media (min-width: 801px) {
   .profile-album-award, .profile-album-skeleton { max-block-size: 11rem; }
   .profile-album-award :deep(img) { max-inline-size: 10rem; }
   .profile-place-award { max-block-size: none; }
   .profile-place-award :deep(img) { max-inline-size: 9rem; }
+  @container (27rem < width <= 38rem) {
+    .profile-place-album:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
 }
 @media (max-width: 800px) {
   .profile-album { grid-template-columns: repeat(2, minmax(0, 1fr)); }

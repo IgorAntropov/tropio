@@ -18,8 +18,24 @@ vi.mock('@fsd/shared/session', () => import('../src/shared/session'));
 vi.mock('../src/entities/traveler/model/use-account-session-recovery', () => ({ useAccountSessionRecovery: () => vi.fn() }));
 
 const viewerId = '697c84bd-7dde-4f06-908d-a966e4d8ed80';
+const cases = [
+  {
+    field: 'poi_favorite_progress',
+    code: 'poi_favorite',
+    before: 9,
+    first: 10,
+    next: 50,
+  },
+  {
+    field: 'poi_guide_progress',
+    code: 'poi_guide',
+    before: 4,
+    first: 5,
+    next: 20,
+  },
+] as const;
 
-function snapshot(progress: 9 | 10): AccountOverview {
+function snapshot({ field, code, first, next }: typeof cases[number], progress: number): AccountOverview {
   return {
     viewer_id: viewerId,
     achievements: [],
@@ -32,13 +48,13 @@ function snapshot(progress: 9 | 10): AccountOverview {
       completed: 0,
       archived: 0,
     },
-    poi_favorite_progress: {
-      code: 'poi_favorite',
+    [field]: {
+      code,
       state: 'current',
       progress,
-      grade: progress === 10 ? 1 : null,
-      next_threshold: progress === 10 ? 50 : 10,
-      calculated_at: '2026-12-17T10:00:00Z',
+      grade: progress === first ? 1 : null,
+      next_threshold: progress === first ? next : first,
+      calculated_at: '2026-12-18T00:00:00Z',
     },
   };
 }
@@ -56,14 +72,17 @@ const renderer = createRenderer<object, object>({
   nextSibling: () => null,
 });
 
-it('refreshes 9 → 10 → 9 → 10 while the personal profile is visible', async () => {
+it.each(cases)('refreshes $field while the personal profile is visible and preserves the snapshot on failure', async (achievement) => {
   vi.useFakeTimers();
+  const { field, before, first } = achievement;
+  const locked = snapshot(achievement, before);
+  const earned = snapshot(achievement, first);
   const read = vi.spyOn(identityApi, 'overview')
-    .mockResolvedValueOnce(snapshot(9))
-    .mockResolvedValueOnce(snapshot(10))
-    .mockResolvedValueOnce(snapshot(9))
+    .mockResolvedValueOnce(locked)
+    .mockResolvedValueOnce(earned)
     .mockRejectedValueOnce(new Error('BFF unavailable'))
-    .mockResolvedValueOnce(snapshot(10));
+    .mockResolvedValueOnce(locked)
+    .mockResolvedValueOnce(earned);
   const browser = new EventTarget();
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
   const member = ref({ id: viewerId });
@@ -81,7 +100,7 @@ it('refreshes 9 → 10 → 9 → 10 while the personal profile is visible', asyn
 
   try {
     await vi.advanceTimersByTimeAsync(0);
-    expect(model.overview.value?.poi_favorite_progress).toEqual(snapshot(9).poi_favorite_progress);
+    expect(model.overview.value?.[field]).toEqual(locked[field]);
 
     document.visibilityState = 'hidden';
     document.dispatchEvent(new Event('visibilitychange'));
@@ -93,17 +112,17 @@ it('refreshes 9 → 10 → 9 → 10 while the personal profile is visible', asyn
     browser.dispatchEvent(new Event('focus'));
     await vi.advanceTimersByTimeAsync(0);
     expect(read).toHaveBeenCalledTimes(2);
-    expect(model.overview.value?.poi_favorite_progress).toEqual(snapshot(10).poi_favorite_progress);
+    expect(model.overview.value?.[field]).toEqual(earned[field]);
 
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(model.overview.value?.poi_favorite_progress).toEqual(snapshot(9).poi_favorite_progress);
-
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(model.overview.value?.poi_favorite_progress).toMatchObject({ state: 'stale', progress: 9, grade: null });
+    expect(model.overview.value?.[field]).toEqual({ ...earned[field], state: 'stale' });
     expect(model.error.value).toBeUndefined();
 
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(model.overview.value?.poi_favorite_progress).toEqual(snapshot(10).poi_favorite_progress);
+    expect(model.overview.value?.[field]).toEqual(locked[field]);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(model.overview.value?.[field]).toEqual(earned[field]);
     expect(read).toHaveBeenCalledTimes(5);
   }
   finally {

@@ -550,6 +550,7 @@ async function saveProfile() {
             :overview="overview"
             :poi-expert-progress="overview?.poi_expert_progress"
             :poi-favorite-progress="overview?.poi_favorite_progress"
+            :poi-guide-progress="overview?.poi_guide_progress"
           />
         </div>
         <AccountDeletionPanel v-if="profile" :profile="profile" />

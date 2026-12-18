@@ -49,6 +49,11 @@ interface AppliedVersion {
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function matchesDemoFile(filename: string, data: DemoVersion) {
+  if ('poiGuide' in data) {
+    return filename.endsWith('-poi-guide.json')
+      && Object.keys(data).every(key => ['version', 'poiGuide'].includes(key))
+      && Boolean(data.poiGuide);
+  }
   if ('poiAuthorShowcase' in data) {
     return filename.endsWith('-poi-author-showcase.json')
       && Object.keys(data).every(key => ['version', 'poiModerator', 'poiAuthorShowcase'].includes(key))
@@ -317,6 +322,7 @@ function readDemoVersions(directory: string) {
   const slugs = new Set<string>();
   const users = new Set([demoAccount.id]);
   const publishedPlaces = new Map<number, Map<string, Map<string, string>>>();
+  const standaloneAuthors = new Map<number, string>();
   const savedDemoPlaces = new Map<number, Set<string>>();
   const requestIds = new Set<string>();
   const periodIds = new Set<string>();
@@ -396,8 +402,31 @@ function readDemoVersions(directory: string) {
         approved.set(place.id, new Map(place.usedInTrips.map(({ tripId, ownerId }) => [tripId, ownerId])));
       }
       publishedPlaces.set(version, approved);
+      if (data.standalonePoiOwner === 'organizer') {
+        standaloneAuthors.set(version, data.organizer.id);
+      }
       savedDemoPlaces.set(version, new Set(data.standalonePoiPublications
         ?.filter(place => place.savedBy?.includes(demoAccount.id)).map(place => place.id)));
+    }
+    if ('poiGuide' in data) {
+      const { publicationVersion, authorId, placeId, contributors } = data.poiGuide;
+      const emails = new Set<string>();
+      if (standaloneAuthors.get(publicationVersion) !== authorId || !canonicalDemoUuid(authorId)
+        || !publishedPlaces.get(publicationVersion)?.has(placeId) || !Array.isArray(contributors) || !contributors.length) {
+        throw new Error(`Некорректный источник демонстрационного «Народного гида»: ${filename}`);
+      }
+      for (const contributor of contributors) {
+        if (!contributor || !Object.keys(contributor).every(key => ['id', 'email', 'displayName', 'tripId'].includes(key))
+          || !canonicalDemoUuid(contributor.id) || users.has(contributor.id)
+          || !canonicalDemoUuid(contributor.tripId) || ids.has(contributor.tripId)
+          || typeof contributor.email !== 'string' || !/^[a-z0-9._-]+@tropio\.test$/.test(contributor.email)
+          || emails.has(contributor.email) || typeof contributor.displayName !== 'string' || !contributor.displayName.trim()) {
+          throw new Error(`Некорректный участник демонстрационного «Народного гида»: ${filename}`);
+        }
+        users.add(contributor.id);
+        ids.add(contributor.tripId);
+        emails.add(contributor.email);
+      }
     }
     if ('poiAuthorSubscription' in data) {
       const { authorId, previousPlace, newPlace } = data.poiAuthorSubscription;
@@ -689,6 +718,11 @@ async function applyPendingVersions(client: pg.Client, databases: DemoDatabases,
         if ('poiModerator' in data && data.poiModerator) {
           const { id, email, displayName } = data.poiModerator;
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
+        }
+        if ('poiGuide' in data) {
+          for (const { id, email, displayName } of data.poiGuide.contributors) {
+            await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
+          }
         }
         const organizationSeed = 'organizationDepartures' in data
           ? organizationSeeds.find(item => item.organization.id === data.organizationDepartures.organizationId)

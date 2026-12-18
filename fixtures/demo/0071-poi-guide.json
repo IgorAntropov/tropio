@@ -1,0 +1,40 @@
+{
+  "version": 71,
+  "poiGuide": {
+    "publicationVersion": 70,
+    "authorId": "7ed2ce8f-b4f4-41a8-be8c-5aa5ee4b3022",
+    "placeId": "27b2f3b1-3155-4cb3-8749-94a58b900c33",
+    "contributors": [
+      {
+        "id": "20138d24-3875-4c50-96b5-00f4b8c8d4e3",
+        "email": "place-guide-anastasia@tropio.test",
+        "displayName": "Анастасия Широкова",
+        "tripId": "22457040-6e8e-467c-82b0-efa0b4da003a"
+      },
+      {
+        "id": "c4db61b8-78ca-4d54-8734-2f035acdd9ff",
+        "email": "place-guide-roman@tropio.test",
+        "displayName": "Роман Чесноков",
+        "tripId": "8714c7c6-dba8-4ef5-a0ac-fae761414d28"
+      },
+      {
+        "id": "82a5e7b4-aac5-48c8-ba5a-6ac975b78376",
+        "email": "place-guide-lidia@tropio.test",
+        "displayName": "Лидия Фокина",
+        "tripId": "c751951c-fd3f-458c-8093-320595b96889"
+      },
+      {
+        "id": "2dea5fe3-abbd-4d0c-887b-25f46cb52433",
+        "email": "place-guide-nikolai@tropio.test",
+        "displayName": "Николай Лисицын",
+        "tripId": "0468d909-a793-424a-9232-af63e5a5de5f"
+      },
+      {
+        "id": "1eb779b4-7bfa-418f-9b38-9fc6cd60b6d1",
+        "email": "place-guide-yulia@tropio.test",
+        "displayName": "Юлия Вишнякова",
+        "tripId": "437b8e56-d0af-4ad7-b306-a834ffd12b4d"
+      }
+    ]
+  }
+}

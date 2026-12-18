@@ -47,11 +47,15 @@ export function createAccountOverviewStore(viewer: () => string | undefined, rec
       return;
     }
     const expert = previous.poi_expert_progress;
+    const guide = previous.poi_guide_progress;
     const favorite = previous.poi_favorite_progress;
-    if (expert?.state === 'current' || favorite?.state === 'current') {
+    if (expert?.state === 'current' || guide?.state === 'current' || favorite?.state === 'current') {
       const stale = { ...previous };
       if (expert?.state === 'current') {
         stale.poi_expert_progress = { ...expert, state: 'stale' };
+      }
+      if (guide?.state === 'current') {
+        stale.poi_guide_progress = { ...guide, state: 'stale' };
       }
       if (favorite?.state === 'current') {
         stale.poi_favorite_progress = { ...favorite, state: 'stale' };
@@ -171,7 +175,7 @@ export function useAccountOverview(active: MaybeRefOrGetter<boolean> = true, { r
     timer = setInterval(() => {
       const account = overview.value;
       const expertState = account?.poi_expert_progress?.state;
-      if (account?.poi_favorite_progress || expertState === 'stale' || expertState === 'pending') {
+      if (account?.poi_favorite_progress || account?.poi_guide_progress || expertState === 'stale' || expertState === 'pending') {
         readWhenVisible();
       }
     }, placeAchievementsRefreshInterval);
