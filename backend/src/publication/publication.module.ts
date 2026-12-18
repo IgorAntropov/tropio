@@ -10,6 +10,8 @@ import {
 } from './checkout-delivery-worker.js';
 import { CheckoutTravelCatalog } from './checkout-travel-catalog.js';
 import { CheckoutController } from './checkout.controller.js';
+import { DepartureChangesController } from './departure-changes.controller.js';
+import { DepartureRescheduleWorker } from './departure-reschedule-worker.js';
 import { FriendInvitationCatalog } from './friend-invitation-catalog.js';
 import { FriendInvitationsController } from './friend-invitations.controller.js';
 import { LOCAL_CHECKOUT_ENABLED } from './local-checkout-config.js';
@@ -34,9 +36,9 @@ export class PublicationModule {
       module: PublicationModule,
       imports: [identity, travel, geo, social, commerce],
       exports: [CatalogService, FriendInvitationCatalog],
-      controllers: [PublicationController, FriendInvitationsController, OrganizationProfileController, RouteDayCopyController, TripDraftCopyController, ...(checkout.enabled ? [CheckoutController] : [])],
+      controllers: [PublicationController, DepartureChangesController, FriendInvitationsController, OrganizationProfileController, RouteDayCopyController, TripDraftCopyController, ...(checkout.enabled ? [CheckoutController] : [])],
       providers: [
-        CatalogService, FriendInvitationCatalog, OrganizationProfileService, PublicationWorker,
+        CatalogService, DepartureRescheduleWorker, FriendInvitationCatalog, OrganizationProfileService, PublicationWorker,
         { provide: PUBLICATION_WORKER_ENABLED, useValue: workerEnabled },
         { provide: LOCAL_CHECKOUT_ENABLED, useValue: checkout.enabled === true },
         ...(checkout.enabled

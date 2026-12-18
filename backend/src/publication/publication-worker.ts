@@ -13,6 +13,7 @@ import { GeoPublicationService } from '../geo/publication/geo-publication.servic
 import { BffProblem } from '../http/bff-problem.js';
 import { PublicationService } from '../travel/publication.service.js';
 import type { Job } from '../travel/publication.service.js';
+import { DepartureRescheduleWorker } from './departure-reschedule-worker.js';
 
 export const PUBLICATION_WORKER_ENABLED = Symbol('publication worker enabled');
 
@@ -33,6 +34,7 @@ export class PublicationWorker implements OnApplicationBootstrap, OnModuleDestro
     @Inject(GeoPublicationService) private readonly geo: GeoPublicationService,
     @Inject(PUBLICATION_WORKER_ENABLED) private readonly enabled: boolean,
     @Inject(PublishedDepartureOffers) private readonly offers: PublishedDepartureOffers,
+    @Inject(DepartureRescheduleWorker) private readonly reschedules: DepartureRescheduleWorker,
   ) {}
 
   onApplicationBootstrap() {
@@ -110,6 +112,7 @@ export class PublicationWorker implements OnApplicationBootstrap, OnModuleDestro
     if (prepare) {
       await this.prepare(prepare);
     }
+    const rescheduled = await this.reschedules.runOnce();
     const offer = await this.travel.claimPaidOffer();
     if (offer) {
       await this.activatePaidOffer(offer);
@@ -118,6 +121,6 @@ export class PublicationWorker implements OnApplicationBootstrap, OnModuleDestro
     if (release) {
       await this.release(release);
     }
-    return Boolean(prepare || offer || release);
+    return Boolean(prepare || rescheduled || offer || release);
   }
 }

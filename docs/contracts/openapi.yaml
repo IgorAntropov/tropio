@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Тру-ла-ла GIS MVP
-  version: 0.72.0
+  version: 0.73.0
   description: |
     Внешний API BFF. Identity реализован в GIS-02, черновики Travel в GIS-03. Редактор маршрутов, расчёт треков и POI реализованы в GIS-04. В GIS-06 Travel публикует закреплённые версии, а публичный каталог проверяет действующий доступ к геометрии.
     Каждый ответ этого контракта получает Cache-Control: no-store и X-Request-Id.
@@ -2213,6 +2213,7 @@ paths:
         - $ref: '#/components/parameters/IncludePoiActivity'
         - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
         - $ref: '#/components/parameters/IncludeDepartureCancellations'
+        - $ref: '#/components/parameters/IncludeDepartureReschedules'
         - {in: query, name: unread_only, schema: {type: boolean, default: false}}
         - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
         - {in: query, name: cursor, schema: {type: string}, description: Непрозрачный курсор следующей страницы.}
@@ -2249,6 +2250,7 @@ paths:
         - $ref: '#/components/parameters/IncludePoiActivity'
         - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
         - $ref: '#/components/parameters/IncludeDepartureCancellations'
+        - $ref: '#/components/parameters/IncludeDepartureReschedules'
         - in: query
           name: expected_invitation_id
           description: UUID приглашения для одиночной отметки доступной записи вида trip_friend_invitation.
@@ -2281,6 +2283,7 @@ paths:
         - $ref: '#/components/parameters/IncludePoiActivity'
         - $ref: '#/components/parameters/IncludePoiAuthorSubscriptions'
         - $ref: '#/components/parameters/IncludeDepartureCancellations'
+        - $ref: '#/components/parameters/IncludeDepartureReschedules'
       requestBody:
         $ref: '#/components/requestBodies/EmptyJsonCommand'
       responses:
@@ -2862,10 +2865,10 @@ paths:
       - $ref: '#/components/parameters/OrganizationTemplateId'
       - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
     post:
-      operationId: previewDepartureCancellation
+      operationId: previewDepartureChange
       tags: [Commerce]
-      summary: Предпросмотреть отмену бесплатного выезда
-      description: Возвращает исходные даты, последствия, число получателей по группам и токен. Токен привязан к действующей сессии, выезду, ревизиям и точному составу получателей.
+      summary: Предпросмотреть перенос или отмену бесплатного выезда
+      description: Возвращает даты, последствия, число получателей по группам и токен. Токен действует 15 минут и привязан к действующей сессии, выезду, ревизиям и точному составу получателей. Перенос требует опубликованной программы без незавершённых правок.
       security:
         - session: []
           csrf: []
@@ -2875,20 +2878,27 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/DepartureCancellationRequest'}
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/DepartureCancellationRequest'
+                - $ref: '#/components/schemas/DepartureRescheduleRequest'
       responses:
         '200':
-          description: Предпросмотр последствий отмены.
+          description: Предпросмотр последствий команды.
           headers:
             Vary: {schema: {const: Cookie}}
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/DepartureCancellationPreview'}
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DepartureCancellationPreview'
+                  - $ref: '#/components/schemas/DepartureReschedulePreview'
         '400': {$ref: '#/components/responses/TravelInvalidRequest'}
         '401': {$ref: '#/components/responses/TravelSessionRequired'}
         '403': {$ref: '#/components/responses/TravelCsrfRejected'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '422': {$ref: '#/components/responses/DepartureCancellationPreconditionFailed'}
+        '409': {$ref: '#/components/responses/DepartureChangeConflict'}
+        '422': {$ref: '#/components/responses/DepartureChangePreconditionFailed'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
   /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/changes:
     parameters:
@@ -2896,10 +2906,10 @@ paths:
       - $ref: '#/components/parameters/OrganizationTemplateId'
       - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
     post:
-      operationId: confirmDepartureCancellation
+      operationId: confirmDepartureChange
       tags: [Commerce]
-      summary: Отменить бесплатный выезд
-      description: Закрывает набор, приглашения и ожидающие заявки. Сохраняет историю, аудит и уведомления. Точный повтор возвращает сохранённый результат при действующем доступе.
+      summary: Подтвердить перенос или отмену бесплатного выезда
+      description: Отмена закрывает набор, приглашения и ожидающие заявки синхронно. Перенос готовит новый снимок с прежними местными часами и составом. Точный повтор возвращает сохранённый результат отмены или указатель на тот же перенос при действующем доступе.
       security:
         - session: []
           csrf: []
@@ -2910,7 +2920,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/DepartureCancellationConfirmation'}
+            schema: {$ref: '#/components/schemas/DepartureChangeConfirmation'}
       responses:
         '200':
           description: Зафиксированный результат отмены.
@@ -2919,11 +2929,49 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DepartureCancellationResult'}
+        '202':
+          description: Перенос принят. До переключения действует прежняя публикация.
+          headers:
+            Location: {schema: {type: string, format: uri-reference}}
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DepartureReschedulePending'}
         '400': {$ref: '#/components/responses/TravelInvalidRequest'}
         '401': {$ref: '#/components/responses/TravelSessionRequired'}
         '403': {$ref: '#/components/responses/TravelCsrfRejected'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '409': {$ref: '#/components/responses/DepartureCancellationConflict'}
+        '409': {$ref: '#/components/responses/DepartureChangeConflict'}
+        '422': {$ref: '#/components/responses/DepartureChangePreconditionFailed'}
+        '503': {$ref: '#/components/responses/TravelUnavailable'}
+  /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/changes/{operationId}:
+    parameters:
+      - $ref: '#/components/parameters/OrganizationId'
+      - $ref: '#/components/parameters/OrganizationTemplateId'
+      - {name: departureId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+      - {name: operationId, in: path, required: true, schema: {$ref: '#/components/schemas/Uuid'}}
+    get:
+      operationId: readDepartureChange
+      tags: [Commerce]
+      summary: Прочитать состояние переноса бесплатного выезда
+      description: Владелец или действующий редактор выезда читает результат операции этого выезда. При отказе прежняя публикация сохраняется, если её не изменила другая команда.
+      security:
+        - session: []
+      responses:
+        '200':
+          description: Состояние фоновой операции переноса.
+          headers:
+            Vary: {schema: {const: Cookie}}
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DepartureReschedulePending'
+                  - $ref: '#/components/schemas/DepartureRescheduleSucceeded'
+                  - $ref: '#/components/schemas/DepartureRescheduleFailed'
+        '400': {$ref: '#/components/responses/TravelInvalidRequest'}
+        '401': {$ref: '#/components/responses/TravelSessionRequired'}
+        '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/TravelUnavailable'}
   /organizations/{organizationId}/templates/{templateId}/departures/{departureId}/series/preview:
     parameters:
@@ -8337,6 +8385,11 @@ components:
       in: query
       description: Включает уведомления об отмене выезда для его участников и ожидавших заявителей при действующем доступе к карточке.
       schema: {type: boolean, default: false}
+    IncludeDepartureReschedules:
+      name: include_departure_reschedules
+      in: query
+      description: Включает уведомления о переносе для участников и ожидавших заявителей при действующем доступе к карточке.
+      schema: {type: boolean, default: false}
     IdentityOrigin:
       name: Origin
       in: header
@@ -9722,8 +9775,8 @@ components:
                 properties:
                   status: {const: 409}
                   code: {enum: [TRIP_REVISION_CONFLICT, TRIP_DEPARTURE_DATES_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
-    DepartureCancellationConflict:
-      description: Требуется новый предпросмотр или использован ключ команды с другими параметрами.
+    DepartureChangeConflict:
+      description: Изменились ревизия, состав или календарь. Для подтверждения нужен актуальный предпросмотр и ключ команды.
       content:
         application/problem+json:
           schema:
@@ -9732,9 +9785,9 @@ components:
               - type: object
                 properties:
                   status: {const: 409}
-                  code: {enum: [TRIP_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
-    DepartureCancellationPreconditionFailed:
-      description: Выезд пока недоступен для отмены или уже начался.
+                  code: {enum: [TRIP_REVISION_CONFLICT, TRIP_DEPARTURE_DATES_CONFLICT, ROUTE_REVISION_CONFLICT, IDEMPOTENCY_KEY_REUSED]}
+    DepartureChangePreconditionFailed:
+      description: Выезд недоступен для изменения, новый календарь недопустим или опубликованные места недоступны.
       content:
         application/problem+json:
           schema:
@@ -9743,7 +9796,7 @@ components:
               - type: object
                 properties:
                   status: {const: 422}
-                  code: {const: PUBLICATION_PRECONDITION_FAILED}
+                  code: {enum: [PUBLICATION_PRECONDITION_FAILED, INVALID_TRIP_DATES, POI_PUBLICATION_RESTRICTED]}
     Conflict:
       description: Изменилась ожидаемая ревизия или уже использован ключ команды
       content:
@@ -9907,7 +9960,7 @@ components:
             - $ref: '#/components/schemas/Uuid'
             - {type: 'null'}
         pending_applications: {type: integer, minimum: 0}
-        available_actions: {type: array, items: {const: cancel}}
+        available_actions: {type: array, items: {enum: [cancel, reschedule]}}
         active_publication:
           description: Даты и вместимость из действующей публикации. Поля выезда верхнего уровня содержат текущие параметры редактора.
           type: [object, 'null']
@@ -9930,7 +9983,15 @@ components:
       properties:
         action: {const: cancel}
         explanation: {type: string, minLength: 1, maxLength: 500}
-    DepartureCancellationConfirmation:
+    DepartureRescheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [action, new_start_date]
+      properties:
+        action: {const: reschedule}
+        new_start_date: {type: string, format: date}
+        explanation: {type: string, minLength: 1, maxLength: 500}
+    DepartureChangeConfirmation:
       type: object
       additionalProperties: false
       required: [preview_token]
@@ -9967,6 +10028,60 @@ components:
         end_date: {type: string, format: date}
         enrollment_closed: {const: true}
         notifications_queued: {type: integer, minimum: 0}
+    DepartureReschedulePreview:
+      type: object
+      additionalProperties: false
+      required: [action, departure_id, start_date, end_date, new_start_date, new_end_date, closes_enrollment, recipients, notification_text, preview_token]
+      properties:
+        action: {const: reschedule}
+        departure_id: {$ref: '#/components/schemas/Uuid'}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        new_start_date: {type: string, format: date}
+        new_end_date: {type: string, format: date}
+        closes_enrollment: {const: false}
+        recipients:
+          type: object
+          additionalProperties: false
+          required: [confirmed, pending]
+          properties:
+            confirmed: {type: integer, minimum: 0}
+            pending: {type: integer, minimum: 0}
+        notification_text: {type: string}
+        preview_token: {$ref: '#/components/schemas/Uuid'}
+    DepartureReschedulePending:
+      type: object
+      additionalProperties: false
+      required: [action, operation_id, status]
+      properties:
+        action: {const: reschedule}
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        status: {const: pending}
+    DepartureRescheduleSucceeded:
+      type: object
+      additionalProperties: false
+      required: [action, operation_id, status, departure_id, lifecycle, start_date, end_date, publication_id, trip_revision_id, notifications_queued]
+      properties:
+        action: {const: reschedule}
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        status: {const: succeeded}
+        departure_id: {$ref: '#/components/schemas/Uuid'}
+        lifecycle: {const: planned}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        publication_id: {$ref: '#/components/schemas/Uuid'}
+        trip_revision_id: {$ref: '#/components/schemas/Uuid'}
+        notifications_queued: {type: integer, minimum: 0}
+    DepartureRescheduleFailed:
+      type: object
+      additionalProperties: false
+      required: [action, operation_id, status, code]
+      properties:
+        action: {const: reschedule}
+        operation_id: {$ref: '#/components/schemas/Uuid'}
+        status: {const: failed}
+        code:
+          enum: [INVALID_PUBLICATION_MANIFEST, INVALID_TRIP_DATES, NOT_FOUND, POI_PUBLICATION_RESTRICTED, PUBLICATION_CANCELLED, PUBLICATION_PRECONDITION_FAILED, PUBLICATION_TIMED_OUT, ROUTE_NOT_READY, ROUTE_REVISION_CONFLICT, SESSION_REQUIRED, TRIP_DEPARTURE_DATES_CONFLICT, TRIP_REVISION_CONFLICT]
     DepartureSeriesSelection:
       type: object
       additionalProperties: false
@@ -12481,6 +12596,7 @@ components:
         - $ref: '#/components/schemas/TripApplicationDeclineNotificationItem'
         - $ref: '#/components/schemas/TripParticipationRemovalNotificationItem'
         - $ref: '#/components/schemas/TripDepartureCancellationNotificationItem'
+        - $ref: '#/components/schemas/TripDepartureRescheduleNotificationItem'
         - $ref: '#/components/schemas/TripFriendInvitationNotificationItem'
         - $ref: '#/components/schemas/PoiCommentNotificationItem'
         - $ref: '#/components/schemas/PoiActivitySummaryNotificationItem'
@@ -12554,6 +12670,22 @@ components:
         trip_title: {type: string}
         start_date: {type: string, format: date}
         end_date: {type: string, format: date}
+        explanation: {type: [string, 'null']}
+        created_at: {type: string, format: date-time}
+        read_at: {type: [string, 'null'], format: date-time}
+    TripDepartureRescheduleNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, trip_id, trip_title, start_date, end_date, new_start_date, new_end_date, explanation, created_at, read_at]
+      properties:
+        id: {$ref: '#/components/schemas/Uuid'}
+        kind: {const: trip_departure_rescheduled}
+        trip_id: {$ref: '#/components/schemas/Uuid'}
+        trip_title: {type: string}
+        start_date: {type: string, format: date}
+        end_date: {type: string, format: date}
+        new_start_date: {type: string, format: date}
+        new_end_date: {type: string, format: date}
         explanation: {type: [string, 'null']}
         created_at: {type: string, format: date-time}
         read_at: {type: [string, 'null'], format: date-time}

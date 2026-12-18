@@ -451,14 +451,14 @@ export class IdentityService {
     });
   }
 
-  async authenticatePushSession(token: string): Promise<{ userId: string; sessionId: string }> {
+  async authenticateSession(token: string): Promise<{ userId: string; sessionId: string }> {
     return this.database.transaction(async (client) => {
       const session = await loadSession(client, token);
       return { userId: session.id, sessionId: session.session_id };
     });
   }
 
-  async isPushSessionActive(userId: string, sessionId: string): Promise<boolean> {
+  async isSessionActive(userId: string, sessionId: string): Promise<boolean> {
     return this.database.transaction(async (client) => {
       const { rowCount } = await client.query(
         `SELECT 1 FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id

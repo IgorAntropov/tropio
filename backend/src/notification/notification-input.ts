@@ -8,7 +8,10 @@ export interface NotificationPosition {
   id: string;
 }
 
-function cursorScope(includePoiActivity: boolean, includePoiAuthorSubscriptions: boolean, includeDepartureCancellations: boolean) {
+function cursorScope({ includePoiActivity, includePoiAuthorSubscriptions, includeDepartureCancellations, includeDepartureReschedules }: NotificationScope) {
+  if (includeDepartureReschedules) {
+    return [includePoiActivity, includePoiAuthorSubscriptions, includeDepartureCancellations, true];
+  }
   if (includeDepartureCancellations) {
     return [includePoiActivity, includePoiAuthorSubscriptions, true];
   }
@@ -20,7 +23,7 @@ function cursorScope(includePoiActivity: boolean, includePoiAuthorSubscriptions:
 
 export function notificationCursor({ created_at, id }: NotificationPosition, scope: NotificationScope): string {
   return Buffer.from(JSON.stringify([created_at, id,
-    ...cursorScope(scope.includePoiActivity, scope.includePoiAuthorSubscriptions, scope.includeDepartureCancellations)])).toString('base64url');
+    ...cursorScope(scope)])).toString('base64url');
 }
 
 function parseCursor(value: unknown, scope: NotificationScope): NotificationPosition {
@@ -29,7 +32,7 @@ function parseCursor(value: unknown, scope: NotificationScope): NotificationPosi
   }
   try {
     const decoded: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
-    const flags = cursorScope(scope.includePoiActivity, scope.includePoiAuthorSubscriptions, scope.includeDepartureCancellations);
+    const flags = cursorScope(scope);
     if (Array.isArray(decoded) && decoded.length === 2 + flags.length && flags.every((flag, index) => decoded[index + 2] === flag)) {
       const [created_at, rawId] = decoded as [unknown, unknown];
       if (typeof created_at === 'string' && /^\d{4}-/.test(created_at) && !created_at.startsWith('0000-')
@@ -58,15 +61,16 @@ export interface NotificationScope {
   includeRemovals: boolean;
   includeFriendInvitations: boolean;
   includeDepartureCancellations: boolean;
+  includeDepartureReschedules: boolean;
   includePoiActivity: boolean;
   includePoiAuthorSubscriptions: boolean;
 }
 
 const notificationScopeFields = ['include_applications', 'include_confirmations', 'include_declines', 'include_removals',
-  'include_friend_invitations', 'include_departure_cancellations', 'include_poi_activity', 'include_poi_author_subscriptions'];
+  'include_friend_invitations', 'include_departure_cancellations', 'include_departure_reschedules', 'include_poi_activity', 'include_poi_author_subscriptions'];
 
 function notificationScope({ include_applications, include_confirmations, include_declines, include_removals, include_friend_invitations,
-  include_departure_cancellations, include_poi_activity, include_poi_author_subscriptions }: Record<string, unknown>): NotificationScope {
+  include_departure_cancellations, include_departure_reschedules, include_poi_activity, include_poi_author_subscriptions }: Record<string, unknown>): NotificationScope {
   return {
     includeApplications: queryFlag(include_applications),
     includeConfirmations: queryFlag(include_confirmations),
@@ -74,6 +78,7 @@ function notificationScope({ include_applications, include_confirmations, includ
     includeRemovals: queryFlag(include_removals),
     includeFriendInvitations: queryFlag(include_friend_invitations),
     includeDepartureCancellations: queryFlag(include_departure_cancellations),
+    includeDepartureReschedules: queryFlag(include_departure_reschedules),
     includePoiActivity: queryFlag(include_poi_activity),
     includePoiAuthorSubscriptions: queryFlag(include_poi_author_subscriptions),
   };

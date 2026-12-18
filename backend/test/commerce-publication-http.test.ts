@@ -17,6 +17,7 @@ import { GeoPublicationService } from '../src/geo/publication/geo-publication.se
 import { BffProblem } from '../src/http/bff-problem.js';
 import { requireSession } from '../src/identity/identity-session.js';
 import { IdentityService } from '../src/identity/identity.service.js';
+import { DepartureRescheduleWorker } from '../src/publication/departure-reschedule-worker.js';
 import { PublicationWorker } from '../src/publication/publication-worker.js';
 import { PublicationService } from '../src/travel/publication.service.js';
 import { TravelDatabase } from '../src/travel/travel-database.js';
@@ -124,7 +125,7 @@ describe('COM-02 paid departure publication', () => {
   }
 
   function freshWorker() {
-    return new PublicationWorker(server.app.get(PublicationService), server.app.get(GeoPublicationService), false, offers);
+    return new PublicationWorker(server.app.get(PublicationService), server.app.get(GeoPublicationService), false, offers, server.app.get(DepartureRescheduleWorker));
   }
 
   async function paidDraft() {

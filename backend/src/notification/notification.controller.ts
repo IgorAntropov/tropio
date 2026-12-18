@@ -172,21 +172,21 @@ export class NotificationController {
   @Header('Vary', 'Cookie')
   @Header('Cache-Control', 'private, no-store')
   async pushStatus(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Query() query: unknown) {
-    const session = await this.identity.authenticatePushSession(requireSession(request));
+    const session = await this.identity.authenticateSession(requireSession(request));
     return { enabled: await this.push.enabled(session, uuid(id), pushCategoryInput(query)) };
   }
 
   @Put('push/subscriptions/:subscriptionId')
   @HttpCode(204)
   async subscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Body() body: unknown, @Query() query: unknown) {
-    const session = await this.identity.authenticatePushSession(mutationSession(request, this.settings.browserOrigin));
+    const session = await this.identity.authenticateSession(mutationSession(request, this.settings.browserOrigin));
     await this.push.subscribe(session, uuid(id), pushSubscriptionInput(body), pushCategoryInput(query));
   }
 
   @Delete('push/subscriptions/:subscriptionId')
   @HttpCode(204)
   async unsubscribePush(@Req() request: NodeRequest, @Param('subscriptionId') id: string, @Query() query: unknown) {
-    const session = await this.identity.authenticatePushSession(mutationSession(request, this.settings.browserOrigin));
+    const session = await this.identity.authenticateSession(mutationSession(request, this.settings.browserOrigin));
     await this.push.unsubscribe(session, uuid(id), pushCategoryInput(query));
   }
 
@@ -195,7 +195,7 @@ export class NotificationController {
   @Header('Cache-Control', 'private, no-store')
   async resolveChatPush(@Req() request: NodeRequest, @Param('notificationId') id: string, @Param('subscriptionId') subscription: string) {
     const token = requireSession(request);
-    const session = await this.identity.authenticatePushSession(token);
+    const session = await this.identity.authenticateSession(token);
     let notificationId: string;
     let subscriptionId: string;
     try {
@@ -205,7 +205,7 @@ export class NotificationController {
     catch {
       throw new BffProblem('NOT_FOUND');
     }
-    return this.chatPush.resolve(session, notificationId, subscriptionId, () => this.identity.authenticatePushSession(token));
+    return this.chatPush.resolve(session, notificationId, subscriptionId, () => this.identity.authenticateSession(token));
   }
 
   @Patch('read')

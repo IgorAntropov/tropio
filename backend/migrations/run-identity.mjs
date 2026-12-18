@@ -105,7 +105,7 @@ async function testService(service) {
         const owner = service === 'notifications' ? 'NOTIFICATION' : 'MESSAGING';
         env[`TROPIO_${owner}_DATABASE_URL`] = env[`TROPIO_${owner}_TEST_DATABASE_URL`];
       }
-      if (['notifications', 'commerce-payment', 'commerce-publication', 'commerce-checkout', 'departure-cancellation', 'organization-achievements', 'organization-profile'].includes(service)) {
+      if (['notifications', 'commerce-payment', 'commerce-publication', 'commerce-checkout', 'departure-cancellation', 'departure-reschedule', 'organization-achievements', 'organization-profile'].includes(service)) {
         env.TROPIO_MESSAGING_DATABASE_URL = env.TROPIO_MESSAGING_TEST_DATABASE_URL;
       }
       env.TROPIO_COMMERCE_DATABASE_URL = env.TROPIO_COMMERCE_TEST_DATABASE_URL ?? '';
@@ -274,6 +274,7 @@ const testCommands = {
   'test-commerce-publication': 'commerce-publication',
   'test-commerce-checkout': 'commerce-checkout',
   'test-departure-cancellation': 'departure-cancellation',
+  'test-departure-reschedule': 'departure-reschedule',
   'test-relay': 'relay',
   'test-geo': 'geo',
   'test-poi-duplicates': 'poi-duplicates',

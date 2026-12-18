@@ -220,6 +220,12 @@ export class Organizations {
     });
   }
 
+  withStableDepartureAccess<T>(organizationId: string, actorId: string, operation: (assertRoleHeld: () => Promise<void>) => Promise<T>) {
+    return this.withDepartureAccess(organizationId, actorId, client => operation(async () => {
+      await lockMembership(client, organizationId, actorId);
+    }));
+  }
+
   async departureRepresentative(client: PoolClient, organizationId: string): Promise<string> {
     const { rows: [member] } = await client.query<{ user_id: string }>(
       `SELECT user_id FROM commerce.organization_members WHERE organization_id = $1 AND role = 'owner' AND enabled FOR SHARE`,

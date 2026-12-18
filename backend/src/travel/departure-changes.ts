@@ -59,11 +59,11 @@ export const departureCancellationAvailableSql = `(t.visibility = 'public' AND t
   AND lower(travel.trip_calendar_window((v.snapshot->>'start_date')::date, (v.snapshot->>'end_date')::date,
     NULLIF(v.snapshot->>'timezone', ''), v.meeting_at)) > clock_timestamp())`;
 
-function digest(value: string) {
+export function departureChangeDigest(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
 
-async function lockDeparture(client: PoolClient, scope: DepartureChangeScope) {
+export async function lockDeparture(client: PoolClient, scope: DepartureChangeScope) {
   const { rowCount } = await client.query(
     `SELECT 1 FROM travel.trips WHERE (organization_id, template_id, id) = ($1, $2, $3)
      AND departure_series_ready FOR UPDATE`, [scope.organizationId, scope.templateId, scope.departureId],
@@ -73,7 +73,7 @@ async function lockDeparture(client: PoolClient, scope: DepartureChangeScope) {
   }
 }
 
-async function currentSnapshot(client: PoolClient, departureId: string) {
+export async function currentDepartureSnapshot(client: PoolClient, departureId: string) {
   const { rows: [snapshot] } = await client.query<Snapshot>(
     `SELECT t.trip_revision_id, t.publication_id, v.snapshot->>'title' AS departure_title,
        v.snapshot->>'start_date' AS start_date, COALESCE(v.snapshot->>'end_date', v.snapshot->>'start_date') AS end_date,
@@ -110,7 +110,7 @@ export class DepartureChanges {
     return this.organizations.withDepartureAccess(scope.organizationId, editor.userId, () => this.database.transaction(async (client) => {
       await lockDeparture(client, scope);
       await editor.confirmSession();
-      const state = await currentSnapshot(client, scope.departureId);
+      const state = await currentDepartureSnapshot(client, scope.departureId);
       if (!state) {
         throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
       }
@@ -120,7 +120,7 @@ export class DepartureChanges {
         `INSERT INTO travel.trip_departure_cancel_previews
            (trip_id, actor_user_id, session_hash, token_hash, snapshot_hash, explanation, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + interval '15 minutes')`,
-        [scope.departureId, editor.userId, digest(session), digest(token), digest(JSON.stringify(state)), explanation],
+        [scope.departureId, editor.userId, departureChangeDigest(session), departureChangeDigest(token), departureChangeDigest(JSON.stringify(state)), explanation],
       );
       const dates = state.start_date === state.end_date ? state.start_date : `${state.start_date} — ${state.end_date}`;
       const text = `Выезд «${state.departure_title}» (${dates}) отменён.`;
@@ -142,7 +142,14 @@ export class DepartureChanges {
       const tripId = scope.departureId;
       await lockDeparture(client, scope);
       await editor.confirmSession();
-      const fingerprint = digest(JSON.stringify([session, previewToken]));
+      const fingerprint = departureChangeDigest(JSON.stringify([session, previewToken]));
+      const { rowCount: reschedule } = await client.query(
+        `SELECT FROM travel.trip_departure_reschedules r JOIN travel.route_operations o ON o.id = r.operation_id
+         WHERE (r.trip_id, o.initiator_user_id, o.idempotency_key) = ($1, $2, $3)`, [tripId, editor.userId, key],
+      );
+      if (reschedule) {
+        throw new BffProblem('IDEMPOTENCY_KEY_REUSED');
+      }
       const { rows: [previous] } = await client.query<CancellationReceipt>(
         `SELECT fingerprint, start_date::text, end_date::text, notifications_queued FROM travel.trip_departure_cancellations
          WHERE (trip_id, actor_user_id, command_key) = ($1, $2, $3)`, [tripId, editor.userId, key],
@@ -153,16 +160,16 @@ export class DepartureChanges {
         }
         return cancellationResult(tripId, previous);
       }
-      const state = await currentSnapshot(client, tripId);
+      const state = await currentDepartureSnapshot(client, tripId);
       if (!state) {
         throw new BffProblem('TRIP_REVISION_CONFLICT');
       }
       const { rows: [preview] } = await client.query<{ explanation: string | null; snapshot_hash: string }>(
         `SELECT explanation, snapshot_hash FROM travel.trip_departure_cancel_previews
          WHERE (trip_id, actor_user_id, session_hash, token_hash) = ($1, $2, $3, $4) AND expires_at > clock_timestamp()`,
-        [tripId, editor.userId, digest(session), digest(previewToken)],
+        [tripId, editor.userId, departureChangeDigest(session), departureChangeDigest(previewToken)],
       );
-      if (!preview || !equalSecret(preview.snapshot_hash, digest(JSON.stringify(state)))) {
+      if (!preview || !equalSecret(preview.snapshot_hash, departureChangeDigest(JSON.stringify(state)))) {
         throw new BffProblem('TRIP_REVISION_CONFLICT');
       }
 
@@ -174,6 +181,7 @@ export class DepartureChanges {
          WHERE trip_id = $1 AND status = 'pending'`, [tripId],
       );
       await client.query('DELETE FROM travel.trip_departure_cancel_previews WHERE trip_id = $1', [tripId]);
+      await client.query('DELETE FROM travel.trip_departure_reschedule_previews WHERE trip_id = $1', [tripId]);
       await client.query(
         `WITH cancelled AS (
            INSERT INTO travel.trip_departure_cancellations

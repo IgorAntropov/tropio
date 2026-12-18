@@ -69,6 +69,12 @@ interface DepartureCancellationNotification extends NotificationEntry {
   explanation: string | null;
 }
 
+interface DepartureRescheduleNotification extends Omit<DepartureCancellationNotification, 'kind'> {
+  kind: 'trip_departure_rescheduled';
+  new_start_date: string;
+  new_end_date: string;
+}
+
 interface PoiNotification extends NotificationPosition {
   kind: 'poi_comment' | 'poi_likes' | 'poi_trip_additions';
   poi_id: string;
@@ -83,13 +89,16 @@ interface PoiAuthorNotification extends Omit<PoiNotification, 'kind' | 'comment_
 }
 
 type InboxNotification = MeetingNotification | ApplicationNotification | ParticipationConfirmationNotification | ApplicationDeclineNotification
-  | ParticipantRemovalNotification | FriendInvitationNotification | DepartureCancellationNotification | PoiNotification | PoiAuthorNotification;
+  | ParticipantRemovalNotification | FriendInvitationNotification | DepartureCancellationNotification | DepartureRescheduleNotification
+  | PoiNotification | PoiAuthorNotification;
 type ReminderTrip = Awaited<ReturnType<CatalogService['meetingReminderTrips']>>[number];
 type ApplicationTarget = Awaited<ReturnType<TripApplications['applicationNotificationAccess']>>[number];
 type ParticipationTarget = Awaited<ReturnType<CatalogService['participationConfirmationTrips']>>[number];
 type DeclineTarget = Awaited<ReturnType<CatalogService['applicationDeclineTrips']>>[number];
 type FriendInvitationTarget = Awaited<ReturnType<FriendInvitationCatalog['notificationTrips']>>[number];
-type DepartureCancellationTarget = Awaited<ReturnType<CatalogService['departureCancellationTrips']>>[number];
+type DepartureChangeTarget = Awaited<ReturnType<CatalogService['departureChangeTrips']>>[number] & {
+  kind: DepartureCancellationNotification['kind'] | DepartureRescheduleNotification['kind'];
+};
 
 interface TravelNotificationTargets {
   trip_ids: string[];
@@ -99,6 +108,7 @@ interface TravelNotificationTargets {
   removal_ids: string[];
   invitation_ids: string[];
   cancellation_trip_ids: string[];
+  reschedule_trip_ids: string[];
 }
 
 interface NotificationTargets extends TravelNotificationTargets {
@@ -112,7 +122,7 @@ interface NotificationAccess {
   declines: DeclineTarget[];
   removals: ParticipationTarget[];
   invitations: FriendInvitationTarget[];
-  cancellations: DepartureCancellationTarget[];
+  departureChanges: DepartureChangeTarget[];
   poiActivity: AccessiblePoiActivity[];
 }
 
@@ -120,7 +130,7 @@ const accessibleNotifications = `
   SELECT n.id, n.kind, n.trip_id, current_trip.trip_title, n.created_at, n.read_at, n.lead_hours, NULL::uuid AS applicant_user_id,
     jsonb_build_object('at', to_char(n.meeting_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'timezone', current_trip.meeting_timezone) AS meeting, NULL::uuid AS invitation_id, NULL::uuid AS organizer_user_id,
-    NULL::uuid AS poi_id, NULL::text AS poi_name, NULL::uuid AS comment_id, NULL::jsonb AS cancellation_details
+    NULL::uuid AS poi_id, NULL::text AS poi_name, NULL::uuid AS comment_id, NULL::jsonb AS departure_change_details
   FROM notification.notifications n JOIN jsonb_to_recordset($2::jsonb) AS current_trip(
     trip_id uuid, trip_title text, participant_entry_id uuid, meeting_at timestamptz, meeting_timezone text
   ) ON (n.trip_id, n.meeting_at, n.participant_entry_id) = (current_trip.trip_id, current_trip.meeting_at, current_trip.participant_entry_id)
@@ -163,14 +173,17 @@ const accessibleNotifications = `
   UNION ALL
   SELECT n.id, n.kind, n.trip_id, n.departure_title, n.created_at, n.read_at, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
     jsonb_build_object('start_date', to_char(n.departure_start_date, 'YYYY-MM-DD'),
-      'end_date', to_char(n.departure_end_date, 'YYYY-MM-DD'), 'explanation', n.departure_explanation)
-  FROM notification.notifications n
-  WHERE n.recipient_user_id = $1 AND n.kind = 'trip_departure_cancelled' AND n.trip_id = ANY ($9::uuid[])`;
+      'end_date', to_char(n.departure_end_date, 'YYYY-MM-DD'), 'explanation', n.departure_explanation) ||
+      CASE WHEN n.kind = 'trip_departure_rescheduled' THEN jsonb_build_object(
+        'new_start_date', to_char(n.departure_new_start_date, 'YYYY-MM-DD'),
+        'new_end_date', to_char(n.departure_new_end_date, 'YYYY-MM-DD')) ELSE '{}'::jsonb END
+  FROM notification.notifications n JOIN jsonb_to_recordset($9::jsonb) AS departure(kind text, trip_id uuid) USING (kind, trip_id)
+  WHERE n.recipient_user_id = $1`;
 
 function notificationAccessParameters(recipient: string, access: NotificationAccess) {
   return [recipient, JSON.stringify(access.trips), JSON.stringify(access.applications), JSON.stringify(access.confirmations),
     JSON.stringify(access.declines), JSON.stringify(access.removals), JSON.stringify(access.invitations), JSON.stringify(access.poiActivity),
-    access.cancellations.map(cancellation => cancellation.trip_id)];
+    JSON.stringify(access.departureChanges.map(({ kind, trip_id }) => ({ kind, trip_id })))];
 }
 
 function matchesPoiActivity(previous: AccessiblePoiActivity[], current: AccessiblePoiActivity[]) {
@@ -220,11 +233,12 @@ function matchesFriendInvitations(previous: FriendInvitationTarget[], current: F
   });
 }
 
-function matchesDepartureCancellations(previous: DepartureCancellationTarget[], current: DepartureCancellationTarget[]) {
-  const byId = new Map(current.map(cancellation => [cancellation.trip_id, cancellation]));
-  return previous.length === current.length && previous.every((cancellation) => {
-    const next = byId.get(cancellation.trip_id);
-    return next && next.publication_id === cancellation.publication_id && next.access_generation === cancellation.access_generation;
+function matchesDepartureChanges(previous: DepartureChangeTarget[], current: DepartureChangeTarget[]) {
+  const key = ({ trip_id, kind }: DepartureChangeTarget) => `${trip_id}/${kind}`;
+  const byId = new Map(current.map(change => [key(change), change]));
+  return previous.length === current.length && previous.every((change) => {
+    const next = byId.get(key(change));
+    return next && next.publication_id === change.publication_id && next.access_generation === change.access_generation;
   });
 }
 
@@ -285,16 +299,17 @@ export class Notifications {
          COALESCE(array_agg(DISTINCT application_id) FILTER (WHERE kind = 'trip_application_declined'), '{}') AS decline_ids,
          COALESCE(array_agg(DISTINCT participant_entry_id) FILTER (WHERE kind = 'trip_participant_removed'), '{}') AS removal_ids,
          COALESCE(array_agg(DISTINCT invitation_id) FILTER (WHERE kind = 'trip_friend_invitation'), '{}') AS invitation_ids,
-         COALESCE(array_agg(DISTINCT trip_id) FILTER (WHERE kind = 'trip_departure_cancelled'), '{}') AS cancellation_trip_ids
+         COALESCE(array_agg(DISTINCT trip_id) FILTER (WHERE kind = 'trip_departure_cancelled'), '{}') AS cancellation_trip_ids,
+         COALESCE(array_agg(DISTINCT trip_id) FILTER (WHERE kind = 'trip_departure_rescheduled'), '{}') AS reschedule_trip_ids
        FROM notification.notifications WHERE recipient_user_id = $1 AND ($2::uuid IS NULL OR id = $2)
          AND (kind = 'trip_meeting_reminder' OR ($3::boolean AND kind = 'trip_application_created')
            OR ($4::boolean AND kind = 'trip_participant_confirmed') OR ($5::boolean AND kind = 'trip_application_declined')
            OR ($6::boolean AND kind = 'trip_participant_removed') OR ($7::boolean AND kind = 'trip_friend_invitation')
-           OR ($9::boolean AND kind = 'trip_departure_cancelled'))
+           OR ($9::boolean AND kind = 'trip_departure_cancelled') OR ($10::boolean AND kind = 'trip_departure_rescheduled'))
          AND ($2::uuid IS NULL OR ($8::uuid IS NULL AND kind <> 'trip_friend_invitation')
            OR (kind = 'trip_friend_invitation' AND invitation_id = $8))`,
         [recipient, id, scope.includeApplications, scope.includeConfirmations, scope.includeDeclines, scope.includeRemovals,
-          scope.includeFriendInvitations, expectedInvitationId, scope.includeDepartureCancellations],
+          scope.includeFriendInvitations, expectedInvitationId, scope.includeDepartureCancellations, scope.includeDepartureReschedules],
       )).rows[0]!),
       (scope.includePoiActivity || scope.includePoiAuthorSubscriptions) && expectedInvitationId === null
         ? this.poiActivity.targets(recipient, id, scope.includePoiActivity, scope.includePoiAuthorSubscriptions)
@@ -304,17 +319,29 @@ export class Notifications {
   }
 
   private async accessible(recipient: string, targets: NotificationTargets): Promise<NotificationAccess> {
-    const { trip_ids, application_ids, confirmation_ids, decline_ids, removal_ids, invitation_ids, cancellation_trip_ids } = targets;
-    const [trips, applications, confirmations, declines, removals, invitations, cancellations, poiActivity] = await Promise.all([
+    const { trip_ids, application_ids, confirmation_ids, decline_ids, removal_ids, invitation_ids, cancellation_trip_ids, reschedule_trip_ids } = targets;
+    const cancelled = new Set(cancellation_trip_ids);
+    const rescheduled = new Set(reschedule_trip_ids);
+    const departureIds = [...new Set([...cancelled, ...rescheduled])];
+    const [trips, applications, confirmations, declines, removals, invitations, departures, poiActivity] = await Promise.all([
       trip_ids.length ? this.catalog.meetingReminderTrips(recipient, trip_ids) : [],
       application_ids.length ? this.applications.applicationNotificationAccess(recipient, application_ids) : [],
       confirmation_ids.length ? this.catalog.participationConfirmationTrips(recipient, confirmation_ids) : [],
       decline_ids.length ? this.catalog.applicationDeclineTrips(recipient, decline_ids) : [],
       removal_ids.length ? this.catalog.participantRemovalTrips(recipient, removal_ids) : [],
       invitation_ids.length ? this.friendInvitations.notificationTrips(recipient, invitation_ids) : [],
-      cancellation_trip_ids.length ? this.catalog.departureCancellationTrips(cancellation_trip_ids) : [],
+      departureIds.length ? this.catalog.departureChangeTrips(departureIds) : [],
       this.poiActivity.accessible(recipient, targets.poiActivity),
     ]);
+    const departureChanges: DepartureChangeTarget[] = [];
+    for (const departure of departures) {
+      if (cancelled.has(departure.trip_id) && departure.lifecycle === 'cancelled') {
+        departureChanges.push({ ...departure, kind: 'trip_departure_cancelled' });
+      }
+      if (rescheduled.has(departure.trip_id)) {
+        departureChanges.push({ ...departure, kind: 'trip_departure_rescheduled' });
+      }
+    }
     return {
       trips,
       applications,
@@ -322,7 +349,7 @@ export class Notifications {
       declines,
       removals,
       invitations,
-      cancellations,
+      departureChanges,
       poiActivity,
     };
   }
@@ -344,7 +371,7 @@ export class Notifications {
       if (matchesTrips(access.trips, current.trips) && matchesApplications(access.applications, current.applications)
         && matchesParticipationEntries(access.confirmations, current.confirmations) && matchesDeclines(access.declines, current.declines)
         && matchesParticipationEntries(access.removals, current.removals) && matchesFriendInvitations(access.invitations, current.invitations)
-        && matchesDepartureCancellations(access.cancellations, current.cancellations) && matchesPoiActivity(access.poiActivity, current.poiActivity)) {
+        && matchesDepartureChanges(access.departureChanges, current.departureChanges) && matchesPoiActivity(access.poiActivity, current.poiActivity)) {
         return { items: namedItems, ...page };
       }
     }
@@ -397,7 +424,8 @@ export class Notifications {
                    CASE kind WHEN 'trip_meeting_reminder' THEN jsonb_build_object('lead_hours', lead_hours, 'meeting', meeting)
                      WHEN 'trip_application_created' THEN jsonb_build_object('applicant_user_id', applicant_user_id)
                      WHEN 'trip_friend_invitation' THEN jsonb_build_object('invitation_id', invitation_id, 'organizer_user_id', organizer_user_id)
-                     WHEN 'trip_departure_cancelled' THEN cancellation_details
+                     WHEN 'trip_departure_cancelled' THEN departure_change_details
+                     WHEN 'trip_departure_rescheduled' THEN departure_change_details
                      ELSE '{}'::jsonb END
                  END AS data
                FROM accessible

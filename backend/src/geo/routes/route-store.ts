@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { BffProblem } from '../../http/bff-problem.js';
 import type {
   GeoLine,
   GeoProviders,
@@ -110,11 +111,13 @@ export interface Receipt {
 const scheduleColumns = 'schedule_start_date, schedule_end_date, schedule_start_time, schedule_end_time, schedule_timezone';
 const pointGeometryColumns = 'point_id, position, geom, requested_geom, snapped_geom, point_type, poi_id';
 const pointColumns = `${pointGeometryColumns}, ${scheduleColumns}`;
-const trackGeometryColumns = `track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
+const trackCoreColumns = `track_id, position, start_point_id, end_point_id, geom, geometry_preserved, build_mode, transport_mode,
         status, distance_m, estimated_duration_s, ascent_m, descent_m,
         min_elevation_m, max_elevation_m, routing_provider, route_source_version,
-        elevation_profile, ferry, ${scheduleColumns}`;
+        elevation_profile, ferry`;
+const trackGeometryColumns = `${trackCoreColumns}, ${scheduleColumns}`;
 const trackColumns = `${trackGeometryColumns}, difficulty, surface_override`;
+const nextRouteVersion = '(SELECT COALESCE(max(version), 0) + 1 FROM geo.route_geometry_versions WHERE route_id = $1)';
 
 export function exactPointSchedule(point: Schedule): RoutePointSchedule | undefined {
   const time = pointScheduleTime(point.schedule_start_time);
@@ -289,7 +292,7 @@ export async function saveSnapshot(
   const id = randomUUID();
   const { rows: [revision] } = await client.query<Revision>(
     `INSERT INTO geo.route_geometry_versions (route_id, version, revision_id, parent_version, status, distance_m, ascent_m, descent_m)
-     VALUES ($1, COALESCE($2::bigint,0) + 1, $3, $2, $4, $5, $6, $7)
+     VALUES ($1, ${nextRouteVersion}, $3, $2, $4, $5, $6, $7)
      RETURNING revision_id, version`,
     [routeId, baseVersion, id, snapshot.tracks.some(track => track.status === 'needs_rebuild') ? 'needs_rebuild' : 'ready',
       snapshot.tracks.reduce((sum, track) => sum + track.distance_m, 0),
@@ -343,7 +346,7 @@ export async function saveRouteElevation(
   });
   const { rows: [revision] } = await client.query<Revision>(
     `INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status, distance_m, ascent_m, descent_m)
-     SELECT route_id, version + 1, version, status, distance_m, $3, $4
+     SELECT route_id, ${nextRouteVersion}, version, status, distance_m, $3, $4
      FROM geo.route_geometry_versions WHERE route_id = $1 AND version = $2 AND sealed
      RETURNING revision_id, version`,
     [routeId, base.version, completeSum(updatedTracks, 'ascent_m'), completeSum(updatedTracks, 'descent_m')],
@@ -383,7 +386,7 @@ async function copyRouteObjectRevision(
 ): Promise<Revision> {
   const { rows: [revision] } = await client.query<Revision>(
     `INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status, distance_m, ascent_m, descent_m)
-     SELECT route_id, version + 1, version, status, distance_m, ascent_m, descent_m
+     SELECT route_id, ${nextRouteVersion}, version, status, distance_m, ascent_m, descent_m
      FROM geo.route_geometry_versions WHERE route_id = $1 AND version = $2 AND sealed
      RETURNING revision_id, version`,
     [routeId, baseVersion],
@@ -439,6 +442,55 @@ async function copyRouteRelations(client: PoolClient, routeId: string, baseVersi
     revisions,
   );
   await copyRouteMedia(client, routeId, baseVersion, version);
+}
+
+export async function deriveRescheduledRoute(
+  client: PoolClient, routeId: string, base: Revision, calendarDays: number, timeZone: string,
+): Promise<Revision> {
+  const { rows: [schedule] } = await client.query<{ dated: boolean; valid: boolean }>(
+    `WITH schedules AS (
+       SELECT ${scheduleColumns} FROM geo.route_points WHERE (route_id, route_version) = ($1, $2)
+       UNION ALL
+       SELECT ${scheduleColumns} FROM geo.tracks WHERE (route_id, route_version) = ($1, $2)
+     ) SELECT count(*) FILTER (WHERE schedule_start_date IS NOT NULL) > 0 AS dated,
+       COALESCE(bool_and(geo.unique_calendar_clock(schedule_start_date + $3::int, schedule_start_time, COALESCE(schedule_timezone, $4))
+         AND geo.unique_calendar_clock(COALESCE(schedule_end_date, schedule_start_date) + $3::int,
+           schedule_end_time, COALESCE(schedule_timezone, $4))), true) AS valid
+     FROM schedules`,
+    [routeId, base.version, calendarDays, timeZone],
+  );
+  if (!schedule?.valid) {
+    throw new BffProblem('PUBLICATION_PRECONDITION_FAILED');
+  }
+  if (!schedule.dated) {
+    return base;
+  }
+  const { rows: [revision] } = await client.query<Revision>(
+    `INSERT INTO geo.route_geometry_versions (route_id, version, parent_version, status, distance_m, ascent_m, descent_m)
+     SELECT route_id, ${nextRouteVersion}, version, status, distance_m, ascent_m, descent_m
+     FROM geo.route_geometry_versions WHERE (route_id, version) = ($1, $2) AND sealed
+     RETURNING revision_id, version`, [routeId, base.version],
+  );
+  if (!revision) {
+    throw new BffProblem('ROUTE_REVISION_CONFLICT');
+  }
+  const shiftedSchedule = 'schedule_start_date + $4::int, schedule_end_date + $4::int, schedule_start_time, schedule_end_time, schedule_timezone';
+  const identifiers = [routeId, base.version, revision.version];
+  await client.query(
+    `INSERT INTO geo.route_points (route_id, route_version, ${pointColumns}, name, description)
+     SELECT route_id, $3, ${pointGeometryColumns}, ${shiftedSchedule}, name, description
+     FROM geo.route_points WHERE (route_id, route_version) = ($1, $2)`, [...identifiers, calendarDays],
+  );
+  await client.query(
+    `INSERT INTO geo.tracks (route_id, route_version, ${trackColumns}, name, description)
+     SELECT route_id, $3, ${trackCoreColumns}, ${shiftedSchedule}, difficulty, surface_override, name, description
+     FROM geo.tracks WHERE (route_id, route_version) = ($1, $2)`, [...identifiers, calendarDays],
+  );
+  await copyRouteRelations(client, routeId, base.version, revision.version);
+  await client.query(
+    'UPDATE geo.route_geometry_versions SET sealed_at = clock_timestamp() WHERE (route_id, version) = ($1, $2)', [routeId, revision.version],
+  );
+  return revision;
 }
 
 export async function saveRouteObjectText(

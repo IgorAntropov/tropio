@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  Header,
   HttpCode,
   Inject,
   Param,
@@ -11,13 +10,11 @@ import {
   Req,
 } from '@nestjs/common';
 import type { NodeRequest } from '@nestjs/platform-node';
-import { BffProblem } from '../http/bff-problem.js';
 import { requireJson } from '../http/json-request.js';
 import { requireSession } from '../identity/identity-session.js';
 import { IDENTITY_SETTINGS } from '../identity/identity.config.js';
 import type { IdentitySettings } from '../identity/identity.config.js';
 import { IdentityService } from '../identity/identity.service.js';
-import { DepartureChanges } from './departure-changes.js';
 import { DepartureSeries } from './departure-series.js';
 import {
   organizationSeriesConfirmation,
@@ -35,17 +32,12 @@ import {
   travelCommandContext,
   travelReader,
 } from './travel-command-context.js';
-import {
-  fields,
-  requiredText,
-  travelUuid,
-} from './travel-input.js';
+import { travelUuid } from './travel-input.js';
 
 @Controller('organizations/:organizationId/templates')
 export class OrganizationTravelController {
   constructor(
     @Inject(OrganizationTravel) private readonly travel: OrganizationTravel,
-    @Inject(DepartureChanges) private readonly changes: DepartureChanges,
     @Inject(DepartureSeries) private readonly series: DepartureSeries,
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Inject(IDENTITY_SETTINGS) private readonly identitySettings: IdentitySettings,
@@ -118,50 +110,6 @@ export class OrganizationTravelController {
     const { editor, key } = await this.commandContext(request);
     return this.travel.updatePrice(editor, travelUuid(organizationId), travelUuid(templateId), travelUuid(departureId),
       key, updateOrganizationDeparturePriceInput(input));
-  }
-
-  @Post(':templateId/departures/:departureId/changes/preview')
-  @HttpCode(200)
-  @Header('Cache-Control', 'private, no-store')
-  @Header('Vary', 'Cookie')
-  async previewDepartureChange(
-    @Req() request: NodeRequest,
-    @Param('organizationId') organizationId: string,
-    @Param('templateId') templateId: string,
-    @Param('departureId') departureId: string,
-    @Body() input: unknown,
-  ) {
-    const editor = await travelActor(request, this.identity, this.identitySettings.browserOrigin);
-    requireJson(request);
-    const { action, explanation } = fields(input, ['action', 'explanation']);
-    if (action !== 'cancel') {
-      throw new BffProblem('INVALID_REQUEST');
-    }
-    return this.changes.preview(editor, {
-      organizationId: travelUuid(organizationId),
-      templateId: travelUuid(templateId),
-      departureId: travelUuid(departureId),
-    }, explanation === undefined ? null : requiredText(explanation, 500), requireSession(request));
-  }
-
-  @Post(':templateId/departures/:departureId/changes')
-  @HttpCode(200)
-  @Header('Cache-Control', 'private, no-store')
-  @Header('Vary', 'Cookie')
-  async confirmDepartureChange(
-    @Req() request: NodeRequest,
-    @Param('organizationId') organizationId: string,
-    @Param('templateId') templateId: string,
-    @Param('departureId') departureId: string,
-    @Body() input: unknown,
-  ) {
-    const { editor, key } = await this.commandContext(request);
-    const { preview_token } = fields(input, ['preview_token']);
-    return this.changes.cancel(editor, {
-      organizationId: travelUuid(organizationId),
-      templateId: travelUuid(templateId),
-      departureId: travelUuid(departureId),
-    }, key, travelUuid(preview_token), requireSession(request));
   }
 
   @Post(':templateId/departures/:departureId/series/preview')

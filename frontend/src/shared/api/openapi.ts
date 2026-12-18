@@ -88,7 +88,7 @@ export interface components {
             lifecycle?: "planned" | "in_progress" | "completed" | "cancelled";
             active_publication_id?: components["schemas"]["Uuid"] | null;
             pending_applications?: number;
-            available_actions?: "cancel"[];
+            available_actions?: ("cancel" | "reschedule")[];
             active_publication?: {
                 start_date: string;
                 end_date: string;
@@ -102,7 +102,12 @@ export interface components {
             action: "cancel";
             explanation?: string;
         };
-        DepartureCancellationConfirmation: {
+        DepartureRescheduleRequest: {
+            action: "reschedule";
+            new_start_date: string;
+            explanation?: string;
+        };
+        DepartureChangeConfirmation: {
             preview_token: components["schemas"]["Uuid"];
         };
         DepartureCancellationPreview: {
@@ -126,6 +131,44 @@ export interface components {
             end_date: string;
             enrollment_closed: true;
             notifications_queued: number;
+        };
+        DepartureReschedulePreview: {
+            action: "reschedule";
+            departure_id: components["schemas"]["Uuid"];
+            start_date: string;
+            end_date: string;
+            new_start_date: string;
+            new_end_date: string;
+            closes_enrollment: false;
+            recipients: {
+                confirmed: number;
+                pending: number;
+            };
+            notification_text: string;
+            preview_token: components["schemas"]["Uuid"];
+        };
+        DepartureReschedulePending: {
+            action: "reschedule";
+            operation_id: components["schemas"]["Uuid"];
+            status: "pending";
+        };
+        DepartureRescheduleSucceeded: {
+            action: "reschedule";
+            operation_id: components["schemas"]["Uuid"];
+            status: "succeeded";
+            departure_id: components["schemas"]["Uuid"];
+            lifecycle: "planned";
+            start_date: string;
+            end_date: string;
+            publication_id: components["schemas"]["Uuid"];
+            trip_revision_id: components["schemas"]["Uuid"];
+            notifications_queued: number;
+        };
+        DepartureRescheduleFailed: {
+            action: "reschedule";
+            operation_id: components["schemas"]["Uuid"];
+            status: "failed";
+            code: "INVALID_PUBLICATION_MANIFEST" | "INVALID_TRIP_DATES" | "NOT_FOUND" | "POI_PUBLICATION_RESTRICTED" | "PUBLICATION_CANCELLED" | "PUBLICATION_PRECONDITION_FAILED" | "PUBLICATION_TIMED_OUT" | "ROUTE_NOT_READY" | "ROUTE_REVISION_CONFLICT" | "SESSION_REQUIRED" | "TRIP_DEPARTURE_DATES_CONFLICT" | "TRIP_REVISION_CONFLICT";
         };
         DepartureSeriesSelection: {
             interval_days: 7 | 14;
@@ -1394,7 +1437,7 @@ export interface components {
                 auth: string;
             };
         };
-        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripDepartureCancellationNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"] | components["schemas"]["PoiAuthorPublicationNotificationItem"];
+        NotificationItem: components["schemas"]["MeetingReminderNotificationItem"] | components["schemas"]["TripApplicationNotificationItem"] | components["schemas"]["TripParticipationConfirmationNotificationItem"] | components["schemas"]["TripApplicationDeclineNotificationItem"] | components["schemas"]["TripParticipationRemovalNotificationItem"] | components["schemas"]["TripDepartureCancellationNotificationItem"] | components["schemas"]["TripDepartureRescheduleNotificationItem"] | components["schemas"]["TripFriendInvitationNotificationItem"] | components["schemas"]["PoiCommentNotificationItem"] | components["schemas"]["PoiActivitySummaryNotificationItem"] | components["schemas"]["PoiAuthorPublicationNotificationItem"];
         MeetingReminderNotificationItem: {
             id: components["schemas"]["Uuid"];
             kind: "trip_meeting_reminder";
@@ -1445,6 +1488,19 @@ export interface components {
             trip_title: string;
             start_date: string;
             end_date: string;
+            explanation: string | null;
+            created_at: string;
+            read_at: string | null;
+        };
+        TripDepartureRescheduleNotificationItem: {
+            id: components["schemas"]["Uuid"];
+            kind: "trip_departure_rescheduled";
+            trip_id: components["schemas"]["Uuid"];
+            trip_title: string;
+            start_date: string;
+            end_date: string;
+            new_start_date: string;
+            new_end_date: string;
             explanation: string | null;
             created_at: string;
             read_at: string | null;
@@ -4012,25 +4068,25 @@ export interface components {
                 };
             };
         };
-        DepartureCancellationConflict: {
+        DepartureChangeConflict: {
             headers: {
                 [name: string]: unknown;
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 409;
-                    code?: "TRIP_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
+                    code?: "TRIP_REVISION_CONFLICT" | "TRIP_DEPARTURE_DATES_CONFLICT" | "ROUTE_REVISION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED";
                 };
             };
         };
-        DepartureCancellationPreconditionFailed: {
+        DepartureChangePreconditionFailed: {
             headers: {
                 [name: string]: unknown;
             };
             content: {
                 "application/problem+json": components["schemas"]["Problem"] & {
                     status?: 422;
-                    code?: "PUBLICATION_PRECONDITION_FAILED";
+                    code?: "PUBLICATION_PRECONDITION_FAILED" | "INVALID_TRIP_DATES" | "POI_PUBLICATION_RESTRICTED";
                 };
             };
         };
@@ -4071,6 +4127,7 @@ export interface components {
         IncludePoiActivity: boolean;
         IncludePoiAuthorSubscriptions: boolean;
         IncludeDepartureCancellations: boolean;
+        IncludeDepartureReschedules: boolean;
         IdentityOrigin: string;
         TravelDayId: components["schemas"]["Uuid"];
         MyTripsCursor: components["schemas"]["Uuid"];
@@ -4706,7 +4763,7 @@ export interface operations {
             503: components["responses"]["TravelUnavailable"];
         };
     };
-    previewDepartureCancellation: {
+    previewDepartureChange: {
         parameters: {
             query?: never;
             header: {
@@ -4721,7 +4778,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DepartureCancellationRequest"];
+                "application/json": components["schemas"]["DepartureCancellationRequest"] | components["schemas"]["DepartureRescheduleRequest"];
             };
         };
         responses: {
@@ -4731,18 +4788,19 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DepartureCancellationPreview"];
+                    "application/json": components["schemas"]["DepartureCancellationPreview"] | components["schemas"]["DepartureReschedulePreview"];
                 };
             };
             400: components["responses"]["TravelInvalidRequest"];
             401: components["responses"]["TravelSessionRequired"];
             403: components["responses"]["TravelCsrfRejected"];
             404: components["responses"]["NotFound"];
-            422: components["responses"]["DepartureCancellationPreconditionFailed"];
+            409: components["responses"]["DepartureChangeConflict"];
+            422: components["responses"]["DepartureChangePreconditionFailed"];
             503: components["responses"]["TravelUnavailable"];
         };
     };
-    confirmDepartureCancellation: {
+    confirmDepartureChange: {
         parameters: {
             query?: never;
             header: {
@@ -4758,7 +4816,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DepartureCancellationConfirmation"];
+                "application/json": components["schemas"]["DepartureChangeConfirmation"];
             };
         };
         responses: {
@@ -4771,11 +4829,51 @@ export interface operations {
                     "application/json": components["schemas"]["DepartureCancellationResult"];
                 };
             };
+            202: {
+                headers: {
+                    Location?: string;
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureReschedulePending"];
+                };
+            };
             400: components["responses"]["TravelInvalidRequest"];
             401: components["responses"]["TravelSessionRequired"];
             403: components["responses"]["TravelCsrfRejected"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["DepartureCancellationConflict"];
+            409: components["responses"]["DepartureChangeConflict"];
+            422: components["responses"]["DepartureChangePreconditionFailed"];
+            503: components["responses"]["TravelUnavailable"];
+        };
+    };
+    readDepartureChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organizationId: components["parameters"]["OrganizationId"];
+                templateId: components["parameters"]["OrganizationTemplateId"];
+                departureId: components["schemas"]["Uuid"];
+                operationId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    Vary?: "Cookie";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DepartureReschedulePending"] | components["schemas"]["DepartureRescheduleSucceeded"] | components["schemas"]["DepartureRescheduleFailed"];
+                };
+            };
+            400: components["responses"]["TravelInvalidRequest"];
+            401: components["responses"]["TravelSessionRequired"];
+            404: components["responses"]["NotFound"];
             503: components["responses"]["TravelUnavailable"];
         };
     };
@@ -7139,6 +7237,7 @@ export interface operations {
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
                 include_departure_cancellations?: components["parameters"]["IncludeDepartureCancellations"];
+                include_departure_reschedules?: components["parameters"]["IncludeDepartureReschedules"];
                 unread_only?: boolean;
                 limit?: number;
                 cursor?: string;
@@ -7174,6 +7273,7 @@ export interface operations {
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
                 include_departure_cancellations?: components["parameters"]["IncludeDepartureCancellations"];
+                include_departure_reschedules?: components["parameters"]["IncludeDepartureReschedules"];
                 expected_invitation_id?: components["schemas"]["Uuid"];
             };
             header: {
@@ -7210,6 +7310,7 @@ export interface operations {
                 include_poi_activity?: components["parameters"]["IncludePoiActivity"];
                 include_poi_author_subscriptions?: components["parameters"]["IncludePoiAuthorSubscriptions"];
                 include_departure_cancellations?: components["parameters"]["IncludeDepartureCancellations"];
+                include_departure_reschedules?: components["parameters"]["IncludeDepartureReschedules"];
             };
             header: {
                 Origin: components["parameters"]["IdentityOrigin"];

@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AccountTrips } from './account-trips.js';
 import { AiDraftImports } from './ai-draft-imports.js';
 import { DepartureChanges } from './departure-changes.js';
+import { DepartureReschedules } from './departure-reschedules.js';
 import { DepartureSeries } from './departure-series.js';
 import {
   DEPARTURE_SERIES_WORKER_ENABLED,
@@ -62,6 +63,7 @@ export class TravelModule {
         AccountTrips,
         AiDraftImports,
         DepartureChanges,
+        DepartureReschedules,
         DepartureSeries,
         DepartureSeriesWorker,
         EquipmentLibrary,
@@ -83,7 +85,7 @@ export class TravelModule {
         TripLifecycleWorker,
         TripMeetingReminders,
       ],
-      exports: [AccountTrips, AiDraftImports, DepartureChanges, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, RouteDraftCopies, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripDraftCopies, TripFriendInvitations, TripInvitations, TripMeetingReminders],
+      exports: [AccountTrips, AiDraftImports, DepartureChanges, DepartureReschedules, OrganizationCompletionEvidence, OrganizationTravel, PaidParticipation, ProfileTrips, TravelService, PublicationService, PublicCatalog, RouteDraftCopies, TripApplications, TripChatAccess, TripChatPublicationFacts, TripCompletionRevocations, TripDraftCopies, TripFriendInvitations, TripInvitations, TripMeetingReminders],
     };
   }
 }

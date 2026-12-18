@@ -176,7 +176,7 @@ export class ChatPush {
   private async send(delivery: Delivery, subscription_id: string, sender: PushSender, clock: () => Date): Promise<DeliveryOutcome> {
     const { session_id, endpoint, p256dh, auth, expires_at, ...fact } = delivery;
     try {
-      if (!await this.identity.isPushSessionActive(fact.recipient_user_id, session_id)) {
+      if (!await this.identity.isSessionActive(fact.recipient_user_id, session_id)) {
         return 'inactive';
       }
       if (!(await this.source.eligible([fact])).has(fact.id)) {

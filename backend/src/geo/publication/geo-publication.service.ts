@@ -8,6 +8,13 @@ import { GeoDatabase } from '../geo-database.js';
 import { readPoiMedia } from '../pois/poi-storage.js';
 import { readRouteImage } from '../routes/route-media-store.js';
 import type { GeoImage } from '../routes/route-media-store.js';
+import {
+  adoptRescheduledHeads,
+  assertRescheduleSource,
+  checkPreparedReschedule,
+  lockReschedulePublication,
+  prepareReschedule,
+} from './departure-reschedule-store.js';
 import { feedMediaRows } from './feed-media-store.js';
 import type { GeoFeedMedia } from './feed-media-store.js';
 import {
@@ -50,6 +57,16 @@ interface GeometryRequest {
 }
 
 const maximumGeometryPages = 64;
+
+async function verifyHeldManifest(client: PoolClient, manifest: GeoManifest) {
+  const [summary] = await heldSummaries(client, [manifest], true);
+  if (!summary) {
+    throw new BffProblem('POI_PUBLICATION_RESTRICTED');
+  }
+  await selectedPois(client, manifest, true);
+  const startSchedule = await heldStartSchedule(client, manifest);
+  return { start: summary.start, tripType: await tripType(client, manifest.operationId), ...(startSchedule ? { startSchedule } : {}) };
+}
 
 @Injectable()
 export class GeoPublicationService {
@@ -107,14 +124,54 @@ export class GeoPublicationService {
   }
 
   async verify(manifest: GeoManifest) {
-    return this.publicSnapshot(async (client) => {
-      const [summary] = await heldSummaries(client, [manifest], true);
-      if (!summary) {
-        throw new BffProblem('POI_PUBLICATION_RESTRICTED');
+    return this.publicSnapshot(client => verifyHeldManifest(client, manifest));
+  }
+
+  async assertDepartureRescheduleSource(source: GeoManifest) {
+    await this.publicSnapshot(client => assertRescheduleSource(client, source));
+  }
+
+  prepareDepartureReschedule(source: GeoManifest, targetOperationId: string, calendarDays: number, timeZone: string) {
+    return this.database.poiAuthorVisibilityTransaction('shared', client => prepareReschedule(client, source, targetOperationId, calendarDays, timeZone));
+  }
+
+  commitDepartureReschedule(
+    source: GeoManifest,
+    target: GeoManifest,
+    commit: (verified: Awaited<ReturnType<typeof verifyHeldManifest>>, assertGeoHeld: () => Promise<void>) => Promise<boolean>,
+  ) {
+    return this.database.poiAuthorVisibilityTransaction('shared', async (client) => {
+      const lease = new AbortController();
+      const disconnected = () => lease.abort(new BffProblem('DEPENDENCY_UNAVAILABLE'));
+      client.on('error', disconnected);
+      client.on('end', disconnected);
+      try {
+        await checkPreparedReschedule(client, source, target);
+        await lockReschedulePublication(client, source, target);
+        const verified = await verifyHeldManifest(client, target);
+        await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
+        const assertGeoHeld = async () => {
+          lease.signal.throwIfAborted();
+          await client.query('SELECT 1');
+          lease.signal.throwIfAborted();
+        };
+        const committed = await commit(verified, assertGeoHeld);
+        if (committed) {
+          await adoptRescheduledHeads(client, source, target);
+        }
+        return committed;
       }
-      await selectedPois(client, manifest, true);
-      const startSchedule = await heldStartSchedule(client, manifest);
-      return { start: summary.start, tripType: await tripType(client, manifest.operationId), ...(startSchedule ? { startSchedule } : {}) };
+      finally {
+        client.off('error', disconnected);
+        client.off('end', disconnected);
+      }
+    });
+  }
+
+  adoptDepartureReschedule(source: GeoManifest, target: GeoManifest) {
+    return this.database.transaction(async (client) => {
+      await checkPreparedReschedule(client, source, target);
+      await adoptRescheduledHeads(client, source, target);
     });
   }
 

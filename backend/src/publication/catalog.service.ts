@@ -806,15 +806,16 @@ export class CatalogService {
     })));
   }
 
-  async departureCancellationTrips(ids: string[]) {
+  async departureChangeTrips(ids: string[]) {
     const { visible } = await this.visibleCandidates(
-      () => this.travel.departureCancellationCandidates(ids),
+      () => this.travel.departureChangeCandidates(ids),
       { skipOrganizerProfiles: true },
     );
     return visible.map(({ candidate }) => ({
       trip_id: candidate.tripId,
       publication_id: candidate.publication_id,
       access_generation: candidate.access_generation,
+      lifecycle: candidate.current_lifecycle,
     }));
   }
 

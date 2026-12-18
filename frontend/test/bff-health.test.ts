@@ -43,6 +43,7 @@ const deletionPreviewPath = '/api/v1/me/deletion-preview';
 const deletionConfirmationPath = '/api/v1/me/deletion';
 const deletionStatusPath = '/api/v1/account-deletion/status';
 const departureChangesPath = `/api/v1/organizations/${routeId}/templates/${dayId}/departures/${revision}/changes`;
+const departureChangeStatusPath = `${departureChangesPath}/${requestId}`;
 const invitationId = 'f265915d-92ff-42a0-92d9-d739b442afb8';
 const invitationManagementPath = `/api/v1/trips/${routeId}/invitation`;
 const invitationReadPath = `/api/v1/trip-invitations/${invitationId}`;
@@ -806,8 +807,19 @@ const upstream = createServer(async (request, response) => {
   if (request.method === 'POST' && (request.url === departureChangesPath || request.url === `${departureChangesPath}/preview`)) {
     forwarded = request.headers;
     forwardedBody = Buffer.concat(await Array.fromAsync(request)).toString();
+    if (request.url === departureChangesPath && JSON.parse(forwardedBody).preview_token === dayId) {
+      response.writeHead(202, { 'content-type': 'application/json', 'location': departureChangeStatusPath })
+        .end(JSON.stringify({ operation_id: requestId, status: 'pending' }));
+      return;
+    }
     const body = request.url.endsWith('/preview') ? { preview_token: revision } : { lifecycle: 'cancelled' };
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    return;
+  }
+  if (request.method === 'GET' && request.url === departureChangeStatusPath) {
+    forwarded = request.headers;
+    response.writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ operation_id: requestId, status: 'succeeded' }));
     return;
   }
   if (request.url === `/api/v1/trips/${routeId}/archive` && request.method === 'POST') {
@@ -1375,6 +1387,24 @@ it('forwards departure cancellation preview and confirmation with private sessio
   expect(JSON.parse(forwardedBody)).toEqual({ preview_token: revision });
   expect(forwarded['idempotency-key']).toBe(requestId);
   expect((await fetch(departureChangesPath, { headers })).status).toBe(404);
+});
+
+it('preserves the accepted departure reschedule status location through the private proxy', async () => {
+  const headers = { cookie: 'tropio_session=active; ignored=secret' };
+  const confirmation = await fetch(departureChangesPath, {
+    method: 'POST',
+    headers: { ...headers, 'idempotency-key': requestId, 'content-type': 'application/json' },
+    body: JSON.stringify({ preview_token: dayId }),
+  });
+  expect(confirmation.status).toBe(202);
+  expect(await confirmation.json()).toEqual({ operation_id: requestId, status: 'pending' });
+  expect(confirmation.headers.get('location')).toBe(departureChangeStatusPath);
+  const status = await fetch(departureChangeStatusPath, { headers });
+  expect(status.status).toBe(200);
+  expect(await status.json()).toEqual({ operation_id: requestId, status: 'succeeded' });
+  expect(status.headers.get('cache-control')).toBe('private, no-store');
+  expect(status.headers.get('vary')).toBe('Cookie');
+  expect(forwarded.cookie).toBe('tropio_session=active');
 });
 
 it('preserves account deletion responses while isolating the receipt from browser credentials', async () => {

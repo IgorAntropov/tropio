@@ -108,7 +108,7 @@ async function editablePublicationTrip(client: PoolClient, editor: TravelEditor,
 export type Job = { id: string; trip_id: string };
 type Verified = Awaited<ReturnType<GeoPublicationService['verify']>>;
 
-async function publishedMeeting(client: PoolClient, schedule: Verified['startSchedule'], firstDayDate: string | null | undefined) {
+export async function publishedMeeting(client: PoolClient, schedule: Verified['startSchedule'], firstDayDate: string | null | undefined) {
   const date = schedule?.local_date ?? firstDayDate;
   if (!schedule || !date) {
     return undefined;
@@ -184,7 +184,8 @@ export class PublicationService {
 
   claim(phase: 'prepare' | 'release') {
     const condition = phase === 'prepare'
-      ? 'kind = \'publish\' AND status = \'pending\''
+      ? `kind = 'publish' AND status = 'pending'
+         AND NOT EXISTS (SELECT FROM travel.trip_departure_reschedules r WHERE r.operation_id = route_operations.id)`
       : 'release_requested_at IS NOT NULL AND release_acknowledged_at IS NULL';
     return this.database.transaction(async (client) => {
       const { rows: [job] } = await client.query<Job>(
@@ -215,6 +216,16 @@ export class PublicationService {
         return result(prior);
       }
       checkRevision(trip, command.trip_revision_id);
+      const { rowCount: rescheduling } = await client.query(
+        `SELECT FROM travel.trip_departure_reschedules r JOIN travel.route_operations o ON o.id = r.operation_id
+         WHERE r.trip_id = $1 AND (o.status = 'pending'
+           OR (o.status = 'succeeded' AND r.adopted_at IS NULL AND o.id = (
+             SELECT operation_id FROM travel.trip_versions WHERE (trip_id, publication_id) = ($1, $2)
+           )))`, [tripId, trip.publication_id],
+      );
+      if (rescheduling) {
+        throw new BffProblem('TRIP_REVISION_CONFLICT');
+      }
       if (trip.visibility !== 'public' || (organizationId && !this.canPublishOrganizationTrip(trip))) {
         throw new BffProblem('INVALID_PUBLICATION_MANIFEST');
       }
@@ -254,7 +265,8 @@ export class PublicationService {
       const { rows: [op] } = await client.query<Operation>(
         `SELECT ${operationColumns} FROM travel.route_operations o JOIN travel.trips t ON t.id = o.trip_id
          WHERE t.id = $1 AND ${tripManagementSql} AND t.archived_at IS NULL AND o.id = $4
-           AND o.kind = 'publish' AND o.initiator_user_id = $2`, [tripId, userId, organizationId, operationId],
+           AND o.kind = 'publish' AND o.initiator_user_id = $2
+           AND NOT EXISTS (SELECT FROM travel.trip_departure_reschedules r WHERE r.operation_id = o.id)`, [tripId, userId, organizationId, operationId],
       );
       if (!op) {
         throw new BffProblem('NOT_FOUND');

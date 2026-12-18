@@ -229,9 +229,9 @@ export class PublicCatalog {
     });
   }
 
-  departureCancellationCandidates(ids: string[]) {
+  departureChangeCandidates(ids: string[]) {
     return this.database.transaction(async client => (await client.query<Candidate>(
-      `${candidateQuery()} AND t.id = ANY($1::uuid[]) AND t.lifecycle = 'cancelled'`, [ids],
+      `${candidateQuery()} AND t.id = ANY($1::uuid[]) AND t.organization_id IS NOT NULL`, [ids],
     )).rows);
   }
 

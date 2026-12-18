@@ -114,6 +114,7 @@ const poiViewsPath = /^(?:GET me\/poi-view-counts|POST pois\/[^/]+\/views)$/u;
 const poiStatisticsPath = /^GET me\/pois\/[^/]+\/statistics$/u;
 const placeSearchPath = /^GET trips\/[^/]+\/place-search(?:\/pois\/[^/]+)?$/u;
 const organizationTemplateCommandPath = /^(?:POST organizations\/[^/]+\/templates|PATCH organizations\/[^/]+\/templates\/[^/]+)$/u;
+const departureChangeConfirmationPath = /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/changes$/u;
 const draftRouteReadPath = /^GET routes\/[^/]+\/(?:route-view|scheme|geometry)$/;
 const friendInvitationPaths = [
   /^GET trips\/[^/]+\/friend-invitation-candidates$/,
@@ -150,7 +151,9 @@ const editorPaths = [
   /^PUT organizations\/[^/]+\/members\/[^/]+$/u,
   /^POST organizations\/[^/]+\/templates\/[^/]+\/departures$/u,
   /^PATCH organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+$/u,
-  /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/changes(?:\/preview)?$/u,
+  departureChangeConfirmationPath,
+  /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/changes\/preview$/u,
+  /^GET organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/changes\/[\da-f-]{36}$/iu,
   /^POST organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/series(?:\/preview)?$/u,
   /^GET organizations\/[^/]+\/templates\/[^/]+\/departures\/[^/]+\/series\/[^/]+$/u,
   /^GET conversations\/[^/]+(?:\/(?:messages|details|message-authors|reactions|messages\/around\/[^/]+|messages\/[^/]+\/reactions))?$/u,
@@ -623,7 +626,11 @@ export default defineEventHandler(async (event) => {
     if (binary && disposition && /^attachment(?:;|$)/i.test(disposition)) {
       setResponseHeader(event, 'content-disposition', disposition);
     }
-    if (oauthRedirectResponse || (response.status === 202 && location && /^\/api\/v1\/trips\/[\da-f-]{36}\/publication-operations\/[\da-f-]{36}$/i.test(location))) {
+    const departureStatusPrefix = `/api/v1/${upstreamPath.toLowerCase()}/`;
+    const departureStatusLocation = departureChangeConfirmationPath.test(methodPath) && location?.startsWith(departureStatusPrefix)
+      && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(location.slice(departureStatusPrefix.length));
+    if (oauthRedirectResponse || (response.status === 202 && location
+      && (departureStatusLocation || /^\/api\/v1\/trips\/[\da-f-]{36}\/publication-operations\/[\da-f-]{36}$/i.test(location)))) {
       setResponseHeader(event, 'location', location);
     }
     const retryAfter = response.headers.get('retry-after');

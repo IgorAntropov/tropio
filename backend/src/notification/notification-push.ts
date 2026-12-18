@@ -178,7 +178,7 @@ export class NotificationPush {
     let active = true;
     let authorized = true;
     try {
-      active = await this.identity.isPushSessionActive(recipient_user_id, session_id);
+      active = await this.identity.isSessionActive(recipient_user_id, session_id);
       if (active) {
         const [trip] = await this.catalog.meetingReminderTrips(recipient_user_id, [trip_id]);
         authorized = trip?.lifecycle === 'planned' && trip.participant_entry_id === participant_entry_id

@@ -10,6 +10,7 @@ import type { PoolClient } from 'pg';
 import { Organizations } from '../commerce/organizations.js';
 import { BffProblem } from '../http/bff-problem.js';
 import { departureCancellationAvailableSql } from './departure-changes.js';
+import { unpublishedDepartureChangesSql } from './departure-reschedule-store.js';
 import {
   lockOrganizationDepartureDates,
   organizationDepartureDatesOccupied,
@@ -46,7 +47,7 @@ type ListedOrganizationDeparture = OrganizationDeparture & {
   lifecycle: TripLifecycle;
   active_publication_id: string | null;
   pending_applications: number;
-  available_actions: 'cancel'[];
+  available_actions: ('cancel' | 'reschedule')[];
 };
 
 const templateColumns = 't.id, t.organization_id, r.id AS template_revision_id, r.title, r.description, r.days';
@@ -199,7 +200,9 @@ export class OrganizationTravel {
              'end_date', v.snapshot->'end_date', 'capacity', v.snapshot->'free_capacity') END AS active_publication,
            t.lifecycle, v.publication_id AS active_publication_id,
            (SELECT count(*)::int FROM travel.trip_applications a WHERE a.trip_id = t.id AND a.status = 'pending') AS pending_applications,
-           CASE WHEN ${departureCancellationAvailableSql} THEN ARRAY['cancel'] ELSE ARRAY[]::text[] END AS available_actions
+           CASE WHEN ${departureCancellationAvailableSql} IS NOT TRUE THEN ARRAY[]::text[]
+             WHEN ${unpublishedDepartureChangesSql('NULL')} THEN ARRAY['cancel']
+             ELSE ARRAY['cancel', 'reschedule'] END AS available_actions
          FROM travel.trips t
          LEFT JOIN travel.trip_versions v ON (v.trip_id, v.publication_id) = (t.id, t.publication_id)
            AND t.visibility = 'public' AND ${paidPublicationVisibleSql('v.publication_id')}
