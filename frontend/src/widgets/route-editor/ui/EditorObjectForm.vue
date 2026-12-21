@@ -307,6 +307,7 @@ function submit(rebuildPreservedGeometry = false) {
   <UiDialog
     :aria-describedby="confirmingRemoval ? removeDescription : undefined"
     class="editor-dialog"
+    :class="{ 'editor-track-dialog': object.type === 'track' }"
     :layout="confirmingRemoval ? 'confirmation' : 'content'"
     :model-value="true"
     :subtitle="subtitle"
@@ -571,6 +572,11 @@ function submit(rebuildPreservedGeometry = false) {
 </template>
 
 <style scoped>
+.editor-track-dialog :deep(.tk-dialog-header > .tk-icon-button) {
+  align-self: flex-start;
+  block-size: var(--tk-target);
+}
+
 .editor-linked-poi {
   display: grid;
   justify-items: start;
