@@ -341,8 +341,9 @@ function submit(rebuildPreservedGeometry = false) {
         :disabled="disabled || !canEdit"
         :error="errors.description"
         :label="t('description')"
+        :max-rows="object.type === 'track' ? 4 : undefined"
         :maxlength="8000"
-        :rows="4"
+        :rows="object.type === 'track' ? 2 : 4"
         @blur="touch('description')"
       />
       <template v-if="object.type === 'point'">
