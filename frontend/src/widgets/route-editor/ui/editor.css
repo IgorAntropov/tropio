@@ -838,6 +838,11 @@ body:has(.route-editor) {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .route-editor[data-reordering][data-view="scheme"] .editor-workspace {
+    min-block-size: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
   .route-editor[data-view="map"] .editor-scheme,
   .route-editor[data-view="scheme"] .editor-map {
     display: none;

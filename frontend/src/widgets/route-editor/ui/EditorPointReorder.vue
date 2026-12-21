@@ -743,14 +743,16 @@ onBeforeUnmount(stopDrag);
   min-block-size: var(--tk-target);
 }
 
-@media (max-width: 459px) {
+@media (max-width: 767px) {
   .reorder-actions {
-    justify-content: stretch;
+    display: grid;
+    grid-template-columns: minmax(var(--tk-target), 1fr) max-content minmax(var(--tk-target), 1fr);
   }
 
   .reorder-actions .tk-button {
-    flex: 1 1 auto;
-    padding-inline: var(--tk-space-2);
+    --tk-control-font: var(--tk-text-sm);
+    --tk-control-padding: var(--tk-space-1);
+    min-inline-size: var(--tk-target);
   }
 }
 </style>
