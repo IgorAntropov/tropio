@@ -2218,10 +2218,12 @@ onBeforeUnmount(() => {
   <UiDialog
     v-if="ready"
     v-model="confirmingClear"
+    class="route-clear-dialog"
     layout="confirmation"
+    :subtitle="loaded && dayLabel ? t('routeEditor.clearContext', { day: dayLabel, title: loaded.title }) : undefined"
     :title="t('routeEditor.clearTitle')"
   >
-    <p class="route-clear-message">{{ t('routeEditor.clearMessage', { day: dayLabel }) }}</p>
+    <p class="route-clear-message">{{ t('routeEditor.clearMessage') }}</p>
     <div class="route-clear-actions">
       <UiButton autofocus @click="confirmingClear = false">{{ t('identity.cancel') }}</UiButton>
       <UiButton variant="danger" @click="clearRoute">{{ t('routeEditor.clearAction') }}</UiButton>
@@ -2230,6 +2232,20 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.route-clear-dialog :deep(.tk-dialog-header > div) {
+  min-inline-size: 0;
+}
+
+.route-clear-dialog :deep(.tk-dialog-header > button) {
+  align-self: flex-start;
+}
+
+.route-clear-dialog :deep(.tk-dialog-header p) {
+  margin-block-start: var(--tk-space-1);
+  font-size: var(--tk-text-sm);
+  overflow-wrap: anywhere;
+}
+
 .route-clear-message {
   margin: 0;
 }
