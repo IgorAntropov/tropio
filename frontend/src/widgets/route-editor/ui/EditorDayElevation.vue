@@ -26,6 +26,12 @@ const { t } = useEditorCopy();
 const tracks = computed(() => props.state.status === 'ready' ? props.state.tracks : []);
 const distance = computed(() => tracks.value.reduce((sum, track) => sum + track.distance_m, 0));
 const elevation = computed(() => dayElevationProfile(tracks.value));
+const hasMissingHeights = computed(() => elevation.value?.profile.some((sample, index, profile) => {
+  const before = profile[index - 1]?.distance_m ?? sample.distance_m;
+  const after = profile[index + 1]?.distance_m ?? sample.distance_m;
+  return sample.elevation_m === null && before !== after;
+}));
+const calculationLabel = computed(() => elevation.value ? 'dayElevationFillMissing' : 'dayElevationCalculate');
 const calculationStatus = useTemplateRef<HTMLParagraphElement>('calculation-status');
 watch(() => props.calculation?.result, (result) => {
   if (result === 'updated' && !props.calculation?.hasCandidates) {
@@ -56,7 +62,11 @@ watch(() => props.calculation?.result, (result) => {
       <template v-else>
         <div class="editor-day-elevation-preview">
           <p class="editor-day-elevation-distance">{{ t('dayElevationDistance', { distance: distanceLabel(distance) }) }}</p>
-          <EditorElevation :chart-label="t('dayElevationChartLabel')" :profile="elevation" />
+          <EditorElevation
+            :chart-label="t('dayElevationChartLabel')"
+            :incomplete-summary="hasMissingHeights ? t('dayElevationPartial') : undefined"
+            :profile="elevation"
+          />
         </div>
         <div v-if="calculation?.hasCandidates || calculation?.result" class="editor-day-elevation-actions">
           <div v-if="calculation?.hasCandidates" class="editor-day-elevation-buttons">
@@ -64,7 +74,7 @@ watch(() => props.calculation?.result, (result) => {
               :disabled="!calculation.enabled && !calculation.canRetry"
               :loading="calculation.busy"
               @click="calculation.canRetry ? emit('retryCalculation') : emit('calculate')"
-            >{{ t(calculation.canRetry ? 'retry' : 'dayElevationCalculate') }}</UiButton>
+            >{{ t(calculation.canRetry ? 'retry' : calculationLabel) }}</UiButton>
             <UiButton
               v-if="calculation.canRetry"
               variant="ghost"

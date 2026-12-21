@@ -12,7 +12,7 @@ import {
   useEditorCopy,
 } from './presentation';
 
-const props = defineProps<{ profile?: EditorElevationProfile; chartLabel?: string }>();
+const props = defineProps<{ profile?: EditorElevationProfile; chartLabel?: string; incompleteSummary?: string }>();
 const { t } = useEditorCopy();
 const plot = ref<HTMLDivElement>();
 const status = ref<'loading' | 'ready' | 'error'>('loading');
@@ -32,7 +32,7 @@ const summary = computed(() => {
   const up = props.profile?.ascent_m;
   const down = props.profile?.descent_m;
   return up == null || down == null || props.profile?.profile.some(sample => sample.elevation_m === null)
-    ? t('elevationIncomplete')
+    ? props.incompleteSummary ?? t('elevationIncomplete')
     : t('elevation', { up: distanceLabel(up), down: distanceLabel(down) });
 });
 

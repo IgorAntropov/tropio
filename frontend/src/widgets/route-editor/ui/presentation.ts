@@ -183,6 +183,8 @@ const messages = {
     dayElevationDistance: 'Длина маршрута {distance}',
     dayElevationLoading: 'Загружаем профиль высот…',
     dayElevationCalculate: 'Рассчитать высоты',
+    dayElevationFillMissing: 'Досчитать высоты',
+    dayElevationPartial: 'Высоты есть для части маршрута. Набор и сброс пока недоступны.',
     dayElevationCalculating: 'Рассчитываем высоты…',
     dayElevationReloadRoute: 'Обновить маршрут',
     dayElevationNoData: 'Для этих треков нет данных о высоте.',
