@@ -49,8 +49,19 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
 :is(.catalog-frame, .catalog-workspace-content) :is(h1, h2, h3, p) { overflow-wrap: anywhere; }
 .catalog-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: var(--tk-space-2); padding: var(--catalog-gutter); }
 .catalog-search { min-width: 0; }
-.catalog-filters { width: var(--tk-target); padding: 0; color: var(--tk-accent); }
+.catalog-filters { position: relative; width: var(--tk-target); padding: 0; color: var(--tk-accent); }
 .catalog-filters-active { border-color: var(--tk-accent); background: var(--tk-selected); }
+.catalog-filters-active::after {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--tk-accent);
+  pointer-events: none;
+  content: '';
+}
 .catalog-filters svg, .catalog-nearby svg {
   display: block;
   width: 21px;

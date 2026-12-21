@@ -55,6 +55,7 @@ const selectedDifficulty = computed({
   },
 });
 const filtersActive = computed(() => Boolean(near.value || Object.keys(props.filters).some(key => key !== 'q')));
+const filtersLabel = computed(() => t(filtersActive.value ? 'catalog.filtersActive' : 'catalog.filters'));
 
 async function setFilters(patch: Record<string, string>) {
   const next = Object.fromEntries(Object.entries({ ...route.query, ...patch }).filter(([, value]) => value !== ''));
@@ -166,10 +167,10 @@ defineExpose({ resetInput });
       ref="filterButton"
       :aria-expanded="filterOpen"
       aria-haspopup="dialog"
-      :aria-label="t('catalog.filters')"
+      :aria-label="filtersLabel"
       class="tk-button catalog-filters"
       :class="{ 'catalog-filters-active': filtersActive }"
-      :title="t('catalog.filters')"
+      :title="filtersLabel"
       type="button"
       @click="openFilters"
     >
