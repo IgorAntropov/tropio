@@ -54,6 +54,7 @@ const props = withDefaults(defineProps<{
   tripMarkers?: boolean;
   kitZoom?: boolean;
   compass?: boolean;
+  mobileInlineControls?: boolean;
   basemapChooser?: boolean;
   terrainPilot?: boolean;
   loadingView?: 'label' | 'mosaic' | 'surface';
@@ -102,6 +103,7 @@ const unavailable = ref(false);
 const canZoomIn = ref(false);
 const canZoomOut = ref(false);
 const bearing = ref(0);
+const attributionHeight = ref(0);
 const basemap = ref<OpenFreeMapBasemap>('liberty');
 const basemapAvailable = ref(false);
 const basemapPending = ref(false);
@@ -262,6 +264,20 @@ watch(() => [
   props.routeKey, props.tripFlight, props.clusterPoints, props.tripMarkers, props.bounds, props.selectedTrack, props.layeredPoints, props.keepCamera,
   props.trackDoubleClick,
 ], syncScene, { flush: 'post' });
+watch([() => props.mobileInlineControls, loading], ([inline, pending], _, onCleanup) => {
+  const attribution = inline && !pending ? container.value?.querySelector('.maplibregl-ctrl-attrib') : undefined;
+  if (!attribution) {
+    attributionHeight.value = 0;
+    return;
+  }
+  const measure = () => {
+    attributionHeight.value = attribution.getBoundingClientRect().height;
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(attribution);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 watch(() => props.styleUrl, (value) => {
   if (renderer?.setStyle(value)) {
     basemapAvailable.value = false;
@@ -393,7 +409,13 @@ onBeforeUnmount(() => {
       <UiStatus v-if="showBasemap && basemapFailed" tone="danger">{{ t('mapControls.basemapUnavailable') }}</UiStatus>
       <UiStatus v-if="showTerrain && terrainState === 'failed'" tone="danger">{{ t('mapControls.terrainUnavailable') }}</UiStatus>
     </div>
-    <div v-if="(kitZoom || compass) && !unavailable" class="route-map__controls" :inert="flightPhase === 'flying'">
+    <div
+      v-if="(kitZoom || compass) && !unavailable"
+      class="route-map__controls"
+      :data-inline-on-mobile="mobileInlineControls || undefined"
+      :inert="flightPhase === 'flying'"
+      :style="attributionHeight ? { '--route-attribution-height': `${attributionHeight}px` } : undefined"
+    >
       <div v-if="compass" class="route-map__orientation tk-map-controls tk-map-controls-surface">
         <button
           :aria-label="t('mapControls.resetNorth')"
@@ -542,6 +564,26 @@ onBeforeUnmount(() => {
 
 .route-map__zoom > .tk-icon-button:focus-visible .route-map__zoom-glyph {
   outline: 2px solid var(--tk-focus);
+}
+
+@media (max-width: 767px) {
+  .route-map__controls[data-inline-on-mobile] {
+    inset-block-end: max(var(--route-control-bottom, 10px), calc(var(--route-attribution-height, 0px) + var(--tk-space-1)));
+    display: flex;
+    align-items: center;
+  }
+
+  .route-map__controls[data-inline-on-mobile] .route-map__zoom {
+    flex-direction: row;
+  }
+
+  .route-map__controls[data-inline-on-mobile] .route-map__zoom-surface {
+    inset: .1875rem .625rem;
+  }
+
+  .route-map__controls[data-inline-on-mobile] .route-map__zoom > .tk-icon-button {
+    align-items: center;
+  }
 }
 
 .route-map :deep(.maplibregl-ctrl-top-right) {

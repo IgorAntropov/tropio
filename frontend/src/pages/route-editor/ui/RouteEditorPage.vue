@@ -2127,6 +2127,7 @@ onBeforeUnmount(() => {
           :layered-points="Boolean(overview)"
           loading-view="surface"
           :measurement="measurement ?? undefined"
+          :mobile-inline-controls="reordering"
           :mode="mapMode"
           :place="systemError || signIn || poiReplacement.onMap.value ? null : locatedPlace"
           :points="mapPoints"

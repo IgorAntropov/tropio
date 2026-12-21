@@ -862,7 +862,7 @@ body:has(.route-editor) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .route-editor[data-reordering][data-view="scheme"] .editor-workspace {
+  .route-editor[data-reordering] .editor-workspace {
     min-block-size: 0;
     grid-template-rows: minmax(0, 1fr);
   }
@@ -883,6 +883,11 @@ body:has(.route-editor) {
 
   .editor-map-surface {
     --editor-tools-height: var(--tk-target);
+  }
+
+  .route-editor[data-reordering] .editor-map-surface {
+    --route-control-bottom: var(--tk-space-6);
+    --route-fit-bottom: 76px;
   }
 
   .route-editor[data-file-route-preview] .editor-map-surface {
