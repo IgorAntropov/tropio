@@ -396,12 +396,18 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
   .catalog-results { display: var(--catalog-static-results, none); flex: none; height: auto; overflow: visible; padding: var(--catalog-gutter) var(--catalog-gutter) max(var(--catalog-gutter), env(safe-area-inset-bottom)); }
   .catalog-list-mode .catalog-results { display: block; padding-block-start: 0; }
   .catalog-rows { max-inline-size: none; }
-  .catalog-row > .catalog-card {
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .catalog-row > .catalog-card {
     grid-template-areas: "title" "cover" "facts" "copy" "actions";
     grid-template-rows: auto auto auto 1fr auto;
   }
-  .catalog-row > .catalog-card .catalog-cover {
+  .catalog-card-expanded {
+    grid-template-areas: "title" "cover" "facts" "copy" "actions" "timeline";
+    grid-template-rows: repeat(6, max-content);
+  }
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .catalog-cover {
     inline-size: 100%;
     aspect-ratio: 2 / 1;
   }
@@ -412,31 +418,32 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
-  .catalog-row > .catalog-card .trip-facts {
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .trip-facts {
     display: flex;
     flex-direction: column;
   }
-  .catalog-row > .catalog-card .trip-facts-date-column {
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .trip-facts-date-column {
     flex-direction: row;
     align-items: center;
   }
-  .catalog-row > .catalog-card .trip-facts-date {
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .trip-facts-date {
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
-  .catalog-row > .catalog-card .catalog-trip-status { flex-shrink: 0; }
-  .catalog-row > .catalog-card .trip-facts-values {
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .catalog-trip-status { flex-shrink: 0; }
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .trip-facts-values {
     display: flex;
     align-items: baseline;
     gap: var(--tk-space-1) var(--tk-space-3);
     text-align: start;
   }
-  .catalog-row > .catalog-card .trip-facts-values .trip-route-metrics {
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .trip-facts-values .trip-route-metrics {
     flex-direction: row;
     align-items: baseline;
     justify-content: flex-start;
   }
-  .catalog-row > .catalog-card .trip-route-metrics .trip-route-length::before { display: inline-block; }
+  .catalog-card-expanded .trip-route-metrics { flex-wrap: nowrap; }
+  :is(.catalog-row > .catalog-card, .catalog-card-expanded) .trip-route-length::before { display: inline-block; }
   .catalog-row .catalog-card-actions .catalog-view-trip { justify-items: start; }
   .catalog-empty { margin: auto; padding-block: 3.5rem var(--catalog-gutter); }
   .catalog-list-mode .catalog-empty { padding-block-start: var(--catalog-gutter); }
