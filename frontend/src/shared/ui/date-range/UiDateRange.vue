@@ -19,6 +19,7 @@ import {
   readDate,
   shiftMonth,
 } from './calendar';
+import { placeDateRange } from './placement';
 
 const props = defineProps<{
   label: string;
@@ -127,12 +128,10 @@ watch(panel, (popup, _previous, onCleanup) => {
     const panelWidth = Math.min(rect.width, width - 2 * gap);
     popup.style.width = `${panelWidth}px`;
     popup.style.left = `${Math.max(left + gap, Math.min(rect.left, left + width - gap - panelWidth))}px`;
-    const below = top + height - rect.bottom - 2 * gap;
-    const above = rect.top - top - 2 * gap;
-    const opensAbove = below < popup.scrollHeight + 2 && above > below;
-    popup.style.top = `${opensAbove ? rect.top - gap : rect.bottom + gap}px`;
-    popup.style.maxHeight = `${Math.max(0, opensAbove ? above : below)}px`;
-    popup.toggleAttribute('data-above', opensAbove);
+    const placement = placeDateRange(rect, { top, height }, popup.scrollHeight + 2, gap);
+    popup.style.top = `${placement.top}px`;
+    popup.style.maxHeight = `${placement.maxHeight}px`;
+    popup.dataset.position = placement.position;
   };
   place();
   const resize = new ResizeObserver(place);
@@ -410,7 +409,8 @@ onUnmounted(() => document.removeEventListener('pointerdown', pointer));
   color: var(--tk-ink);
   box-shadow: var(--tk-shadow);
 }
-.date-range-panel[data-above] { transform: translateY(-100%); }
+.date-range-panel[data-position='above'] { transform: translateY(-100%); }
+.date-range-panel[data-position='center'] { transform: translateY(-50%); }
 .date-range-nav, .date-range-month { display: flex; align-items: center; }
 .date-range-nav { justify-content: space-between; }
 .date-range-nav .tk-icon-button { border-color: transparent; color: var(--tk-accent); }
