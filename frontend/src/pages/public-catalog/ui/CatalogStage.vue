@@ -44,7 +44,15 @@ const {
   expandedId, expandedTrip, routeView, detailStatus, routeReadFailed, retryDetail, catalogVisited, filters, screens, showNearbyNotice, filterKey, detail,
   results, listLoading, refresh, pending, status, loadingNext, nextError, more,
 } = props.catalog;
-const filtered = computed(() => showNearbyNotice.value || Object.keys(filters.value).length > 0);
+const hasSearch = computed(() => Boolean(filters.value.q));
+const hasFilters = computed(() => showNearbyNotice.value || Object.keys(filters.value).some(key => key !== 'q'));
+const filtered = computed(() => hasSearch.value || hasFilters.value);
+const emptyResetLabel = computed(() => {
+  if (!hasSearch.value) {
+    return 'catalog.reset';
+  }
+  return hasFilters.value ? 'catalog.resetSearchAndFilters' : 'catalog.clearSearch';
+});
 const { mobile, mode, routeMap, dayNumber, open: openScreen, back } = screens;
 const viewOptions = [{ value: 'map', label: t('catalog.map') }, { value: 'list', label: t('catalog.list') }];
 const selected = ref('');
@@ -398,7 +406,7 @@ async function focusMarker(id: string) {
         :title="t(filtered ? 'catalog.noMatches' : 'catalog.empty')"
       >
         <template v-if="filtered" #default>
-          <button class="tk-button" type="button" @click="emit('reset')">{{ t('catalog.reset') }}</button>
+          <button class="tk-button" type="button" @click="emit('reset')">{{ t(emptyResetLabel) }}</button>
         </template>
       </UiEmptyState>
       <PublicReadIssue
