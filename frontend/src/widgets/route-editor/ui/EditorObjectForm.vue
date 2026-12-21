@@ -492,7 +492,6 @@ function submit(rebuildPreservedGeometry = false) {
               :label="t('trackDifficulty')"
               :options="difficultyOptions"
             />
-            <p class="editor-support">{{ t('trackDifficultyHelp') }}</p>
           </div>
           <div class="editor-track-attribute">
             <UiSelect
@@ -503,6 +502,7 @@ function submit(rebuildPreservedGeometry = false) {
             />
             <p v-if="selectedSurface" class="editor-support">{{ t('trackSurfaceManual') }}</p>
           </div>
+          <p class="editor-support editor-track-difficulty-help">{{ t('trackDifficultyHelp') }}</p>
         </div>
         <p v-if="canEdit && !canEditTrackAttributes" class="editor-support">{{ t('trackAttributesPending') }}</p>
         <p v-else-if="canEdit && changedGeometrySettings" class="editor-support">{{ t('trackAttributesAfterGeometry') }}</p>
@@ -598,6 +598,10 @@ function submit(rebuildPreservedGeometry = false) {
   min-inline-size: 0;
   align-content: start;
   gap: var(--tk-space-1);
+}
+
+.editor-track-difficulty-help {
+  grid-column: 1 / -1;
 }
 
 .editor-object-position {

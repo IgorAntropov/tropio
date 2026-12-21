@@ -102,7 +102,7 @@ const messages = {
     trackDifficultyEasy: 'Лёгкая',
     trackDifficultyMedium: 'Средняя',
     trackDifficultyHard: 'Сложная',
-    trackDifficultyHelp: 'Оценка автора для выбранного транспорта.',
+    trackDifficultyHelp: 'Сложность — оценка автора для выбранного транспорта.',
     trackSurface: 'Покрытие',
     trackSurfaceMissing: 'Не указано',
     trackSurfaceAsphalt: 'Асфальт',
