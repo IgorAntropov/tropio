@@ -179,6 +179,7 @@ const messages = {
     elevation: 'Набор {up} · сброс {down}',
     elevationProfile: 'Профиль высот',
     elevationChartLabel: 'Высота по расстоянию от начала трека',
+    elevationDistanceAxisLabel: 'Расстояние от начала трека',
     dayElevationChartLabel: 'Высота по расстоянию от начала маршрута',
     dayElevationTitle: 'Маршрут дня',
     dayElevationDistance: 'Длина маршрута {distance}',

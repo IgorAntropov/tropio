@@ -507,7 +507,10 @@ function submit(rebuildPreservedGeometry = false) {
         <p v-if="canEdit && !canEditTrackAttributes" class="editor-support">{{ t('trackAttributesPending') }}</p>
         <p v-else-if="canEdit && changedGeometrySettings" class="editor-support">{{ t('trackAttributesAfterGeometry') }}</p>
         <p v-else-if="canEdit && changedAttributes && !geometryLocked" class="editor-support">{{ t('trackGeometryAfterAttributes') }}</p>
-        <EditorElevation :profile="object.track.status === 'ready' ? object.track.elevation_profile : undefined" />
+        <EditorElevation
+          :distance-axis-label="t('elevationDistanceAxisLabel')"
+          :profile="object.track.status === 'ready' ? object.track.elevation_profile : undefined"
+        />
       </template>
 
       <EditorObjectPhotos

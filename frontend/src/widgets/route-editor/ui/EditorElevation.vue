@@ -12,7 +12,12 @@ import {
   useEditorCopy,
 } from './presentation';
 
-const props = defineProps<{ profile?: EditorElevationProfile; chartLabel?: string; incompleteSummary?: string }>();
+const props = defineProps<{
+  profile?: EditorElevationProfile;
+  chartLabel?: string;
+  distanceAxisLabel?: string;
+  incompleteSummary?: string;
+}>();
 const { t } = useEditorCopy();
 const plot = ref<HTMLDivElement>();
 const status = ref<'loading' | 'ready' | 'error'>('loading');
@@ -104,6 +109,7 @@ watch([plot, () => props.profile], async ([element, elevation], _old, onCleanup)
         <UiSkeleton v-if="status === 'loading'" class="editor-elevation-loading" />
         <p v-else-if="status === 'error'" class="editor-elevation-error editor-support" role="status">{{ t('elevationChartError') }}</p>
       </div>
+      <p v-if="status === 'ready' && distanceAxisLabel" class="editor-elevation-axis-label editor-support">{{ distanceAxisLabel }}</p>
       <p class="editor-support">{{ summary }}</p>
     </template>
     <p v-else class="editor-support">{{ t('elevationMissing') }}</p>
@@ -149,6 +155,11 @@ watch([plot, () => props.profile], async ([element, elevation], _old, onCleanup)
 .editor-elevation-canvas {
   block-size: 152px;
   inline-size: 100%;
+}
+
+.editor-elevation-axis-label {
+  font-size: var(--tk-text-sm);
+  text-align: center;
 }
 
 .editor-elevation-loading, .editor-elevation-error {
