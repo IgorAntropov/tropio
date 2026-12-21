@@ -19,6 +19,14 @@ import {
   applyLocalDemoData,
   retryDemoStatementTimeout,
 } from '../local/demo-data.mjs';
+import { loadDemoWorker } from '../local/demo-worker.mts';
+
+it('shares a single compiled demo worker across concurrent loads and later upgrades', async () => {
+  const [first, concurrent] = await Promise.all([loadDemoWorker(), loadDemoWorker()]);
+  expect(concurrent).toBe(first);
+  expect(await loadDemoWorker()).toBe(first);
+  expect(first.applyTravelDemoVersion).toBeTypeOf('function');
+}, 60_000);
 
 it('rejects repeated trip identifiers or slugs across versions before opening a database connection', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'tropio-demo-duplicates-'));

@@ -399,11 +399,12 @@ it('creates the demo profiles before seeding all personal trip states and an edi
     ...originalCatalog.items.map(item => item.trip_id), ...expected.filter(item => item.lifecycle === 'planned').map(item => item.id),
   ].sort());
   for (const trip of expected) {
+    const membership = trip.confirmed?.includes(account.id) ? 'joined' : trip.pending?.includes(account.id) ? 'pending' : null;
     expect(all.find(item => item.trip_id === trip.id)).toMatchObject({
       title: trip.title,
       lifecycle: trip.lifecycle,
       saved: trip.favorite ?? false,
-      participation_status: trip.confirmed?.includes(account.id) ? 'joined' : trip.pending?.includes(account.id) ? 'pending' : null,
+      participation_status: trip.lifecycle === 'cancelled' ? null : membership,
     });
     expect(await read('/catalog/trips/' + trip.id)).toMatchObject({ lifecycle: trip.lifecycle });
   }

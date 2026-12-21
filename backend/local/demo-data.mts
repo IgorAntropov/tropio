@@ -1,22 +1,10 @@
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import {
   readdirSync,
   readFileSync,
 } from 'node:fs';
-import {
-  mkdir,
-  mkdtemp,
-  rm,
-} from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import process from 'node:process';
-import {
-  fileURLToPath,
-  pathToFileURL,
-} from 'node:url';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import demoAccount from '../../fixtures/demo-account.json' with { type: 'json' };
 import type {
@@ -28,6 +16,7 @@ import {
   allowLocalDemoData,
   ensureLocalDemoAccount,
 } from './demo-account.mts';
+import { loadDemoWorker } from './demo-worker.mts';
 import type { FeedDemo } from './feed-demo.js';
 
 interface DemoDatabases {
@@ -681,95 +670,78 @@ export async function retryDemoStatementTimeout(apply: () => Promise<void>) {
 }
 
 async function applyPendingVersions(client: pg.Client, databases: DemoDatabases, versions: ReturnType<typeof readDemoVersions>, completed: number) {
-  const outputRoot = fileURLToPath(new URL('./dist/', import.meta.url));
   const assetsDirectory = fileURLToPath(new URL('../../frontend/public/landing/', import.meta.url));
   const mediaDirectory = fileURLToPath(new URL('../../fixtures/demo/media/', import.meta.url));
-  await mkdir(outputRoot, { recursive: true });
-  const output = await mkdtemp(join(outputRoot, 'build-'));
-  try {
-    const compiler = createRequire(import.meta.url).resolve('typescript/bin/tsc');
-    const config = fileURLToPath(new URL('./tsconfig.json', import.meta.url));
-    const build = spawn(process.execPath, [compiler, '-p', config, '--outDir', output], { stdio: 'inherit' });
-    const [exitCode] = await once(build, 'exit');
-    if (exitCode !== 0) {
-      throw new Error('Не удалось собрать локальную миграцию Travel и Geo.');
-    }
-    const worker: Pick<typeof import('./travel-demo.js'), 'applyTravelDemoVersion'>
-      = await import(pathToFileURL(join(output, 'local/travel-demo.js')).href);
-
-    const organizationSeeds = versions.flatMap(({ version, data }) => 'organizations' in data
-      ? data.organizations.map(organization => ({ version, organization }))
-      : []);
-    for (const { version, filename, checksum, data } of versions.slice(completed)) {
-      await client.query(
-        'INSERT INTO travel.local_demo_versions (version, filename, checksum) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING',
-        [version, filename, checksum],
-      );
-      const { rows: [entry] } = await client.query<{ started_at: Date }>(
-        'SELECT started_at FROM travel.local_demo_versions WHERE version = $1', [version],
-      );
-      await retryDemoStatementTimeout(async () => {
-        if ('travelers' in data) {
-          for (const user of data.travelers) {
-            await ensureLocalDemoAccount(databases.identityUrl, user);
-          }
-          return;
+  const worker = await loadDemoWorker();
+  const organizationSeeds = versions.flatMap(({ version, data }) => 'organizations' in data
+    ? data.organizations.map(organization => ({ version, organization }))
+    : []);
+  for (const { version, filename, checksum, data } of versions.slice(completed)) {
+    await client.query(
+      'INSERT INTO travel.local_demo_versions (version, filename, checksum) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING',
+      [version, filename, checksum],
+    );
+    const { rows: [entry] } = await client.query<{ started_at: Date }>(
+      'SELECT started_at FROM travel.local_demo_versions WHERE version = $1', [version],
+    );
+    await retryDemoStatementTimeout(async () => {
+      if ('travelers' in data) {
+        for (const user of data.travelers) {
+          await ensureLocalDemoAccount(databases.identityUrl, user);
         }
-        if ('organizer' in data) {
-          const { id, email, displayName } = data.organizer;
-          const signIn = 'standalonePoiOwner' in data && data.standalonePoiOwner === 'organizer';
-          await ensureLocalDemoAccount(databases.identityUrl, signIn
-            ? {
-                id,
-                email,
-                displayName,
-                password: demoAccount.password,
-                preserveExistingPassword: true,
-              }
-            : { id, email, displayName });
+        return;
+      }
+      if ('organizer' in data) {
+        const { id, email, displayName } = data.organizer;
+        const signIn = 'standalonePoiOwner' in data && data.standalonePoiOwner === 'organizer';
+        await ensureLocalDemoAccount(databases.identityUrl, signIn
+          ? {
+              id,
+              email,
+              displayName,
+              password: demoAccount.password,
+              preserveExistingPassword: true,
+            }
+          : { id, email, displayName });
+      }
+      if ('friendInvitations' in data) {
+        for (const profile of data.friendInvitations.travelers) {
+          await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
         }
-        if ('friendInvitations' in data) {
-          for (const profile of data.friendInvitations.travelers) {
-            await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
-          }
+      }
+      if ('chats' in data) {
+        for (const profile of data.chats.travelers) {
+          await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
         }
-        if ('chats' in data) {
-          for (const profile of data.chats.travelers) {
-            await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
-          }
-        }
-        if ('poiModerator' in data && data.poiModerator) {
-          const { id, email, displayName } = data.poiModerator;
+      }
+      if ('poiModerator' in data && data.poiModerator) {
+        const { id, email, displayName } = data.poiModerator;
+        await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
+      }
+      if ('poiGuide' in data) {
+        for (const { id, email, displayName } of data.poiGuide.contributors) {
           await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
         }
-        if ('poiGuide' in data) {
-          for (const { id, email, displayName } of data.poiGuide.contributors) {
-            await ensureLocalDemoAccount(databases.identityUrl, { id, email, displayName });
-          }
+      }
+      if ('departureChanges' in data) {
+        const { owner, editor, applicant } = data.departureChanges;
+        for (const profile of [owner, editor, applicant]) {
+          await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
         }
-        if ('departureChanges' in data) {
-          const { owner, editor, applicant } = data.departureChanges;
-          for (const profile of [owner, editor, applicant]) {
-            await ensureLocalDemoAccount(databases.identityUrl, { ...profile, password: demoAccount.password, preserveExistingPassword: true });
-          }
-        }
-        const organizationSeed = 'organizationDepartures' in data
-          ? organizationSeeds.find(item => item.organization.id === data.organizationDepartures.organizationId)
-          : undefined;
-        await worker.applyTravelDemoVersion({
-          ...databases,
-          organizationSeed,
-          travelerId: demoAccount.id,
-          startedAt: entry!.started_at,
-          assetsDirectory,
-          mediaDirectory,
-        }, data);
-      });
-      await client.query('UPDATE travel.local_demo_versions SET applied_at = clock_timestamp() WHERE version = $1', [version]);
-    }
-  }
-  finally {
-    await rm(output, { recursive: true, force: true });
+      }
+      const organizationSeed = 'organizationDepartures' in data
+        ? organizationSeeds.find(item => item.organization.id === data.organizationDepartures.organizationId)
+        : undefined;
+      await worker.applyTravelDemoVersion({
+        ...databases,
+        organizationSeed,
+        travelerId: demoAccount.id,
+        startedAt: entry!.started_at,
+        assetsDirectory,
+        mediaDirectory,
+      }, data);
+    });
+    await client.query('UPDATE travel.local_demo_versions SET applied_at = clock_timestamp() WHERE version = $1', [version]);
   }
 }
 
