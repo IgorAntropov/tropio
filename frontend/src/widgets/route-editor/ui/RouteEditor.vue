@@ -149,6 +149,8 @@ const timeline = useTemplateRef<InstanceType<typeof EditorTimeline>>('timeline')
 const reorderButton = useTemplateRef<InstanceType<typeof UiButton>>('reorderButton');
 const reorderHeading = useTemplateRef<HTMLElement>('reorderHeading');
 const reorderMapStatus = useTemplateRef<HTMLElement>('reorderMapStatus');
+const reorderMapGuidance = useTemplateRef<HTMLElement>('reorderMapGuidance');
+const reorderMapGuidanceHeight = ref(0);
 const dayScrollPositions = new Map<string, { routeId: string; position: SchemeScrollPosition }>();
 const restoringDay = ref<string>();
 const measureButton = useTemplateRef<InstanceType<typeof UiButton>>('measureButton');
@@ -298,6 +300,20 @@ watch(() => props.reorderPreviewReady, async (ready) => {
     }
   }
 });
+
+watch(reorderMapGuidance, (guidance, _, onCleanup) => {
+  if (!guidance) {
+    reorderMapGuidanceHeight.value = 0;
+    return;
+  }
+  const measure = () => {
+    reorderMapGuidanceHeight.value = guidance.getBoundingClientRect().height;
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(guidance);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 
 watch(() => props.pointReorder?.issue, (issue) => {
   if (issue) {
@@ -803,6 +819,7 @@ watch(() => props.routeFilePreview, (shown) => {
         :aria-label="t('map')"
         class="editor-map"
         :data-mode="mode"
+        :style="reorderMapGuidanceHeight ? { '--editor-reorder-guidance-height': `${reorderMapGuidanceHeight}px` } : undefined"
       >
         <div class="editor-map-surface"><slot :map-visible="view === 'map'" name="map" /></div>
         <EditorPlaceSearch
@@ -875,7 +892,7 @@ watch(() => props.routeFilePreview, (shown) => {
           </div>
         </div>
 
-        <div v-if="pointReorder" class="editor-map-guidance">
+        <div v-if="pointReorder" ref="reorderMapGuidance" class="editor-map-guidance">
           <div class="editor-map-hint editor-reorder-map">
             <p ref="reorderMapStatus" aria-live="polite" tabindex="-1">
               <template v-if="reorderPreviewReady">

@@ -457,7 +457,7 @@ onBeforeUnmount(() => {
 .route-map__options {
   position: absolute;
   z-index: 4;
-  inset-block-start: calc(var(--tk-space-4) + var(--tk-target) + var(--tk-space-2));
+  inset-block-start: var(--route-options-top, calc(var(--tk-space-4) + var(--tk-target) + var(--tk-space-2)));
   inset-inline-end: var(--tk-space-4);
   display: grid;
   gap: var(--tk-space-1);

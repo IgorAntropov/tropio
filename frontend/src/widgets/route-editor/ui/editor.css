@@ -155,6 +155,7 @@ body:has(.route-editor) {
 }
 
 .editor-map {
+  --editor-guidance-top: var(--tk-space-4);
   --editor-tools-bottom: 34px;
   container-type: inline-size;
   position: relative;
@@ -175,7 +176,7 @@ body:has(.route-editor) {
 .editor-map-guidance {
   position: absolute;
   z-index: 4;
-  inset: 16px auto auto 16px;
+  inset: var(--editor-guidance-top) auto auto 16px;
   display: grid;
   justify-items: start;
   width: min(396px, calc(100% - 32px));
@@ -872,7 +873,12 @@ body:has(.route-editor) {
   }
 
   .editor-map {
+    --editor-guidance-top: var(--tk-space-3);
     --editor-tools-bottom: 28px;
+  }
+
+  .route-editor[data-reordering] .editor-map {
+    --route-options-top: calc(var(--editor-guidance-top) + var(--editor-reorder-guidance-height) + var(--tk-space-2));
   }
 
   .editor-map-surface {
@@ -885,7 +891,7 @@ body:has(.route-editor) {
   }
 
   .editor-map-guidance {
-    inset: 12px auto auto 12px;
+    inset-inline-start: var(--tk-space-3);
     width: min(396px, calc(100% - 24px));
   }
 
