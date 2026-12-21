@@ -426,6 +426,7 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
     justify-content: flex-start;
   }
   .catalog-row > .catalog-card .trip-route-metrics .trip-route-length::before { display: inline-block; }
+  .catalog-row .catalog-card-actions .catalog-view-trip { justify-items: start; }
   .catalog-empty { margin: auto; padding-block: 3.5rem var(--catalog-gutter); }
   .catalog-list-mode .catalog-empty { padding-block-start: var(--catalog-gutter); }
   .catalog-stage > .catalog-map { display: var(--catalog-static-map, block); z-index: 1; inset: 0; height: 100%; border: 0; border-radius: 0; }

@@ -344,6 +344,7 @@ async function focusMarker(id: string) {
               <TripCard
                 :active="mode === 'map' && current?.trip_id === trip.trip_id"
                 :link-query="route.query"
+                :short-map-label="mobile"
                 :trip="trip"
                 @locate="focusMarker"
               >
@@ -363,7 +364,7 @@ async function focusMarker(id: string) {
                     :own="owned.has(trip.trip_id)"
                     @open="openPurchase(trip.trip_id)"
                   />
-                  <TripParticipationAction v-else :trip="trip" />
+                  <TripParticipationAction v-else :short-apply-label="mobile" :trip="trip" />
                 </template>
               </TripCard>
             </div>

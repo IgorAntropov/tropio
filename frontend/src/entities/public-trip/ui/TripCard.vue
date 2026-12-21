@@ -12,7 +12,7 @@ import TripFacts from './TripFacts.vue';
 import TripMeeting from './TripMeeting.vue';
 import TripRouteMetrics from './TripRouteMetrics.vue';
 
-defineProps<{ trip: PublicTripSummary | PublicTrip; active?: boolean; expanded?: boolean; showMapAction?: boolean; linkQuery?: LocationQuery }>();
+defineProps<{ trip: PublicTripSummary | PublicTrip; active?: boolean; expanded?: boolean; showMapAction?: boolean; shortMapLabel?: boolean; linkQuery?: LocationQuery }>();
 defineEmits<{ locate: [tripId: string]; close: [] }>();
 defineSlots<{ favorite?(): unknown; participation?(): unknown; timeline?(): unknown }>();
 const { t } = useI18n();
@@ -62,7 +62,7 @@ const route = useRoute();
         class="catalog-view-trip"
         type="button"
         @click="$emit('locate', trip.trip_id)"
-      >{{ t('catalog.viewOnMap') }}</button>
+      >{{ t(shortMapLabel ? 'catalog.viewOnMapShort' : 'catalog.viewOnMap') }}</button>
       <div
         v-if="$slots.participation"
         :id="expanded ? 'participation' : undefined"

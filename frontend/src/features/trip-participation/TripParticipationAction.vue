@@ -4,7 +4,7 @@ import type { PublicTripSummary } from '@fsd/shared/api';
 import { UiButton } from '@fsd/shared/ui/kit';
 import { useTripParticipation } from './use-trip-participation';
 
-const props = defineProps<{ trip: Pick<PublicTripSummary, 'trip_id' | 'organizer' | 'applications_open' | 'admission_mode'> }>();
+const props = defineProps<{ trip: Pick<PublicTripSummary, 'trip_id' | 'organizer' | 'applications_open' | 'admission_mode'>; shortApplyLabel?: boolean }>();
 const { t } = useI18n();
 const { viewer, owned, sent, joined, busy, errors, apply } = useTripParticipation();
 const immediate = computed(() => props.trip.admission_mode === 'open');
@@ -12,7 +12,10 @@ const actionLabel = computed(() => {
   if (busy.value.has(props.trip.trip_id)) {
     return immediate.value ? 'participation.joining' : 'participation.sending';
   }
-  return immediate.value ? 'participation.join' : 'participation.apply';
+  if (immediate.value) {
+    return 'participation.join';
+  }
+  return props.shortApplyLabel ? 'participation.applyShort' : 'participation.apply';
 });
 </script>
 
