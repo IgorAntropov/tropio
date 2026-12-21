@@ -401,6 +401,31 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
+  .catalog-row > .catalog-card .trip-facts {
+    display: flex;
+    flex-direction: column;
+  }
+  .catalog-row > .catalog-card .trip-facts-date-column {
+    flex-direction: row;
+    align-items: center;
+  }
+  .catalog-row > .catalog-card .trip-facts-date {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .catalog-row > .catalog-card .catalog-trip-status { flex-shrink: 0; }
+  .catalog-row > .catalog-card .trip-facts-values {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tk-space-1) var(--tk-space-3);
+    text-align: start;
+  }
+  .catalog-row > .catalog-card .trip-facts-values .trip-route-metrics {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+  }
+  .catalog-row > .catalog-card .trip-route-metrics .trip-route-length::before { display: inline-block; }
   .catalog-empty { margin: auto; padding-block: 3.5rem var(--catalog-gutter); }
   .catalog-list-mode .catalog-empty { padding-block-start: var(--catalog-gutter); }
   .catalog-stage > .catalog-map { display: var(--catalog-static-map, block); z-index: 1; inset: 0; height: 100%; border: 0; border-radius: 0; }
