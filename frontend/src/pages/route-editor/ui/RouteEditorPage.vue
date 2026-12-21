@@ -2242,6 +2242,22 @@ onBeforeUnmount(() => {
   margin-block-start: var(--tk-space-4);
 }
 
+.route-clear-actions > .tk-ui-button {
+  inline-size: auto;
+  min-inline-size: var(--tk-target);
+}
+
+@media (max-width: 399px) {
+  .route-clear-actions > .tk-ui-button {
+    --tk-control-font: var(--tk-text-sm);
+    --tk-control-padding: var(--tk-space-2);
+  }
+
+  .route-clear-actions > .tk-ui-button:first-child {
+    flex: 1 1 auto;
+  }
+}
+
 .route-file-actions {
   display: flex;
   flex-wrap: wrap;
