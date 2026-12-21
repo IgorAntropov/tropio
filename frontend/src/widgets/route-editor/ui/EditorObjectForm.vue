@@ -699,4 +699,37 @@ function submit(rebuildPreservedGeometry = false) {
 .editor-object-confirm-remove:hover:not(:disabled) {
   filter: brightness(.93);
 }
+
+@media (max-width: 767px) {
+  .editor-track-dialog {
+    --editor-track-actions-bottom-padding: max(var(--tk-space-3), env(safe-area-inset-bottom, 0px));
+    scroll-padding-block-end: calc(var(--tk-target) + var(--tk-space-3) + var(--editor-track-actions-bottom-padding) + 1px);
+  }
+
+  .editor-track-dialog :deep(.tk-dialog-inner) {
+    padding-block-end: 0;
+  }
+
+  .editor-track-dialog .editor-form {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .editor-track-dialog .editor-form-footer {
+    display: contents;
+  }
+
+  .editor-track-dialog .editor-object-save-actions {
+    position: sticky;
+    z-index: 2;
+    inset-block-end: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-inline: calc(-1 * var(--tk-space-4));
+    padding-block: var(--tk-space-3) var(--editor-track-actions-bottom-padding);
+    padding-inline: var(--tk-space-4);
+    border-block-start: 1px solid var(--tk-line);
+    background: var(--tk-surface);
+  }
+}
 </style>
