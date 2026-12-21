@@ -364,6 +364,7 @@ body:has(.catalog-frame) { margin: 0; background: var(--tk-canvas); }
 .catalog-card-expanded .catalog-card-actions { justify-content: flex-end; }
 .catalog-card-expanded .catalog-participation { text-align: end; scroll-margin-block: 1rem; }
 .catalog-card-timeline { min-width: 0; grid-area: timeline; }
+.catalog-card-timeline .tk-section-title { margin-block-end: var(--tk-space-2); }
 .catalog-detail-issue { position: relative; border: 1px solid var(--tk-line); border-radius: var(--tk-radius); }
 .catalog-expanded-unavailable .catalog-detail-issue { display: grid; height: 100%; align-items: safe center; overflow: auto; border: 0; }
 .catalog-detail-issue .catalog-close-trip { position: absolute; top: .5rem; right: .5rem; }

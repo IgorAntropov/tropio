@@ -80,7 +80,8 @@ function toggle(position: number) {
 </script>
 
 <template>
-  <section :aria-label="t('catalog.routeTimeline')" class="trip-timeline">
+  <section :aria-labelledby="id + '-program-heading'" class="trip-timeline">
+    <h2 :id="id + '-program-heading'" class="tk-section-title">{{ t('catalog.program') }}</h2>
     <UiEmptyState
       v-if="!days.length"
       :description="t('tripDrafts.noDays')"

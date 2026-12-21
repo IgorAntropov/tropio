@@ -2,10 +2,12 @@
 import { UiSkeleton } from '@fsd/shared/ui/kit';
 
 defineProps<{ days?: number }>();
+const { t } = useI18n();
 </script>
 
 <template>
   <div aria-hidden="true" class="catalog-timeline-skeleton">
+    <h2 class="tk-section-title">{{ t('catalog.program') }}</h2>
     <div v-for="day in Math.min(days ?? 2, 3)" :key="day" class="skeleton-day">
       <UiSkeleton /><UiSkeleton /><UiSkeleton />
     </div>
