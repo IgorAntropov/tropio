@@ -337,6 +337,7 @@ function rememberEmail() {
     :class="{
       'account-surface-login': mode === 'login',
       'account-surface-oauth': yandexEnabled,
+      'account-surface-recovery': mode === 'recovery',
       'account-surface-register': mode === 'register' && !oauthConfirm,
     }"
     :login-link="authLink('/login')"
