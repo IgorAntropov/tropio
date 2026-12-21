@@ -3,7 +3,9 @@ import {
   computed,
   nextTick,
   ref,
+  shallowRef,
   useId,
+  watch,
 } from 'vue';
 import type { ImageUpload } from '@fsd/shared/image-file';
 import { UiDateRange } from '@fsd/shared/ui/date-range';
@@ -185,6 +187,67 @@ const { valid, errors, touch } = useFormValidation({
   latitude: () => editingPosition.value && latitude.value === null ? t('invalidLatitude') : undefined,
   longitude: () => editingPosition.value && longitude.value === null ? t('invalidLongitude') : undefined,
 });
+const trackTextFields = ['name', 'description'] as const;
+const trackSaveActions = ref<HTMLDivElement>();
+const trackActionsHeight = ref(0);
+const offscreenTrackFields = shallowRef<ReadonlySet<typeof trackTextFields[number]>>(new Set());
+
+watch(trackSaveActions, (actions, _, cleanup) => {
+  if (!actions || props.object.type !== 'track') {
+    return;
+  }
+  const observer = new ResizeObserver(() => {
+    trackActionsHeight.value = getComputedStyle(actions).position === 'sticky' ? actions.offsetHeight : 0;
+  });
+  observer.observe(actions, { box: 'border-box' });
+  cleanup(() => observer.disconnect());
+}, { flush: 'post' });
+
+watch([pointForm, trackActionsHeight, () => Boolean(errors.value.name), () => Boolean(errors.value.description)], ([form, actionsHeight], _, cleanup) => {
+  const dialog = form?.closest('dialog');
+  if (!form || !dialog || !actionsHeight) {
+    offscreenTrackFields.value = new Set();
+    return;
+  }
+  const targets = new Map(trackTextFields.flatMap((field) => {
+    const message = form.querySelector(`.editor-object-field-${field} .tk-field-error`);
+    return message ? [[message, field] as const] : [];
+  }));
+  offscreenTrackFields.value = new Set([...targets.values()].filter(field => offscreenTrackFields.value.has(field)));
+  if (!targets.size) {
+    return;
+  }
+  const observer = new IntersectionObserver((entries) => {
+    const offscreen = new Set(offscreenTrackFields.value);
+    for (const entry of entries) {
+      const field = targets.get(entry.target);
+      if (field && entry.isIntersecting) {
+        offscreen.delete(field);
+      }
+      else if (field) {
+        offscreen.add(field);
+      }
+    }
+    offscreenTrackFields.value = offscreen;
+  }, { root: dialog, rootMargin: `0px 0px -${actionsHeight}px 0px` });
+  targets.forEach((_, message) => observer.observe(message));
+  cleanup(() => {
+    observer.disconnect();
+    observer.takeRecords();
+  });
+}, { flush: 'post' });
+
+const trackSaveErrors = computed(() => trackTextFields.flatMap((field) => {
+  const error = errors.value[field];
+  if (!error || !offscreenTrackFields.value.has(field)) {
+    return [];
+  }
+  if (error === t('invalidText')) {
+    return [t(field === 'name' ? 'trackNameInvalid' : 'trackDescriptionInvalid')];
+  }
+  return [t(field === 'name' ? 'trackNameLimit' : 'trackDescriptionLimit')];
+}));
+
 const { valid: scheduleValid, errors: scheduleErrors, touch: touchSchedule, reset: resetSchedule } = useFormValidation({
   localTime: () => showSchedule.value && !parsedTime.value ? t('invalidTime') : undefined,
   timezone: () => showSchedule.value && !timezone.value[0] ? t('timezoneRequired') : undefined,
@@ -316,6 +379,7 @@ function submit(rebuildPreservedGeometry = false) {
     :class="{ 'editor-track-dialog': object.type === 'track' }"
     :layout="confirmingRemoval ? 'confirmation' : 'content'"
     :model-value="true"
+    :style="trackActionsHeight ? { '--editor-track-actions-height': `${trackActionsHeight}px` } : undefined"
     :subtitle="subtitle"
     :title="t(confirmingRemoval ? 'removeConfirm' : object.type === 'point' ? 'editPoint' : 'editTrack')"
     @cancel.prevent="dismiss"
@@ -336,6 +400,7 @@ function submit(rebuildPreservedGeometry = false) {
       />
       <UiTextField
         v-model="name"
+        class="editor-object-field-name"
         :disabled="disabled || !canEdit"
         :error="errors.name"
         :label="t('rename')"
@@ -344,6 +409,7 @@ function submit(rebuildPreservedGeometry = false) {
       />
       <UiTextField
         v-model="description"
+        class="editor-object-field-description"
         :disabled="disabled || !canEdit"
         :error="errors.description"
         :label="t('description')"
@@ -548,7 +614,10 @@ function submit(rebuildPreservedGeometry = false) {
           variant="ghost"
           @click="emit('requestTrackRemoval', object.track.track_id)"
         >{{ t('removeTrack') }}</UiButton>
-        <div class="editor-object-save-actions">
+        <div ref="trackSaveActions" class="editor-object-save-actions">
+          <div v-if="canEdit && trackSaveErrors.length" aria-hidden="true" class="editor-track-save-errors">
+            <p v-for="error in trackSaveErrors" :key="error" class="tk-field-error">{{ error }}</p>
+          </div>
           <button class="tk-button" type="button" @click="dismiss">{{ t(canEdit ? 'cancel' : 'close') }}</button>
           <button
             v-if="canEdit"
@@ -704,6 +773,10 @@ function submit(rebuildPreservedGeometry = false) {
   margin-inline-start: auto;
 }
 
+.editor-track-save-errors {
+  display: none;
+}
+
 .editor-object-confirm-remove, .editor-object-confirm-remove:hover:not(:disabled) {
   border-color: transparent;
   background: var(--tk-danger);
@@ -717,7 +790,7 @@ function submit(rebuildPreservedGeometry = false) {
 @media (max-width: 767px) {
   .editor-track-dialog {
     --editor-track-actions-bottom-padding: max(var(--tk-space-3), env(safe-area-inset-bottom, 0px));
-    scroll-padding-block-end: calc(var(--tk-target) + var(--tk-space-3) + var(--editor-track-actions-bottom-padding) + 1px);
+    scroll-padding-block-end: var(--editor-track-actions-height, calc(var(--tk-target) + var(--tk-space-3) + var(--editor-track-actions-bottom-padding) + 1px));
   }
 
   .editor-track-dialog :deep(.tk-dialog-inner) {
@@ -744,6 +817,12 @@ function submit(rebuildPreservedGeometry = false) {
     padding-inline: var(--tk-space-4);
     border-block-start: 1px solid var(--tk-line);
     background: var(--tk-surface);
+  }
+
+  .editor-track-save-errors {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: var(--tk-space-1);
   }
 }
 </style>
