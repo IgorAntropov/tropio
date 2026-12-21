@@ -187,6 +187,10 @@ body:has(.account-surface) {
   overflow-wrap: anywhere;
 }
 
+.account-surface-register .account-check > span {
+  text-wrap: balance;
+}
+
 .account-check input {
   inline-size: 1.2rem;
   block-size: 1.2rem;
