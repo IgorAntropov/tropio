@@ -1013,60 +1013,68 @@ watch(() => props.routeFilePreview, (shown) => {
         <header v-if="pointReorder" class="editor-scheme-heading">
           <h2 ref="reorderHeading" tabindex="-1">Изменить порядок</h2>
         </header>
-        <header v-else class="editor-scheme-heading">
-          <div>
-            <h2>{{ t('route') }}</h2>
-            <p v-if="waitingScheme || !$slots.unavailable">
-              <UiSkeleton v-if="waitingScheme" class="editor-summary-skeleton" />
-              <template v-else>
-                <b>{{ distanceLabel(routeDistance(draft.tracks)) }}</b>
-                <template v-if="draft.trip_type"> · {{ t(draft.trip_type) }}</template>
-              </template>
-            </p>
+        <div
+          v-else
+          class="editor-scheme-toolbar"
+          :class="{ 'editor-scheme-toolbar-paired': canShowDayElevation && canReorderPoints }"
+        >
+          <header class="editor-scheme-heading editor-scheme-overview">
+            <div class="editor-scheme-meta">
+              <div class="editor-scheme-summary">
+                <h2>{{ t('route') }}</h2>
+                <p v-if="waitingScheme || !$slots.unavailable">
+                  <UiSkeleton v-if="waitingScheme" class="editor-summary-skeleton" />
+                  <template v-else>
+                    <b>{{ distanceLabel(routeDistance(draft.tracks)) }}</b>
+                    <template v-if="draft.trip_type"> · {{ t(draft.trip_type) }}</template>
+                  </template>
+                </p>
+              </div>
+              <UiButton
+                v-if="canShowDayElevation"
+                class="editor-day-elevation-trigger"
+                :disabled="loading || busy"
+                variant="ghost"
+                @click="showDayElevation"
+              >{{ t('elevationProfile') }}</UiButton>
+            </div>
+            <nav v-if="otherDays && otherDays.length > 1 && dayIndex >= 0" :aria-label="t('dayNavigation')">
+              <NuxtLink
+                v-if="!loading && otherDays[dayIndex - 1]"
+                :aria-label="`${t('previousDay')} · ${otherDays[dayIndex - 1]!.label}`"
+                class="tk-button tk-icon-button"
+                :to="otherDays[dayIndex - 1]!.to"
+              >‹</NuxtLink>
+              <button
+                v-else
+                :aria-label="t('previousDay')"
+                class="tk-button tk-icon-button"
+                disabled
+                type="button"
+              >‹</button>
+              <NuxtLink
+                v-if="!loading && otherDays[dayIndex + 1]"
+                :aria-label="`${t('openDay')} · ${otherDays[dayIndex + 1]!.label}`"
+                class="tk-button tk-icon-button"
+                :to="otherDays[dayIndex + 1]!.to"
+              >›</NuxtLink>
+              <button
+                v-else
+                :aria-label="t('openDay')"
+                class="tk-button tk-icon-button"
+                disabled
+                type="button"
+              >›</button>
+            </nav>
+          </header>
+          <div v-if="canReorderPoints" class="editor-reorder-launcher">
             <UiButton
-              v-if="canShowDayElevation"
-              class="editor-day-elevation-trigger"
-              :disabled="loading || busy"
+              ref="reorderButton"
+              :disabled="blocked || preparingEdit"
               variant="ghost"
-              @click="showDayElevation"
-            >{{ t('elevationProfile') }}</UiButton>
+              @click="emit('open-point-reorder')"
+            >Изменить порядок</UiButton>
           </div>
-          <nav v-if="otherDays && otherDays.length > 1 && dayIndex >= 0" :aria-label="t('dayNavigation')">
-            <NuxtLink
-              v-if="!loading && otherDays[dayIndex - 1]"
-              :aria-label="`${t('previousDay')} · ${otherDays[dayIndex - 1]!.label}`"
-              class="tk-button tk-icon-button"
-              :to="otherDays[dayIndex - 1]!.to"
-            >‹</NuxtLink>
-            <button
-              v-else
-              :aria-label="t('previousDay')"
-              class="tk-button tk-icon-button"
-              disabled
-              type="button"
-            >‹</button>
-            <NuxtLink
-              v-if="!loading && otherDays[dayIndex + 1]"
-              :aria-label="`${t('openDay')} · ${otherDays[dayIndex + 1]!.label}`"
-              class="tk-button tk-icon-button"
-              :to="otherDays[dayIndex + 1]!.to"
-            >›</NuxtLink>
-            <button
-              v-else
-              :aria-label="t('openDay')"
-              class="tk-button tk-icon-button"
-              disabled
-              type="button"
-            >›</button>
-          </nav>
-        </header>
-        <div v-if="!pointReorder && canReorderPoints" class="editor-reorder-launcher">
-          <UiButton
-            ref="reorderButton"
-            :disabled="blocked || preparingEdit"
-            variant="ghost"
-            @click="emit('open-point-reorder')"
-          >Изменить порядок</UiButton>
         </div>
         <EditorPointReorder
           v-if="pointReorder"

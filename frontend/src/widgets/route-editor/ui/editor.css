@@ -465,7 +465,11 @@ body:has(.route-editor) {
   color: var(--tk-accent);
 }
 
-.editor-scheme-heading .editor-day-elevation-trigger {
+.editor-scheme-toolbar {
+  display: contents;
+}
+
+.editor-day-elevation-trigger {
   --tk-control-font: var(--tk-text-sm);
   --tk-control-padding: var(--tk-space-2);
   inline-size: max-content;
@@ -933,6 +937,58 @@ body:has(.route-editor) {
 
   .editor-scheme-heading {
     padding: 15px 14px;
+  }
+
+  .editor-scheme-toolbar-paired {
+    display: grid;
+    flex: none;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-bottom: 1px solid var(--tk-line);
+  }
+
+  .editor-scheme-toolbar-paired :is(.editor-scheme-overview, .editor-scheme-meta, .editor-reorder-launcher) {
+    display: contents;
+  }
+
+  .editor-scheme-toolbar-paired::before {
+    content: "";
+    grid-area: 1 / 1 / 2 / -1;
+    align-self: end;
+    border-bottom: 1px solid var(--tk-line);
+  }
+
+  .editor-scheme-toolbar-paired .editor-scheme-summary {
+    grid-area: 1 / 1 / 2 / -1;
+    padding: 15px 14px;
+  }
+
+  .editor-scheme-toolbar-paired:has(nav) .editor-scheme-summary {
+    grid-column: 1;
+  }
+
+  .editor-scheme-toolbar-paired nav {
+    grid-area: 1 / 2;
+    margin-inline-end: 14px;
+  }
+
+  .editor-scheme-toolbar-paired :is(.editor-day-elevation-trigger, .editor-reorder-launcher .tk-button) {
+    --tk-control-font: var(--tk-text-sm);
+    --tk-control-padding: var(--tk-space-2);
+    grid-area: 2 / 1 / 3 / -1;
+    inline-size: max-content;
+    min-inline-size: var(--tk-target);
+    min-block-size: var(--tk-target);
+    margin: var(--tk-space-2) 12px;
+    white-space: nowrap;
+  }
+
+  .editor-scheme-toolbar-paired .editor-day-elevation-trigger {
+    justify-self: start;
+  }
+
+  .editor-scheme-toolbar-paired .editor-reorder-launcher .tk-button {
+    justify-self: end;
   }
 
   .editor-open-map {
