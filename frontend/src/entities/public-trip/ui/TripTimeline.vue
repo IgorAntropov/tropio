@@ -21,6 +21,7 @@ const day = defineModel<number>('day', { required: true });
 const segment = defineModel<string>('segment', { required: true });
 const { t, locale } = useI18n();
 const id = useId();
+const hasDuplicateDescription = computed(() => props.trip.days.length === 1 && props.trip.days[0]?.description === props.trip.description);
 const dates = computed(() => new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'long', timeZone: 'UTC' }));
 const days = computed(() => props.trip.days.map((item) => {
   const scheme = 'route_id' in item && props.scheme?.route_id === item.route_id && props.scheme.route_revision_id === item.route_revision_id
@@ -113,7 +114,7 @@ function toggle(position: number) {
           :inert="day !== item.position"
         >
           <div>
-            <p v-if="item.description" class="trip-day-description">{{ item.description }}</p>
+            <p v-if="item.description && !hasDuplicateDescription" class="trip-day-description">{{ item.description }}</p>
             <div v-if="day === item.position && item.waitingForScheme" aria-busy="true" class="trip-scheme-loading">
               <span class="tk-sr-only" role="status">{{ t('catalog.loadingTrip') }}</span>
               <UiSkeleton v-for="line in 3" :key="line" />
