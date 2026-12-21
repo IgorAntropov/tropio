@@ -2064,7 +2064,7 @@ onBeforeUnmount(() => {
         @confirm="routeFiles.confirm"
         @transport="routeFiles.changeTransport"
       />
-      <section v-else-if="!unboundDay && (canImportRouteFile || routeFileExportTarget || routeCopy.pending.value)" aria-label="Действия с маршрутом" class="route-file-actions">
+      <section v-else-if="!unboundDay && (canImportRouteFile || routeFileExportTarget || routeCopy.pending.value)" :aria-label="t('routeEditor.fileActions')" class="route-file-actions">
         <p v-if="routeFiles.exportIssue.value" class="route-file-export-issue" role="alert">{{ routeFiles.exportIssue.value }}</p>
         <UiButton
           v-if="canImportRouteFile"
@@ -2073,26 +2073,43 @@ onBeforeUnmount(() => {
           @click="chooseRouteFile"
         >Импорт маршрута</UiButton>
         <template v-if="routeFileExportTarget">
+          <span aria-hidden="true" class="route-file-short-label route-file-download-label">{{ t('routeEditor.download') }}</span>
           <UiButton
+            :aria-label="t('routeEditor.downloadGpx')"
             :disabled="Boolean(routeFiles.exporting.value)"
             :loading="routeFiles.exporting.value === 'gpx'"
             variant="ghost"
             @click="exportRouteFile('gpx')"
-          >Скачать GPX</UiButton>
+          >
+            <span class="route-file-long-label">{{ t('routeEditor.downloadGpx') }}</span>
+            <span class="route-file-short-label">GPX</span>
+          </UiButton>
           <UiButton
+            :aria-label="t('routeEditor.downloadGeojson')"
             :disabled="Boolean(routeFiles.exporting.value)"
             :loading="routeFiles.exporting.value === 'geojson'"
             variant="ghost"
             @click="exportRouteFile('geojson')"
-          >Скачать GeoJSON</UiButton>
+          >
+            <span class="route-file-long-label">{{ t('routeEditor.downloadGeojson') }}</span>
+            <span class="route-file-short-label">GeoJSON</span>
+          </UiButton>
         </template>
         <UiButton
           v-if="!systemError && routeCopySource && (routeFileExportTarget || routeCopy.pending.value)"
           ref="routeCopyLauncher"
+          :aria-label="t(routeCopy.pending.value ? 'routeEditor.checkRouteCopy' : 'routeEditor.duplicateRoute')"
+          class="route-file-copy-action"
           :disabled="!routeCopy.canOpen.value"
           variant="ghost"
           @click="routeCopy.open"
-        >{{ routeCopy.pending.value ? 'Проверить копию маршрута' : 'Дублировать маршрут' }}</UiButton>
+        >
+          <template v-if="routeCopy.pending.value">{{ t('routeEditor.checkRouteCopy') }}</template>
+          <template v-else>
+            <span class="route-file-long-label">{{ t('routeEditor.duplicateRoute') }}</span>
+            <span class="route-file-short-label">{{ t('routeEditor.duplicateRouteShort') }}</span>
+          </template>
+        </UiButton>
       </section>
       <UiStatus v-if="copyNotice" class="route-copy-notice" tone="warning">{{ copyNotice }}</UiStatus>
     </template>
@@ -2236,6 +2253,8 @@ onBeforeUnmount(() => {
   inline-size: auto;
 }
 
+.route-file-short-label { display: none; }
+
 .route-file-export-issue {
   margin: 0;
   color: var(--tk-warning);
@@ -2252,5 +2271,29 @@ onBeforeUnmount(() => {
   overflow: auto;
   background: var(--tk-canvas);
   color: var(--tk-ink);
+}
+
+@media (max-width: 767px) {
+  .route-file-actions {
+    justify-content: flex-start;
+    padding-inline: var(--tk-space-3);
+  }
+
+  .route-file-actions > .tk-ui-button {
+    --tk-control-font: var(--tk-text-sm);
+    --tk-control-padding: var(--tk-space-2);
+    min-inline-size: var(--tk-target);
+    min-block-size: var(--tk-target);
+  }
+
+  .route-file-long-label { display: none; }
+  .route-file-short-label { display: inline; }
+  .route-file-download-label {
+    color: var(--tk-muted);
+    font-size: var(--tk-text-sm);
+    font-weight: 600;
+  }
+  .route-file-copy-action { margin-inline-start: auto; }
+  .route-file-export-issue { flex-basis: 100%; }
 }
 </style>
