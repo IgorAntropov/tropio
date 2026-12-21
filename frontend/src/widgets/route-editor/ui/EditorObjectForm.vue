@@ -192,6 +192,12 @@ const { valid: scheduleValid, errors: scheduleErrors, touch: touchSchedule, rese
 const canSubmit = computed(() => props.canEdit && !props.disabled && valid.value && scheduleValid.value
   && !props.canRetryPhoto && !confirmingRemoval.value
   && (props.object.type === 'point' || props.geometryLocked || (!!selectedTransport.value && !!selectedBuild.value)));
+const hasUnsavedTrackFields = computed(() => !!savedTrack
+  && (name.value.trim() !== (savedTrack.name?.trim() ?? '')
+    || description.value.trim() !== (savedTrack.description?.trim() ?? '')
+    || changedGeometrySettings.value
+    || changedAttributes.value));
+const canSave = computed(() => canSubmit.value && (props.object.type === 'point' || hasUnsavedTrackFields.value));
 const hasUnsavedPointFields = computed(() => props.object.type === 'point'
   && (name.value.trim() !== (props.object.point.name?.trim() ?? '')
     || description.value.trim() !== (props.object.point.description?.trim() ?? '')
@@ -258,7 +264,7 @@ function confirmRemoval() {
 }
 
 function submit(rebuildPreservedGeometry = false) {
-  if (!canSubmit.value) {
+  if (!(rebuildPreservedGeometry ? canSubmit.value : canSave.value)) {
     return;
   }
   if (props.object.type === 'point') {
@@ -547,7 +553,7 @@ function submit(rebuildPreservedGeometry = false) {
           <button
             v-if="canEdit"
             class="tk-button tk-button-primary"
-            :disabled="!canSubmit"
+            :disabled="!canSave"
             type="submit"
           >{{ t('save') }}</button>
         </div>
