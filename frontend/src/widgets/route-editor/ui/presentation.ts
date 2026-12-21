@@ -8,6 +8,7 @@ const messages = {
     mapScheme: 'Вид редактора',
     back: 'К путешествию',
     route: 'Маршрут',
+    dayWithTotal: '{dayLabel} из {total}',
     dayNavigation: 'Дни маршрута',
     tools: 'Инструменты карты',
     segmentMode: 'Построение',

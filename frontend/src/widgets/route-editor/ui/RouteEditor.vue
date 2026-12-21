@@ -592,6 +592,12 @@ const buildOptions = computed(() => [
 const blocked = computed(() => props.busy || props.readOnly || props.loading || props.canDiscardTrackAttributes);
 const isBuild = computed(() => props.mode === 'draw');
 const dayIndex = computed(() => props.otherDays?.findIndex(day => props.dayId ? day.id === props.dayId : day.label === props.dayLabel) ?? -1);
+const dayHeaderLabel = computed(() => {
+  const total = props.otherDays?.length ?? 0;
+  return props.dayLabel && dayIndex.value >= 0 && total > 1
+    ? t('dayWithTotal', { dayLabel: props.dayLabel, total })
+    : props.dayLabel;
+});
 const poiReplacementDay = computed(() => props.poiReplacement?.days?.find(day => day.routeId === props.poiReplacement?.selectedRouteId)
   ?? props.poiReplacement?.days?.[0]);
 
@@ -722,9 +728,9 @@ watch(() => props.routeFilePreview, (shown) => {
           <span aria-hidden="true">←</span>
         </UiBackLink>
         <div class="editor-title-copy">
-          <p v-if="!poiReplacementOnMap && (dayLabel || titlePending)">
+          <p v-if="!poiReplacementOnMap && (dayHeaderLabel || titlePending)">
             <UiSkeleton v-if="titlePending" class="editor-day-skeleton" />
-            <template v-else>{{ dayLabel }}</template>
+            <template v-else>{{ dayHeaderLabel }}</template>
           </p>
           <h1>
             <template v-if="titlePending">
