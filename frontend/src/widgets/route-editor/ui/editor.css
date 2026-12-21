@@ -520,6 +520,29 @@ body:has(.route-editor) {
   gap: var(--tk-space-2);
 }
 
+.editor-reorder-legend {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--tk-space-3);
+  font-weight: 400;
+}
+
+.editor-reorder-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tk-space-1);
+}
+
+.editor-reorder-legend > span::before {
+  content: "";
+  flex: 0 0 1.25rem;
+  border-block-start: 3px solid var(--tk-muted);
+}
+
+.editor-reorder-legend > .editor-reorder-legend-new::before {
+  border-block-start-style: dashed;
+}
+
 .editor-reorder-map-actions {
   display: none;
   flex-wrap: wrap;

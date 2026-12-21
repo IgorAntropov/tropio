@@ -878,7 +878,13 @@ watch(() => props.routeFilePreview, (shown) => {
         <div v-if="pointReorder" class="editor-map-guidance">
           <div class="editor-map-hint editor-reorder-map">
             <p ref="reorderMapStatus" aria-live="polite" tabindex="-1">
-              <template v-if="reorderPreviewReady">Предпросмотр. Новые соединения отмечены пунктиром.</template>
+              <template v-if="reorderPreviewReady">
+                Предпросмотр
+                <span class="editor-reorder-legend">
+                  <span><span class="tk-sr-only">Сплошная линия. </span>Без изменений</span>
+                  <span class="editor-reorder-legend-new"><span class="tk-sr-only">Пунктирная линия. </span>Новые</span>
+                </span>
+              </template>
               <template v-else-if="pointReorder.pending">Строим новые соединения…</template>
               <template v-else>Текущий маршрут. Рассчитай новые соединения в схеме.</template>
             </p>
