@@ -52,6 +52,8 @@ const transportOptions = [
   { value: 'foot', label: 'Пешком', icon: 'walk' },
 ] as const;
 const connectionLocked = computed(() => props.busy || props.connection?.canRetry);
+const connectionFields = useTemplateRef<HTMLElement>('connectionFields');
+const connectionIssue = useTemplateRef<HTMLElement>('connectionIssue');
 const deletionDetails = useTemplateRef<HTMLElement>('deletionDetails');
 const deletionScrollThumb = shallowRef<{ size: number; offset: number }>();
 
@@ -83,6 +85,30 @@ watch([deletionDetails, () => props.deletion], ([details], _, cleanup) => {
     observer.observe(child);
   }
   cleanup(() => observer.disconnect());
+}, { flush: 'post' });
+
+watch([() => props.connection?.issue, () => props.busy], ([issue, busy]) => {
+  const fields = connectionFields.value;
+  const message = connectionIssue.value;
+  if (!issue || busy || !fields || !message) {
+    return;
+  }
+  const styles = getComputedStyle(fields);
+  if (styles.overflowY !== 'auto') {
+    return;
+  }
+
+  const { clientHeight } = fields;
+  const top = fields.getBoundingClientRect().top + fields.clientTop;
+  const rect = message.getBoundingClientRect();
+  const bottom = top + clientHeight;
+  if (rect.height > clientHeight || rect.top < top) {
+    fields.scrollTop += rect.top - top;
+  }
+  else if (rect.bottom > bottom) {
+    const gap = Math.min(parseFloat(styles.getPropertyValue('--tk-space-1')), clientHeight - rect.height);
+    fields.scrollTop += rect.bottom - bottom + gap;
+  }
 }, { flush: 'post' });
 
 function changeTransport(values: readonly string[]) {
@@ -214,6 +240,7 @@ function submitConnection() {
   >
     <form class="route-change-details" @submit.prevent="submitConnection">
       <div
+        ref="connectionFields"
         aria-label="Параметры соединения"
         class="route-gap-connection-fields"
         role="region"
@@ -221,7 +248,12 @@ function submitConnection() {
         @click.capture="makeRoomForConnectionOptions"
       >
         <p class="tk-muted route-gap-connection-context">{{ connection.label }}</p>
-        <p v-if="connection.issue" class="route-change-issue" role="alert">{{ connection.issue }}</p>
+        <p
+          v-if="connection.issue"
+          ref="connectionIssue"
+          class="route-change-issue"
+          role="alert"
+        >{{ connection.issue }}</p>
         <UiSelect
           :disabled="connectionLocked"
           label="Транспорт"
@@ -338,10 +370,10 @@ function submitConnection() {
   }
 
   .route-gap-connection-dialog :deep(.tk-dialog-inner) {
+    block-size: calc(var(--tk-dialog-max-height) - 2px);
     box-sizing: border-box;
     grid-template-rows: auto minmax(0, 1fr);
     gap: var(--tk-space-2);
-    max-block-size: calc(var(--tk-dialog-max-height) - 2px);
   }
 
   .route-gap-connection-dialog :deep(.tk-dialog-header p) {
@@ -358,7 +390,7 @@ function submitConnection() {
     align-content: start;
     min-block-size: 0;
     overflow: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: contain none;
     scrollbar-gutter: stable;
   }
 
