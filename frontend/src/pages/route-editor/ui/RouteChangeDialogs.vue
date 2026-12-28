@@ -91,16 +91,16 @@ function submitConnection() {
       <UiStatus v-if="deletion.loading" tone="pending">Проверяем последствия…</UiStatus>
       <p v-else-if="deletion.issue" class="route-change-issue" role="alert">{{ deletion.issue }}</p>
       <template v-else-if="deletion.impact">
+        <div v-if="deletion.impact.meeting">
+          <b>Изменится место сбора</b>
+          <dl class="route-change-meeting">
+            <dt>После</dt><dd>{{ deletion.impact.meeting.after }}</dd>
+            <dt>До</dt><dd>{{ deletion.impact.meeting.before }}</dd>
+          </dl>
+        </div>
         <p v-if="deletion.impact.points.length">Будут удалены точки {{ deletion.impact.points.join(', ') }}.</p>
         <p v-else>Маршрутные точки сохранятся.</p>
         <p v-if="deletion.impact.gap">Появится разрыв {{ deletion.impact.gap }}.</p>
-        <div v-if="deletion.impact.meeting">
-          <b>Сбор группы</b>
-          <dl class="route-change-meeting">
-            <dt>До</dt><dd>{{ deletion.impact.meeting.before }}</dd>
-            <dt>После</dt><dd>{{ deletion.impact.meeting.after }}</dd>
-          </dl>
-        </div>
       </template>
     </div>
     <div class="route-change-actions">
