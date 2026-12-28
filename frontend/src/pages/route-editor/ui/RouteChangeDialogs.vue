@@ -166,6 +166,7 @@ function submitConnection() {
   </UiDialog>
   <UiDialog
     v-if="connection"
+    class="route-gap-connection-dialog"
     layout="compact"
     :model-value="true"
     :persistent="busy"
@@ -198,6 +199,19 @@ function submitConnection() {
 </template>
 
 <style scoped>
+.route-gap-connection-dialog :deep(.tk-dialog-header > div) {
+  min-inline-size: 0;
+}
+
+.route-gap-connection-dialog :deep(.tk-dialog-header p) {
+  overflow-wrap: anywhere;
+}
+
+.route-gap-connection-dialog :deep(.tk-dialog-header > .tk-icon-button) {
+  align-self: flex-start;
+  block-size: var(--tk-target);
+}
+
 .route-change-details {
   display: grid;
   gap: var(--tk-space-3);
