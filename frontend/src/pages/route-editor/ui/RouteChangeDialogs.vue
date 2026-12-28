@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import {
+  computed,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue';
 import type {
   EditorBuildMode,
   EditorTransportMode,
@@ -47,6 +52,38 @@ const transportOptions = [
   { value: 'foot', label: 'Пешком', icon: 'walk' },
 ] as const;
 const connectionLocked = computed(() => props.busy || props.connection?.canRetry);
+const deletionDetails = useTemplateRef<HTMLElement>('deletionDetails');
+const deletionScrollThumb = shallowRef<{ size: number; offset: number }>();
+
+function updateDeletionScrollThumb() {
+  const details = deletionDetails.value;
+  if (!details || details.offsetWidth > details.clientWidth) {
+    deletionScrollThumb.value = undefined;
+    return;
+  }
+  const { clientHeight, scrollHeight, scrollTop } = details;
+  const overflow = scrollHeight - clientHeight;
+  if (!clientHeight || overflow <= 1) {
+    deletionScrollThumb.value = undefined;
+    return;
+  }
+  const size = Math.min(clientHeight, Math.max(12, Math.round(clientHeight ** 2 / scrollHeight)));
+  const position = Math.min(1, Math.max(0, scrollTop / overflow));
+  deletionScrollThumb.value = { size, offset: Math.round((clientHeight - size) * position) };
+}
+
+watch([deletionDetails, () => props.deletion], ([details], _, cleanup) => {
+  updateDeletionScrollThumb();
+  if (!details) {
+    return;
+  }
+  const observer = new ResizeObserver(updateDeletionScrollThumb);
+  observer.observe(details);
+  for (const child of details.children) {
+    observer.observe(child);
+  }
+  cleanup(() => observer.disconnect());
+}, { flush: 'post' });
 
 function changeTransport(values: readonly string[]) {
   const selected = transportOptions.find(option => option.value === values[0]);
@@ -81,28 +118,38 @@ function submitConnection() {
     title="Удалить трек?"
     @update:model-value="!$event && emit('cancel-deletion')"
   >
-    <div
-      aria-label="Последствия удаления трека"
-      class="route-change-details route-deletion-details"
-      role="region"
-      tabindex="0"
-    >
-      <p class="route-change-track">{{ deletion.trackLabels.endpoints }}</p>
-      <p v-if="deletion.trackLabels.name">{{ deletion.trackLabels.name }}</p>
-      <UiStatus v-if="deletion.loading" tone="pending">Проверяем последствия…</UiStatus>
-      <p v-else-if="deletion.issue" class="route-change-issue" role="alert">{{ deletion.issue }}</p>
-      <template v-else-if="deletion.impact">
-        <div v-if="deletion.impact.meeting">
-          <b>Изменится место сбора</b>
-          <dl class="route-change-meeting">
-            <dt>После</dt><dd>{{ deletion.impact.meeting.after }}</dd>
-            <dt>До</dt><dd>{{ deletion.impact.meeting.before }}</dd>
-          </dl>
-        </div>
-        <p v-if="deletion.impact.points.length">Будут удалены точки {{ deletion.impact.points.join(', ') }}.</p>
-        <p v-else>Маршрутные точки сохранятся.</p>
-        <p v-if="deletion.impact.gap">Появится разрыв {{ deletion.impact.gap }}.</p>
-      </template>
+    <div class="route-deletion-scroll" :data-scroll-thumb-visible="deletionScrollThumb ? 'true' : undefined">
+      <div
+        ref="deletionDetails"
+        aria-label="Последствия удаления трека"
+        class="route-change-details route-deletion-details"
+        role="region"
+        tabindex="0"
+        @scroll.passive="updateDeletionScrollThumb"
+      >
+        <p class="route-change-track">{{ deletion.trackLabels.endpoints }}</p>
+        <p v-if="deletion.trackLabels.name">{{ deletion.trackLabels.name }}</p>
+        <UiStatus v-if="deletion.loading" tone="pending">Проверяем последствия…</UiStatus>
+        <p v-else-if="deletion.issue" class="route-change-issue" role="alert">{{ deletion.issue }}</p>
+        <template v-else-if="deletion.impact">
+          <div v-if="deletion.impact.meeting">
+            <b>Изменится место сбора</b>
+            <dl class="route-change-meeting">
+              <dt>После</dt><dd>{{ deletion.impact.meeting.after }}</dd>
+              <dt>До</dt><dd>{{ deletion.impact.meeting.before }}</dd>
+            </dl>
+          </div>
+          <p v-if="deletion.impact.points.length">Будут удалены точки {{ deletion.impact.points.join(', ') }}.</p>
+          <p v-else>Маршрутные точки сохранятся.</p>
+          <p v-if="deletion.impact.gap">Появится разрыв {{ deletion.impact.gap }}.</p>
+        </template>
+      </div>
+      <span
+        v-if="deletionScrollThumb"
+        aria-hidden="true"
+        class="route-deletion-scroll-thumb"
+        :style="{ blockSize: `${deletionScrollThumb.size}px`, transform: `translateY(${deletionScrollThumb.offset}px)` }"
+      />
     </div>
     <div class="route-change-actions">
       <UiButton autofocus @click="emit('cancel-deletion')">Отмена</UiButton>
@@ -161,16 +208,42 @@ function submitConnection() {
   overflow-wrap: anywhere;
 }
 
+.route-deletion-scroll {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  block-size: clamp(110px, calc(100dvh - 250px), 220px);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
 .route-deletion-details {
   align-content: start;
-  block-size: clamp(110px, calc(100dvh - 250px), 220px);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
+.route-deletion-scroll[data-scroll-thumb-visible] .route-deletion-details {
+  scrollbar-color: transparent transparent;
+}
+
+.route-deletion-scroll[data-scroll-thumb-visible] .route-deletion-details::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+.route-deletion-scroll-thumb {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(100% + var(--tk-space-1));
+  inline-size: var(--tk-space-1);
+  border-radius: var(--tk-radius);
+  background: var(--tk-field-line);
+  pointer-events: none;
+}
+
 @media (width < 640px) {
-  .route-deletion-details {
+  .route-deletion-scroll {
     block-size: clamp(110px, calc(100dvh - 250px), 144px);
   }
 }
@@ -195,7 +268,7 @@ function submitConnection() {
     max-block-size: calc(var(--tk-dialog-max-height) - 2px);
   }
 
-  .route-deletion-dialog .route-deletion-details {
+  .route-deletion-dialog .route-deletion-scroll {
     max-block-size: 100%;
   }
 
