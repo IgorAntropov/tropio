@@ -436,6 +436,14 @@ function submit() {
   gap: var(--tk-space-2);
 }
 
+@media (width < 640px) {
+  .merge-footer {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+}
+
 @media (max-width: 440px) {
   .merge-settings .editor-coordinate-fields {
     grid-template-columns: minmax(0, 1fr);
