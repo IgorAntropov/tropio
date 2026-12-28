@@ -12,7 +12,7 @@ import {
 } from '@fsd/shared/ui/kit';
 
 export type TrackDeletionDialog = {
-  label: string;
+  trackLabels: { endpoints: string; name?: string };
   loading: boolean;
   issue?: string;
   impact?: {
@@ -87,7 +87,8 @@ function submitConnection() {
       role="region"
       tabindex="0"
     >
-      <p class="route-change-track">{{ deletion.label }}</p>
+      <p class="route-change-track">{{ deletion.trackLabels.endpoints }}</p>
+      <p v-if="deletion.trackLabels.name">{{ deletion.trackLabels.name }}</p>
       <UiStatus v-if="deletion.loading" tone="pending">Проверяем последствия…</UiStatus>
       <p v-else-if="deletion.issue" class="route-change-issue" role="alert">{{ deletion.issue }}</p>
       <template v-else-if="deletion.impact">

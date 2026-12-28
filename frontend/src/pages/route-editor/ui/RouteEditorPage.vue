@@ -136,7 +136,14 @@ const pendingObject = ref<EditSelection['type']>();
 const trackMerge = shallowRef<EditorTrackMerge>();
 const createdDay = useCreatedTripDay();
 const confirmingClear = ref(false);
-const trackDeletion = shallowRef<{ route: ReadableRouteDraft; trackId: string; label: string; loading: boolean; issue?: string; preview?: TrackDeletionPreview }>();
+const trackDeletion = shallowRef<{
+  route: ReadableRouteDraft;
+  trackId: string;
+  trackLabels: TrackDeletionDialog['trackLabels'];
+  loading: boolean;
+  issue?: string;
+  preview?: TrackDeletionPreview;
+}>();
 const gapConnection = shallowRef<{ startId: string; endId: string; label: string }>();
 const connectionSubmitted = ref(false);
 const gapBuildMode = ref<EditorBuildMode>('automatic');
@@ -407,7 +414,7 @@ const deletionDialog = computed<TrackDeletionDialog | undefined>(() => {
   }
   const result = context.preview;
   if (!result) {
-    return { label: context.label, loading: context.loading, issue: context.issue };
+    return { trackLabels: context.trackLabels, loading: context.loading, issue: context.issue };
   }
   const originalStart = context.route.points[0];
   const nextStartId = result.remaining_point_ids[0];
@@ -421,7 +428,7 @@ const deletionDialog = computed<TrackDeletionDialog | undefined>(() => {
       }
     : undefined;
   return {
-    label: context.label,
+    trackLabels: context.trackLabels,
     loading: false,
     impact: {
       points: result.removed_point_ids.map(pointLabel),
@@ -1116,7 +1123,7 @@ function requestTrackDeletion(id: string) {
   trackDeletion.value = {
     route: current,
     trackId: id,
-    label: track.name ? `${track.name} · ${from} → ${to}` : `${from} → ${to}`,
+    trackLabels: { endpoints: `${from} → ${to}`, name: track.name || undefined },
     loading: true,
   };
   return loadTrackDeletion();
