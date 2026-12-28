@@ -564,6 +564,9 @@ function submit(rebuildPreservedGeometry = false) {
           />
         </div>
         <p v-else class="editor-support">{{ t('ferryGeometryLocked') }}</p>
+        <p v-if="canEdit && canEditTrackAttributes && changedAttributes && !geometryLocked && !changedGeometrySettings" class="editor-support">
+          {{ t('trackGeometryAfterAttributes') }}
+        </p>
         <div v-if="object.track.geometry_preserved && canEdit && !geometryLocked" class="editor-preserved-geometry">
           <p class="editor-support">{{ t('rebuildPreservedHelp') }}</p>
           <UiButton :disabled="!canSubmit || changedAttributes" @click="submit(true)">{{ t('rebuildPreserved') }}</UiButton>
@@ -590,7 +593,6 @@ function submit(rebuildPreservedGeometry = false) {
         </div>
         <p v-if="canEdit && !canEditTrackAttributes" class="editor-support">{{ t('trackAttributesPending') }}</p>
         <p v-else-if="canEdit && changedGeometrySettings" class="editor-support">{{ t('trackAttributesAfterGeometry') }}</p>
-        <p v-else-if="canEdit && changedAttributes && !geometryLocked" class="editor-support">{{ t('trackGeometryAfterAttributes') }}</p>
         <EditorElevation
           :distance-axis-label="t('elevationDistanceAxisLabel')"
           :profile="object.track.status === 'ready' ? object.track.elevation_profile : undefined"

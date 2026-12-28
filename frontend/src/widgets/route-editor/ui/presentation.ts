@@ -116,7 +116,7 @@ const messages = {
     trackSurfaceManual: 'Указано вручную',
     trackAttributesPending: 'Сначала сохрани текущие правки маршрута.',
     trackAttributesAfterGeometry: 'Сохрани параметры построения, затем заполни сложность и покрытие.',
-    trackGeometryAfterAttributes: 'Сохрани сложность и покрытие перед изменением построения.',
+    trackGeometryAfterAttributes: 'Сохрани правки, чтобы изменить транспорт или построение.',
     split: 'Разделить трек',
     splitTimeline: 'Разделить трек «{name}»',
     splitByDoubleClick: 'Двойной щелчок по треку делит его.',
