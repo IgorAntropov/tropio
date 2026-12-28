@@ -332,6 +332,19 @@ function submit() {
 </template>
 
 <style scoped>
+.editor-dialog :deep(.tk-dialog-header > div) {
+  min-inline-size: 0;
+}
+
+.editor-dialog :deep(.tk-dialog-header p) {
+  overflow-wrap: anywhere;
+}
+
+.editor-dialog :deep(.tk-dialog-header > .tk-icon-button) {
+  align-self: flex-start;
+  block-size: var(--tk-target);
+}
+
 .merge-dialog-fixed {
   overflow: hidden;
 }
