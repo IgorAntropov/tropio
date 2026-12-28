@@ -108,6 +108,8 @@ const confirmingRemoval = ref(false);
 const removeTrigger = ref<HTMLButtonElement>();
 const cancelRemoval = ref<HTMLButtonElement>();
 const removeDescription = useId();
+const confirmingTrackDiscard = ref(false);
+const trackDiscardDescription = useId();
 const transportMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.transport_mode] : []);
 const buildMode = ref<readonly string[]>(props.object.type === 'track' ? [props.object.track.build_mode] : []);
 const savedTrack = props.object.type === 'track' ? props.object.track : undefined;
@@ -315,13 +317,17 @@ async function requestRemoval() {
 }
 
 async function dismiss() {
-  if (!confirmingRemoval.value) {
-    emit('close');
+  if (confirmingRemoval.value) {
+    confirmingRemoval.value = false;
+    await nextTick();
+    removeTrigger.value?.focus();
     return;
   }
-  confirmingRemoval.value = false;
-  await nextTick();
-  removeTrigger.value?.focus();
+  if (props.canEdit && hasUnsavedTrackFields.value) {
+    confirmingTrackDiscard.value = true;
+    return;
+  }
+  emit('close');
 }
 
 function confirmRemoval() {
@@ -388,7 +394,6 @@ function submit(rebuildPreservedGeometry = false) {
     :style="trackActionsHeight ? { '--editor-track-actions-height': `${trackActionsHeight}px` } : undefined"
     :subtitle="subtitle"
     :title="t(confirmingRemoval ? 'removeConfirm' : object.type === 'point' ? 'editPoint' : 'editTrack')"
-    @cancel.prevent="dismiss"
     @update:model-value="!$event && dismiss()"
   >
     <form
@@ -663,9 +668,38 @@ function submit(rebuildPreservedGeometry = false) {
       </div>
     </div>
   </UiDialog>
+  <UiDialog
+    v-if="object.type === 'track' && canEdit"
+    v-model="confirmingTrackDiscard"
+    :aria-describedby="trackDiscardDescription"
+    layout="confirmation"
+    :title="t('trackDiscardTitle')"
+  >
+    <div class="editor-track-discard-body">
+      <p :id="trackDiscardDescription" class="editor-support">{{ t('trackDiscardImpact') }}</p>
+      <div class="editor-track-discard-actions">
+        <UiButton autofocus variant="primary" @click="confirmingTrackDiscard = false">
+          {{ t('trackContinueEditing') }}
+        </UiButton>
+        <UiButton variant="danger" @click="emit('close')">
+          {{ t('trackDiscardConfirm') }}
+        </UiButton>
+      </div>
+    </div>
+  </UiDialog>
 </template>
 
 <style scoped>
+.editor-track-discard-body {
+  display: grid;
+  gap: var(--tk-space-4);
+}
+
+.editor-track-discard-actions {
+  display: grid;
+  gap: var(--tk-space-2);
+}
+
 .editor-track-dialog :deep(.tk-dialog-header > .tk-icon-button) {
   align-self: flex-start;
   block-size: var(--tk-target);
