@@ -3,6 +3,7 @@ import {
   computed,
   ref,
   shallowRef,
+  useTemplateRef,
   watch,
 } from 'vue';
 import {
@@ -85,6 +86,8 @@ const pointHasPhotos = ref(false);
 const loading = ref(false);
 const readStatus = ref<number>();
 const reload = ref(0);
+const mergeBody = useTemplateRef<InstanceType<typeof UiScrollArea>>('mergeBody');
+const mergeIssue = useTemplateRef<InstanceType<typeof EditorIssue>>('mergeIssue');
 const canChoosePhotos = computed(() => photos.value.length > limit);
 const locked = computed(() => props.busy || props.canRetry);
 const canSubmit = computed(() => !knownBlock && !pointHasPhotos.value && !locked.value && !loading.value && !readStatus.value
@@ -125,6 +128,25 @@ watch(reload, async (_, _old, onCleanup) => {
     }
   }
 }, { immediate: true });
+
+watch([() => props.issue, () => props.busy], ([issue, busy]) => {
+  const viewport = mergeBody.value?.viewport;
+  const message = mergeIssue.value?.$el;
+  if (!issue || busy || !viewport || !(message instanceof HTMLElement)) {
+    return;
+  }
+
+  const { clientHeight } = viewport;
+  const top = viewport.getBoundingClientRect().top + viewport.clientTop;
+  const bottom = top + clientHeight;
+  const rect = message.getBoundingClientRect();
+  if (rect.height > clientHeight || rect.top < top) {
+    viewport.scrollTop += rect.top - top;
+  }
+  else if (rect.bottom > bottom) {
+    viewport.scrollTop += Math.ceil(rect.bottom - bottom);
+  }
+}, { flush: 'post' });
 
 function choosePhoto(id: string) {
   if (locked.value) {
@@ -176,13 +198,14 @@ function submit() {
       novalidate
       @submit.prevent="submit"
     >
-      <UiScrollArea class="merge-body">
+      <UiScrollArea ref="mergeBody" class="merge-body">
         <div v-if="pointHasPhotos" class="merge-fields">
           <EditorIssue compact :issue="t('mergeProtected')" />
         </div>
         <div v-else class="merge-fields">
           <EditorIssue
             v-if="issue"
+            ref="mergeIssue"
             compact
             :issue="issue"
             :sign-in-required="signInRequired"
