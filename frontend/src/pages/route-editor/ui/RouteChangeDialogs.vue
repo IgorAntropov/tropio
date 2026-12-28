@@ -80,7 +80,12 @@ function submitConnection() {
     title="Удалить трек?"
     @update:model-value="!$event && emit('cancel-deletion')"
   >
-    <div class="route-change-details route-deletion-details">
+    <div
+      aria-label="Последствия удаления трека"
+      class="route-change-details route-deletion-details"
+      role="region"
+      tabindex="0"
+    >
       <p class="route-change-track">{{ deletion.label }}</p>
       <UiStatus v-if="deletion.loading" tone="pending">Проверяем последствия…</UiStatus>
       <p v-else-if="deletion.issue" class="route-change-issue" role="alert">{{ deletion.issue }}</p>
@@ -160,6 +165,12 @@ function submitConnection() {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+@media (width < 640px) {
+  .route-deletion-details {
+    block-size: clamp(110px, calc(100dvh - 250px), 144px);
+  }
 }
 
 .route-change-track {
