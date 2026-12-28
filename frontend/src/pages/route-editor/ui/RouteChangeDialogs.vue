@@ -99,6 +99,44 @@ function changeBuildMode(values: readonly string[]) {
   }
 }
 
+function makeRoomForConnectionOptions(event: MouseEvent) {
+  const fields = event.currentTarget;
+  const button = event.target instanceof Element
+    ? event.target.closest<HTMLButtonElement>('.tk-select-trigger[aria-expanded="false"]')
+    : null;
+  if (!(fields instanceof HTMLElement) || !button || button.disabled || getComputedStyle(fields).overflowY !== 'auto') {
+    return;
+  }
+  const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+  const option = panel?.querySelector('.tk-select-option');
+  if (!panel || !option) {
+    return;
+  }
+
+  const styles = getComputedStyle(panel);
+  const paddingStart = parseFloat(styles.paddingBlockStart);
+  const menuClearance = 2 * paddingStart;
+  const optionHeight = parseFloat(getComputedStyle(option).minHeight);
+  const minimumSpace = optionHeight + menuClearance
+    + paddingStart + parseFloat(styles.paddingBlockEnd)
+    + parseFloat(styles.borderBlockStartWidth) + parseFloat(styles.borderBlockEndWidth) + 1;
+  const top = fields.getBoundingClientRect().top + fields.clientTop;
+  const bottom = top + fields.clientHeight;
+  const trigger = button.getBoundingClientRect();
+  const above = trigger.top - top;
+  const below = bottom - trigger.bottom;
+  if (Math.max(above, below) >= minimumSpace) {
+    return;
+  }
+
+  const scrollUp = Math.max(0, fields.scrollTop);
+  const scrollDown = Math.max(0, fields.scrollHeight - fields.clientHeight - fields.scrollTop);
+  const upward = Math.min(scrollUp, Math.max(0, below), minimumSpace - above);
+  const downward = Math.min(scrollDown, Math.max(0, above), minimumSpace - below);
+  const move = above + upward > below + downward ? -upward : downward;
+  fields.scrollTop += move;
+}
+
 function submitConnection() {
   if (props.connection?.canRetry) {
     emit('retry-connection');
@@ -175,21 +213,30 @@ function submitConnection() {
     @update:model-value="!$event && emit('cancel-connection')"
   >
     <form class="route-change-details" @submit.prevent="submitConnection">
-      <p v-if="connection.issue" class="route-change-issue" role="alert">{{ connection.issue }}</p>
-      <UiSelect
-        :disabled="connectionLocked"
-        label="Транспорт"
-        :model-value="[transportMode]"
-        :options="transportOptions"
-        @update:model-value="changeTransport"
-      />
-      <UiSelect
-        :disabled="connectionLocked"
-        label="Построение"
-        :model-value="[buildMode]"
-        :options="buildOptions"
-        @update:model-value="changeBuildMode"
-      />
+      <div
+        aria-label="Параметры соединения"
+        class="route-gap-connection-fields"
+        role="region"
+        :tabindex="connectionLocked ? 0 : undefined"
+        @click.capture="makeRoomForConnectionOptions"
+      >
+        <p class="tk-muted route-gap-connection-context">{{ connection.label }}</p>
+        <p v-if="connection.issue" class="route-change-issue" role="alert">{{ connection.issue }}</p>
+        <UiSelect
+          :disabled="connectionLocked"
+          label="Транспорт"
+          :model-value="[transportMode]"
+          :options="transportOptions"
+          @update:model-value="changeTransport"
+        />
+        <UiSelect
+          :disabled="connectionLocked"
+          label="Построение"
+          :model-value="[buildMode]"
+          :options="buildOptions"
+          @update:model-value="changeBuildMode"
+        />
+      </div>
       <div class="route-change-actions">
         <UiButton :disabled="busy" @click="emit('cancel-connection')">Отмена</UiButton>
         <UiButton :loading="busy" type="submit" variant="primary">{{ connection.canRetry ? 'Повторить' : 'Соединить' }}</UiButton>
@@ -212,9 +259,13 @@ function submitConnection() {
   block-size: var(--tk-target);
 }
 
-.route-change-details {
+.route-change-details, .route-gap-connection-fields {
   display: grid;
   gap: var(--tk-space-3);
+}
+
+.route-gap-connection-context {
+  display: none;
 }
 
 .route-change-details p {
@@ -286,11 +337,40 @@ function submitConnection() {
     max-block-size: 100%;
   }
 
-  .route-deletion-dialog .route-change-actions {
+  .route-gap-connection-dialog :deep(.tk-dialog-inner) {
+    box-sizing: border-box;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--tk-space-2);
+    max-block-size: calc(var(--tk-dialog-max-height) - 2px);
+  }
+
+  .route-gap-connection-dialog :deep(.tk-dialog-header p) {
+    display: none;
+  }
+
+  .route-gap-connection-dialog .route-change-details {
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--tk-space-2);
+    min-block-size: 0;
+  }
+
+  .route-gap-connection-fields {
+    align-content: start;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+
+  .route-gap-connection-context {
+    display: block;
+  }
+
+  :is(.route-deletion-dialog, .route-gap-connection-dialog) .route-change-actions {
     margin-block-start: 0;
   }
 
-  .route-deletion-dialog .route-change-actions > .tk-ui-button {
+  :is(.route-deletion-dialog, .route-gap-connection-dialog) .route-change-actions > .tk-ui-button {
     inline-size: auto;
     min-inline-size: var(--tk-target);
     white-space: nowrap;
@@ -298,12 +378,12 @@ function submitConnection() {
 }
 
 @media (width < 400px) and (height <= 400px) {
-  .route-deletion-dialog .route-change-actions > .tk-ui-button {
+  :is(.route-deletion-dialog, .route-gap-connection-dialog) .route-change-actions > .tk-ui-button {
     --tk-control-font: var(--tk-text-sm);
     --tk-control-padding: var(--tk-space-2);
   }
 
-  .route-deletion-dialog .route-change-actions > .tk-ui-button:first-child {
+  :is(.route-deletion-dialog, .route-gap-connection-dialog) .route-change-actions > .tk-ui-button:first-child {
     flex: 1 1 auto;
   }
 }

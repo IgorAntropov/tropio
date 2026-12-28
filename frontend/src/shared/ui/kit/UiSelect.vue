@@ -279,11 +279,11 @@ watch(() => props.disabled || props.pending, (blocked) => {
         <i v-else aria-hidden="true" class="tk-chevron" />
       </button>
       <div
-        v-show="open && !disabled && !pending"
         :id="id"
         ref="panel"
         class="tk-select-panel"
         :data-placement="availableHeight === undefined ? undefined : opensAbove ? 'above' : 'below'"
+        :hidden="!open || disabled || pending"
         :style="availableHeight === undefined ? undefined : { '--tk-select-available': `${availableHeight}px` }"
         tabindex="-1"
       >
