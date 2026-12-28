@@ -90,6 +90,11 @@ const locked = computed(() => props.busy || props.canRetry);
 const canSubmit = computed(() => !knownBlock && !pointHasPhotos.value && !locked.value && !loading.value && !readStatus.value
   && valid.value && selectedTransport.value && selectedBuild.value);
 const pointLabel = computed(() => point.name || t('point', { number: pointIndex + 1 }));
+const sources = computed(() => [previous, next].map((track, index) => ({
+  track,
+  label: track.name || t('track', { number: pointIndex + index }),
+})));
+const describedSources = computed(() => sources.value.filter(({ track }) => track.description));
 
 watch(reload, async (_, _old, onCleanup) => {
   if (knownBlock) {
@@ -183,13 +188,12 @@ function submit() {
             :sign-in-required="signInRequired"
           />
           <div class="editor-coordinate-fields merge-sources">
-            <div v-for="(track, index) in [previous, next]" :key="track.track_id" class="merge-source">
-              <strong>{{ track.name || t('track', { number: pointIndex + index }) }}</strong>
+            <div v-for="{ track, label } in sources" :key="track.track_id" class="merge-source">
+              <strong>{{ label }}</strong>
               <p>
                 {{ t(track.transport_mode) }} ·
                 {{ track.geometry_preserved ? t('mergeOriginalSavedGeometry', { mode: t(track.build_mode) }) : t(track.build_mode) }}
               </p>
-              <p v-if="track.description">{{ track.description }}</p>
             </div>
           </div>
           <section class="merge-settings">
@@ -272,6 +276,15 @@ function submit() {
                 </template>
               </div>
             </template>
+          </section>
+          <section v-if="describedSources.length" :aria-label="t('mergeSourceDescriptions')" class="merge-settings">
+            <h3>{{ t('mergeSourceDescriptions') }}</h3>
+            <div class="editor-coordinate-fields">
+              <div v-for="{ track, label } in describedSources" :key="track.track_id" class="merge-source">
+                <strong>{{ label }}</strong>
+                <p>{{ track.description }}</p>
+              </div>
+            </div>
           </section>
         </div>
       </UiScrollArea>
@@ -359,6 +372,10 @@ function submit() {
 .merge-settings h3 {
   margin: 0;
   font-size: var(--tk-text-sm);
+}
+
+.merge-settings :deep(.tk-select-anchor) {
+  min-inline-size: 0;
 }
 
 .merge-photo-info {

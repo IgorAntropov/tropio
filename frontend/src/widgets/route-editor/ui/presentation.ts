@@ -88,6 +88,7 @@ const messages = {
     mergeUnavailable: 'Для объединения нужны два готовых трека с общей точкой.',
     mergeMatchingEnds: 'Крайние точки совпадают. Оставь два трека.',
     mergeSettings: 'Настройки для следующего перестроения',
+    mergeSourceDescriptions: 'Описания исходных треков',
     mergeGeometryHelp: 'Существующая линия сохранится. Настройки применятся при следующем перестроении.',
     mergeSelectTransport: 'Выбрать транспорт',
     mergeSelectBuild: 'Выбрать способ построения',
