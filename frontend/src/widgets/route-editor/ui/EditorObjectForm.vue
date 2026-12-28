@@ -242,11 +242,17 @@ const trackSaveErrors = computed(() => trackTextFields.flatMap((field) => {
   if (!error || !offscreenTrackFields.value.has(field)) {
     return [];
   }
-  if (error === t('invalidText')) {
-    return [t(field === 'name' ? 'trackNameInvalid' : 'trackDescriptionInvalid')];
-  }
-  return [t(field === 'name' ? 'trackNameLimit' : 'trackDescriptionLimit')];
+  const message = error === t('invalidText')
+    ? t(field === 'name' ? 'trackNameInvalid' : 'trackDescriptionInvalid')
+    : t(field === 'name' ? 'trackNameLimit' : 'trackDescriptionLimit');
+  return [{ field, message }];
 }));
+
+function focusTrackError(field: typeof trackTextFields[number]) {
+  const group = pointForm.value?.querySelector(`.editor-object-field-${field}`);
+  group?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+  group?.scrollIntoView({ block: 'center', behavior: 'instant' });
+}
 
 const { valid: scheduleValid, errors: scheduleErrors, touch: touchSchedule, reset: resetSchedule } = useFormValidation({
   localTime: () => showSchedule.value && !parsedTime.value ? t('invalidTime') : undefined,
@@ -615,8 +621,17 @@ function submit(rebuildPreservedGeometry = false) {
           @click="emit('requestTrackRemoval', object.track.track_id)"
         >{{ t('removeTrack') }}</UiButton>
         <div ref="trackSaveActions" class="editor-object-save-actions">
-          <div v-if="canEdit && trackSaveErrors.length" aria-hidden="true" class="editor-track-save-errors">
-            <p v-for="error in trackSaveErrors" :key="error" class="tk-field-error">{{ error }}</p>
+          <div v-if="canEdit && trackSaveErrors.length" class="editor-track-save-errors">
+            <UiButton
+              v-for="{ field, message } in trackSaveErrors"
+              :key="field"
+              class="editor-track-save-error"
+              :disabled="disabled"
+              variant="ghost"
+              @click="focusTrackError(field)"
+            >
+              <span>{{ message }}</span>
+            </UiButton>
           </div>
           <button class="tk-button" type="button" @click="dismiss">{{ t(canEdit ? 'cancel' : 'close') }}</button>
           <button
@@ -822,7 +837,25 @@ function submit(rebuildPreservedGeometry = false) {
   .editor-track-save-errors {
     display: grid;
     grid-column: 1 / -1;
-    gap: var(--tk-space-1);
+    margin-block: calc(-1 * var(--tk-space-2)) calc(-1 * var(--tk-space-1));
+  }
+
+  .editor-track-dialog .editor-object-field-description {
+    scroll-margin-block-start: var(--tk-space-6);
+  }
+
+  .editor-track-save-error[data-variant="ghost"] {
+    justify-content: flex-start;
+    padding-inline: 0;
+    color: var(--tk-danger);
+    font-size: var(--tk-text-sm);
+    font-weight: normal;
+    text-align: start;
+  }
+
+  .editor-track-save-error span {
+    text-decoration: underline dotted;
+    text-underline-offset: .2em;
   }
 }
 </style>
