@@ -549,7 +549,7 @@ function submit(rebuildPreservedGeometry = false) {
       </template>
       <template v-else>
         <FerrySchedule v-if="object.track.ferry" :day-date="dayDate" :schedule="object.track.ferry" />
-        <div v-if="!geometryLocked" class="editor-coordinate-fields">
+        <div v-if="!geometryLocked" class="editor-coordinate-fields editor-track-geometry-fields">
           <UiSelect
             v-model="transportMode"
             :disabled="disabled || !canEdit || changedAttributes"
@@ -836,6 +836,12 @@ function submit(rebuildPreservedGeometry = false) {
 
 .editor-object-confirm-remove:hover:not(:disabled) {
   filter: brightness(.93);
+}
+
+@media (width < 500px) {
+  .editor-track-geometry-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 767px) {
