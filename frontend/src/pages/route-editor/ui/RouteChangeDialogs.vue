@@ -75,6 +75,7 @@ function submitConnection() {
 <template>
   <UiDialog
     v-if="deletion"
+    class="route-deletion-dialog"
     layout="confirmation"
     :model-value="true"
     title="Удалить трек?"
@@ -183,6 +184,40 @@ function submitConnection() {
   justify-content: flex-end;
   gap: var(--tk-space-2);
   margin-block-start: var(--tk-space-4);
+}
+
+@media (width < 640px) and (height <= 400px) {
+  .route-deletion-dialog :deep(.tk-dialog-inner) {
+    box-sizing: border-box;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: var(--tk-space-3);
+    max-block-size: calc(var(--tk-dialog-max-height) - 2px);
+  }
+
+  .route-deletion-dialog .route-deletion-details {
+    max-block-size: 100%;
+  }
+
+  .route-deletion-dialog .route-change-actions {
+    margin-block-start: 0;
+  }
+
+  .route-deletion-dialog .route-change-actions > .tk-ui-button {
+    inline-size: auto;
+    min-inline-size: var(--tk-target);
+    white-space: nowrap;
+  }
+}
+
+@media (width < 400px) and (height <= 400px) {
+  .route-deletion-dialog .route-change-actions > .tk-ui-button {
+    --tk-control-font: var(--tk-text-sm);
+    --tk-control-padding: var(--tk-space-2);
+  }
+
+  .route-deletion-dialog .route-change-actions > .tk-ui-button:first-child {
+    flex: 1 1 auto;
+  }
 }
 
 .route-change-meeting {
